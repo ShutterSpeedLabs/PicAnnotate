@@ -4,6 +4,9 @@ greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
 CONFIG += c++17
 
+VERSION = 0.1.0
+DEFINES += APP_VERSION=\\\"$$VERSION\\\"
+
 # You can make your code fail to compile if it uses deprecated APIs.
 # In order to do so, uncomment the following line.
 #DEFINES += QT_DISABLE_DEPRECATED_BEFORE=0x060000    # disables all the APIs deprecated before Qt 6.0.0
@@ -31,6 +34,7 @@ SOURCES += \
     core/annoshape.cpp \
     core/annotationcommands.cpp \
     core/annotationcontroller.cpp \
+    core/appsettings.cpp \
     core/frameannotations.cpp \
     core/imagefoldersource.cpp \
     core/keypointtemplate.cpp \
@@ -57,7 +61,9 @@ SOURCES += \
     ui/exportdatasetdialog.cpp \
     ui/framenavigator.cpp \
     ui/importdatasetdialog.cpp \
+    ui/classeditdialog.cpp \
     ui/labelpanel.cpp \
+    ui/preferencesdialog.cpp \
     ui/modelmanagerdialog.cpp \
     ui/multipointshapeitem.cpp \
     ui/predictionpanel.cpp \
@@ -89,6 +95,7 @@ HEADERS += \
     core/annoshape.h \
     core/annotationcommands.h \
     core/annotationcontroller.h \
+    core/appsettings.h \
     core/frameannotations.h \
     core/framesource.h \
     core/imagefoldersource.h \
@@ -116,8 +123,10 @@ HEADERS += \
     ui/exportdatasetdialog.h \
     ui/framenavigator.h \
     ui/importdatasetdialog.h \
+    ui/classeditdialog.h \
     ui/labelpanel.h \
     ui/modelmanagerdialog.h \
+    ui/preferencesdialog.h \
     ui/multipointshapeitem.h \
     ui/predictionpanel.h \
     ui/recentpaths.h \

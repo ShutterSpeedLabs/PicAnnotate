@@ -4,6 +4,9 @@
 #include <QColor>
 #include <QGraphicsRectItem>
 #include <QObject>
+#include <QString>
+
+class QGraphicsSimpleTextItem;
 
 class RectShapeItem : public QObject, public QGraphicsRectItem
 {
@@ -17,6 +20,17 @@ public:
                   QGraphicsItem *parent = nullptr);
 
     int shapeIndex() const { return m_shapeIndex; }
+
+    // Class caption drawn above the box. An empty text removes it.
+    //
+    // A child QGraphicsSimpleTextItem rather than something painted in paint():
+    // the caption has to stay a constant size on screen (the canvas is scaled to
+    // fit the frame, so scene-space text is unreadable on a 4K image), and
+    // ItemIgnoresTransformations does that for free. A child rather than a
+    // sibling because a child inherits the parent's transform and therefore
+    // follows a drag without any repositioning of its own.
+    void setLabelText(const QString &text);
+    void setLabelVisible(bool visible);
 
     QRectF boundingRect() const override;
     QPainterPath shape() const override;
@@ -50,7 +64,11 @@ private:
     // carries the rotation, so all hit-testing stays in the upright frame.
     QPointF rotationHandlePos() const;
 
+    void updateLabelPos();
+
     int m_shapeIndex;
+    QGraphicsSimpleTextItem *m_labelItem = nullptr;
+    bool m_labelVisible = true;
     DragMode m_dragMode = DragMode::None;
     QRectF m_dragStartRect;
     QPointF m_dragStartPos;

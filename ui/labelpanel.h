@@ -6,6 +6,8 @@
 #include "../core/labelschema.h"
 
 class QListWidget;
+class QListWidgetItem;
+class QPushButton;
 
 class LabelPanel : public QWidget
 {
@@ -29,12 +31,21 @@ signals:
 
 private slots:
     void onAddClicked();
+    void onEditClicked();
     void onRemoveClicked();
     void onSelectionChanged();
+    void onItemDoubleClicked(QListWidgetItem *item);
 
 private:
+    // Selects the row for `id` after a refresh, so the class just added or
+    // edited stays the current one.
+    void selectClass(int id);
+    void updateButtonState();
+
     LabelSchema *m_schema = nullptr;
     QListWidget *m_listWidget;
+    QPushButton *m_editButton;
+    QPushButton *m_removeButton;
 };
 
 #endif // LABELPANEL_H

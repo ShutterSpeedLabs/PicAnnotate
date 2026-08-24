@@ -89,6 +89,8 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
             auto *item = new RectShapeItem(shape.rect(), i, color, interpolated, shape.rotation());
             connect(item, &RectShapeItem::geometryChanged, this, &AnnotationGraphicsView::shapeGeometryChanged);
             connect(item, &RectShapeItem::rotationChanged, this, &AnnotationGraphicsView::shapeRotationChanged);
+            item->setLabelVisible(m_showShapeLabels);
+            item->setLabelText(labelTextForShape(shape, schema));
             m_scene->addItem(item);
             m_rectShapeItems.append(item);
             continue;
@@ -97,6 +99,8 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
         MultiPointShapeItem::Config config;
         config.closed = shape.type() == ShapeType::Polygon;
         config.interpolated = interpolated;
+        config.labelText = labelTextForShape(shape, schema);
+        config.showLabel = m_showShapeLabels;
         if (shape.type() == ShapeType::Skeleton) {
             // Edges and names come from the class's own template, so projects
             // with non-COCO skeletons draw correctly.
@@ -113,6 +117,42 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
                 this, &AnnotationGraphicsView::shapeVisibilityChanged);
         m_scene->addItem(item);
         m_multiPointShapeItems.append(item);
+    }
+
+    applyDisplayOptions();
+}
+
+QString AnnotationGraphicsView::labelTextForShape(const AnnoShape &shape,
+                                                  const LabelSchema &schema) const
+{
+    const LabelClass *label = schema.findClass(shape.labelId());
+    const QString name = label ? label->name : QStringLiteral("unlabelled");
+    if (shape.trackId() >= 0)
+        return QStringLiteral("%1 #%2").arg(name).arg(shape.trackId());
+    return name;
+}
+
+void AnnotationGraphicsView::setShowShapeLabels(bool show)
+{
+    m_showShapeLabels = show;
+    applyDisplayOptions();
+}
+
+void AnnotationGraphicsView::setShapesVisible(bool visible)
+{
+    m_shapesVisible = visible;
+    applyDisplayOptions();
+}
+
+void AnnotationGraphicsView::applyDisplayOptions()
+{
+    for (RectShapeItem *item : m_rectShapeItems) {
+        item->setLabelVisible(m_showShapeLabels);
+        item->setVisible(m_shapesVisible);
+    }
+    for (MultiPointShapeItem *item : m_multiPointShapeItems) {
+        item->setLabelVisible(m_showShapeLabels);
+        item->setVisible(m_shapesVisible);
     }
 }
 

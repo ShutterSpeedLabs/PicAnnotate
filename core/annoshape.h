@@ -65,6 +65,12 @@ inline constexpr const char *kConfidenceAttribute = "confidence";
 // Attribute key recording which model produced a shape.
 inline constexpr const char *kModelAttribute = "model";
 
+// Attribute key preserving the original geometry kind when a format has no
+// primitive for it -- a polyline written into a COCO segmentation ring, for
+// instance. Formats with an attribute channel round-trip through this; formats
+// without one warn instead.
+inline constexpr const char *kShapeTypeAttribute = "picannotate_shape";
+
 class AnnoShape
 {
 public:

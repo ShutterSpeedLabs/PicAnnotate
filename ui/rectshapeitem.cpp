@@ -1,5 +1,7 @@
 #include "rectshapeitem.h"
 
+#include <QGraphicsSimpleTextItem>
+
 #include <QCursor>
 #include <QGraphicsSceneHoverEvent>
 #include <QGraphicsSceneMouseEvent>
@@ -191,6 +193,53 @@ void RectShapeItem::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
     setRect(newRect.normalized());
     // Keep rotating about the box's own middle as it is resized.
     setTransformOriginPoint(rect().center());
+    updateLabelPos();
+}
+
+void RectShapeItem::setLabelText(const QString &text)
+{
+    if (text.isEmpty()) {
+        delete m_labelItem;
+        m_labelItem = nullptr;
+        return;
+    }
+
+    if (!m_labelItem) {
+        m_labelItem = new QGraphicsSimpleTextItem(this);
+        m_labelItem->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
+        // Transparent to the mouse: the caption overlaps the box edge, and a
+        // click there has to reach the resize handle underneath it.
+        m_labelItem->setAcceptedMouseButtons(Qt::NoButton);
+        m_labelItem->setBrush(pen().color());
+
+        QFont font = m_labelItem->font();
+        font.setPointSizeF(8.0);
+        font.setBold(true);
+        m_labelItem->setFont(font);
+    }
+
+    m_labelItem->setText(text);
+    m_labelItem->setVisible(m_labelVisible);
+    updateLabelPos();
+}
+
+void RectShapeItem::setLabelVisible(bool visible)
+{
+    m_labelVisible = visible;
+    if (m_labelItem)
+        m_labelItem->setVisible(visible);
+}
+
+void RectShapeItem::updateLabelPos()
+{
+    if (!m_labelItem)
+        return;
+
+    // Anchored just inside the top-left corner. Because the item ignores
+    // transformations its own height is in device pixels and cannot be offset
+    // against in scene units, so the caption hangs from the corner rather than
+    // trying to sit exactly above it.
+    m_labelItem->setPos(rect().topLeft());
 }
 
 void RectShapeItem::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)

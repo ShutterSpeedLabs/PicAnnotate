@@ -28,6 +28,7 @@ class SamController;
 class TrackPanel;
 class TrackController;
 class QDockWidget;
+class QTimer;
 struct IoReport;
 
 class PicAnnotate : public QMainWindow
@@ -39,8 +40,9 @@ public:
     ~PicAnnotate();
 
 protected:
-    // Saves the window and dock arrangement on the way out. Exit goes through
-    // close() so this runs for both the menu item and the title-bar button.
+    // Offers to save unsaved annotations, then stores the window and dock
+    // arrangement. Exit goes through close() so this runs for both the menu item
+    // and the title-bar button.
     void closeEvent(QCloseEvent *event) override;
 
 private slots:
@@ -59,7 +61,14 @@ private slots:
     void on_actionReset_Layout_triggered();
     void on_actionShow_Keypoint_Names_toggled(bool checked);
     void on_actionSave_triggered();
+    void on_actionSave_As_triggered();
     void on_actionSave_Directory_triggered();
+    void on_actionEdit_Label_triggered();
+    void on_actionPreferences_triggered();
+    void on_actionAbout_triggered();
+    void on_actionAuto_Save_toggled(bool checked);
+    void on_actionDisplay_RectBox_toggled(bool checked);
+    void on_actionDisplay_Label_toggled(bool checked);
     void on_actionClear_Frame_Annotations_triggered();
     void on_actionModel_Manager_triggered();
     void on_actionCreate_Dataset_triggered();
@@ -90,6 +99,10 @@ private slots:
     void onLabelSchemaChanged();
     void onTrackingStarted(int trackId);
     void onTrackingStopped();
+
+    // ---- unsaved-changes tracking -------------------------------------------
+    void onUndoCleanChanged(bool clean);
+    void onAutoSaveTimeout();
 
     // ---- model-assisted annotation -----------------------------------------
     void onRunModelOnFrameRequested();
@@ -122,6 +135,51 @@ private:
     void saveLayout();
     void restoreLayout();
 
+    // ---- saving and unsaved-changes tracking --------------------------------
+
+    // Writes the project and, on success, marks the undo stack clean and drops
+    // any autosave for it. The single place a successful save is recorded.
+    bool saveProjectTo(const QString &filePath);
+
+    // Ctrl+S: saves straight to the current project path once one exists, and
+    // only falls back to a dialog when it does not.
+    bool saveProjectOrPromptForPath();
+    bool promptForPathAndSave();
+
+    bool hasUnsavedChanges() const;
+
+    // Returns true when it is safe to throw the current annotations away, having
+    // offered to save them first. False means the caller must abort.
+    bool confirmDiscardChanges();
+
+    void updateWindowModifiedState();
+
+    // ---- autosave -----------------------------------------------------------
+    void applyAutoSaveSettings();
+
+    // Where a recovery copy for the open source belongs: beside the project file
+    // once it has one, otherwise under the application data folder keyed by a
+    // hash of the source path.
+    QString autoSavePath() const;
+    void removeAutoSave();
+
+    // Offers a recovery file that is newer than whatever was just opened.
+    void offerAutoSaveRecovery();
+
+    // ---- display preferences -----------------------------------------------
+
+    // Pushes the stored canvas preferences onto the actions and the view, so the
+    // menu checkmarks and what is drawn cannot disagree.
+    void applyDisplaySettings();
+
+    // ---- label constraints --------------------------------------------------
+
+    // LabelClass::allowedTypes is only meaningful if something enforces it.
+    // These disable the tools a class cannot be drawn with, and reject a shape
+    // that arrives anyway (SAM commits, for instance, do not go through a tool).
+    void updateDrawToolsForLabel(int labelId);
+    bool labelAllowsType(int labelId, ShapeType type);
+
     void displayCurrentFrame();
     void refreshShapes();
     void refreshTrackPanel();
@@ -135,6 +193,11 @@ private:
     // owns it — playback, scrubbing, the frame list and the step actions.
     void setTrackingUiActive(bool active);
     void onSourceOpened();
+
+    // Offered separately from onSourceOpened(): a dataset import or a wizard run
+    // has just written the annotations itself and must not be second-guessed by
+    // a stale recovery file.
+    void offerRecoveryAfterOpen();
     void showIoReport(const QString &title, const IoReport &report);
 
     Ui::PicAnnotate *ui;
@@ -153,6 +216,21 @@ private:
     PredictionPanel *predictionPanel;
     SamController *samController;
     ClipController *clipController;
+
+    // Where an explicit save last went, so Ctrl+S can stop opening a dialog.
+    QString currentProjectPath;
+
+    QTimer *autoSaveTimer;
+
+    // Set when annotations were restored from a recovery file. Those are unsaved
+    // with respect to the project file even though the undo stack is clean, so
+    // hasUnsavedChanges() has to consider both.
+    bool recoveredUnsaved = false;
+
+    // Set while a tracking or batch-inference run owns the playhead. Autosave
+    // skips its tick then: those runs write a keyframe per frame, and saving in
+    // the middle of one buys nothing and stalls the run.
+    bool runInProgress = false;
 
     QDockWidget *labelDock = nullptr;
     QDockWidget *trackDock = nullptr;

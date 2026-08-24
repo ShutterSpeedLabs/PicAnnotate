@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QSaveFile>
 #include <QSet>
 
 #include <algorithm>
@@ -264,9 +265,12 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
             bool emitted = false;
 
             if (options.task == DatasetTask::Detection) {
-                if (shape.type() == ShapeType::Polyline || shape.type() == ShapeType::Keypoint) {
-                    report.warn(QStringLiteral("%1 shapes carry no box and were skipped for detection export.")
-                                    .arg(shapeTypeToString(shape.type())));
+                // A polyline has a perfectly usable bounding box, so it exports
+                // as one. A lone point genuinely has no extent -- it belongs in
+                // the keypoints task instead of being written as a zero-area box.
+                if (shape.type() == ShapeType::Keypoint) {
+                    report.warn(QStringLiteral("Keypoint shapes have no extent and were skipped for "
+                                               "detection export; export the Keypoints task to keep them."));
                     ++report.skipped;
                     continue;
                 }
@@ -294,6 +298,14 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
                     // A box is a perfectly good 4-point mask, and exporting it
                     // keeps mixed projects usable for segmentation training.
                     ring = IoGeometry::clampPointsToImage(shape.rotatedRectCorners(), imageSize);
+                } else if (shape.type() == ShapeType::Polyline) {
+                    // COCO has no open-path primitive, so the path is closed into
+                    // a ring. That changes what the annotation means, so say so
+                    // rather than doing it silently. The shape type is recorded in
+                    // attributes below, which makes the round trip back lossless.
+                    ring = IoGeometry::clampPointsToImage(shape.points(), imageSize);
+                    report.warn(QStringLiteral("Polyline shapes were closed into segmentation rings; "
+                                               "COCO has no open-path geometry."));
                 } else {
                     report.warn(QStringLiteral("%1 shapes were skipped for segmentation export.")
                                     .arg(shapeTypeToString(shape.type())));
@@ -315,7 +327,10 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
                 emitted = true;
 
             } else if (options.task == DatasetTask::Keypoints) {
-                if (shape.type() != ShapeType::Skeleton) {
+                // A Keypoint is a one-point skeleton. The slot loop below is sized
+                // from the class template and pads missing points as unlabeled, so
+                // it already handles a shape with fewer points than the template.
+                if (shape.type() != ShapeType::Skeleton && shape.type() != ShapeType::Keypoint) {
                     report.warn(QStringLiteral("%1 shapes were skipped for keypoint export.")
                                     .arg(shapeTypeToString(shape.type())));
                     ++report.skipped;
@@ -383,6 +398,16 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
                 annotation["attributes"] = attributes;
             }
 
+            // Geometries COCO has no primitive for are written as the nearest
+            // thing it does have, with the original kind recorded so a PicAnnotate
+            // re-import restores it rather than settling for the approximation.
+            if (shape.type() == ShapeType::Polyline || shape.type() == ShapeType::Keypoint) {
+                QJsonObject attributes = annotation["attributes"].toObject();
+                attributes.insert(QLatin1String(kShapeTypeAttribute),
+                                  shapeTypeToString(shape.type()));
+                annotation["attributes"] = attributes;
+            }
+
             target.annotations.append(annotation);
             ++nextAnnotationId;
             ++report.shapes;
@@ -409,12 +434,26 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
             QStringLiteral("annotations/") + annotationFileName(options.task, validation, split);
         const QString path = outputRoot.absoluteFilePath(relativePath);
 
-        QFile file(path);
+        // QSaveFile: a partial write must fail the export rather than leave a
+        // truncated annotation file that looks complete.
+        const QByteArray json = QJsonDocument(root).toJson();
+
+        QSaveFile file(path);
         if (!file.open(QIODevice::WriteOnly)) {
             report.fail(QStringLiteral("Could not write ") + path);
             return false;
         }
-        file.write(QJsonDocument(root).toJson());
+        if (file.write(json) != json.size()) {
+            report.fail(QStringLiteral("Could not write all of ") + path
+                        + QStringLiteral(": ") + file.errorString());
+            file.cancelWriting();
+            return false;
+        }
+        if (!file.commit()) {
+            report.fail(QStringLiteral("Could not finish writing ") + path
+                        + QStringLiteral(": ") + file.errorString());
+            return false;
+        }
 
         report.outputs.append(relativePath);
         report.frames += writer.frames;
@@ -653,6 +692,31 @@ IoReport CocoFormat::importDataset(const ImportOptions &options, ImportedDataset
         }
 
         const QJsonObject attributes = obj["attributes"].toObject();
+
+        // Restore a geometry that had to be approximated on the way out. Only
+        // narrowing conversions are honoured -- a closed ring back to an open
+        // path, a one-point skeleton back to a point -- so a hand-edited or
+        // foreign attribute cannot invent geometry that is not there.
+        const QString recordedType =
+            attributes.value(QLatin1String(kShapeTypeAttribute)).toString().toLower();
+        if (recordedType == QLatin1String("polyline") && shape.type() == ShapeType::Polygon) {
+            shape = AnnoShape::makePolyline(shape.points(), category.labelId);
+        } else if (recordedType == QLatin1String("keypoint")
+                   && shape.type() == ShapeType::Skeleton) {
+            // The padding slots are written as unlabeled, so the real point is
+            // the only labeled one left.
+            const QVector<QPointF> points = shape.points();
+            int labeledIndex = -1;
+            for (int i = 0; i < points.size(); ++i) {
+                if (shape.visibilityAt(i) != PointVisibility::NotLabeled) {
+                    labeledIndex = i;
+                    break;
+                }
+            }
+            if (labeledIndex >= 0)
+                shape = AnnoShape::makeKeypoint(points.at(labeledIndex), category.labelId);
+        }
+
         int trackId = obj["track_id"].toInt(-1);
         if (trackId < 0)
             trackId = attributes["track_id"].toInt(-1);
@@ -661,6 +725,8 @@ IoReport CocoFormat::importDataset(const ImportOptions &options, ImportedDataset
 
         QVariantMap extra = attributes.toVariantMap();
         extra.remove(QStringLiteral("track_id"));
+        // Consumed above; it describes the encoding, not the annotation.
+        extra.remove(QLatin1String(kShapeTypeAttribute));
         if (!extra.isEmpty())
             shape.setAttributes(extra);
 
