@@ -24,6 +24,23 @@ MultiPointShapeItem::MultiPointShapeItem(const QVector<QPointF> &points, const Q
         m_handles.append(handle);
     }
     applyHandleStyles();
+
+    if (!m_config.labelText.isEmpty()) {
+        m_labelItem = new QGraphicsSimpleTextItem(m_config.labelText, this);
+        // Constant on-screen size, and transparent to the mouse so it cannot
+        // swallow a click meant for a vertex handle underneath it.
+        m_labelItem->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
+        m_labelItem->setAcceptedMouseButtons(Qt::NoButton);
+        m_labelItem->setBrush(m_color);
+
+        QFont font = m_labelItem->font();
+        font.setPointSizeF(8.0);
+        font.setBold(true);
+        m_labelItem->setFont(font);
+
+        m_labelItem->setVisible(m_config.showLabel);
+        updateLabelPos();
+    }
 }
 
 PointVisibility MultiPointShapeItem::visibilityAt(int index) const
@@ -121,12 +138,35 @@ void MultiPointShapeItem::handleMoved(int index, const QPointF &newPos)
         return;
     prepareGeometryChange();
     m_points[index] = newPos;
+    updateLabelPos();
     update();
 }
 
 void MultiPointShapeItem::commitGeometry()
 {
     emit geometryChanged(m_shapeIndex, m_points);
+}
+
+void MultiPointShapeItem::setLabelVisible(bool visible)
+{
+    m_config.showLabel = visible;
+    if (m_labelItem)
+        m_labelItem->setVisible(visible);
+}
+
+void MultiPointShapeItem::updateLabelPos()
+{
+    if (!m_labelItem || m_points.isEmpty())
+        return;
+
+    // The topmost point, so the caption sits at the visual top of the shape
+    // rather than wherever the point list happens to start.
+    QPointF anchor = m_points.first();
+    for (const QPointF &p : m_points) {
+        if (p.y() < anchor.y())
+            anchor = p;
+    }
+    m_labelItem->setPos(anchor);
 }
 
 void MultiPointShapeItem::setShowPointNames(bool show)

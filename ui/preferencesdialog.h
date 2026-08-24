@@ -1,0 +1,45 @@
+#ifndef PREFERENCESDIALOG_H
+#define PREFERENCESDIALOG_H
+
+#include <QDialog>
+
+class QCheckBox;
+class QComboBox;
+class QDoubleSpinBox;
+class QLabel;
+class QSpinBox;
+
+// The settings that were previously either hardcoded or only reachable from
+// inside another dialog.
+//
+// Writes on accept() and nowhere else, so Cancel really cancels. The execution
+// provider is read and written through ModelManager's own accessors rather than
+// its QSettings key, so this dialog and the Model Manager cannot end up holding
+// two different opinions about it.
+class PreferencesDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    explicit PreferencesDialog(QWidget *parent = nullptr);
+
+    void accept() override;
+
+private:
+    void load();
+
+    QCheckBox *m_autoSaveCheck;
+    QSpinBox *m_autoSaveInterval;
+
+    QCheckBox *m_showShapes;
+    QCheckBox *m_showLabels;
+    QCheckBox *m_showKeypointNames;
+    QCheckBox *m_restoreLayout;
+
+    QDoubleSpinBox *m_confidence;
+    QDoubleSpinBox *m_nms;
+
+    QComboBox *m_provider;
+    QLabel *m_providerNote;
+};
+
+#endif // PREFERENCESDIALOG_H

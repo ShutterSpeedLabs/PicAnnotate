@@ -13,6 +13,7 @@
 #include <QImageReader>
 #include <QMap>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSet>
 #include <QTextStream>
 
@@ -328,9 +329,11 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
             }
 
             if (options.task == DatasetTask::Detection) {
-                if (shape.type() == ShapeType::Polyline || shape.type() == ShapeType::Keypoint) {
-                    report.warn(QStringLiteral("%1 shapes carry no box and were skipped for detect export.")
-                                    .arg(shapeTypeToString(shape.type())));
+                // A polyline has a usable bounding box; a lone point does not and
+                // belongs in the pose task rather than a zero-area row.
+                if (shape.type() == ShapeType::Keypoint) {
+                    report.warn(QStringLiteral("Keypoint shapes have no extent and were skipped for "
+                                               "detect export; export the Keypoints task to keep them."));
                     ++report.skipped;
                     continue;
                 }
@@ -390,7 +393,15 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                     ring = IoGeometry::clampPointsToImage(shape.points(), imageSize);
                 else if (shape.type() == ShapeType::Rect)
                     ring = IoGeometry::clampPointsToImage(shape.rotatedRectCorners(), imageSize);
-                else {
+                else if (shape.type() == ShapeType::Polyline) {
+                    // Closed into a ring, because a YOLO segment row is a polygon.
+                    // Unlike COCO there is no attribute channel to record the
+                    // original kind in, so this direction is one-way.
+                    ring = IoGeometry::clampPointsToImage(shape.points(), imageSize);
+                    report.warn(QStringLiteral("Polyline shapes were closed into segment polygons; "
+                                               "YOLO has no open-path geometry and cannot restore them "
+                                               "on re-import."));
+                } else {
                     report.warn(QStringLiteral("%1 shapes were skipped for segment export.")
                                     .arg(shapeTypeToString(shape.type())));
                     ++report.skipped;
@@ -409,7 +420,9 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                 ++report.shapes;
 
             } else if (options.task == DatasetTask::Keypoints) {
-                if (shape.type() != ShapeType::Skeleton) {
+                // A Keypoint is a one-point skeleton; the slot loop below pads to
+                // the dataset-wide kpt_shape and already handles short shapes.
+                if (shape.type() != ShapeType::Skeleton && shape.type() != ShapeType::Keypoint) {
                     report.warn(QStringLiteral("%1 shapes were skipped for pose export.")
                                     .arg(shapeTypeToString(shape.type())));
                     ++report.skipped;
@@ -418,6 +431,17 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
 
                 const QRectF box = IoGeometry::clampRectToImage(shape.boundingRect(), imageSize);
                 if (!IoGeometry::isExportableRect(box)) {
+                    // A pose row is an instance box plus its points, so a shape
+                    // with no extent has nothing to anchor. COCO keypoints can
+                    // hold one; YOLO pose structurally cannot.
+                    if (shape.type() == ShapeType::Keypoint) {
+                        report.warn(QStringLiteral("Keypoint shapes have no instance box and were "
+                                                   "skipped for pose export; export COCO Keypoints "
+                                                   "to keep them."));
+                    } else {
+                        report.warn(QStringLiteral("Degenerate box skipped for pose export on frame %1.")
+                                        .arg(frameIndex));
+                    }
                     ++report.skipped;
                     continue;
                 }
@@ -470,15 +494,29 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
             labelsRelative + QLatin1Char('/') + QFileInfo(fileName).completeBaseName()
             + QStringLiteral(".txt"));
 
-        QFile labelFile(labelPath);
+        QSaveFile labelFile(labelPath);
         if (!labelFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
             report.fail(QStringLiteral("Could not write ") + labelPath);
             return report;
         }
-        QTextStream out(&labelFile);
-        for (const QString &row : rows)
-            out << row << '\n';
-        labelFile.close();
+        {
+            QTextStream out(&labelFile);
+            for (const QString &row : rows)
+                out << row << '\n';
+            // The stream buffers, so its own status is the only thing that
+            // reports a write failure before commit() is asked to rename.
+            out.flush();
+            if (out.status() != QTextStream::Ok) {
+                report.fail(QStringLiteral("Could not write all of ") + labelPath);
+                labelFile.cancelWriting();
+                return report;
+            }
+        }
+        if (!labelFile.commit()) {
+            report.fail(QStringLiteral("Could not finish writing ") + labelPath
+                        + QStringLiteral(": ") + labelFile.errorString());
+            return report;
+        }
 
         ++report.frames;
         if (validation)
@@ -518,15 +556,27 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
         yaml << QStringLiteral("  %1: %2").arg(i).arg(classes.at(i).name);
 
     const QString yamlPath = outputRoot.absoluteFilePath(QStringLiteral("data.yaml"));
-    QFile yamlFile(yamlPath);
+    QSaveFile yamlFile(yamlPath);
     if (!yamlFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
         report.fail(QStringLiteral("Could not write ") + yamlPath);
         return report;
     }
-    QTextStream yamlStream(&yamlFile);
-    for (const QString &line : yaml)
-        yamlStream << line << '\n';
-    yamlFile.close();
+    {
+        QTextStream yamlStream(&yamlFile);
+        for (const QString &line : yaml)
+            yamlStream << line << '\n';
+        yamlStream.flush();
+        if (yamlStream.status() != QTextStream::Ok) {
+            report.fail(QStringLiteral("Could not write all of ") + yamlPath);
+            yamlFile.cancelWriting();
+            return report;
+        }
+    }
+    if (!yamlFile.commit()) {
+        report.fail(QStringLiteral("Could not finish writing ") + yamlPath
+                    + QStringLiteral(": ") + yamlFile.errorString());
+        return report;
+    }
 
     report.outputs << QStringLiteral("data.yaml")
                    << QStringLiteral("labels/train (%1 files)").arg(trainCount);

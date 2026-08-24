@@ -1,0 +1,55 @@
+#ifndef APPSETTINGS_H
+#define APPSETTINGS_H
+
+// One place for the persisted user preferences and their defaults.
+//
+// Settings that already have an owner are deliberately absent: the preferred
+// execution provider belongs to ModelManager (preferredProvider() /
+// setPreferredProvider()) and last-used directories belong to RecentPaths.
+// Reading or writing their QSettings keys directly from here would be the
+// second spelling that lets the two copies drift apart.
+namespace AppSettings {
+
+// ---- autosave -------------------------------------------------------------
+bool autoSaveEnabled();
+void setAutoSaveEnabled(bool enabled);
+
+// Minutes between autosave writes. Clamped to a sane range on read, so a
+// hand-edited settings file cannot produce a timer that fires continuously.
+int autoSaveIntervalMinutes();
+void setAutoSaveIntervalMinutes(int minutes);
+
+inline constexpr int kMinAutoSaveMinutes = 1;
+inline constexpr int kMaxAutoSaveMinutes = 120;
+inline constexpr int kDefaultAutoSaveMinutes = 5;
+
+// ---- canvas display -------------------------------------------------------
+//
+// All three default to the behaviour the application had before they existed,
+// so upgrading does not silently change what the canvas shows.
+bool showShapes();
+void setShowShapes(bool show);
+
+bool showShapeLabels();
+void setShowShapeLabels(bool show);
+
+bool showKeypointNames();
+void setShowKeypointNames(bool show);
+
+// ---- window ---------------------------------------------------------------
+bool restoreLayoutOnStart();
+void setRestoreLayoutOnStart(bool restore);
+
+// ---- detection defaults ---------------------------------------------------
+//
+// Seed values for YoloDetector::Options. Defaults match the struct's own
+// initialisers, so leaving preferences untouched changes nothing.
+double detectorConfidence();
+void setDetectorConfidence(double value);
+
+double detectorNmsThreshold();
+void setDetectorNmsThreshold(double value);
+
+} // namespace AppSettings
+
+#endif // APPSETTINGS_H

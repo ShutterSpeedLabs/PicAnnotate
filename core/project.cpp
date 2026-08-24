@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QSaveFile>
 #include <QSet>
 
 #include <algorithm>
@@ -458,14 +459,30 @@ bool Project::save(const QString &filePath, QString *error) const
     }
     root["frames"] = frames;
 
-    QFile file(filePath);
+    // QSaveFile rather than QFile: a short write or a full disk must not leave a
+    // truncated project behind, and it must not be reported as a success.
+    const QByteArray json = QJsonDocument(root).toJson();
+
+    QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly)) {
         if (error)
             *error = "Could not write file: " + filePath;
         return false;
     }
 
-    file.write(QJsonDocument(root).toJson());
+    if (file.write(json) != json.size()) {
+        if (error)
+            *error = "Could not write all of: " + filePath + " (" + file.errorString() + ")";
+        file.cancelWriting();
+        return false;
+    }
+
+    if (!file.commit()) {
+        if (error)
+            *error = "Could not finish writing: " + filePath + " (" + file.errorString() + ")";
+        return false;
+    }
+
     return true;
 }
 

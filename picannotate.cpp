@@ -3,11 +3,13 @@
 
 #include "ai/autoannotator.h"
 #include "ai/clipcontroller.h"
+#include "ai/modelmanager.h"
 #include "ai/predictioncontroller.h"
 #include "ai/predictionstore.h"
 #include "ai/samcontroller.h"
 #include "core/annotationcontroller.h"
 #include "core/annoshape.h"
+#include "core/appsettings.h"
 #include "core/frameannotations.h"
 #include "io/datasetimporter.h"
 #include "io/formatregistry.h"
@@ -20,6 +22,7 @@
 #include "ui/labelpanel.h"
 #include "ui/modelmanagerdialog.h"
 #include "ui/predictionpanel.h"
+#include "ui/preferencesdialog.h"
 #include "ui/recentpaths.h"
 #include "ui/theme.h"
 #include "ui/trackpanel.h"
@@ -28,22 +31,32 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDebug>
 #include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QInputDialog>
 #include <QMenu>
 #include <QMessageBox>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
 #include <QUndoStack>
 
+#include <opencv2/core/version.hpp>
+
 #include <utility>
 
 namespace {
+
+#ifndef APP_VERSION
+#define APP_VERSION "0.0.0-dev"
+#endif
+
 QString shapeTypeName(ShapeType type)
 {
     switch (type) {
@@ -76,6 +89,7 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     , predictionPanel(new PredictionPanel(this))
     , samController(new SamController(&project, this))
     , clipController(new ClipController(&project, annotations, this))
+    , autoSaveTimer(new QTimer(this))
 {
     ui->setupUi(this);
 
@@ -120,6 +134,10 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     // Class colours and names are baked into the drawn shapes and the annotation
     // list, so both have to be rebuilt when the schema changes.
     connect(labelPanel, &LabelPanel::labelsChanged, this, &PicAnnotate::refreshShapes);
+    // Editing a class may narrow the geometries it allows, so which tools are
+    // usable has to be recomputed on a schema change and not only on selection.
+    connect(labelPanel, &LabelPanel::labelsChanged, this,
+            [this] { updateDrawToolsForLabel(labelPanel->currentLabelId()); });
     connect(labelPanel, &LabelPanel::removeClassRequested, this, &PicAnnotate::onRemoveClassRequested);
     connect(annotations, &AnnotationController::labelSchemaChanged, this, &PicAnnotate::onLabelSchemaChanged);
     connect(frameNavigator, &FrameNavigator::frameRequested, this, &PicAnnotate::onFrameRequested);
@@ -258,14 +276,48 @@ PicAnnotate::PicAnnotate(QWidget *parent)
 
     ui->listViewClass->setModel(&annotationListModel);
     connect(ui->listViewClass, &QListView::clicked, this, &PicAnnotate::onAnnotationListItemClicked);
+    // Double-click relabels: the same thing Ctrl+E does, reached the way a list
+    // of things normally offers to edit one of them.
+    connect(ui->listViewClass, &QListView::doubleClicked, this,
+            [this](const QModelIndex &index) {
+                onAnnotationListItemClicked(index);
+                on_actionEdit_Label_triggered();
+            });
 
     setupPanelsMenu();
+
+    // ---- unsaved-changes tracking ------------------------------------------
+    //
+    // The undo stack already knows whether anything has changed since the last
+    // save, so the dirty flag is derived from it rather than tracked separately.
+    connect(annotations->undoStack(), &QUndoStack::cleanChanged,
+            this, &PicAnnotate::onUndoCleanChanged);
+
+    autoSaveTimer->setSingleShot(false);
+    connect(autoSaveTimer, &QTimer::timeout, this, &PicAnnotate::onAutoSaveTimeout);
+
+    // The action and the Preferences checkbox are two views of one setting, so
+    // both go through applyAutoSaveSettings(). Set the initial check state with
+    // signals blocked: connectSlotsByName() has already run, and letting the
+    // toggle fire here would write the setting back before it has been read.
+    {
+        QSignalBlocker blocker(ui->actionAuto_Save);
+        ui->actionAuto_Save->setChecked(AppSettings::autoSaveEnabled());
+    }
+    applyAutoSaveSettings();
+
+    applyDisplaySettings();
+    updateDrawToolsForLabel(labelPanel->currentLabelId());
+    updateWindowModifiedState();
 
     // Snapshot the arrangement built above before any saved state is applied, so
     // Reset Layout always has a known-good target.
     defaultLayoutState = saveState();
     defaultLayoutGeometry = saveGeometry();
-    restoreLayout();
+    if (AppSettings::restoreLayoutOnStart())
+        restoreLayout();
+    else
+        setWindowState(windowState() | Qt::WindowMaximized);
 
     Theme::applyWindowChrome(this);
 }
@@ -384,9 +436,241 @@ void PicAnnotate::restoreLayout()
 
 void PicAnnotate::closeEvent(QCloseEvent *event)
 {
+    if (!confirmDiscardChanges()) {
+        event->ignore();
+        return;
+    }
+
     saveLayout();
     QMainWindow::closeEvent(event);
 }
+
+// ---------------------------------------------------------------------------
+// Saving and unsaved-changes tracking
+// ---------------------------------------------------------------------------
+
+bool PicAnnotate::hasUnsavedChanges() const
+{
+    if (!project.hasSource())
+        return false;
+    return recoveredUnsaved || !annotations->undoStack()->isClean();
+}
+
+bool PicAnnotate::saveProjectTo(const QString &filePath)
+{
+    QString error;
+    if (!project.save(filePath, &error)) {
+        QMessageBox::warning(this, "Save", error);
+        return false;
+    }
+
+    // Resolved before the path changes: on a first save the recovery copy is the
+    // one keyed by source path, and looking it up afterwards would point at the
+    // new project location and orphan the file that actually exists.
+    const QString staleAutoSave = autoSavePath();
+
+    currentProjectPath = filePath;
+
+    // The single place a save is recorded: the undo stack's clean marker moves
+    // here, the recovery copies are no longer needed, and the title's modified
+    // marker clears through cleanChanged().
+    annotations->undoStack()->setClean();
+    recoveredUnsaved = false;
+
+    if (!staleAutoSave.isEmpty() && QFileInfo::exists(staleAutoSave))
+        QFile::remove(staleAutoSave);
+    removeAutoSave();
+
+    updateWindowModifiedState();
+    return true;
+}
+
+bool PicAnnotate::promptForPathAndSave()
+{
+    const QString startPath = currentProjectPath.isEmpty()
+                                  ? RecentPaths::dir(RecentPaths::Projects)
+                                  : currentProjectPath;
+    const QString filePath = QFileDialog::getSaveFileName(
+        this, "Save Project", startPath, "PicAnnotate Project (*.json)");
+    if (filePath.isEmpty())
+        return false;
+    RecentPaths::remember(RecentPaths::Projects, filePath);
+
+    return saveProjectTo(filePath);
+}
+
+bool PicAnnotate::saveProjectOrPromptForPath()
+{
+    if (!project.hasSource()) {
+        QMessageBox::information(this, "Save", "Open a source first.");
+        return false;
+    }
+
+    if (currentProjectPath.isEmpty())
+        return promptForPathAndSave();
+    return saveProjectTo(currentProjectPath);
+}
+
+bool PicAnnotate::confirmDiscardChanges()
+{
+    if (!hasUnsavedChanges())
+        return true;
+
+    const auto reply = QMessageBox::warning(
+        this, "Unsaved Annotations",
+        "This project has annotations that have not been saved.\n\n"
+        "Save them before continuing?",
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
+        QMessageBox::Save);
+
+    switch (reply) {
+    case QMessageBox::Save:
+        // A save that fails must not be treated as a discard, so the caller is
+        // told to abort rather than losing the work it was about to replace.
+        return saveProjectOrPromptForPath();
+    case QMessageBox::Discard:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void PicAnnotate::onUndoCleanChanged(bool clean)
+{
+    Q_UNUSED(clean);
+    updateWindowModifiedState();
+}
+
+void PicAnnotate::updateWindowModifiedState()
+{
+    // The [*] placeholder is what setWindowModified() replaces, so it has to
+    // survive into whatever title is built here.
+    if (currentProjectPath.isEmpty()) {
+        setWindowTitle(tr("PicAnnotate[*]"));
+    } else {
+        setWindowTitle(tr("%1[*] - PicAnnotate")
+                           .arg(QFileInfo(currentProjectPath).fileName()));
+    }
+    setWindowModified(hasUnsavedChanges());
+}
+
+// ---------------------------------------------------------------------------
+// Autosave
+// ---------------------------------------------------------------------------
+
+void PicAnnotate::applyAutoSaveSettings()
+{
+    const bool enabled = AppSettings::autoSaveEnabled();
+    ui->actionAuto_Save->setChecked(enabled);
+
+    if (!enabled) {
+        autoSaveTimer->stop();
+        return;
+    }
+
+    autoSaveTimer->setInterval(AppSettings::autoSaveIntervalMinutes() * 60 * 1000);
+    autoSaveTimer->start();
+}
+
+QString PicAnnotate::autoSavePath() const
+{
+    if (!project.hasSource())
+        return QString();
+
+    // Beside the project file once there is one: a recovery copy is easiest to
+    // reason about when it sits next to what it is recovering.
+    if (!currentProjectPath.isEmpty())
+        return currentProjectPath + QStringLiteral(".autosave.json");
+
+    // Otherwise keyed by the source path, which is the only stable identity an
+    // unsaved project has. The path itself is also stored inside the JSON, so a
+    // recovered file still knows what it belongs to.
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                        + QStringLiteral("/autosave");
+    const QString key = QString::fromLatin1(
+        QCryptographicHash::hash(project.sourcePath().toUtf8(), QCryptographicHash::Sha1).toHex());
+    return dir + QLatin1Char('/') + key + QStringLiteral(".json");
+}
+
+void PicAnnotate::onAutoSaveTimeout()
+{
+    if (!project.hasSource() || !hasUnsavedChanges())
+        return;
+
+    // A tracking or inference run writes a keyframe per frame; saving mid-run
+    // stalls it and the next tick would only save the same work again.
+    if (runInProgress)
+        return;
+
+    const QString path = autoSavePath();
+    if (path.isEmpty())
+        return;
+
+    if (!QDir().mkpath(QFileInfo(path).absolutePath()))
+        return;
+
+    // Deliberately not saveProjectTo(): an autosave is a recovery copy, so it
+    // must not mark the undo stack clean or claim to be the project's location.
+    QString error;
+    if (project.save(path, &error))
+        statusBar()->showMessage(tr("Autosaved a recovery copy."), 3000);
+    else
+        statusBar()->showMessage(tr("Autosave failed: %1").arg(error), 5000);
+}
+
+void PicAnnotate::removeAutoSave()
+{
+    const QString path = autoSavePath();
+    if (!path.isEmpty() && QFileInfo::exists(path))
+        QFile::remove(path);
+}
+
+void PicAnnotate::offerRecoveryAfterOpen()
+{
+    const QString path = autoSavePath();
+    if (path.isEmpty())
+        return;
+
+    const QFileInfo recovery(path);
+    if (!recovery.exists())
+        return;
+
+    // Only worth offering if it is newer than the file just opened; an older
+    // recovery copy has already been superseded by an explicit save.
+    if (!currentProjectPath.isEmpty()) {
+        const QFileInfo opened(currentProjectPath);
+        if (opened.exists() && recovery.lastModified() <= opened.lastModified()) {
+            QFile::remove(path);
+            return;
+        }
+    }
+
+    const auto reply = QMessageBox::question(
+        this, "Recover Annotations",
+        QString("A recovery copy from %1 was found for this source.\n\n"
+                "Load it? Choosing No deletes it and keeps what was just opened.")
+            .arg(recovery.lastModified().toString(Qt::TextDate)),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+
+    if (reply != QMessageBox::Yes) {
+        QFile::remove(path);
+        return;
+    }
+
+    QString error;
+    if (!project.load(path, &error)) {
+        QMessageBox::warning(this, "Recover Annotations", error);
+        return;
+    }
+
+    onSourceOpened();
+    // Recovered work is not in the project file yet. onSourceOpened() has just
+    // cleared the undo history, so the flag is what keeps the prompt honest.
+    recoveredUnsaved = true;
+    updateWindowModifiedState();
+    statusBar()->showMessage(tr("Recovered annotations from the autosave copy."), 5000);
+}
+
 
 void PicAnnotate::displayCurrentFrame()
 {
@@ -478,12 +762,20 @@ void PicAnnotate::onSourceOpened()
     // change would paint the old video's boxes onto the new one.
     predictionStore->clearAll();
     ui->graphicsView->setActiveLabelId(labelPanel->currentLabelId());
+    updateDrawToolsForLabel(labelPanel->currentLabelId());
+
+    // clearHistory() above left the undo stack clean, so nothing is unsaved
+    // until the user changes something.
+    recoveredUnsaved = false;
+    updateWindowModifiedState();
+
     displayCurrentFrame();
 }
 
 void PicAnnotate::onCurrentLabelChanged(int labelId)
 {
     ui->graphicsView->setActiveLabelId(labelId);
+    updateDrawToolsForLabel(labelId);
 }
 
 void PicAnnotate::onRemoveClassRequested(int labelId)
@@ -533,6 +825,8 @@ void PicAnnotate::onLabelSchemaChanged()
 
 void PicAnnotate::setTrackingUiActive(bool active)
 {
+    runInProgress = active;
+
     frameNavigator->setInteractionEnabled(!active);
     trackPanel->setTrackingActive(active);
 
@@ -556,6 +850,8 @@ void PicAnnotate::onTrackingStopped()
 
 void PicAnnotate::setModelRunUiActive(bool active)
 {
+    runInProgress = active;
+
     // A batch run drives the decoder frame by frame, so anything that also moves
     // the playhead has to stand down — same contract as a tracking run.
     frameNavigator->setInteractionEnabled(!active);
@@ -757,6 +1053,9 @@ void PicAnnotate::onSamCommitRequested()
         return;
     }
 
+    if (!labelAllowsType(labelId, ShapeType::Polygon))
+        return;
+
     AnnoShape shape = AnnoShape::makePolygon(polygon, labelId);
     // Tagged as model output even though the user placed every prompt: the
     // geometry came from SAM, and an audit of the dataset should say so.
@@ -870,6 +1169,9 @@ void PicAnnotate::showIoReport(const QString &title, const IoReport &report)
 
 void PicAnnotate::on_actionOpen_Folder_triggered()
 {
+    if (!confirmDiscardChanges())
+        return;
+
     const QString folderPath = QFileDialog::getExistingDirectory(
         this, "Select Folder", RecentPaths::dir(RecentPaths::Images), QFileDialog::ShowDirsOnly);
 
@@ -885,11 +1187,16 @@ void PicAnnotate::on_actionOpen_Folder_triggered()
         return;
     }
 
+    currentProjectPath.clear();
     onSourceOpened();
+    offerRecoveryAfterOpen();
 }
 
 void PicAnnotate::on_actionOpen_Image_triggered()
 {
+    if (!confirmDiscardChanges())
+        return;
+
     const QString fileName = QFileDialog::getOpenFileName(this, "Select a File",
                                                           RecentPaths::dir(RecentPaths::Images));
     if (fileName.isEmpty()) {
@@ -904,11 +1211,16 @@ void PicAnnotate::on_actionOpen_Image_triggered()
         return;
     }
 
+    currentProjectPath.clear();
     onSourceOpened();
+    offerRecoveryAfterOpen();
 }
 
 void PicAnnotate::on_actionOpen_Video_triggered()
 {
+    if (!confirmDiscardChanges())
+        return;
+
     const QString fileName = QFileDialog::getOpenFileName(
         this, "Select a Video", RecentPaths::dir(RecentPaths::Videos),
         "Video Files (*.mp4 *.avi *.mov *.mkv)");
@@ -924,11 +1236,16 @@ void PicAnnotate::on_actionOpen_Video_triggered()
         return;
     }
 
+    currentProjectPath.clear();
     onSourceOpened();
+    offerRecoveryAfterOpen();
 }
 
 void PicAnnotate::on_actionOpen_Annotation_triggered()
 {
+    if (!confirmDiscardChanges())
+        return;
+
     const QString annotationPath = QFileDialog::getOpenFileName(
         this, "Select Annotation JSON", RecentPaths::dir(RecentPaths::Annotations),
         "Annotation Files (*.json)");
@@ -955,7 +1272,10 @@ void PicAnnotate::on_actionOpen_Annotation_triggered()
         return;
     }
 
+    // The annotation file the user picked is where a later Ctrl+S belongs.
+    currentProjectPath = annotationPath;
     onSourceOpened();
+    offerRecoveryAfterOpen();
 }
 
 void PicAnnotate::on_actionImport_Dataset_triggered()
@@ -1109,16 +1429,18 @@ void PicAnnotate::on_actionShow_Keypoint_Names_toggled(bool checked)
 
 void PicAnnotate::on_actionSave_triggered()
 {
-    const QString filePath = QFileDialog::getSaveFileName(
-        this, "Save Project", RecentPaths::dir(RecentPaths::Projects),
-        "PicAnnotate Project (*.json)");
-    if (filePath.isEmpty())
-        return;
-    RecentPaths::remember(RecentPaths::Projects, filePath);
+    // Ctrl+S saves, rather than reopening a dialog every time: the file chooser
+    // only appears while the project has no location yet.
+    saveProjectOrPromptForPath();
+}
 
-    QString error;
-    if (!project.save(filePath, &error))
-        QMessageBox::warning(this, "Save", error);
+void PicAnnotate::on_actionSave_As_triggered()
+{
+    if (!project.hasSource()) {
+        QMessageBox::information(this, "Save As", "Open a source first.");
+        return;
+    }
+    promptForPathAndSave();
 }
 
 void PicAnnotate::on_actionSave_Directory_triggered()
@@ -1129,11 +1451,222 @@ void PicAnnotate::on_actionSave_Directory_triggered()
     }
 
     const QString filePath = QDir(project.sourceDirectory()).filePath("annotations.json");
-    QString error;
-    if (project.save(filePath, &error))
+    if (saveProjectTo(filePath))
         QMessageBox::information(this, "Save", "Saved to " + filePath);
-    else
-        QMessageBox::warning(this, "Save", error);
+}
+
+// ---------------------------------------------------------------------------
+// Previously inert menu actions
+// ---------------------------------------------------------------------------
+
+void PicAnnotate::on_actionEdit_Label_triggered()
+{
+    if (!project.hasSource())
+        return;
+
+    const int shapeIndex = ui->graphicsView->selectedShapeIndex();
+    if (shapeIndex < 0) {
+        QMessageBox::information(this, "Edit Label", "Select an annotation first.");
+        return;
+    }
+
+    const int frameIndex = project.currentIndex();
+    const QVector<AnnoShape> shapes = project.resolvedShapes(frameIndex);
+    if (shapeIndex >= shapes.size())
+        return;
+
+    const AnnoShape &shape = shapes.at(shapeIndex);
+
+    // Only classes this geometry is allowed for: offering the rest would let the
+    // user create exactly the state allowedTypes exists to prevent.
+    QStringList names;
+    QVector<int> ids;
+    int currentRow = 0;
+    for (const LabelClass &label : project.labelSchema().classes()) {
+        if (!label.allows(shape.type()))
+            continue;
+        if (label.id == shape.labelId())
+            currentRow = names.size();
+        names << label.name;
+        ids << label.id;
+    }
+
+    if (names.isEmpty()) {
+        QMessageBox::information(
+            this, "Edit Label",
+            QString("No class allows %1 shapes. Add one, or widen an existing "
+                    "class in Edit Class.")
+                .arg(shapeTypeName(shape.type())));
+        return;
+    }
+
+    bool ok = false;
+    const QString chosen = QInputDialog::getItem(
+        this, "Edit Label",
+        QString("Class for this %1:").arg(shapeTypeName(shape.type())),
+        names, currentRow, false, &ok);
+    if (!ok)
+        return;
+
+    const int chosenIndex = names.indexOf(chosen);
+    if (chosenIndex < 0)
+        return;
+    const int newLabelId = ids.at(chosenIndex);
+    if (newLabelId == shape.labelId())
+        return;
+
+    // A shape index on a frame may resolve to a frame shape or to a track, and
+    // relabelling a track means relabelling the track, not pinning a keyframe.
+    const ShapeTarget target = project.shapeTargetAt(frameIndex, shapeIndex);
+    if (target.isTrackShape()) {
+        annotations->setTrackLabel(target.trackId, newLabelId);
+    } else {
+        AnnoShape updated = shape;
+        updated.setLabelId(newLabelId);
+        annotations->editShape(frameIndex, shapeIndex, updated, QStringLiteral("Edit label"));
+    }
+}
+
+void PicAnnotate::on_actionPreferences_triggered()
+{
+    PreferencesDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    // Both settings groups the dialog writes have live consequences, so they are
+    // pushed straight back out rather than waiting for a restart.
+    applyAutoSaveSettings();
+    applyDisplaySettings();
+
+    autoAnnotator->detectorOptions().confidenceThreshold =
+        static_cast<float>(AppSettings::detectorConfidence());
+    autoAnnotator->detectorOptions().nmsThreshold =
+        static_cast<float>(AppSettings::detectorNmsThreshold());
+}
+
+void PicAnnotate::on_actionAbout_triggered()
+{
+    const QString ortState = ModelManager::onnxRuntimeAvailable()
+                                 ? tr("available")
+                                 : tr("not built in (SAM and CLIP are unavailable)");
+
+    QMessageBox::about(
+        this, tr("About PicAnnotate"),
+        tr("<h3>PicAnnotate %1</h3>"
+           "<p>Image and video annotation for detection, segmentation, "
+           "keypoints and tracking.</p>"
+           "<p><b>Qt</b> %2<br>"
+           "<b>OpenCV</b> %3<br>"
+           "<b>ONNX Runtime</b> %4</p>"
+           "<p>Object tracking uses NanoTrack via OpenCV. Model-assisted "
+           "annotation uses YOLO through OpenCV DNN, and SAM and CLIP through "
+           "ONNX Runtime.</p>")
+            .arg(QLatin1String(APP_VERSION), QLatin1String(QT_VERSION_STR),
+                 QLatin1String(CV_VERSION), ortState));
+}
+
+void PicAnnotate::on_actionAuto_Save_toggled(bool checked)
+{
+    AppSettings::setAutoSaveEnabled(checked);
+    applyAutoSaveSettings();
+}
+
+void PicAnnotate::on_actionDisplay_RectBox_toggled(bool checked)
+{
+    AppSettings::setShowShapes(checked);
+    ui->graphicsView->setShapesVisible(checked);
+}
+
+void PicAnnotate::on_actionDisplay_Label_toggled(bool checked)
+{
+    AppSettings::setShowShapeLabels(checked);
+    ui->graphicsView->setShowShapeLabels(checked);
+}
+
+void PicAnnotate::applyDisplaySettings()
+{
+    // Actions and view set together from one source, so a checkmark can never
+    // disagree with what is on the canvas. Signals are blocked because the
+    // toggle handlers would otherwise write the value straight back.
+    const bool showShapes = AppSettings::showShapes();
+    const bool showLabels = AppSettings::showShapeLabels();
+    const bool showNames = AppSettings::showKeypointNames();
+
+    {
+        QSignalBlocker b1(ui->actionDisplay_RectBox);
+        QSignalBlocker b2(ui->actionDisplay_Label);
+        QSignalBlocker b3(ui->actionShow_Keypoint_Names);
+        ui->actionDisplay_RectBox->setChecked(showShapes);
+        ui->actionDisplay_Label->setChecked(showLabels);
+        ui->actionShow_Keypoint_Names->setChecked(showNames);
+    }
+
+    ui->graphicsView->setShapesVisible(showShapes);
+    ui->graphicsView->setShowShapeLabels(showLabels);
+    ui->graphicsView->setShowPointNames(showNames);
+}
+
+// ---------------------------------------------------------------------------
+// Enforcing LabelClass::allowedTypes
+// ---------------------------------------------------------------------------
+
+void PicAnnotate::updateDrawToolsForLabel(int labelId)
+{
+    const LabelClass *label = project.labelSchema().findClass(labelId);
+
+    // With no class selected every tool stays available: the shape is created
+    // unlabelled, and refusing to draw at all would be worse than allowing it.
+    const auto allows = [label](ShapeType type) {
+        return !label || label->allows(type);
+    };
+
+    struct ToolBinding
+    {
+        QAction *action;
+        ShapeType type;
+    };
+
+    const ToolBinding bindings[] = {
+        {ui->actionRectBox, ShapeType::Rect},
+        {ui->actionSquare, ShapeType::Rect},
+        {ui->actionPolyline, ShapeType::Polyline},
+        {ui->actionPolygone, ShapeType::Polygon},
+        {ui->actionKeypoint, ShapeType::Keypoint},
+        {ui->actionSketlton, ShapeType::Skeleton},
+        // SAM produces a polygon, so it follows the polygon permission.
+        {ui->actionSAM_Segment, ShapeType::Polygon},
+    };
+
+    bool activeToolDisabled = false;
+    for (const ToolBinding &binding : bindings) {
+        const bool enabled = allows(binding.type);
+        binding.action->setEnabled(enabled);
+        binding.action->setToolTip(
+            enabled ? QString()
+                    : tr("\"%1\" cannot be drawn as a %2. Widen it in Edit Class.")
+                          .arg(label ? label->name : QString(),
+                               shapeTypeName(binding.type)));
+        if (!enabled && binding.action->isChecked()) {
+            binding.action->setChecked(false);
+            activeToolDisabled = true;
+        }
+    }
+
+    // Unchecking the action above does not by itself clear the canvas's draw
+    // mode, which would leave it drawing with a tool that is no longer selected.
+    if (activeToolDisabled)
+        ui->graphicsView->setDrawMode(AnnotationGraphicsView::DrawMode::None);
+}
+
+bool PicAnnotate::labelAllowsType(int labelId, ShapeType type)
+{
+    const LabelClass *label = project.labelSchema().findClass(labelId);
+    if (!label || label->allows(type))
+        return true;
+
+    statusBar()->showMessage(
+        tr("\"%1\" cannot be drawn as a %2.").arg(label->name, shapeTypeName(type)), 4000);
+    return false;
 }
 
 void PicAnnotate::on_actionClear_Frame_Annotations_triggered()
@@ -1184,6 +1717,7 @@ void PicAnnotate::on_actionCreate_Dataset_triggered()
         return;
     }
 
+    currentProjectPath.clear();
     onSourceOpened();
     statusBar()->showMessage(QString("Dataset ready — %1 frame(s) from %2 source(s).")
                                  .arg(wizard.report().framesWritten)
@@ -1246,6 +1780,9 @@ void PicAnnotate::onRectDrawn(const QRectF &imageRect)
         return;
 
     const int labelId = labelPanel->currentLabelId();
+    if (!labelAllowsType(labelId, ShapeType::Rect))
+        return;
+
     annotations->addShape(project.currentIndex(), AnnoShape::makeRect(imageRect, labelId));
 }
 
@@ -1255,6 +1792,9 @@ void PicAnnotate::onMultiPointShapeDrawn(ShapeType type, const QVector<QPointF> 
         return;
 
     const int labelId = labelPanel->currentLabelId();
+    if (!labelAllowsType(labelId, type))
+        return;
+
     AnnoShape shape;
     switch (type) {
     case ShapeType::Polygon:

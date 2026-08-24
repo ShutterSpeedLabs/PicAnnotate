@@ -74,6 +74,20 @@ public:
     void setShowPointNames(bool show);
     bool showPointNames() const { return m_showPointNames; }
 
+    // ---- what the canvas draws ----------------------------------------------
+    //
+    // Both are re-applied by setShapes(), so the choice survives a frame change
+    // rather than resetting every time the playhead moves.
+
+    // Class captions on annotation shapes.
+    void setShowShapeLabels(bool show);
+    bool showShapeLabels() const { return m_showShapeLabels; }
+
+    // Annotation shapes themselves. Hidden items receive no mouse events, so
+    // this also suppresses selecting and dragging what cannot be seen.
+    void setShapesVisible(bool visible);
+    bool shapesVisible() const { return m_shapesVisible; }
+
     int selectedShapeIndex() const;
     void selectShape(int shapeIndex);
 
@@ -111,6 +125,13 @@ private:
     void finishPendingShape();
     void cancelPendingShape();
     void clearShapeItems();
+
+    // Pushes m_showShapeLabels / m_shapesVisible onto the current items.
+    void applyDisplayOptions();
+
+    // Caption for a shape: the class name, plus the track id when the shape
+    // comes from one, so a tracked object is identifiable frame to frame.
+    QString labelTextForShape(const AnnoShape &shape, const LabelSchema &schema) const;
     void clearPredictionItems();
     void rebuildPredictionItems();
 
@@ -158,6 +179,8 @@ private:
     LabelSchema m_schema;
     int m_activeLabelId = -1;
     bool m_showPointNames = false;
+    bool m_showShapeLabels = true;
+    bool m_shapesVisible = true;
 
     // While set, the image is refitted on every resize. The first fit happens
     // during construction when the viewport is still tiny, so without this the
