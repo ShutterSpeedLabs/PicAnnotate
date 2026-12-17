@@ -12,6 +12,7 @@ const char *kShowShapes = "ui/showShapes";
 const char *kShowShapeLabels = "ui/showShapeLabels";
 const char *kShowKeypointNames = "ui/showKeypointNames";
 const char *kRestoreLayout = "ui/restoreLayout";
+const char *kWheelAction = "canvas/wheelAction";
 const char *kDetectorConfidence = "ai/detectorConfidence";
 const char *kDetectorNms = "ai/detectorNmsThreshold";
 
@@ -42,6 +43,26 @@ double readClampedDouble(const char *key, double fallback, double lo, double hi)
 } // namespace
 
 namespace AppSettings {
+
+WheelAction wheelAction()
+{
+    QSettings settings;
+    const int value = settings.value(QLatin1String(kWheelAction), 0).toInt();
+    switch (value) {
+    case static_cast<int>(WheelAction::Scroll):
+        return WheelAction::Scroll;
+    case static_cast<int>(WheelAction::StepFrames):
+        return WheelAction::StepFrames;
+    default:
+        return WheelAction::Zoom;
+    }
+}
+
+void setWheelAction(WheelAction action)
+{
+    QSettings settings;
+    settings.setValue(QLatin1String(kWheelAction), static_cast<int>(action));
+}
 
 bool autoSaveEnabled()
 {

@@ -72,6 +72,7 @@ SOURCES += \
     ui/predictionpanel.cpp \
     ui/recentpaths.cpp \
     ui/rectshapeitem.cpp \
+    ui/statusinfo.cpp \
     ui/trackpanel.cpp \
     ui/vertexhandle.cpp
 
@@ -137,6 +138,7 @@ HEADERS += \
     ui/predictionpanel.h \
     ui/recentpaths.h \
     ui/rectshapeitem.h \
+    ui/statusinfo.h \
     ui/trackpanel.h \
     ui/vertexhandle.h
 

@@ -22,6 +22,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     , m_showLabels(new QCheckBox(tr("Draw class names on shapes"), this))
     , m_showKeypointNames(new QCheckBox(tr("Draw keypoint names on skeletons"), this))
     , m_restoreLayout(new QCheckBox(tr("Restore window layout on start"), this))
+    , m_wheelAction(new QComboBox(this))
     , m_confidence(new QDoubleSpinBox(this))
     , m_nms(new QDoubleSpinBox(this))
     , m_provider(new QComboBox(this))
@@ -57,6 +58,17 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     canvasLayout->addWidget(m_showLabels);
     canvasLayout->addWidget(m_showKeypointNames);
     canvasLayout->addWidget(m_restoreLayout);
+
+    m_wheelAction->addItem(tr("Zoom at the pointer"),
+                           static_cast<int>(AppSettings::WheelAction::Zoom));
+    m_wheelAction->addItem(tr("Scroll the image (Ctrl+wheel zooms)"),
+                           static_cast<int>(AppSettings::WheelAction::Scroll));
+    m_wheelAction->addItem(tr("Previous / next frame (Ctrl+wheel zooms)"),
+                           static_cast<int>(AppSettings::WheelAction::StepFrames));
+    m_wheelAction->setToolTip(tr("Pan with Space+drag or the middle mouse button in every mode."));
+    auto *wheelForm = new QFormLayout;
+    wheelForm->addRow(tr("Mouse wheel:"), m_wheelAction);
+    canvasLayout->addLayout(wheelForm);
 
     // --- detection -----------------------------------------------------------
     auto *detectionBox = new QGroupBox(tr("Detection defaults"), this);
@@ -117,6 +129,8 @@ void PreferencesDialog::load()
     m_showLabels->setChecked(AppSettings::showShapeLabels());
     m_showKeypointNames->setChecked(AppSettings::showKeypointNames());
     m_restoreLayout->setChecked(AppSettings::restoreLayoutOnStart());
+    const int wheelIndex = m_wheelAction->findData(static_cast<int>(AppSettings::wheelAction()));
+    m_wheelAction->setCurrentIndex(wheelIndex >= 0 ? wheelIndex : 0);
 
     m_confidence->setValue(AppSettings::detectorConfidence());
     m_nms->setValue(AppSettings::detectorNmsThreshold());
@@ -136,6 +150,8 @@ void PreferencesDialog::accept()
     AppSettings::setShowShapeLabels(m_showLabels->isChecked());
     AppSettings::setShowKeypointNames(m_showKeypointNames->isChecked());
     AppSettings::setRestoreLayoutOnStart(m_restoreLayout->isChecked());
+    AppSettings::setWheelAction(
+        static_cast<AppSettings::WheelAction>(m_wheelAction->currentData().toInt()));
 
     AppSettings::setDetectorConfidence(m_confidence->value());
     AppSettings::setDetectorNmsThreshold(m_nms->value());

@@ -5,7 +5,10 @@
 
 #include "../ai/prediction.h"
 #include "../core/annoshape.h"
+#include "../core/appsettings.h"
 #include "../core/labelschema.h"
+
+#include <QImage>
 
 class QGraphicsItem;
 class QGraphicsPixmapItem;
@@ -61,8 +64,17 @@ public:
     void fitImageInView();
 
     // Zooming is an explicit choice, so it turns auto-fit off and the chosen
-    // scale survives a resize.
+    // scale survives a resize. Anchored at the middle of the view.
     void zoomBy(double factor);
+
+    // One image pixel per screen pixel, keeping the same point in the middle.
+    void zoomToActualSize();
+
+    // Current scale: 1.0 is 100%.
+    double zoomFactor() const;
+
+    // What the plain wheel does; Ctrl+wheel always zooms.
+    void setWheelAction(AppSettings::WheelAction action) { m_wheelAction = action; }
 
     void setDrawMode(DrawMode mode);
     DrawMode drawMode() const { return m_drawMode; }
@@ -111,15 +123,37 @@ signals:
     // The user abandoned the prompt (Escape).
     void samCancelled();
 
+    // ---- navigation feedback ------------------------------------------------
+    void zoomChanged(double factor);
+
+    // The pointer's position in image pixels, and the colour of the pixel under
+    // it when it is inside the image.
+    void cursorMoved(const QPointF &imagePos, bool insideImage, const QColor &pixel);
+    void cursorLeftCanvas();
+
+    // Wheel set to step frames: -1 for the previous frame, +1 for the next.
+    void frameStepRequested(int delta);
+
 protected:
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
+    void wheelEvent(QWheelEvent *event) override;
+    void enterEvent(QEnterEvent *event) override;
+    void leaveEvent(QEvent *event) override;
+    void focusOutEvent(QFocusEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
 
 private:
+    // Scales by `factor` (clamped to kMinZoom..kMaxZoom overall) keeping the
+    // scene point under `viewportPos` where it is.
+    void zoomAround(double factor, const QPointF &viewportPos);
+    void restoreModeCursor();
+    void reportCursor(const QPoint &viewportPos);
+
     QRectF rubberBandRect(const QPointF &start, const QPointF &current) const;
     void updatePendingPathItem(const QPointF &cursorPos);
     void finishPendingShape();
@@ -144,6 +178,19 @@ private:
 
     QGraphicsScene *m_scene;
     QGraphicsPixmapItem *m_imageItem;
+
+    // Kept beside the pixmap for reading pixel values under the cursor; QImage
+    // is implicitly shared, so this costs no copy.
+    QImage m_image;
+
+    // ---- navigation ---------------------------------------------------------
+    AppSettings::WheelAction m_wheelAction = AppSettings::WheelAction::Zoom;
+    bool m_spaceHeld = false;
+    bool m_panning = false;
+    QPoint m_panLast;
+    int m_wheelStepRemainder = 0;   // angle delta not yet turned into a frame step
+    static constexpr double kMinZoom = 0.02;
+    static constexpr double kMaxZoom = 64.0;
     QVector<RectShapeItem *> m_rectShapeItems;
     QVector<MultiPointShapeItem *> m_multiPointShapeItems;
 

@@ -98,6 +98,7 @@
     <addaction name="actionZoom_In"/>
     <addaction name="actionZoom_Out"/>
     <addaction name="actionFit_Window"/>
+    <addaction name="actionActual_Size"/>
     <addaction name="separator"/>
     <addaction name="menuPanels"/>
     <addaction name="actionReset_Layout"/>
@@ -171,6 +172,7 @@
    <addaction name="actionZoom_Out"/>
    <addaction name="actionZoom_In"/>
    <addaction name="actionFit_Window"/>
+   <addaction name="actionActual_Size"/>
   </widget>
   <widget class="QDockWidget" name="dockAnnotations">
    <property name="windowTitle">
@@ -508,6 +510,14 @@
    </property>
    <property name="text">
     <string>Fit Window</string>
+   </property>
+  </action>
+  <action name="actionActual_Size">
+   <property name="text">
+    <string>Actual Size (100%)</string>
+   </property>
+   <property name="toolTip">
+    <string>Show the image at 100%: one image pixel per screen pixel</string>
    </property>
   </action>
   <action name="actionAbout">

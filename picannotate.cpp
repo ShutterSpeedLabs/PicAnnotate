@@ -24,6 +24,7 @@
 #include "ui/predictionpanel.h"
 #include "ui/preferencesdialog.h"
 #include "ui/recentpaths.h"
+#include "ui/statusinfo.h"
 #include "ui/theme.h"
 #include "ui/trackpanel.h"
 
@@ -96,6 +97,26 @@ PicAnnotate::PicAnnotate(QWidget *parent)
 
     setupDocks();
     labelPanel->setLabelSchema(&project.labelSchema());
+
+    // ---- canvas navigation and the status bar fields -------------------------
+    statusInfo = new StatusInfo(statusBar());
+    connect(ui->graphicsView, &AnnotationGraphicsView::cursorMoved, statusInfo,
+            &StatusInfo::setCursor);
+    connect(ui->graphicsView, &AnnotationGraphicsView::cursorLeftCanvas, statusInfo,
+            &StatusInfo::clearCursor);
+    connect(ui->graphicsView, &AnnotationGraphicsView::zoomChanged, statusInfo,
+            &StatusInfo::setZoom);
+    connect(ui->graphicsView, &AnnotationGraphicsView::frameStepRequested, this, [this](int delta) {
+        // Through the actions, so a run that has locked navigation stays locked.
+        QAction *step = delta > 0 ? ui->actionNext_Frame : ui->actionPrevious_Frame;
+        if (step->isEnabled())
+            step->trigger();
+    });
+    connect(&ModelManager::instance(), &ModelManager::selectionChanged, this,
+            [this] { updateModelStatus(); });
+    connect(&ModelManager::instance(), &ModelManager::availabilityChanged, this,
+            [this] { updateModelStatus(); });
+    updateModelStatus();
     predictionPanel->setStore(predictionStore);
     predictionPanel->setLabelSchema(&project.labelSchema());
 
@@ -678,7 +699,9 @@ void PicAnnotate::offerRecoveryAfterOpen()
 
 void PicAnnotate::displayCurrentFrame()
 {
-    ui->graphicsView->setImage(project.currentFrame());
+    const QImage frame = project.currentFrame();
+    ui->graphicsView->setImage(frame);
+    statusInfo->setImageSize(frame.size());
     frameNavigator->setCurrentFrame(project.currentIndex());
     refreshShapes();
     updateFrameDoneAction();
@@ -696,6 +719,7 @@ void PicAnnotate::refreshShapes()
     // which is what the edit handlers address.
     const QVector<AnnoShape> shapes = project.resolvedShapes(project.currentIndex());
     ui->graphicsView->setShapes(shapes, project.labelSchema());
+    statusInfo->setShapeCount(shapes.size());
 
     QStringList entries;
     entries.reserve(shapes.size());
@@ -1648,6 +1672,31 @@ void PicAnnotate::on_actionFit_Window_triggered()
     ui->graphicsView->fitImageInView();
 }
 
+void PicAnnotate::on_actionActual_Size_triggered()
+{
+    ui->graphicsView->zoomToActualSize();
+}
+
+void PicAnnotate::updateModelStatus()
+{
+    const ModelTask task = autoAnnotator->task();
+    const ModelSpec *spec = ModelManager::instance().selectedModel(task);
+    if (!spec) {
+        statusInfo->setModel(tr("No model"),
+                             tr("No %1 model is selected. Choose one in AI › Model Manager.")
+                                 .arg(modelTaskDisplayName(task).toLower()));
+        return;
+    }
+    // YOLO runs through OpenCV's DNN module on the CPU whatever ONNX Runtime
+    // provider is preferred; that provider applies to SAM and CLIP.
+    const bool available = ModelManager::instance().isAvailable(spec->id);
+    statusInfo->setModel(available ? spec->displayName : tr("%1 (missing)").arg(spec->displayName),
+                         tr("Model used by Run Model. Detection runs on the CPU (OpenCV); SAM "
+                            "and CLIP use %1.")
+                             .arg(executionProviderDisplayName(
+                                 ModelManager::instance().preferredProvider())));
+}
+
 void PicAnnotate::on_actionShow_Keypoint_Names_toggled(bool checked)
 {
     ui->graphicsView->setShowPointNames(checked);
@@ -1830,6 +1879,7 @@ void PicAnnotate::applyDisplaySettings()
     ui->graphicsView->setShapesVisible(showShapes);
     ui->graphicsView->setShowShapeLabels(showLabels);
     ui->graphicsView->setShowPointNames(showNames);
+    ui->graphicsView->setWheelAction(AppSettings::wheelAction());
 }
 
 // ---------------------------------------------------------------------------

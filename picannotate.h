@@ -25,6 +25,7 @@ class PredictionController;
 class PredictionPanel;
 class PredictionStore;
 class SamController;
+class StatusInfo;
 class TrackPanel;
 class TrackController;
 class QDockWidget;
@@ -59,6 +60,7 @@ private slots:
     void on_actionZoom_In_triggered();
     void on_actionZoom_Out_triggered();
     void on_actionFit_Window_triggered();
+    void on_actionActual_Size_triggered();
     void on_actionReset_Layout_triggered();
     void on_actionShow_Keypoint_Names_toggled(bool checked);
     void on_actionSave_triggered();
@@ -185,6 +187,9 @@ private:
     void displayCurrentFrame();
     void refreshShapes();
 
+    // The status bar's model field: the detector a model run would use.
+    void updateModelStatus();
+
     // Frame-list text for one frame: its file name, prefixed with a check mark
     // once the frame is marked done.
     QString fileListEntry(int frameIndex) const;
@@ -232,6 +237,7 @@ private:
     PredictionPanel *predictionPanel;
     SamController *samController;
     ClipController *clipController;
+    StatusInfo *statusInfo = nullptr;
 
     // Where an explicit save last went, so Ctrl+S can stop opening a dialog.
     QString currentProjectPath;

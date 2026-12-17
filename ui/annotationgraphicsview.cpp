@@ -3,6 +3,8 @@
 #include "rectshapeitem.h"
 #include "theme.h"
 
+#include <QAbstractSpinBox>
+#include <QApplication>
 #include <QGraphicsEllipseItem>
 #include <QGraphicsPathItem>
 #include <QGraphicsPixmapItem>
@@ -10,9 +12,17 @@
 #include <QGraphicsScene>
 #include <QGraphicsSimpleTextItem>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainterPath>
 #include <QPen>
+#include <QPlainTextEdit>
+#include <QScrollBar>
+#include <QTextEdit>
+#include <QWheelEvent>
+
+#include <algorithm>
+#include <cmath>
 
 AnnotationGraphicsView::AnnotationGraphicsView(QWidget *parent)
     : QGraphicsView(parent)
@@ -30,10 +40,17 @@ AnnotationGraphicsView::AnnotationGraphicsView(QWidget *parent)
     m_scene->setBackgroundBrush(Theme::Color::canvas());
     setBackgroundBrush(Theme::Color::canvas());
     setFrameShape(QFrame::NoFrame);
+
+    // Pointer position and pixel value are reported on every move, not only
+    // while a button is down.
+    setMouseTracking(true);
+    viewport()->setMouseTracking(true);
+    setFocusPolicy(Qt::StrongFocus);
 }
 
 void AnnotationGraphicsView::setImage(const QImage &image)
 {
+    m_image = image;
     m_imageItem->setPixmap(QPixmap::fromImage(image));
     m_scene->setSceneRect(image.rect());
     fitImageInView();
@@ -42,14 +59,136 @@ void AnnotationGraphicsView::setImage(const QImage &image)
 void AnnotationGraphicsView::resizeEvent(QResizeEvent *event)
 {
     QGraphicsView::resizeEvent(event);
-    if (m_autoFit)
+    if (m_autoFit) {
         fitInView(m_imageItem, Qt::KeepAspectRatio);
+        emit zoomChanged(zoomFactor());
+    }
+}
+
+double AnnotationGraphicsView::zoomFactor() const
+{
+    return transform().m11();
 }
 
 void AnnotationGraphicsView::zoomBy(double factor)
 {
+    zoomAround(factor, QRectF(viewport()->rect()).center());
+}
+
+void AnnotationGraphicsView::zoomAround(double factor, const QPointF &viewportPos)
+{
+    const double current = zoomFactor();
+    if (current <= 0.0)
+        return;
+    const double target = std::clamp(current * factor, kMinZoom, kMaxZoom);
+    if (qFuzzyCompare(target, current))
+        return;
+
     m_autoFit = false;
-    scale(factor, factor);
+    const QPointF anchor = mapToScene(viewportPos.toPoint());
+
+    const ViewportAnchor previous = transformationAnchor();
+    setTransformationAnchor(QGraphicsView::NoAnchor);
+    scale(target / current, target / current);
+    setTransformationAnchor(previous);
+
+    // Scroll so the scene point that was under the pointer is under it again.
+    // Near the image edges the scroll range runs out and it drifts a little,
+    // which is the usual behaviour and better than letting the image float.
+    const QPointF drift = QPointF(mapFromScene(anchor)) - viewportPos;
+    horizontalScrollBar()->setValue(horizontalScrollBar()->value() + qRound(drift.x()));
+    verticalScrollBar()->setValue(verticalScrollBar()->value() + qRound(drift.y()));
+
+    emit zoomChanged(target);
+}
+
+void AnnotationGraphicsView::zoomToActualSize()
+{
+    m_autoFit = false;
+    const QPointF centre = mapToScene(viewport()->rect().center());
+    setTransform(QTransform());
+    centerOn(centre);
+    emit zoomChanged(1.0);
+}
+
+void AnnotationGraphicsView::wheelEvent(QWheelEvent *event)
+{
+    const bool ctrl = event->modifiers().testFlag(Qt::ControlModifier);
+
+    if (ctrl || m_wheelAction == AppSettings::WheelAction::Zoom) {
+        const QPoint angle = event->angleDelta();
+        const int delta = angle.y() != 0 ? angle.y() : angle.x();
+        // 1.0015^120 is about 1.2 per notch; a touchpad's small deltas give a
+        // smooth zoom instead of jumps.
+        if (delta != 0)
+            zoomAround(std::pow(1.0015, delta), event->position());
+        event->accept();
+        return;
+    }
+
+    if (m_wheelAction == AppSettings::WheelAction::StepFrames) {
+        // Touchpads send many small deltas; a step is taken per full notch.
+        m_wheelStepRemainder += event->angleDelta().y();
+        while (std::abs(m_wheelStepRemainder) >= 120) {
+            const int sign = m_wheelStepRemainder > 0 ? 1 : -1;
+            emit frameStepRequested(-sign);   // wheel up goes back
+            m_wheelStepRemainder -= sign * 120;
+        }
+        event->accept();
+        return;
+    }
+
+    if (event->modifiers().testFlag(Qt::ShiftModifier)) {
+        QScrollBar *bar = horizontalScrollBar();
+        bar->setValue(bar->value() - event->angleDelta().y() / 2);
+        event->accept();
+        return;
+    }
+    QGraphicsView::wheelEvent(event);
+}
+
+void AnnotationGraphicsView::enterEvent(QEnterEvent *event)
+{
+    // Take keyboard focus on hover so Space, Delete and the tool keys work
+    // without a click first, unless the user is typing somewhere.
+    QWidget *focused = QApplication::focusWidget();
+    const bool typing = qobject_cast<QLineEdit *>(focused) || qobject_cast<QAbstractSpinBox *>(focused)
+                        || qobject_cast<QTextEdit *>(focused)
+                        || qobject_cast<QPlainTextEdit *>(focused);
+    if (!typing && window()->isActiveWindow())
+        setFocus(Qt::MouseFocusReason);
+    QGraphicsView::enterEvent(event);
+}
+
+void AnnotationGraphicsView::leaveEvent(QEvent *event)
+{
+    emit cursorLeftCanvas();
+    QGraphicsView::leaveEvent(event);
+}
+
+void AnnotationGraphicsView::focusOutEvent(QFocusEvent *event)
+{
+    // A Space released while another widget had focus never reaches us.
+    if (m_spaceHeld) {
+        m_spaceHeld = false;
+        if (!m_panning)
+            restoreModeCursor();
+    }
+    QGraphicsView::focusOutEvent(event);
+}
+
+void AnnotationGraphicsView::restoreModeCursor()
+{
+    viewport()->setCursor(m_drawMode == DrawMode::None ? Qt::ArrowCursor : Qt::CrossCursor);
+}
+
+void AnnotationGraphicsView::reportCursor(const QPoint &viewportPos)
+{
+    const QPointF scenePos = mapToScene(viewportPos);
+    const QPoint pixel(static_cast<int>(std::floor(scenePos.x())),
+                       static_cast<int>(std::floor(scenePos.y())));
+    const bool inside = !m_image.isNull() && m_image.rect().contains(pixel);
+    emit cursorMoved(scenePos, inside, inside ? m_image.pixelColor(pixel) : QColor());
 }
 
 void AnnotationGraphicsView::clearShapeItems()
@@ -257,8 +396,10 @@ void AnnotationGraphicsView::setShowPointNames(bool show)
 void AnnotationGraphicsView::fitImageInView()
 {
     m_autoFit = true;
-    if (!m_imageItem->pixmap().isNull())
+    if (!m_imageItem->pixmap().isNull()) {
         fitInView(m_imageItem, Qt::KeepAspectRatio);
+        emit zoomChanged(zoomFactor());
+    }
 }
 
 void AnnotationGraphicsView::setDrawMode(DrawMode mode)
@@ -271,7 +412,8 @@ void AnnotationGraphicsView::setDrawMode(DrawMode mode)
         clearSamPrompt();
 
     m_drawMode = mode;
-    setCursor(mode == DrawMode::None ? Qt::ArrowCursor : Qt::CrossCursor);
+    if (!m_panning && !m_spaceHeld)
+        restoreModeCursor();
 }
 
 QRectF AnnotationGraphicsView::rubberBandRect(const QPointF &start, const QPointF &current) const
@@ -435,6 +577,17 @@ void AnnotationGraphicsView::rebuildSamItems()
 
 void AnnotationGraphicsView::mousePressEvent(QMouseEvent *event)
 {
+    // Panning comes first, whatever the tool: middle-drag, or left-drag with
+    // Space held.
+    if (event->button() == Qt::MiddleButton
+        || (event->button() == Qt::LeftButton && m_spaceHeld)) {
+        m_panning = true;
+        m_panLast = event->pos();
+        viewport()->setCursor(Qt::ClosedHandCursor);
+        event->accept();
+        return;
+    }
+
     if (m_drawMode == DrawMode::Sam) {
         if (handleSamPress(event))
             return;
@@ -472,6 +625,17 @@ void AnnotationGraphicsView::mousePressEvent(QMouseEvent *event)
 
 void AnnotationGraphicsView::mouseMoveEvent(QMouseEvent *event)
 {
+    reportCursor(event->pos());
+
+    if (m_panning) {
+        const QPoint delta = event->pos() - m_panLast;
+        m_panLast = event->pos();
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value() - delta.x());
+        verticalScrollBar()->setValue(verticalScrollBar()->value() - delta.y());
+        event->accept();
+        return;
+    }
+
     if (m_rubberBand) {
         m_rubberBand->setRect(rubberBandRect(m_rubberBandStart, mapToScene(event->pos())));
         if (m_drawMode == DrawMode::Sam)
@@ -487,6 +651,17 @@ void AnnotationGraphicsView::mouseMoveEvent(QMouseEvent *event)
 
 void AnnotationGraphicsView::mouseReleaseEvent(QMouseEvent *event)
 {
+    if (m_panning
+        && (event->button() == Qt::MiddleButton || event->button() == Qt::LeftButton)) {
+        m_panning = false;
+        if (m_spaceHeld)
+            viewport()->setCursor(Qt::OpenHandCursor);
+        else
+            restoreModeCursor();
+        event->accept();
+        return;
+    }
+
     if (m_drawMode == DrawMode::Sam) {
         if (handleSamRelease(event))
             return;
@@ -561,6 +736,17 @@ void AnnotationGraphicsView::cancelPendingShape()
 
 void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
 {
+    if (event->key() == Qt::Key_Space) {
+        // Held, not toggled: the hand shows while Space is down and a drag pans.
+        if (!event->isAutoRepeat()) {
+            m_spaceHeld = true;
+            if (!m_panning)
+                viewport()->setCursor(Qt::OpenHandCursor);
+        }
+        event->accept();
+        return;
+    }
+
     if (m_drawMode == DrawMode::Sam) {
         switch (event->key()) {
         case Qt::Key_Escape:
@@ -619,6 +805,20 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
         }
     }
     QGraphicsView::keyPressEvent(event);
+}
+
+void AnnotationGraphicsView::keyReleaseEvent(QKeyEvent *event)
+{
+    if (event->key() == Qt::Key_Space) {
+        if (!event->isAutoRepeat()) {
+            m_spaceHeld = false;
+            if (!m_panning)
+                restoreModeCursor();
+        }
+        event->accept();
+        return;
+    }
+    QGraphicsView::keyReleaseEvent(event);
 }
 
 int AnnotationGraphicsView::selectedShapeIndex() const
