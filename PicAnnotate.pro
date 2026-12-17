@@ -2,6 +2,10 @@ QT       += core gui network
 
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
+# The toolbar icons are SVG. Linking QtSvg also makes windeployqt ship the SVG
+# icon engine, without which they would not show in a deployed build.
+QT += svg
+
 CONFIG += c++17
 
 VERSION = 0.1.0
@@ -71,7 +75,10 @@ SOURCES += \
     ui/multipointshapeitem.cpp \
     ui/predictionpanel.cpp \
     ui/recentpaths.cpp \
+    mainwindowactions.cpp \
+    ui/actionregistry.cpp \
     ui/rectshapeitem.cpp \
+    ui/shortcutsdialog.cpp \
     ui/statusinfo.cpp \
     ui/trackpanel.cpp \
     ui/vertexhandle.cpp
@@ -137,7 +144,10 @@ HEADERS += \
     ui/multipointshapeitem.h \
     ui/predictionpanel.h \
     ui/recentpaths.h \
+    mainwindowactions.h \
+    ui/actionregistry.h \
     ui/rectshapeitem.h \
+    ui/shortcutsdialog.h \
     ui/statusinfo.h \
     ui/trackpanel.h \
     ui/vertexhandle.h

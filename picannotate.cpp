@@ -14,6 +14,8 @@
 #include "io/datasetimporter.h"
 #include "io/formatregistry.h"
 #include "trackers/trackcontroller.h"
+#include "mainwindowactions.h"
+#include "ui/actionregistry.h"
 #include "ui/annotationgraphicsview.h"
 #include "ui/datasetwizard.h"
 #include "ui/exportdatasetdialog.h"
@@ -24,11 +26,13 @@
 #include "ui/predictionpanel.h"
 #include "ui/preferencesdialog.h"
 #include "ui/recentpaths.h"
+#include "ui/shortcutsdialog.h"
 #include "ui/statusinfo.h"
 #include "ui/theme.h"
 #include "ui/trackpanel.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCoreApplication>
@@ -41,6 +45,7 @@
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QSettings>
 #include <QStandardPaths>
@@ -137,11 +142,50 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     ui->toolBarFile->addAction(ui->actionImport_Dataset);
     ui->toolBarFile->addAction(ui->actionExport_Dataset);
 
-    for (QAction *action : {ui->actionRectBox, ui->actionSquare, ui->actionPolyline,
-                            ui->actionPolygone, ui->actionKeypoint, ui->actionSketlton}) {
+    // ---- tools, icons and shortcuts ------------------------------------------
+    //
+    // One exclusive group: Select (no drawing), the manual tools and SAM. The
+    // group keeps exactly one checked, so "no tool" is Select rather than a
+    // state with nothing highlighted.
+    actionSelectTool = new QAction(tr("Select"), this);
+    actionSelectTool->setObjectName(QStringLiteral("actionSelect_Tool"));
+    toolGroup = new QActionGroup(this);
+    toolGroup->setExclusionPolicy(QActionGroup::ExclusionPolicy::Exclusive);
+    for (QAction *action : {actionSelectTool, ui->actionRectBox, ui->actionSquare,
+                            ui->actionPolyline, ui->actionPolygone, ui->actionKeypoint,
+                            ui->actionSketlton, ui->actionSAM_Segment}) {
         action->setCheckable(true);
+        toolGroup->addAction(action);
+    }
+    actionSelectTool->setChecked(true);
+    ui->menuAnnotate->insertAction(ui->actionRectBox, actionSelectTool);
+    ui->toolBarTools->insertAction(ui->actionRectBox, actionSelectTool);
+    for (QAction *action : {actionSelectTool, ui->actionRectBox, ui->actionSquare,
+                            ui->actionPolyline, ui->actionPolygone, ui->actionKeypoint,
+                            ui->actionSketlton}) {
         connect(action, &QAction::triggered, this, &PicAnnotate::onDrawToolTriggered);
     }
+    connect(ui->graphicsView, &AnnotationGraphicsView::escapePressed, this, [this] {
+        if (actionSelectTool->isEnabled())
+            actionSelectTool->trigger();
+    });
+
+    actionPlayPause = new QAction(tr("Play / Pause"), this);
+    actionPlayPause->setObjectName(QStringLiteral("actionPlay_Pause"));
+    connect(actionPlayPause, &QAction::triggered, frameNavigator, &FrameNavigator::togglePlayback);
+    QMenu *menuNavigate = new QMenu(tr("&Navigate"), this);
+    menuNavigate->addAction(ui->actionPrevious_Frame);
+    menuNavigate->addAction(ui->actionNext_Frame);
+    menuNavigate->addAction(actionPlayPause);
+    menuBar()->insertMenu(ui->menuAI->menuAction(), menuNavigate);
+
+    actionShortcuts = new QAction(tr("Keyboard Shortcuts..."), this);
+    actionShortcuts->setObjectName(QStringLiteral("actionKeyboard_Shortcuts"));
+    ui->menuEdit->addAction(actionShortcuts);
+    connect(actionShortcuts, &QAction::triggered, this, &PicAnnotate::onShortcutsTriggered);
+
+    for (QToolBar *bar : {ui->toolBarFile, ui->toolBarTools})
+        bar->setIconSize(QSize(18, 18));
 
     connect(ui->graphicsView, &AnnotationGraphicsView::rectDrawn, this, &PicAnnotate::onRectDrawn);
     connect(ui->graphicsView, &AnnotationGraphicsView::multiPointShapeDrawn, this, &PicAnnotate::onMultiPointShapeDrawn);
@@ -292,7 +336,6 @@ PicAnnotate::PicAnnotate(QWidget *parent)
             clipController, &ClipController::invalidateCandidates);
 
     // F2 as well as Ctrl+E: the usual "rename the selected thing" key.
-    ui->actionEdit_Label->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_E), QKeySequence(Qt::Key_F2)});
 
     ui->listViewFiles->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(ui->listViewFiles, &QListView::customContextMenuRequested,
@@ -310,6 +353,13 @@ PicAnnotate::PicAnnotate(QWidget *parent)
             });
 
     setupPanelsMenu();
+
+    // After every action exists: registers icons and default shortcuts, then
+    // applies the user's saved overrides.
+    actionRegistry = new ActionRegistry(this);
+    registerMainWindowActions(actionRegistry, ui,
+                              {undoAction, redoAction, actionSelectTool, actionPlayPause,
+                               actionShortcuts});
 
     // ---- unsaved-changes tracking ------------------------------------------
     //
@@ -925,7 +975,7 @@ void PicAnnotate::setSourceActionsEnabled(bool enabled)
     // SAM would re-encode every frame the run steps through, keeping the CPU busy
     // for nothing; it is switched off for the run and can be turned back on after.
     if (!enabled && ui->actionSAM_Segment->isChecked())
-        ui->actionSAM_Segment->setChecked(false);
+        actionSelectTool->setChecked(true);
     ui->actionSAM_Segment->setEnabled(enabled);
 }
 
@@ -1106,18 +1156,12 @@ void PicAnnotate::onAcceptAllPredictionsRequested()
 
 void PicAnnotate::onSamToolToggled(bool checked)
 {
-    if (checked) {
-        // Same exclusive group as the manual draw tools.
-        for (QAction *other : {ui->actionRectBox, ui->actionSquare, ui->actionPolyline,
-                               ui->actionPolygone, ui->actionKeypoint, ui->actionSketlton}) {
-            other->setChecked(false);
-        }
-
-        if (!project.hasSource()) {
-            QMessageBox::information(this, "Segment Anything", "Open a source first.");
-            ui->actionSAM_Segment->setChecked(false);
-            return;
-        }
+    if (checked && !project.hasSource()) {
+        QMessageBox::information(this, "Segment Anything", "Open a source first.");
+        // Back to Select; the group unchecks SAM, which re-enters here with
+        // checked == false and switches everything off.
+        actionSelectTool->setChecked(true);
+        return;
     }
 
     ui->graphicsView->setDrawMode(checked ? AnnotationGraphicsView::DrawMode::Sam
@@ -1131,9 +1175,14 @@ void PicAnnotate::onSamActiveChanged(bool active)
     // action follows it rather than the other way round.
     if (ui->actionSAM_Segment->isChecked() != active) {
         QSignalBlocker blocker(ui->actionSAM_Segment);
-        ui->actionSAM_Segment->setChecked(active);
-        if (!active)
+        if (active) {
+            ui->actionSAM_Segment->setChecked(true);
+        } else {
+            // Checking Select unchecks SAM through the group, keeping one tool
+            // checked; SAM's own handler stays quiet behind the blocker.
+            actionSelectTool->setChecked(true);
             ui->graphicsView->setDrawMode(AnnotationGraphicsView::DrawMode::None);
+        }
     }
 }
 
@@ -1627,17 +1676,8 @@ void PicAnnotate::onDrawToolTriggered()
     if (!action)
         return;
 
-    for (QAction *other : {ui->actionRectBox, ui->actionSquare, ui->actionPolyline,
-                           ui->actionPolygone, ui->actionKeypoint, ui->actionSketlton}) {
-        if (other != action)
-            other->setChecked(false);
-    }
-
-    // SAM is in the same exclusive group even though it is wired separately;
-    // unchecking it here also shuts the controller down through its toggled().
-    if (action->isChecked() && ui->actionSAM_Segment->isChecked())
-        ui->actionSAM_Segment->setChecked(false);
-
+    // The tool group has already unchecked the previous tool; if that was SAM,
+    // its toggled() handler has switched the controller off.
     auto mode = AnnotationGraphicsView::DrawMode::None;
     if (action->isChecked()) {
         if (action == ui->actionRectBox)
@@ -1917,21 +1957,25 @@ void PicAnnotate::updateDrawToolsForLabel(int labelId)
     for (const ToolBinding &binding : bindings) {
         const bool enabled = allows(binding.type);
         binding.action->setEnabled(enabled);
-        binding.action->setToolTip(
-            enabled ? QString()
-                    : tr("\"%1\" cannot be drawn as a %2. Widen it in Edit Class.")
-                          .arg(label ? label->name : QString(),
-                               shapeTypeName(binding.type)));
-        if (!enabled && binding.action->isChecked()) {
-            binding.action->setChecked(false);
-            activeToolDisabled = true;
+        if (enabled) {
+            // Null only if a label signal arrives during construction.
+            if (actionRegistry)
+                actionRegistry->refreshToolTip(binding.action);
+        } else {
+            binding.action->setToolTip(tr("\"%1\" cannot be drawn as a %2. Widen it in Edit Class.")
+                                           .arg(label ? label->name : QString(),
+                                                shapeTypeName(binding.type)));
         }
+        if (!enabled && binding.action->isChecked())
+            activeToolDisabled = true;
     }
 
-    // Unchecking the action above does not by itself clear the canvas's draw
-    // mode, which would leave it drawing with a tool that is no longer selected.
-    if (activeToolDisabled)
+    // Back to Select. Checking it does not emit triggered(), so the canvas's
+    // draw mode is cleared here too, or it would keep drawing with the old tool.
+    if (activeToolDisabled) {
+        actionSelectTool->setChecked(true);
         ui->graphicsView->setDrawMode(AnnotationGraphicsView::DrawMode::None);
+    }
 }
 
 bool PicAnnotate::labelAllowsType(int labelId, ShapeType type)
@@ -1966,6 +2010,12 @@ void PicAnnotate::on_actionClear_Frame_Annotations_triggered()
         return;
 
     annotations->clearFrame(frameIndex);
+}
+
+void PicAnnotate::onShortcutsTriggered()
+{
+    ShortcutsDialog dialog(actionRegistry, this);
+    dialog.exec();
 }
 
 void PicAnnotate::on_actionModel_Manager_triggered()

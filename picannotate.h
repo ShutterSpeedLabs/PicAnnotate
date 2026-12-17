@@ -16,6 +16,7 @@ class PicAnnotate;
 }
 QT_END_NAMESPACE
 
+class ActionRegistry;
 class AnnotationController;
 class AutoAnnotator;
 class ClipController;
@@ -28,6 +29,7 @@ class SamController;
 class StatusInfo;
 class TrackPanel;
 class TrackController;
+class QActionGroup;
 class QDockWidget;
 class QTimer;
 struct IoReport;
@@ -75,6 +77,7 @@ private slots:
     void on_actionClear_Frame_Annotations_triggered();
     void on_actionMark_Frame_Done_triggered(bool checked);
     void on_actionModel_Manager_triggered();
+    void onShortcutsTriggered();
     void on_actionCreate_Dataset_triggered();
 
     void onDrawToolTriggered();
@@ -238,6 +241,15 @@ private:
     SamController *samController;
     ClipController *clipController;
     StatusInfo *statusInfo = nullptr;
+
+    // Icons, default shortcuts and saved overrides for every command.
+    ActionRegistry *actionRegistry = nullptr;
+
+    // The draw tools, Select and SAM: exactly one is checked at a time.
+    QActionGroup *toolGroup = nullptr;
+    QAction *actionSelectTool = nullptr;
+    QAction *actionPlayPause = nullptr;
+    QAction *actionShortcuts = nullptr;
 
     // Where an explicit save last went, so Ctrl+S can stop opening a dialog.
     QString currentProjectPath;

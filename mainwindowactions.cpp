@@ -1,0 +1,101 @@
+#include "mainwindowactions.h"
+#include "ui_picannotate.h"
+
+#include "ui/actionregistry.h"
+
+#include <QAction>
+#include <QCoreApplication>
+
+namespace {
+
+QString tr(const char *text)
+{
+    return QCoreApplication::translate("MainWindowActions", text);
+}
+
+QKeySequence key(QKeyCombination combination)
+{
+    return QKeySequence(combination);
+}
+
+QKeySequence key(Qt::Key k)
+{
+    return QKeySequence(k);
+}
+
+} // namespace
+
+void registerMainWindowActions(ActionRegistry *r, Ui::PicAnnotate *ui, const CodeActions &extra)
+{
+    const QString file = tr("File");
+    r->add(ui->actionOpen_Project, file, {key(Qt::CTRL | Qt::Key_O)}, QStringLiteral("folder-open"));
+    r->add(ui->actionOpen_Folder, file, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_O)},
+           QStringLiteral("folder"));
+    r->add(ui->actionOpen_Image, file, {}, QStringLiteral("image"));
+    r->add(ui->actionOpen_Video, file, {}, QStringLiteral("video"));
+    r->add(ui->actionOpen_Annotation, file, {});
+    r->add(ui->actionSave, file, {key(Qt::CTRL | Qt::Key_S)}, QStringLiteral("save"));
+    r->add(ui->actionSave_As, file, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_S)});
+    r->add(ui->actionSave_Directory, file, {});
+    r->add(ui->actionCreate_Dataset, file, {});
+    r->add(ui->actionImport_Dataset, file, {});
+    r->add(ui->actionExport_Dataset, file, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_E)},
+           QStringLiteral("package"));
+    r->add(ui->actionExit, file, {key(Qt::CTRL | Qt::Key_Q)});
+
+    const QString edit = tr("Edit");
+    // Undo/redo text changes with the stack ("Undo Add polygon"), so Qt's own
+    // text tooltip is kept rather than a fixed one.
+    r->add(extra.undo, edit, {QKeySequence(QKeySequence::Undo)}, QStringLiteral("undo-2"), false);
+    r->add(extra.redo, edit, {key(Qt::CTRL | Qt::Key_Y), key(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)},
+           QStringLiteral("redo-2"), false);
+    r->add(ui->actionEdit_Label, edit, {key(Qt::CTRL | Qt::Key_E), key(Qt::Key_F2)});
+    r->add(ui->actionClear_Frame_Annotations, edit, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_Delete)},
+           QStringLiteral("trash-2"));
+    r->add(ui->actionAuto_Save, edit, {});
+    r->add(ui->actionPreferences, edit, {key(Qt::CTRL | Qt::Key_Comma)}, QStringLiteral("settings"));
+    r->add(extra.shortcuts, edit, {});
+
+    const QString tools = tr("Tools");
+    r->add(extra.selectTool, tools, {key(Qt::Key_V)}, QStringLiteral("mouse-pointer-2"));
+    r->add(ui->actionRectBox, tools, {key(Qt::Key_R)}, QStringLiteral("rectangle-horizontal"));
+    r->add(ui->actionSquare, tools, {key(Qt::SHIFT | Qt::Key_R)}, QStringLiteral("square"));
+    r->add(ui->actionPolygone, tools, {key(Qt::Key_P)}, QStringLiteral("pentagon"));
+    r->add(ui->actionPolyline, tools, {key(Qt::Key_L)}, QStringLiteral("spline"));
+    r->add(ui->actionKeypoint, tools, {key(Qt::Key_K)}, QStringLiteral("circle-dot"));
+    r->add(ui->actionSketlton, tools, {key(Qt::Key_O)}, QStringLiteral("person-standing"));
+    r->add(ui->actionSAM_Segment, tools, {key(Qt::Key_S)}, QStringLiteral("wand-sparkles"));
+    r->add(ui->actionMark_Frame_Done, tools, {key(Qt::CTRL | Qt::Key_Return)},
+           QStringLiteral("circle-check"));
+
+    const QString navigate = tr("Navigate");
+    r->add(ui->actionPrevious_Frame, navigate, {key(Qt::Key_A)}, QStringLiteral("chevron-left"));
+    r->add(ui->actionNext_Frame, navigate, {key(Qt::Key_D)}, QStringLiteral("chevron-right"));
+    // Space alone pans the canvas, so playback takes Ctrl+Space.
+    r->add(extra.playPause, navigate, {key(Qt::CTRL | Qt::Key_Space)}, QStringLiteral("play"));
+
+    const QString view = tr("View");
+    r->add(ui->actionZoom_In, view, {key(Qt::CTRL | Qt::Key_Equal), key(Qt::CTRL | Qt::Key_Plus)},
+           QStringLiteral("zoom-in"));
+    r->add(ui->actionZoom_Out, view, {key(Qt::CTRL | Qt::Key_Minus)}, QStringLiteral("zoom-out"));
+    r->add(ui->actionFit_Window, view, {key(Qt::Key_F), key(Qt::CTRL | Qt::Key_0)},
+           QStringLiteral("maximize"));
+    r->add(ui->actionActual_Size, view, {key(Qt::CTRL | Qt::Key_1)});
+    r->add(ui->actionDisplay_RectBox, view, {key(Qt::Key_H)}, QStringLiteral("eye"));
+    r->add(ui->actionDisplay_Label, view, {});
+    r->add(ui->actionShow_Keypoint_Names, view, {});
+    r->add(ui->actionReset_Layout, view, {});
+
+    const QString ai = tr("AI");
+    r->add(ui->actionDetect_On_Frame, ai, {key(Qt::CTRL | Qt::Key_M)}, QStringLiteral("sparkles"));
+    r->add(ui->actionDetect_On_All_Frames, ai, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_M)});
+    r->add(ui->actionClassify_Shape, ai, {key(Qt::CTRL | Qt::Key_K)});
+    r->add(ui->actionClassify_Unlabelled, ai, {});
+    r->add(ui->actionAccept_All_Predictions, ai, {});
+    r->add(ui->actionClear_Predictions, ai, {});
+    r->add(ui->actionModel_Manager, ai, {});
+
+    r->add(ui->actionAbout, tr("Help"), {});
+
+    r->applySaved();
+}

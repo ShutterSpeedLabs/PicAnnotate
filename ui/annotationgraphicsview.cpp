@@ -750,9 +750,13 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
     if (m_drawMode == DrawMode::Sam) {
         switch (event->key()) {
         case Qt::Key_Escape:
-            clearSamPrompt();
-            emit samCancelled();
-            return;
+            // A first Escape drops the prompt; with none left it leaves SAM.
+            if (hasSamPrompt()) {
+                clearSamPrompt();
+                emit samCancelled();
+                return;
+            }
+            break;
         case Qt::Key_Return:
         case Qt::Key_Enter:
             if (m_samPreview.size() >= 3)
@@ -788,6 +792,13 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
             finishPendingShape();
             return;
         }
+    }
+
+    if (event->key() == Qt::Key_Escape) {
+        m_scene->clearSelection();
+        emit escapePressed();
+        event->accept();
+        return;
     }
 
     if (event->key() == Qt::Key_Delete) {

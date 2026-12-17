@@ -134,6 +134,10 @@ signals:
     // Wheel set to step frames: -1 for the previous frame, +1 for the next.
     void frameStepRequested(int delta);
 
+    // Escape with nothing in progress (no shape being drawn, no SAM prompt):
+    // the selection is cleared and the window goes back to the Select tool.
+    void escapePressed();
+
 protected:
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;

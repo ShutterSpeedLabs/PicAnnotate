@@ -28,6 +28,10 @@ public:
     // (or a source with no inherent rate) to fall back to the default speed.
     void setPlaybackFps(double fps);
 
+public slots:
+    // Play/pause from a shortcut; ignored while playback is locked out.
+    void togglePlayback();
+
 signals:
     void frameRequested(int index);
 

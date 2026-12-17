@@ -105,6 +105,12 @@ void FrameNavigator::onSpinBoxValueChanged(int value)
         requestFrame(value - 1);
 }
 
+void FrameNavigator::togglePlayback()
+{
+    if (m_playButton->isEnabled())
+        onPlayPauseClicked();
+}
+
 void FrameNavigator::onPlayPauseClicked()
 {
     if (m_timer->isActive()) {
