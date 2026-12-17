@@ -77,6 +77,7 @@ SOURCES += \
     ui/recentpaths.cpp \
     mainwindowactions.cpp \
     ui/actionregistry.cpp \
+    ui/classpicker.cpp \
     ui/rectshapeitem.cpp \
     ui/shortcutsdialog.cpp \
     ui/statusinfo.cpp \
@@ -147,6 +148,7 @@ HEADERS += \
     mainwindowactions.h \
     ui/actionregistry.h \
     ui/canvasutil.h \
+    ui/classpicker.h \
     ui/rectshapeitem.h \
     ui/shortcutsdialog.h \
     ui/statusinfo.h \

@@ -106,6 +106,19 @@ public:
     int selectedShapeIndex() const;
     void selectShape(int shapeIndex);
 
+    // Every selected shape, ascending.
+    QVector<int> selectedShapeIndices() const;
+    void selectShapes(const QVector<int> &shapeIndices);
+    void selectAllShapes();
+
+    // Removes the vertex last clicked on the selected polygon, if there is one
+    // that can go. Delete tries this before deleting whole shapes.
+    bool removeActiveVertex();
+
+    // Delete: the active vertex if any, else every selected shape (as
+    // deleteRequested). Returns whether anything was asked for.
+    bool deleteSelection();
+
 signals:
     void rectDrawn(const QRectF &imageRect);
     void multiPointShapeDrawn(ShapeType type, const QVector<QPointF> &points);
@@ -113,7 +126,8 @@ signals:
     void shapeRotationChanged(int shapeIndex, double degrees);
     void multiPointShapeGeometryChanged(int shapeIndex, const QVector<QPointF> &points);
     void shapeVisibilityChanged(int shapeIndex, const QVector<int> &visibility);
-    void shapeDeleteRequested(int shapeIndex);
+    // Delete pressed with these shapes selected, ascending.
+    void deleteRequested(const QVector<int> &shapeIndices);
 
     // The SAM prompt changed and a new mask should be computed. Coordinates are
     // in image pixels.
@@ -166,9 +180,7 @@ private:
     QRectF editBounds() const;
     QPointF clampToImage(const QPointF &scenePos) const;
 
-    // Deletes the clicked vertex of the selected polygon, or else the selected
-    // shape. Returns whether anything was asked for.
-    bool deleteSelection();
+
 
     QRectF rubberBandRect(const QPointF &start, const QPointF &current) const;
     void updatePendingPathItem(const QPointF &cursorPos);

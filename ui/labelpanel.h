@@ -20,6 +20,10 @@ public:
 
     int currentLabelId() const;
 
+    // Makes the class with this id the current one (and emits
+    // currentLabelChanged). Unknown ids are ignored.
+    void setCurrentLabelId(int id) { selectClass(id); }
+
 signals:
     void labelsChanged();
     void currentLabelChanged(int labelId);

@@ -36,6 +36,11 @@ void setShowShapeLabels(bool show);
 bool showKeypointNames();
 void setShowKeypointNames(bool show);
 
+// Open a class list at the pointer after each new shape, instead of using the
+// current class.
+bool askClassAfterDrawing();
+void setAskClassAfterDrawing(bool ask);
+
 // Keep drawn and edited shapes inside the image.
 bool clampShapesToImage();
 void setClampShapesToImage(bool clamp);

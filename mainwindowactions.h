@@ -1,6 +1,8 @@
 #ifndef MAINWINDOWACTIONS_H
 #define MAINWINDOWACTIONS_H
 
+#include <QList>
+
 class ActionRegistry;
 class QAction;
 
@@ -16,6 +18,13 @@ struct CodeActions
     QAction *selectTool = nullptr;
     QAction *playPause = nullptr;
     QAction *shortcuts = nullptr;
+    QAction *selectAll = nullptr;
+    QAction *copy = nullptr;
+    QAction *paste = nullptr;
+    QAction *duplicate = nullptr;
+    QAction *repeatPrevious = nullptr;
+    QAction *deleteSelected = nullptr;
+    QList<QAction *> classKeys;   // "Use class 1".."Use class 9"
 };
 
 // The table of every main-window command: category, default shortcuts and

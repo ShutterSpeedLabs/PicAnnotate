@@ -50,6 +50,12 @@ void registerMainWindowActions(ActionRegistry *r, Ui::PicAnnotate *ui, const Cod
     r->add(extra.redo, edit, {key(Qt::CTRL | Qt::Key_Y), key(Qt::CTRL | Qt::SHIFT | Qt::Key_Z)},
            QStringLiteral("redo-2"), false);
     r->add(ui->actionEdit_Label, edit, {key(Qt::CTRL | Qt::Key_E), key(Qt::Key_F2)});
+    r->add(extra.selectAll, edit, {QKeySequence(QKeySequence::SelectAll)});
+    r->add(extra.copy, edit, {QKeySequence(QKeySequence::Copy)}, QStringLiteral("copy"));
+    r->add(extra.paste, edit, {QKeySequence(QKeySequence::Paste)}, QStringLiteral("clipboard-paste"));
+    r->add(extra.duplicate, edit, {key(Qt::CTRL | Qt::Key_D)});
+    r->add(extra.repeatPrevious, edit, {key(Qt::CTRL | Qt::Key_R)});
+    r->add(extra.deleteSelected, edit, {key(Qt::Key_Delete)});
     r->add(ui->actionClear_Frame_Annotations, edit, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_Delete)},
            QStringLiteral("trash-2"));
     r->add(ui->actionAuto_Save, edit, {});
@@ -67,6 +73,10 @@ void registerMainWindowActions(ActionRegistry *r, Ui::PicAnnotate *ui, const Cod
     r->add(ui->actionSAM_Segment, tools, {key(Qt::Key_S)}, QStringLiteral("wand-sparkles"));
     r->add(ui->actionMark_Frame_Done, tools, {key(Qt::CTRL | Qt::Key_Return)},
            QStringLiteral("circle-check"));
+
+    const QString classes = tr("Classes");
+    for (int i = 0; i < extra.classKeys.size(); ++i)
+        r->add(extra.classKeys.at(i), classes, {key(Qt::Key(Qt::Key_1 + i))});
 
     const QString navigate = tr("Navigate");
     r->add(ui->actionPrevious_Frame, navigate, {key(Qt::Key_A)}, QStringLiteral("chevron-left"));

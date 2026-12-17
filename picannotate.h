@@ -87,7 +87,7 @@ private slots:
     void onShapeRotationChanged(int shapeIndex, double degrees);
     void onMultiPointShapeGeometryChanged(int shapeIndex, const QVector<QPointF> &points);
     void onShapeVisibilityChanged(int shapeIndex, const QVector<int> &visibility);
-    void onShapeDeleteRequested(int shapeIndex);
+    void onDeleteRequested(const QVector<int> &shapeIndices);
     void onFrameAnnotationsChanged(int frameIndex);
     void onTracksChanged();
     void onFrameRequested(int index);
@@ -193,6 +193,24 @@ private:
     // The status bar's model field: the detector a model run would use.
     void updateModelStatus();
 
+    // ---- selection, clipboard and classes (U6, U8) --------------------------
+    void copySelection();
+    void pasteShapes(const QVector<AnnoShape> &shapes, bool offsetIfOverlapping,
+                     const QString &commandText);
+    void duplicateSelection();
+    void repeatPreviousFrame();
+    void applyClassKey(int number);
+
+    // Sets every shape at `shapeIndices` on the current frame to `labelId`,
+    // skipping shapes the class does not allow. One undo step. Returns how
+    // many were skipped.
+    int relabelShapes(const QVector<int> &shapeIndices, int labelId, const QString &commandText);
+
+    // The class for a shape just drawn: the current class, or the picker's
+    // choice when Preferences asks for one. -1 means discard the shape.
+    int labelForNewShape(ShapeType type);
+    void noteLabelUsed(int labelId);
+
     // Frame-list text for one frame: its file name, prefixed with a check mark
     // once the frame is marked done.
     QString fileListEntry(int frameIndex) const;
@@ -250,6 +268,13 @@ private:
     QAction *actionSelectTool = nullptr;
     QAction *actionPlayPause = nullptr;
     QAction *actionShortcuts = nullptr;
+
+    // Shapes copied with Ctrl+C, and the frame they came from.
+    QVector<AnnoShape> shapeClipboard;
+    int clipboardFrame = -1;
+
+    // Most recently used classes first, for the class picker.
+    QList<int> recentLabelIds;
 
     // Where an explicit save last went, so Ctrl+S can stop opening a dialog.
     QString currentProjectPath;

@@ -17,6 +17,7 @@
 #include "mainwindowactions.h"
 #include "ui/actionregistry.h"
 #include "ui/annotationgraphicsview.h"
+#include "ui/classpicker.h"
 #include "ui/datasetwizard.h"
 #include "ui/exportdatasetdialog.h"
 #include "ui/framenavigator.h"
@@ -37,6 +38,7 @@
 #include <QCloseEvent>
 #include <QCoreApplication>
 #include <QCryptographicHash>
+#include <QCursor>
 #include <QDebug>
 #include <QDir>
 #include <QDockWidget>
@@ -47,12 +49,17 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
 #include <QUndoStack>
+#include <QUuid>
+
+#include <algorithm>
+#include <functional>
 
 #include <opencv2/core/version.hpp>
 
@@ -179,6 +186,46 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     menuNavigate->addAction(actionPlayPause);
     menuBar()->insertMenu(ui->menuAI->menuAction(), menuNavigate);
 
+    // ---- selection, clipboard and class keys --------------------------------
+    const auto makeAction = [this](const QString &text, const char *name) {
+        auto *action = new QAction(text, this);
+        action->setObjectName(QString::fromLatin1(name));
+        return action;
+    };
+    QAction *selectAllAction = makeAction(tr("Select All Shapes"), "actionSelect_All");
+    QAction *copyAction = makeAction(tr("Copy Shapes"), "actionCopy_Shapes");
+    QAction *pasteAction = makeAction(tr("Paste Shapes"), "actionPaste_Shapes");
+    QAction *duplicateAction = makeAction(tr("Duplicate Shapes"), "actionDuplicate_Shapes");
+    QAction *repeatAction = makeAction(tr("Repeat Previous Frame's Shapes"), "actionRepeat_Previous");
+    QAction *deleteAction = makeAction(tr("Delete Selected"), "actionDelete_Selected");
+    repeatAction->setToolTip(tr("Copy the previous frame's own shapes (not tracks) onto this frame"));
+    connect(selectAllAction, &QAction::triggered, ui->graphicsView, &AnnotationGraphicsView::selectAllShapes);
+    connect(copyAction, &QAction::triggered, this, &PicAnnotate::copySelection);
+    connect(pasteAction, &QAction::triggered, this, [this] {
+        pasteShapes(shapeClipboard, clipboardFrame == project.currentIndex(), tr("Paste shapes"));
+    });
+    connect(duplicateAction, &QAction::triggered, this, &PicAnnotate::duplicateSelection);
+    connect(repeatAction, &QAction::triggered, this, &PicAnnotate::repeatPreviousFrame);
+    connect(deleteAction, &QAction::triggered, ui->graphicsView, &AnnotationGraphicsView::deleteSelection);
+
+    QAction *editLabelAnchor = ui->actionClear_Frame_Annotations;
+    for (QAction *action : {selectAllAction, copyAction, pasteAction, duplicateAction,
+                            repeatAction, deleteAction}) {
+        ui->menuEdit->insertAction(editLabelAnchor, action);
+    }
+    ui->menuEdit->insertSeparator(editLabelAnchor);
+
+    QList<QAction *> classKeyActions;
+    for (int n = 1; n <= 9; ++n) {
+        QAction *action = makeAction(tr("Use Class %1").arg(n),
+                                     QStringLiteral("actionUse_Class_%1").arg(n).toLatin1().constData());
+        action->setToolTip(tr("Make class %1 in the Labels list current, and give it to the "
+                              "selected shapes").arg(n));
+        connect(action, &QAction::triggered, this, [this, n] { applyClassKey(n); });
+        addAction(action);   // window-wide shortcut without a menu entry
+        classKeyActions.append(action);
+    }
+
     actionShortcuts = new QAction(tr("Keyboard Shortcuts..."), this);
     actionShortcuts->setObjectName(QStringLiteral("actionKeyboard_Shortcuts"));
     ui->menuEdit->addAction(actionShortcuts);
@@ -193,7 +240,7 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     connect(ui->graphicsView, &AnnotationGraphicsView::shapeRotationChanged, this, &PicAnnotate::onShapeRotationChanged);
     connect(ui->graphicsView, &AnnotationGraphicsView::multiPointShapeGeometryChanged, this, &PicAnnotate::onMultiPointShapeGeometryChanged);
     connect(ui->graphicsView, &AnnotationGraphicsView::shapeVisibilityChanged, this, &PicAnnotate::onShapeVisibilityChanged);
-    connect(ui->graphicsView, &AnnotationGraphicsView::shapeDeleteRequested, this, &PicAnnotate::onShapeDeleteRequested);
+    connect(ui->graphicsView, &AnnotationGraphicsView::deleteRequested, this, &PicAnnotate::onDeleteRequested);
     connect(annotations, &AnnotationController::frameAnnotationsChanged, this, &PicAnnotate::onFrameAnnotationsChanged);
     connect(annotations, &AnnotationController::tracksChanged, this, &PicAnnotate::onTracksChanged);
     connect(labelPanel, &LabelPanel::currentLabelChanged, this, &PicAnnotate::onCurrentLabelChanged);
@@ -357,9 +404,21 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     // After every action exists: registers icons and default shortcuts, then
     // applies the user's saved overrides.
     actionRegistry = new ActionRegistry(this);
-    registerMainWindowActions(actionRegistry, ui,
-                              {undoAction, redoAction, actionSelectTool, actionPlayPause,
-                               actionShortcuts});
+    CodeActions codeActions;
+    codeActions.undo = undoAction;
+    codeActions.redo = redoAction;
+    codeActions.selectTool = actionSelectTool;
+    codeActions.playPause = actionPlayPause;
+    codeActions.shortcuts = actionShortcuts;
+    codeActions.selectAll = findChild<QAction *>(QStringLiteral("actionSelect_All"));
+    codeActions.copy = findChild<QAction *>(QStringLiteral("actionCopy_Shapes"));
+    codeActions.paste = findChild<QAction *>(QStringLiteral("actionPaste_Shapes"));
+    codeActions.duplicate = findChild<QAction *>(QStringLiteral("actionDuplicate_Shapes"));
+    codeActions.repeatPrevious = findChild<QAction *>(QStringLiteral("actionRepeat_Previous"));
+    codeActions.deleteSelected = findChild<QAction *>(QStringLiteral("actionDelete_Selected"));
+    for (int n = 1; n <= 9; ++n)
+        codeActions.classKeys.append(findChild<QAction *>(QStringLiteral("actionUse_Class_%1").arg(n)));
+    registerMainWindowActions(actionRegistry, ui, codeActions);
 
     // ---- unsaved-changes tracking ------------------------------------------
     //
@@ -1202,7 +1261,9 @@ void PicAnnotate::onSamCommitRequested()
     if (polygon.size() < 3)
         return;
 
-    const int labelId = labelPanel->currentLabelId();
+    const int labelId = labelForNewShape(ShapeType::Polygon);
+    if (labelId == -2)
+        return;
     if (labelId < 0) {
         QMessageBox::information(this, "Segment Anything",
                                  "Select a label in the Labels panel first — a mask has to be "
@@ -1212,6 +1273,7 @@ void PicAnnotate::onSamCommitRequested()
 
     if (!labelAllowsType(labelId, ShapeType::Polygon))
         return;
+    noteLabelUsed(labelId);
 
     AnnoShape shape = AnnoShape::makePolygon(polygon, labelId);
     // Tagged as model output even though the user placed every prompt: the
@@ -1779,14 +1841,49 @@ void PicAnnotate::on_actionEdit_Label_triggered()
     if (!project.hasSource())
         return;
 
-    const int shapeIndex = ui->graphicsView->selectedShapeIndex();
-    if (shapeIndex < 0) {
+    const QVector<int> selected = ui->graphicsView->selectedShapeIndices();
+    if (selected.isEmpty()) {
         QMessageBox::information(this, "Edit Label", "Select an annotation first.");
         return;
     }
 
     const int frameIndex = project.currentIndex();
     const QVector<AnnoShape> shapes = project.resolvedShapes(frameIndex);
+
+    if (selected.size() > 1) {
+        // Several shapes: offer the classes that allow every selected type.
+        QSet<ShapeType> types;
+        for (int index : selected) {
+            if (index >= 0 && index < shapes.size())
+                types.insert(shapes.at(index).type());
+        }
+        QStringList names;
+        QVector<int> ids;
+        for (const LabelClass &label : project.labelSchema().classes()) {
+            const bool allowsAll = std::all_of(types.begin(), types.end(),
+                                               [&label](ShapeType t) { return label.allows(t); });
+            if (allowsAll) {
+                names << label.name;
+                ids << label.id;
+            }
+        }
+        if (names.isEmpty()) {
+            QMessageBox::information(this, "Edit Label",
+                                     "No class allows every type of shape selected.");
+            return;
+        }
+        bool ok = false;
+        const QString chosen = QInputDialog::getItem(
+            this, "Edit Label", tr("Class for the %1 selected shapes:").arg(selected.size()),
+            names, 0, false, &ok);
+        if (!ok || names.indexOf(chosen) < 0)
+            return;
+        relabelShapes(selected, ids.at(names.indexOf(chosen)), QStringLiteral("Edit label"));
+        ui->graphicsView->selectShapes(selected);
+        return;
+    }
+
+    const int shapeIndex = selected.first();
     if (shapeIndex >= shapes.size())
         return;
 
@@ -2106,11 +2203,12 @@ void PicAnnotate::onRectDrawn(const QRectF &imageRect)
     if (!project.hasSource())
         return;
 
-    const int labelId = labelPanel->currentLabelId();
-    if (!labelAllowsType(labelId, ShapeType::Rect))
+    const int labelId = labelForNewShape(ShapeType::Rect);
+    if (labelId == -2 || !labelAllowsType(labelId, ShapeType::Rect))
         return;
 
     annotations->addShape(project.currentIndex(), AnnoShape::makeRect(imageRect, labelId));
+    noteLabelUsed(labelId);
 }
 
 void PicAnnotate::onMultiPointShapeDrawn(ShapeType type, const QVector<QPointF> &points)
@@ -2118,8 +2216,8 @@ void PicAnnotate::onMultiPointShapeDrawn(ShapeType type, const QVector<QPointF> 
     if (!project.hasSource() || points.isEmpty())
         return;
 
-    const int labelId = labelPanel->currentLabelId();
-    if (!labelAllowsType(labelId, type))
+    const int labelId = labelForNewShape(type);
+    if (labelId == -2 || !labelAllowsType(labelId, type))
         return;
 
     AnnoShape shape;
@@ -2141,6 +2239,7 @@ void PicAnnotate::onMultiPointShapeDrawn(ShapeType type, const QVector<QPointF> 
     }
 
     annotations->addShape(project.currentIndex(), shape);
+    noteLabelUsed(labelId);
 }
 
 void PicAnnotate::onShapeGeometryChanged(int shapeIndex, const QRectF &imageRect)
@@ -2193,9 +2292,211 @@ void PicAnnotate::onShapeVisibilityChanged(int shapeIndex, const QVector<int> &v
                            QStringLiteral("Change point visibility"));
 }
 
-void PicAnnotate::onShapeDeleteRequested(int shapeIndex)
+void PicAnnotate::onDeleteRequested(const QVector<int> &shapeIndices)
 {
-    annotations->deleteShape(project.currentIndex(), shapeIndex);
+    if (shapeIndices.isEmpty())
+        return;
+    const int frameIndex = project.currentIndex();
+    if (shapeIndices.size() == 1) {
+        annotations->deleteShape(frameIndex, shapeIndices.first());
+        return;
+    }
+    // Highest index first: each deletion shifts the indices above it.
+    QVector<int> sorted = shapeIndices;
+    std::sort(sorted.begin(), sorted.end(), std::greater<int>());
+    annotations->beginCompound(tr("Delete %1 shapes").arg(sorted.size()));
+    for (int index : std::as_const(sorted))
+        annotations->deleteShape(frameIndex, index);
+    annotations->endCompound();
+}
+
+int PicAnnotate::labelForNewShape(ShapeType type)
+{
+    if (!AppSettings::askClassAfterDrawing())
+        return labelPanel->currentLabelId();
+
+    const int chosen = ClassPicker::pick(this, project.labelSchema(), recentLabelIds, type,
+                                         labelPanel->currentLabelId(), QCursor::pos());
+    if (chosen < 0)
+        return -2;   // cancelled: the shape is discarded
+    labelPanel->setCurrentLabelId(chosen);
+    return chosen;
+}
+
+void PicAnnotate::noteLabelUsed(int labelId)
+{
+    if (labelId < 0)
+        return;
+    recentLabelIds.removeAll(labelId);
+    recentLabelIds.prepend(labelId);
+    while (recentLabelIds.size() > 5)
+        recentLabelIds.removeLast();
+}
+
+int PicAnnotate::relabelShapes(const QVector<int> &shapeIndices, int labelId,
+                               const QString &commandText)
+{
+    const int frameIndex = project.currentIndex();
+    const QVector<AnnoShape> shapes = project.resolvedShapes(frameIndex);
+    const LabelClass *label = project.labelSchema().findClass(labelId);
+    if (!label)
+        return shapeIndices.size();
+
+    int skipped = 0;
+    QList<int> tracksDone;
+    annotations->beginCompound(commandText);
+    for (int index : shapeIndices) {
+        if (index < 0 || index >= shapes.size())
+            continue;
+        const AnnoShape &shape = shapes.at(index);
+        if (!label->allows(shape.type())) {
+            ++skipped;
+            continue;
+        }
+        if (shape.labelId() == labelId)
+            continue;
+        // A track carries one class for all its frames.
+        const ShapeTarget target = project.shapeTargetAt(frameIndex, index);
+        if (target.isTrackShape()) {
+            if (!tracksDone.contains(target.trackId)) {
+                annotations->setTrackLabel(target.trackId, labelId);
+                tracksDone.append(target.trackId);
+            }
+            continue;
+        }
+        AnnoShape updated = shape;
+        updated.setLabelId(labelId);
+        annotations->editShape(frameIndex, index, updated, commandText);
+    }
+    annotations->endCompound();
+    noteLabelUsed(labelId);
+    return skipped;
+}
+
+void PicAnnotate::applyClassKey(int number)
+{
+    const QVector<LabelClass> &classes = project.labelSchema().classes();
+    if (number < 1 || number > classes.size()) {
+        statusBar()->showMessage(tr("There is no class %1 in the Labels list.").arg(number), 3000);
+        return;
+    }
+    const LabelClass &label = classes.at(number - 1);
+    labelPanel->setCurrentLabelId(label.id);
+
+    const QVector<int> selected = ui->graphicsView->selectedShapeIndices();
+    if (selected.isEmpty() || !project.hasSource()) {
+        statusBar()->showMessage(tr("Current class: %1").arg(label.name), 2000);
+        return;
+    }
+    const QVector<int> keep = selected;
+    const int skipped = relabelShapes(selected, label.id, tr("Set class to %1").arg(label.name));
+    ui->graphicsView->selectShapes(keep);
+    statusBar()->showMessage(
+        skipped > 0 ? tr("%1: %2 shape(s) skipped, the class does not allow their type.")
+                          .arg(label.name)
+                          .arg(skipped)
+                    : tr("Set %1 shape(s) to %2.").arg(selected.size()).arg(label.name),
+        3000);
+}
+
+void PicAnnotate::copySelection()
+{
+    const QVector<int> selected = ui->graphicsView->selectedShapeIndices();
+    if (selected.isEmpty() || !project.hasSource())
+        return;
+    const QVector<AnnoShape> shapes = project.resolvedShapes(project.currentIndex());
+    shapeClipboard.clear();
+    for (int index : selected) {
+        if (index < 0 || index >= shapes.size())
+            continue;
+        // A copy is a plain shape on whatever frame it lands on: no track, and
+        // placed by a person.
+        AnnoShape shape = shapes.at(index);
+        shape.setTrackId(-1);
+        shape.setSource(ShapeSource::Manual);
+        QVariantMap attributes = shape.attributes();
+        attributes.remove(QLatin1String(kOccludedAttribute));
+        shape.setAttributes(attributes);
+        shapeClipboard.append(shape);
+    }
+    clipboardFrame = project.currentIndex();
+    statusBar()->showMessage(tr("Copied %1 shape(s).").arg(shapeClipboard.size()), 2000);
+}
+
+void PicAnnotate::pasteShapes(const QVector<AnnoShape> &shapes, bool offsetIfOverlapping,
+                              const QString &commandText)
+{
+    if (shapes.isEmpty() || !project.hasSource())
+        return;
+    const int frameIndex = project.currentIndex();
+
+    // Pasted onto the frame they came from, the copies are nudged so they do
+    // not sit exactly on top of the originals; the nudge goes up-left instead
+    // when down-right would leave the image.
+    QPointF offset;
+    if (offsetIfOverlapping) {
+        QRectF extent;
+        for (const AnnoShape &shape : shapes)
+            extent = extent.united(shape.boundingRect());
+        const QSize size = project.currentFrame().size();
+        offset = QPointF(12, 12);
+        if (extent.right() + 12 > size.width() || extent.bottom() + 12 > size.height())
+            offset = QPointF(-12, -12);
+    }
+
+    const int firstNew = std::as_const(project).annotationsAt(frameIndex).shapes().size();
+    annotations->beginCompound(commandText);
+    for (AnnoShape shape : shapes) {
+        shape.setId(QUuid::createUuid().toString(QUuid::WithoutBraces));
+        if (!offset.isNull()) {
+            if (shape.type() == ShapeType::Rect) {
+                shape.setRect(shape.rect().translated(offset));
+            } else {
+                QVector<QPointF> points = shape.points();
+                for (QPointF &point : points)
+                    point += offset;
+                shape.setPoints(points);
+            }
+        }
+        annotations->addShape(frameIndex, shape);
+    }
+    annotations->endCompound();
+
+    // Frame shapes come before track shapes, so the new ones are a run starting
+    // where the frame's own shapes used to end.
+    QVector<int> pasted;
+    for (int i = 0; i < shapes.size(); ++i)
+        pasted.append(firstNew + i);
+    ui->graphicsView->selectShapes(pasted);
+}
+
+void PicAnnotate::duplicateSelection()
+{
+    const QVector<AnnoShape> savedClipboard = shapeClipboard;
+    const int savedFrame = clipboardFrame;
+    copySelection();
+    pasteShapes(shapeClipboard, true, tr("Duplicate shapes"));
+    // Duplicating does not replace what Ctrl+V would paste.
+    shapeClipboard = savedClipboard;
+    clipboardFrame = savedFrame;
+}
+
+void PicAnnotate::repeatPreviousFrame()
+{
+    const int frameIndex = project.currentIndex();
+    if (!project.hasSource() || frameIndex <= 0)
+        return;
+    // The previous frame's own shapes; its tracks already continue onto this one.
+    QVector<AnnoShape> shapes = std::as_const(project).annotationsAt(frameIndex - 1).shapes();
+    for (AnnoShape &shape : shapes)
+        shape.setSource(ShapeSource::Manual);
+    if (shapes.isEmpty()) {
+        statusBar()->showMessage(tr("The previous frame has no shapes of its own."), 3000);
+        return;
+    }
+    pasteShapes(shapes, false, tr("Repeat previous frame"));
+    statusBar()->showMessage(tr("Copied %1 shape(s) from the previous frame.").arg(shapes.size()),
+                             3000);
 }
 
 void PicAnnotate::onStartTrackingRequested()

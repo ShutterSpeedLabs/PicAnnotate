@@ -34,7 +34,9 @@ AnnotationGraphicsView::AnnotationGraphicsView(QWidget *parent)
 {
     m_scene->addItem(m_imageItem);
     setScene(m_scene);
-    setDragMode(QGraphicsView::NoDrag);
+    // In the Select tool a drag on empty canvas selects every shape it touches.
+    setDragMode(QGraphicsView::RubberBandDrag);
+    setRubberBandSelectionMode(Qt::IntersectsItemShape);
     setRenderHint(QPainter::Antialiasing);
 
     // Set on the scene as well as via the stylesheet: the area outside the image
@@ -497,6 +499,7 @@ void AnnotationGraphicsView::setDrawMode(DrawMode mode)
         clearSamPrompt();
 
     m_drawMode = mode;
+    setDragMode(mode == DrawMode::None ? QGraphicsView::RubberBandDrag : QGraphicsView::NoDrag);
     if (!m_panning && !m_spaceHeld)
         restoreModeCursor();
 }
@@ -935,27 +938,58 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
     QGraphicsView::keyPressEvent(event);
 }
 
-bool AnnotationGraphicsView::deleteSelection()
+bool AnnotationGraphicsView::removeActiveVertex()
 {
-    // A vertex picked on the selected polygon goes first: Delete after clicking
-    // a vertex means that vertex, not the whole shape.
     for (MultiPointShapeItem *item : std::as_const(m_multiPointShapeItems)) {
         if (item->isSelected() && item->activeVertex() >= 0 && item->removeActiveVertex())
             return true;
     }
-    for (RectShapeItem *item : std::as_const(m_rectShapeItems)) {
-        if (item->isSelected()) {
-            emit shapeDeleteRequested(item->shapeIndex());
-            return true;
-        }
-    }
-    for (MultiPointShapeItem *item : std::as_const(m_multiPointShapeItems)) {
-        if (item->isSelected()) {
-            emit shapeDeleteRequested(item->shapeIndex());
-            return true;
-        }
-    }
     return false;
+}
+
+bool AnnotationGraphicsView::deleteSelection()
+{
+    // A vertex picked on the selected polygon goes first: Delete after clicking
+    // a vertex means that vertex, not the whole shape.
+    if (removeActiveVertex())
+        return true;
+    const QVector<int> indices = selectedShapeIndices();
+    if (indices.isEmpty())
+        return false;
+    emit deleteRequested(indices);
+    return true;
+}
+
+QVector<int> AnnotationGraphicsView::selectedShapeIndices() const
+{
+    QVector<int> indices;
+    for (RectShapeItem *item : m_rectShapeItems) {
+        if (item->isSelected())
+            indices.append(item->shapeIndex());
+    }
+    for (MultiPointShapeItem *item : m_multiPointShapeItems) {
+        if (item->isSelected())
+            indices.append(item->shapeIndex());
+    }
+    std::sort(indices.begin(), indices.end());
+    return indices;
+}
+
+void AnnotationGraphicsView::selectShapes(const QVector<int> &shapeIndices)
+{
+    m_scene->clearSelection();
+    for (RectShapeItem *item : m_rectShapeItems)
+        item->setSelected(shapeIndices.contains(item->shapeIndex()));
+    for (MultiPointShapeItem *item : m_multiPointShapeItems)
+        item->setSelected(shapeIndices.contains(item->shapeIndex()));
+}
+
+void AnnotationGraphicsView::selectAllShapes()
+{
+    for (RectShapeItem *item : m_rectShapeItems)
+        item->setSelected(item->isVisible());
+    for (MultiPointShapeItem *item : m_multiPointShapeItems)
+        item->setSelected(item->isVisible());
 }
 
 void AnnotationGraphicsView::keyReleaseEvent(QKeyEvent *event)
