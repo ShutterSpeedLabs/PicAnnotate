@@ -35,6 +35,11 @@ private:
     // lost the object, so without a restart the next update drifts off again.
     std::optional<TrackResult> tryReacquire(const cv::Mat &frame);
 
+    // How much the box's content looks like the object: the better normalised
+    // correlation with either template, the crop scaled to the template's size.
+    // 1 when both templates are too flat to judge.
+    double appearanceSimilarity(const cv::Mat &frame, const cv::Rect &box) const;
+
     cv::Ptr<cv::TrackerNano> m_tracker;
 
     // Two templates for re-acquiring. The first is what the user boxed and
@@ -49,6 +54,12 @@ private:
 
     static constexpr float kLowConfidenceThreshold = 0.3f;
     static constexpr float kTemplateUpdateScore = 0.6f;
+    // NanoTrack's own score is not enough: with the object hidden it can lock
+    // onto background and still report 0.8. A box whose content correlates
+    // with neither template below this counts as lost.
+    static constexpr double kAppearanceThreshold = 0.3;
+    static constexpr double kTemplateUpdateSimilarity = 0.5;
+    static constexpr double kFlatTemplateStdDev = 4.0;
     static constexpr int kTemplateUpdateInterval = 10;
     static constexpr double kReacquireMatchThreshold = 0.6;
     static constexpr int kSearchMargin = 60;
