@@ -23,18 +23,39 @@ RectShapeItem::RectShapeItem(const QRectF &rect, int shapeIndex, const QColor &c
     // the unrotated frame and stay simple.
     setTransformOriginPoint(rect.center());
     setRotation(rotation);
+    applyStyle(color, interpolated);
+}
 
+void RectShapeItem::applyStyle(const QColor &color, bool interpolated)
+{
     if (interpolated) {
         setPen(QPen(color, 1, Qt::DashLine));
         setBrush(Qt::NoBrush);
         setToolTip(QStringLiteral("Interpolated between keyframes — edit to pin a keyframe here"));
-        return;
+    } else {
+        QColor fillColor = color;
+        fillColor.setAlpha(50);
+        setPen(QPen(color, 2));
+        setBrush(fillColor);
+        setToolTip(QString());
     }
+    if (m_labelItem)
+        m_labelItem->setBrush(color);
+}
 
-    QColor fillColor = color;
-    fillColor.setAlpha(50);
-    setPen(QPen(color, 2));
-    setBrush(fillColor);
+void RectShapeItem::applyShape(const QRectF &rect, double rotation, const QColor &color,
+                               bool interpolated)
+{
+    applyStyle(color, interpolated);
+    if (isInteracting())
+        return;
+    if (rect != this->rect()) {
+        prepareGeometryChange();
+        setRect(rect);
+    }
+    setTransformOriginPoint(rect.center());
+    setRotation(rotation);
+    updateLabelPos();
 }
 
 QPointF RectShapeItem::rotationHandlePos() const

@@ -10,6 +10,7 @@
 #include <QGraphicsPixmapItem>
 #include <QGraphicsRectItem>
 #include <QGraphicsScene>
+#include <QHash>
 #include <QGraphicsSimpleTextItem>
 #include <QKeyEvent>
 #include <QLineEdit>
@@ -214,8 +215,32 @@ void AnnotationGraphicsView::clearShapeItems()
 
 void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const LabelSchema &schema)
 {
-    clearShapeItems();
     m_schema = schema;
+
+    // Items are matched to shapes by id and updated in place, so an edit costs
+    // one item rather than a rebuild of the frame, and selection, hover and a
+    // drag in progress all survive it. Only shapes that appeared or vanished
+    // create or delete items. Items without an id cannot be matched and are
+    // always replaced.
+    QHash<QString, RectShapeItem *> oldRects;
+    QHash<QString, MultiPointShapeItem *> oldMulti;
+    QVector<RectShapeItem *> staleRects;
+    QVector<MultiPointShapeItem *> staleMulti;
+    for (RectShapeItem *item : std::as_const(m_rectShapeItems)) {
+        if (item->shapeId().isEmpty() || oldRects.contains(item->shapeId()))
+            staleRects.append(item);
+        else
+            oldRects.insert(item->shapeId(), item);
+    }
+    for (MultiPointShapeItem *item : std::as_const(m_multiPointShapeItems)) {
+        if (item->shapeId().isEmpty() || oldMulti.contains(item->shapeId()))
+            staleMulti.append(item);
+        else
+            oldMulti.insert(item->shapeId(), item);
+    }
+
+    QVector<RectShapeItem *> rects;
+    QVector<MultiPointShapeItem *> multis;
 
     for (int i = 0; i < shapes.size(); ++i) {
         const AnnoShape &shape = shapes.at(i);
@@ -225,17 +250,25 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
         const bool interpolated = shape.source() == ShapeSource::Interpolated;
 
         if (shape.type() == ShapeType::Rect) {
-            auto *item = new RectShapeItem(shape.rect(), i, color, interpolated, shape.rotation());
-            connect(item, &RectShapeItem::geometryChanged, this, &AnnotationGraphicsView::shapeGeometryChanged);
-            connect(item, &RectShapeItem::rotationChanged, this, &AnnotationGraphicsView::shapeRotationChanged);
+            RectShapeItem *item = shape.id().isEmpty() ? nullptr : oldRects.take(shape.id());
+            if (item) {
+                item->applyShape(shape.rect(), shape.rotation(), color, interpolated);
+            } else {
+                item = new RectShapeItem(shape.rect(), i, color, interpolated, shape.rotation());
+                item->setShapeId(shape.id());
+                connect(item, &RectShapeItem::geometryChanged, this, &AnnotationGraphicsView::shapeGeometryChanged);
+                connect(item, &RectShapeItem::rotationChanged, this, &AnnotationGraphicsView::shapeRotationChanged);
+                m_scene->addItem(item);
+            }
+            item->setShapeIndex(i);
             item->setLabelVisible(m_showShapeLabels);
             item->setLabelText(labelTextForShape(shape, schema));
-            m_scene->addItem(item);
-            m_rectShapeItems.append(item);
+            rects.append(item);
             continue;
         }
 
         MultiPointShapeItem::Config config;
+        config.type = shape.type();
         config.closed = shape.type() == ShapeType::Polygon;
         config.interpolated = interpolated;
         config.labelText = labelTextForShape(shape, schema);
@@ -249,15 +282,37 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
             config.showPointNames = m_showPointNames;
         }
 
-        auto *item = new MultiPointShapeItem(shape.points(), shape.visibilityFlags(), i, color, config);
-        connect(item, &MultiPointShapeItem::geometryChanged,
-                this, &AnnotationGraphicsView::multiPointShapeGeometryChanged);
-        connect(item, &MultiPointShapeItem::visibilityChanged,
-                this, &AnnotationGraphicsView::shapeVisibilityChanged);
-        m_scene->addItem(item);
-        m_multiPointShapeItems.append(item);
+        MultiPointShapeItem *item = shape.id().isEmpty() ? nullptr : oldMulti.take(shape.id());
+        if (item && item->shapeType() != shape.type()) {
+            staleMulti.append(item);
+            item = nullptr;
+        }
+        if (item) {
+            item->applyShape(shape.points(), shape.visibilityFlags(), color, config);
+        } else {
+            item = new MultiPointShapeItem(shape.points(), shape.visibilityFlags(), i, color, config);
+            item->setShapeId(shape.id());
+            connect(item, &MultiPointShapeItem::geometryChanged,
+                    this, &AnnotationGraphicsView::multiPointShapeGeometryChanged);
+            connect(item, &MultiPointShapeItem::visibilityChanged,
+                    this, &AnnotationGraphicsView::shapeVisibilityChanged);
+            m_scene->addItem(item);
+        }
+        item->setShapeIndex(i);
+        multis.append(item);
     }
 
+    // Whatever was not matched is gone from the frame.
+    for (RectShapeItem *item : std::as_const(oldRects))
+        staleRects.append(item);
+    for (MultiPointShapeItem *item : std::as_const(oldMulti))
+        staleMulti.append(item);
+    m_rectShapeItems = staleRects;
+    m_multiPointShapeItems = staleMulti;
+    clearShapeItems();
+
+    m_rectShapeItems = rects;
+    m_multiPointShapeItems = multis;
     applyDisplayOptions();
 }
 

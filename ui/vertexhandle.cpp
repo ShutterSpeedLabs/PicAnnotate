@@ -59,11 +59,13 @@ void VertexHandle::mousePressEvent(QGraphicsSceneMouseEvent *event)
         event->accept();
         return;
     }
+    m_owner->handlePressed();
     QGraphicsEllipseItem::mousePressEvent(event);
 }
 
 void VertexHandle::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
 {
     QGraphicsEllipseItem::mouseReleaseEvent(event);
-    m_owner->commitGeometry();
+    // Last: the owner may emit an edit that rebuilds this handle.
+    m_owner->handleReleased();
 }

@@ -1,7 +1,29 @@
 #include "multipointshapeitem.h"
 #include "vertexhandle.h"
 
+#include <QGraphicsScene>
 #include <QPainter>
+#include <QTimer>
+
+namespace {
+
+// Handles are plain QGraphicsItems, so they cannot deleteLater(). One may be
+// the item whose mouse handler led here (dropping a vertex is a click on it),
+// so it is taken out of the scene now and destroyed once the event is over.
+void deleteHandlesLater(const QVector<VertexHandle *> &handles)
+{
+    if (handles.isEmpty())
+        return;
+    for (VertexHandle *handle : handles) {
+        if (QGraphicsScene *scene = handle->scene())
+            scene->removeItem(handle);
+        else
+            handle->setParentItem(nullptr);
+    }
+    QTimer::singleShot(0, [handles] { qDeleteAll(handles); });
+}
+
+} // namespace
 
 MultiPointShapeItem::MultiPointShapeItem(const QVector<QPointF> &points, const QVector<int> &visibility,
                                          int shapeIndex, const QColor &color, const Config &config,
@@ -18,29 +40,76 @@ MultiPointShapeItem::MultiPointShapeItem(const QVector<QPointF> &points, const Q
     while (m_visibility.size() < m_points.size())
         m_visibility.append(static_cast<int>(PointVisibility::Visible));
 
-    for (int i = 0; i < points.size(); ++i) {
+    rebuildHandles();
+    applyLabel();
+}
+
+void MultiPointShapeItem::rebuildHandles()
+{
+    deleteHandlesLater(m_handles);
+    m_handles.clear();
+
+    m_applying = true;
+    for (int i = 0; i < m_points.size(); ++i) {
         auto *handle = new VertexHandle(i, this);
-        handle->setPos(points.at(i));
+        handle->setPos(m_points.at(i));
         m_handles.append(handle);
     }
+    m_applying = false;
     applyHandleStyles();
+}
 
-    if (!m_config.labelText.isEmpty()) {
-        m_labelItem = new QGraphicsSimpleTextItem(m_config.labelText, this);
+void MultiPointShapeItem::applyLabel()
+{
+    if (m_config.labelText.isEmpty()) {
+        delete m_labelItem;
+        m_labelItem = nullptr;
+        return;
+    }
+    if (!m_labelItem) {
+        m_labelItem = new QGraphicsSimpleTextItem(this);
         // Constant on-screen size, and transparent to the mouse so it cannot
         // swallow a click meant for a vertex handle underneath it.
         m_labelItem->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
         m_labelItem->setAcceptedMouseButtons(Qt::NoButton);
-        m_labelItem->setBrush(m_color);
 
         QFont font = m_labelItem->font();
         font.setPointSizeF(8.0);
         font.setBold(true);
         m_labelItem->setFont(font);
-
-        m_labelItem->setVisible(m_config.showLabel);
-        updateLabelPos();
     }
+    m_labelItem->setText(m_config.labelText);
+    m_labelItem->setBrush(m_color);
+    m_labelItem->setVisible(m_config.showLabel);
+    updateLabelPos();
+}
+
+void MultiPointShapeItem::applyShape(const QVector<QPointF> &points, const QVector<int> &visibility,
+                                     const QColor &color, const Config &config)
+{
+    m_color = color;
+    m_config = config;
+
+    if (!m_draggingHandle) {
+        prepareGeometryChange();
+        m_points = points;
+        if (m_handles.size() == m_points.size()) {
+            m_applying = true;
+            for (int i = 0; i < m_handles.size(); ++i)
+                m_handles.at(i)->setPos(m_points.at(i));
+            m_applying = false;
+        } else {
+            rebuildHandles();
+        }
+    }
+
+    m_visibility = visibility;
+    while (m_visibility.size() < m_points.size())
+        m_visibility.append(static_cast<int>(PointVisibility::Visible));
+
+    applyHandleStyles();
+    applyLabel();
+    update();
 }
 
 PointVisibility MultiPointShapeItem::visibilityAt(int index) const
@@ -134,7 +203,7 @@ void MultiPointShapeItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
 
 void MultiPointShapeItem::handleMoved(int index, const QPointF &newPos)
 {
-    if (index < 0 || index >= m_points.size())
+    if (m_applying || index < 0 || index >= m_points.size())
         return;
     prepareGeometryChange();
     m_points[index] = newPos;
@@ -142,9 +211,18 @@ void MultiPointShapeItem::handleMoved(int index, const QPointF &newPos)
     update();
 }
 
-void MultiPointShapeItem::commitGeometry()
+void MultiPointShapeItem::handlePressed()
 {
-    emit geometryChanged(m_shapeIndex, m_points);
+    m_draggingHandle = true;
+    m_pointsAtPress = m_points;
+}
+
+void MultiPointShapeItem::handleReleased()
+{
+    m_draggingHandle = false;
+    // A click that moved nothing commits nothing, rather than an empty undo step.
+    if (m_points != m_pointsAtPress)
+        emit geometryChanged(m_shapeIndex, m_points);
 }
 
 void MultiPointShapeItem::setLabelVisible(bool visible)

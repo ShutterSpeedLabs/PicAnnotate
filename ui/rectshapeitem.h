@@ -20,6 +20,17 @@ public:
                   QGraphicsItem *parent = nullptr);
 
     int shapeIndex() const { return m_shapeIndex; }
+    void setShapeIndex(int index) { m_shapeIndex = index; }
+
+    // Id of the shape this item shows; the view reuses the item while a shape
+    // with this id is on the frame.
+    QString shapeId() const { return m_shapeId; }
+    void setShapeId(const QString &id) { m_shapeId = id; }
+
+    // Brings an existing item up to date. While the user is dragging it the
+    // geometry is left alone: the drag commits its own result on release.
+    void applyShape(const QRectF &rect, double rotation, const QColor &color, bool interpolated);
+    bool isInteracting() const { return m_dragMode != DragMode::None; }
 
     // Class caption drawn above the box. An empty text removes it.
     //
@@ -65,8 +76,10 @@ private:
     QPointF rotationHandlePos() const;
 
     void updateLabelPos();
+    void applyStyle(const QColor &color, bool interpolated);
 
     int m_shapeIndex;
+    QString m_shapeId;
     QGraphicsSimpleTextItem *m_labelItem = nullptr;
     bool m_labelVisible = true;
     DragMode m_dragMode = DragMode::None;
