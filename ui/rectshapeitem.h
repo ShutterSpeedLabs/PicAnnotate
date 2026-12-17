@@ -32,6 +32,10 @@ public:
     void applyShape(const QRectF &rect, double rotation, const QColor &color, bool interpolated);
     bool isInteracting() const { return m_dragMode != DragMode::None; }
 
+    // Moves and resizes keep the box inside this rectangle (unrotated boxes
+    // only); empty means anywhere.
+    void setBounds(const QRectF &bounds) { m_bounds = bounds; }
+
     // Class caption drawn above the box. An empty text removes it.
     //
     // A child QGraphicsSimpleTextItem rather than something painted in paint():
@@ -80,6 +84,7 @@ private:
 
     int m_shapeIndex;
     QString m_shapeId;
+    QRectF m_bounds;
     QGraphicsSimpleTextItem *m_labelItem = nullptr;
     bool m_labelVisible = true;
     DragMode m_dragMode = DragMode::None;

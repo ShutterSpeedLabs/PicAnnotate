@@ -1920,6 +1920,7 @@ void PicAnnotate::applyDisplaySettings()
     ui->graphicsView->setShowShapeLabels(showLabels);
     ui->graphicsView->setShowPointNames(showNames);
     ui->graphicsView->setWheelAction(AppSettings::wheelAction());
+    ui->graphicsView->setClampToImage(AppSettings::clampShapesToImage());
 }
 
 // ---------------------------------------------------------------------------

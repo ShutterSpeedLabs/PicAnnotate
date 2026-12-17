@@ -1,10 +1,12 @@
 #include "annotationgraphicsview.h"
+#include "canvasutil.h"
 #include "multipointshapeitem.h"
 #include "rectshapeitem.h"
 #include "theme.h"
 
 #include <QAbstractSpinBox>
 #include <QApplication>
+#include <QCursor>
 #include <QGraphicsEllipseItem>
 #include <QGraphicsPathItem>
 #include <QGraphicsPixmapItem>
@@ -47,6 +49,32 @@ AnnotationGraphicsView::AnnotationGraphicsView(QWidget *parent)
     setMouseTracking(true);
     viewport()->setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
+
+    // Polygon hit areas are a few screen pixels wide, so they change with zoom.
+    connect(this, &AnnotationGraphicsView::zoomChanged, this, [this] {
+        for (MultiPointShapeItem *item : std::as_const(m_multiPointShapeItems))
+            item->viewScaleChanged();
+    });
+}
+
+void AnnotationGraphicsView::setClampToImage(bool clamp)
+{
+    m_clampToImage = clamp;
+    const QRectF bounds = editBounds();
+    for (RectShapeItem *item : std::as_const(m_rectShapeItems))
+        item->setBounds(bounds);
+    for (MultiPointShapeItem *item : std::as_const(m_multiPointShapeItems))
+        item->setBounds(bounds);
+}
+
+QRectF AnnotationGraphicsView::editBounds() const
+{
+    return m_clampToImage && !m_image.isNull() ? QRectF(m_image.rect()) : QRectF();
+}
+
+QPointF AnnotationGraphicsView::clampToImage(const QPointF &scenePos) const
+{
+    return CanvasUtil::clamp(scenePos, editBounds());
 }
 
 void AnnotationGraphicsView::setImage(const QImage &image)
@@ -261,6 +289,7 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
                 m_scene->addItem(item);
             }
             item->setShapeIndex(i);
+            item->setBounds(editBounds());
             item->setLabelVisible(m_showShapeLabels);
             item->setLabelText(labelTextForShape(shape, schema));
             rects.append(item);
@@ -270,6 +299,7 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
         MultiPointShapeItem::Config config;
         config.type = shape.type();
         config.closed = shape.type() == ShapeType::Polygon;
+        config.bounds = editBounds();
         config.interpolated = interpolated;
         config.labelText = labelTextForShape(shape, schema);
         config.showLabel = m_showShapeLabels;
@@ -473,7 +503,7 @@ void AnnotationGraphicsView::setDrawMode(DrawMode mode)
 
 QRectF AnnotationGraphicsView::rubberBandRect(const QPointF &start, const QPointF &current) const
 {
-    QRectF rect(start, current);
+    QRectF rect(start, clampToImage(current));
     if (m_drawMode == DrawMode::Square) {
         const qreal side = qMax(qAbs(rect.width()), qAbs(rect.height()));
         rect.setWidth(rect.width() < 0 ? -side : side);
@@ -652,22 +682,46 @@ void AnnotationGraphicsView::mousePressEvent(QMouseEvent *event)
         switch (m_drawMode) {
         case DrawMode::Rect:
         case DrawMode::Square:
-            m_rubberBandStart = mapToScene(event->pos());
+            m_rubberBandStart = clampToImage(mapToScene(event->pos()));
             m_rubberBand = new QGraphicsRectItem(QRectF(m_rubberBandStart, QSizeF(0, 0)));
             m_rubberBand->setPen(QPen(Qt::yellow, 1, Qt::DashLine));
             m_scene->addItem(m_rubberBand);
             return;
         case DrawMode::Polygon:
-        case DrawMode::Polyline:
-            m_pendingPoints.append(mapToScene(event->pos()));
-            updatePendingPathItem(mapToScene(event->pos()));
+        case DrawMode::Polyline: {
+            // Clicking the first point again closes a polygon, the way most
+            // editors do; Enter and double-click still work too.
+            if (m_drawMode == DrawMode::Polygon && m_pendingPoints.size() >= 3) {
+                const QPointF first = mapFromScene(m_pendingPoints.first());
+                if (std::hypot(first.x() - event->pos().x(), first.y() - event->pos().y()) <= 8.0) {
+                    finishPendingShape();
+                    return;
+                }
+            }
+            const QPointF point = clampToImage(mapToScene(event->pos()));
+            m_pendingPoints.append(point);
+            if (!m_pendingStartMarker) {
+                m_pendingStartMarker = new QGraphicsEllipseItem(-5, -5, 10, 10);
+                m_pendingStartMarker->setPen(QPen(Qt::yellow, 1.5));
+                m_pendingStartMarker->setBrush(Qt::NoBrush);
+                m_pendingStartMarker->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
+                m_pendingStartMarker->setAcceptedMouseButtons(Qt::NoButton);
+                m_pendingStartMarker->setPos(point);
+                m_scene->addItem(m_pendingStartMarker);
+            }
+            updatePendingPathItem(point);
             return;
+        }
         case DrawMode::Keypoint:
-            emit multiPointShapeDrawn(ShapeType::Keypoint, {mapToScene(event->pos())});
+            emit multiPointShapeDrawn(ShapeType::Keypoint,
+                                      {clampToImage(mapToScene(event->pos()))});
             return;
         case DrawMode::Skeleton: {
             const KeypointTemplate tmpl = m_schema.templateForClass(m_activeLabelId);
-            emit multiPointShapeDrawn(ShapeType::Skeleton, tmpl.layoutAt(mapToScene(event->pos())));
+            QVector<QPointF> points = tmpl.layoutAt(clampToImage(mapToScene(event->pos())));
+            for (QPointF &point : points)
+                point = clampToImage(point);
+            emit multiPointShapeDrawn(ShapeType::Skeleton, points);
             return;
         }
         case DrawMode::Sam:
@@ -698,7 +752,13 @@ void AnnotationGraphicsView::mouseMoveEvent(QMouseEvent *event)
         return;
     }
     if (!m_pendingPoints.isEmpty()) {
-        updatePendingPathItem(mapToScene(event->pos()));
+        updatePendingPathItem(clampToImage(mapToScene(event->pos())));
+        return;
+    }
+    // While a drawing tool is active a click draws, so shapes must not offer
+    // their move cursor or hover feedback as if it would grab them.
+    if (m_drawMode != DrawMode::None) {
+        event->accept();
         return;
     }
     QGraphicsView::mouseMoveEvent(event);
@@ -786,6 +846,11 @@ void AnnotationGraphicsView::cancelPendingShape()
         delete m_pendingPathItem;
         m_pendingPathItem = nullptr;
     }
+    if (m_pendingStartMarker) {
+        m_scene->removeItem(m_pendingStartMarker);
+        delete m_pendingStartMarker;
+        m_pendingStartMarker = nullptr;
+    }
     m_pendingPoints.clear();
 }
 
@@ -847,6 +912,15 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
             finishPendingShape();
             return;
         }
+        if (event->key() == Qt::Key_Backspace) {
+            // Take back the last point; with none left the shape is abandoned.
+            m_pendingPoints.removeLast();
+            if (m_pendingPoints.isEmpty())
+                cancelPendingShape();
+            else
+                updatePendingPathItem(clampToImage(mapToScene(mapFromGlobal(QCursor::pos()))));
+            return;
+        }
     }
 
     if (event->key() == Qt::Key_Escape) {
@@ -856,21 +930,32 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
         return;
     }
 
-    if (event->key() == Qt::Key_Delete) {
-        for (RectShapeItem *item : m_rectShapeItems) {
-            if (item->isSelected()) {
-                emit shapeDeleteRequested(item->shapeIndex());
-                return;
-            }
-        }
-        for (MultiPointShapeItem *item : m_multiPointShapeItems) {
-            if (item->isSelected()) {
-                emit shapeDeleteRequested(item->shapeIndex());
-                return;
-            }
+    if (event->key() == Qt::Key_Delete && deleteSelection())
+        return;
+    QGraphicsView::keyPressEvent(event);
+}
+
+bool AnnotationGraphicsView::deleteSelection()
+{
+    // A vertex picked on the selected polygon goes first: Delete after clicking
+    // a vertex means that vertex, not the whole shape.
+    for (MultiPointShapeItem *item : std::as_const(m_multiPointShapeItems)) {
+        if (item->isSelected() && item->activeVertex() >= 0 && item->removeActiveVertex())
+            return true;
+    }
+    for (RectShapeItem *item : std::as_const(m_rectShapeItems)) {
+        if (item->isSelected()) {
+            emit shapeDeleteRequested(item->shapeIndex());
+            return true;
         }
     }
-    QGraphicsView::keyPressEvent(event);
+    for (MultiPointShapeItem *item : std::as_const(m_multiPointShapeItems)) {
+        if (item->isSelected()) {
+            emit shapeDeleteRequested(item->shapeIndex());
+            return true;
+        }
+    }
+    return false;
 }
 
 void AnnotationGraphicsView::keyReleaseEvent(QKeyEvent *event)

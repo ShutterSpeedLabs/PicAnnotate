@@ -36,6 +36,10 @@ void setShowShapeLabels(bool show);
 bool showKeypointNames();
 void setShowKeypointNames(bool show);
 
+// Keep drawn and edited shapes inside the image.
+bool clampShapesToImage();
+void setClampShapesToImage(bool clamp);
+
 // What the plain mouse wheel does over the canvas. Ctrl+wheel always zooms,
 // whichever is chosen, so zooming is never more than a modifier away.
 enum class WheelAction { Zoom = 0, Scroll = 1, StepFrames = 2 };

@@ -76,6 +76,9 @@ public:
     // What the plain wheel does; Ctrl+wheel always zooms.
     void setWheelAction(AppSettings::WheelAction action) { m_wheelAction = action; }
 
+    // Keep new and edited shapes inside the image.
+    void setClampToImage(bool clamp);
+
     void setDrawMode(DrawMode mode);
     DrawMode drawMode() const { return m_drawMode; }
 
@@ -158,6 +161,15 @@ private:
     void restoreModeCursor();
     void reportCursor(const QPoint &viewportPos);
 
+    // The rectangle shapes are kept inside: the image, or nothing when clamping
+    // is off.
+    QRectF editBounds() const;
+    QPointF clampToImage(const QPointF &scenePos) const;
+
+    // Deletes the clicked vertex of the selected polygon, or else the selected
+    // shape. Returns whether anything was asked for.
+    bool deleteSelection();
+
     QRectF rubberBandRect(const QPointF &start, const QPointF &current) const;
     void updatePendingPathItem(const QPointF &cursorPos);
     void finishPendingShape();
@@ -224,6 +236,9 @@ private:
 
     QVector<QPointF> m_pendingPoints;
     QGraphicsPathItem *m_pendingPathItem = nullptr;
+    // Ring on a polygon's first point: clicking it closes the polygon.
+    QGraphicsEllipseItem *m_pendingStartMarker = nullptr;
+    bool m_clampToImage = true;
 
     // Copy of the schema from the last setShapes(), needed when a new skeleton is
     // placed and its template has to be resolved from the active label.

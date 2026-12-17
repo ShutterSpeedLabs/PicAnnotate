@@ -35,6 +35,7 @@ private:
     QCheckBox *m_showKeypointNames;
     QCheckBox *m_restoreLayout;
     QComboBox *m_wheelAction;
+    QCheckBox *m_clampShapes;
 
     QDoubleSpinBox *m_confidence;
     QDoubleSpinBox *m_nms;

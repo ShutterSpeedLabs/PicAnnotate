@@ -16,7 +16,9 @@ public:
 
     // Restyles the handle to show whether the point is visible, occluded, or not
     // labeled at all — the COCO `v` value the exporters read.
-    void setVisibilityState(PointVisibility visibility, const QColor &shapeColor);
+    // `active` marks the vertex last clicked, which Delete removes.
+    void setVisibilityState(PointVisibility visibility, const QColor &shapeColor,
+                            bool active = false);
 
 protected:
     QVariant itemChange(GraphicsItemChange change, const QVariant &value) override;

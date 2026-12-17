@@ -1,4 +1,5 @@
 #include "rectshapeitem.h"
+#include "canvasutil.h"
 
 #include <QGraphicsSimpleTextItem>
 
@@ -9,6 +10,7 @@
 #include <QPen>
 #include <QStyleOptionGraphicsItem>
 
+#include <algorithm>
 #include <cmath>
 
 RectShapeItem::RectShapeItem(const QRectF &rect, int shapeIndex, const QColor &color,
@@ -28,14 +30,19 @@ RectShapeItem::RectShapeItem(const QRectF &rect, int shapeIndex, const QColor &c
 
 void RectShapeItem::applyStyle(const QColor &color, bool interpolated)
 {
+    // Cosmetic pens keep a constant on-screen width at any zoom.
     if (interpolated) {
-        setPen(QPen(color, 1, Qt::DashLine));
+        QPen pen(color, 1, Qt::DashLine);
+        pen.setCosmetic(true);
+        setPen(pen);
         setBrush(Qt::NoBrush);
         setToolTip(QStringLiteral("Interpolated between keyframes — edit to pin a keyframe here"));
     } else {
         QColor fillColor = color;
         fillColor.setAlpha(50);
-        setPen(QPen(color, 2));
+        QPen pen(color, 2);
+        pen.setCosmetic(true);
+        setPen(pen);
         setBrush(fillColor);
         setToolTip(QString());
     }
@@ -151,8 +158,14 @@ Qt::CursorShape RectShapeItem::cursorForDragMode(DragMode mode)
 
 void RectShapeItem::mousePressEvent(QGraphicsSceneMouseEvent *event)
 {
-    setSelected(true);
-    m_dragMode = hitTest(event->pos());
+    if (event->button() != Qt::LeftButton) {
+        event->ignore();
+        return;
+    }
+    // Selection as the default handler does it: a plain click selects this box
+    // alone, Ctrl+click toggles it.
+    CanvasUtil::selectOnPress(this, event->modifiers());
+    m_dragMode = isSelected() ? hitTest(event->pos()) : DragMode::None;
     m_dragStartRect = rect();
     m_dragStartPos = event->pos();
     m_dragStartRotation = rotation();
@@ -210,8 +223,21 @@ void RectShapeItem::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
         break;
     }
 
+    newRect = newRect.normalized();
+    if (!m_bounds.isEmpty() && qFuzzyIsNull(rotation())) {
+        if (m_dragMode == DragMode::Move) {
+            // Slide back inside rather than shrinking.
+            const double maxLeft = std::max(m_bounds.left(), m_bounds.right() - newRect.width());
+            const double maxTop = std::max(m_bounds.top(), m_bounds.bottom() - newRect.height());
+            newRect.moveLeft(std::clamp(newRect.left(), m_bounds.left(), maxLeft));
+            newRect.moveTop(std::clamp(newRect.top(), m_bounds.top(), maxTop));
+        } else {
+            newRect = newRect.intersected(m_bounds);
+        }
+    }
+
     prepareGeometryChange();
-    setRect(newRect.normalized());
+    setRect(newRect);
     // Keep rotating about the box's own middle as it is resized.
     setTransformOriginPoint(rect().center());
     updateLabelPos();

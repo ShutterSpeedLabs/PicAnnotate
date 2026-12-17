@@ -146,6 +146,7 @@ HEADERS += \
     ui/recentpaths.h \
     mainwindowactions.h \
     ui/actionregistry.h \
+    ui/canvasutil.h \
     ui/rectshapeitem.h \
     ui/shortcutsdialog.h \
     ui/statusinfo.h \

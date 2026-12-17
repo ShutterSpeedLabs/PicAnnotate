@@ -1,15 +1,24 @@
 #include "multipointshapeitem.h"
+#include "canvasutil.h"
 #include "vertexhandle.h"
 
 #include <QGraphicsScene>
+#include <QGraphicsSceneMouseEvent>
+#include <QGraphicsSimpleTextItem>
 #include <QPainter>
+#include <QPainterPathStroker>
+#include <QStyleOptionGraphicsItem>
 #include <QTimer>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
 
 namespace {
 
 // Handles are plain QGraphicsItems, so they cannot deleteLater(). One may be
-// the item whose mouse handler led here (dropping a vertex is a click on it),
-// so it is taken out of the scene now and destroyed once the event is over.
+// the item whose mouse handler led here, so it is taken out of the scene now
+// and destroyed once the event is over.
 void deleteHandlesLater(const QVector<VertexHandle *> &handles)
 {
     if (handles.isEmpty())
@@ -21,6 +30,22 @@ void deleteHandlesLater(const QVector<VertexHandle *> &handles)
             handle->setParentItem(nullptr);
     }
     QTimer::singleShot(0, [handles] { qDeleteAll(handles); });
+}
+
+QPointF closestOnSegment(const QPointF &a, const QPointF &b, const QPointF &p)
+{
+    const QPointF ab = b - a;
+    const double lengthSquared = ab.x() * ab.x() + ab.y() * ab.y();
+    if (lengthSquared <= 0.0)
+        return a;
+    const double t = std::clamp(((p.x() - a.x()) * ab.x() + (p.y() - a.y()) * ab.y()) / lengthSquared,
+                                0.0, 1.0);
+    return a + ab * t;
+}
+
+double distance(const QPointF &a, const QPointF &b)
+{
+    return std::hypot(a.x() - b.x(), a.y() - b.y());
 }
 
 } // namespace
@@ -36,12 +61,23 @@ MultiPointShapeItem::MultiPointShapeItem(const QVector<QPointF> &points, const Q
     , m_visibility(visibility)
 {
     setFlag(QGraphicsItem::ItemIsSelectable, true);
+    setCursor(Qt::SizeAllCursor);
 
     while (m_visibility.size() < m_points.size())
         m_visibility.append(static_cast<int>(PointVisibility::Visible));
 
     rebuildHandles();
     applyLabel();
+}
+
+bool MultiPointShapeItem::canEditPoints() const
+{
+    return m_config.type == ShapeType::Polygon || m_config.type == ShapeType::Polyline;
+}
+
+int MultiPointShapeItem::minimumPoints() const
+{
+    return m_config.type == ShapeType::Polygon ? 3 : 2;
 }
 
 void MultiPointShapeItem::rebuildHandles()
@@ -57,6 +93,14 @@ void MultiPointShapeItem::rebuildHandles()
     }
     m_applying = false;
     applyHandleStyles();
+}
+
+void MultiPointShapeItem::moveHandlesToPoints()
+{
+    m_applying = true;
+    for (int i = 0; i < m_handles.size() && i < m_points.size(); ++i)
+        m_handles.at(i)->setPos(m_points.at(i));
+    m_applying = false;
 }
 
 void MultiPointShapeItem::applyLabel()
@@ -90,16 +134,15 @@ void MultiPointShapeItem::applyShape(const QVector<QPointF> &points, const QVect
     m_color = color;
     m_config = config;
 
-    if (!m_draggingHandle) {
+    if (!isInteracting()) {
         prepareGeometryChange();
         m_points = points;
         if (m_handles.size() == m_points.size()) {
-            m_applying = true;
-            for (int i = 0; i < m_handles.size(); ++i)
-                m_handles.at(i)->setPos(m_points.at(i));
-            m_applying = false;
+            moveHandlesToPoints();
         } else {
             rebuildHandles();
+            if (m_activeVertex >= m_points.size())
+                m_activeVertex = -1;
         }
     }
 
@@ -112,6 +155,20 @@ void MultiPointShapeItem::applyShape(const QVector<QPointF> &points, const QVect
     update();
 }
 
+void MultiPointShapeItem::setBounds(const QRectF &bounds)
+{
+    m_config.bounds = bounds;
+}
+
+QPointF MultiPointShapeItem::clampToBounds(const QPointF &point) const
+{
+    // Stored points are shown where they are, even outside the bounds; only
+    // the user's own drags are kept inside.
+    if (m_applying)
+        return point;
+    return CanvasUtil::clamp(point, m_config.bounds);
+}
+
 PointVisibility MultiPointShapeItem::visibilityAt(int index) const
 {
     if (index < 0 || index >= m_visibility.size())
@@ -122,7 +179,7 @@ PointVisibility MultiPointShapeItem::visibilityAt(int index) const
 void MultiPointShapeItem::applyHandleStyles()
 {
     for (int i = 0; i < m_handles.size(); ++i) {
-        m_handles.at(i)->setVisibilityState(visibilityAt(i), m_color);
+        m_handles.at(i)->setVisibilityState(visibilityAt(i), m_color, i == m_activeVertex);
         if (i < m_config.pointNames.size()) {
             m_handles.at(i)->setToolTip(QStringLiteral("%1 — %2")
                                             .arg(m_config.pointNames.at(i),
@@ -150,19 +207,73 @@ QRectF MultiPointShapeItem::boundingRect() const
         minY = qMin(minY, p.y());
         maxY = qMax(maxY, p.y());
     }
-    return QRectF(minX, minY, maxX - minX, maxY - minY).adjusted(-10, -10, 10, 10);
+    // Room for the hit tolerance, which is in screen pixels.
+    const qreal margin = 10.0 + kHitTolerancePx * CanvasUtil::scenePerPixel(this);
+    return QRectF(minX, minY, maxX - minX, maxY - minY).adjusted(-margin, -margin, margin, margin);
 }
 
-void MultiPointShapeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *)
+void MultiPointShapeItem::viewScaleChanged()
+{
+    prepareGeometryChange();
+}
+
+QPainterPath MultiPointShapeItem::outlinePath() const
+{
+    QPainterPath path;
+    if (m_points.isEmpty())
+        return path;
+
+    if (!m_config.edges.isEmpty()) {
+        for (const auto &edge : m_config.edges) {
+            if (edge.first >= m_points.size() || edge.second >= m_points.size())
+                continue;
+            path.moveTo(m_points.at(edge.first));
+            path.lineTo(m_points.at(edge.second));
+        }
+        return path;
+    }
+
+    path.moveTo(m_points.first());
+    for (int i = 1; i < m_points.size(); ++i)
+        path.lineTo(m_points.at(i));
+    if (m_config.closed && m_points.size() >= 3)
+        path.closeSubpath();
+    return path;
+}
+
+QPainterPath MultiPointShapeItem::shape() const
+{
+    // What a click hits: the outline give or take a few screen pixels, plus the
+    // inside of a polygon. The bounding box would also catch clicks well away
+    // from a thin diagonal shape and steal them from whatever is underneath.
+    QPainterPathStroker stroker;
+    stroker.setWidth(2.0 * kHitTolerancePx * CanvasUtil::scenePerPixel(this));
+    stroker.setCapStyle(Qt::RoundCap);
+    stroker.setJoinStyle(Qt::RoundJoin);
+    QPainterPath hit = stroker.createStroke(outlinePath());
+    hit.setFillRule(Qt::WindingFill);
+    if (m_config.closed && m_points.size() >= 3)
+        hit.addPolygon(QPolygonF(m_points));
+    return hit;
+}
+
+void MultiPointShapeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *)
 {
     if (m_points.size() < 2)
         return;
 
-    const QPen solidPen(m_color, m_config.interpolated ? 1 : 2,
-                        m_config.interpolated ? Qt::DashLine : Qt::SolidLine);
-    // An edge touching an occluded joint is drawn dashed so the annotator can see
+    const bool selected = option->state & QStyle::State_Selected;
+
+    // Cosmetic pens keep a constant on-screen width, so outlines stay visible on
+    // a zoomed-out 4K frame and do not turn into bars when zoomed in.
+    const qreal width = (m_config.interpolated ? 1.0 : 2.0) + (selected ? 1.0 : 0.0);
+    QPen solidPen(selected ? m_color.lighter(130) : m_color, width,
+                  m_config.interpolated ? Qt::DashLine : Qt::SolidLine);
+    solidPen.setCosmetic(true);
+    // An edge touching an occluded joint is drawn dotted so the annotator can see
     // at a glance which parts of the pose are inferred rather than observed.
     QPen occludedPen(m_color, 1, Qt::DotLine);
+    occludedPen.setCosmetic(true);
 
     const auto isDrawable = [this](int index) {
         return visibilityAt(index) != PointVisibility::NotLabeled;
@@ -180,12 +291,16 @@ void MultiPointShapeItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
             painter->setPen(occluded ? occludedPen : solidPen);
             painter->drawLine(m_points.at(edge.first), m_points.at(edge.second));
         }
+    } else if (m_config.closed) {
+        QColor fill = m_color;
+        fill.setAlpha(m_config.interpolated ? 18 : (selected ? 70 : 40));
+        painter->setPen(solidPen);
+        painter->setBrush(fill);
+        painter->drawPolygon(QPolygonF(m_points));
     } else {
         painter->setPen(solidPen);
-        for (int i = 0; i + 1 < m_points.size(); ++i)
-            painter->drawLine(m_points.at(i), m_points.at(i + 1));
-        if (m_config.closed)
-            painter->drawLine(m_points.last(), m_points.first());
+        painter->setBrush(Qt::NoBrush);
+        painter->drawPolyline(QPolygonF(m_points));
     }
 
     if (m_config.showPointNames && !m_config.pointNames.isEmpty()) {
@@ -201,6 +316,8 @@ void MultiPointShapeItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
     }
 }
 
+// ---- point editing ------------------------------------------------------------
+
 void MultiPointShapeItem::handleMoved(int index, const QPointF &newPos)
 {
     if (m_applying || index < 0 || index >= m_points.size())
@@ -211,18 +328,166 @@ void MultiPointShapeItem::handleMoved(int index, const QPointF &newPos)
     update();
 }
 
-void MultiPointShapeItem::handlePressed()
+void MultiPointShapeItem::handlePressed(int index, Qt::KeyboardModifiers modifiers)
 {
+    CanvasUtil::selectOnPress(this, modifiers);
+    m_activeVertex = index;
+    applyHandleStyles();
     m_draggingHandle = true;
     m_pointsAtPress = m_points;
 }
 
 void MultiPointShapeItem::handleReleased()
 {
+    // A Shift+click that removed a vertex never started a drag.
+    if (!m_draggingHandle)
+        return;
     m_draggingHandle = false;
     // A click that moved nothing commits nothing, rather than an empty undo step.
     if (m_points != m_pointsAtPress)
         emit geometryChanged(m_shapeIndex, m_points);
+}
+
+bool MultiPointShapeItem::removeVertex(int index)
+{
+    if (!canEditPoints() || index < 0 || index >= m_points.size()
+        || m_points.size() <= minimumPoints()) {
+        return false;
+    }
+    QVector<QPointF> points = m_points;
+    points.remove(index);
+    m_activeVertex = -1;
+    // Not emitted from inside the click that asked for it: the edit rebuilds
+    // the handles, and the clicked one must not leave the scene while the
+    // scene is still delivering that click to it.
+    QTimer::singleShot(0, this, [this, points] { emit geometryChanged(m_shapeIndex, points); });
+    return true;
+}
+
+bool MultiPointShapeItem::removeActiveVertex()
+{
+    return isSelected() && removeVertex(m_activeVertex);
+}
+
+int MultiPointShapeItem::edgeAt(const QPointF &pos, QPointF *onEdge) const
+{
+    const int n = m_points.size();
+    if (n < 2)
+        return -1;
+    const int edgeCount = (m_config.closed && n >= 3) ? n : n - 1;
+    const double tolerance = kHitTolerancePx * CanvasUtil::scenePerPixel(this);
+
+    int best = -1;
+    double bestDistance = std::numeric_limits<double>::max();
+    for (int i = 0; i < edgeCount; ++i) {
+        const QPointF candidate = closestOnSegment(m_points.at(i), m_points.at((i + 1) % n), pos);
+        const double d = distance(candidate, pos);
+        if (d < bestDistance) {
+            bestDistance = d;
+            best = i;
+            if (onEdge)
+                *onEdge = candidate;
+        }
+    }
+    return bestDistance <= tolerance ? best : -1;
+}
+
+bool MultiPointShapeItem::insertVertexAt(const QPointF &pos)
+{
+    if (!canEditPoints())
+        return false;
+    QPointF onEdge;
+    const int edge = edgeAt(pos, &onEdge);
+    if (edge < 0)
+        return false;
+
+    QVector<QPointF> points = m_points;
+    points.insert(edge + 1, CanvasUtil::clamp(onEdge, m_config.bounds));
+    m_activeVertex = edge + 1;
+    emit geometryChanged(m_shapeIndex, points);
+    return true;
+}
+
+void MultiPointShapeItem::mousePressEvent(QGraphicsSceneMouseEvent *event)
+{
+    if (event->button() != Qt::LeftButton) {
+        event->ignore();
+        return;
+    }
+
+    if (event->modifiers().testFlag(Qt::AltModifier) && insertVertexAt(event->pos())) {
+        event->accept();
+        return;
+    }
+
+    CanvasUtil::selectOnPress(this, event->modifiers());
+    if (m_activeVertex >= 0) {
+        m_activeVertex = -1;
+        applyHandleStyles();
+    }
+
+    // A Ctrl+click that just deselected the shape does not also start a move.
+    if (isSelected() && m_points.size() >= 2) {
+        m_movingBody = true;
+        m_moveStartScene = event->scenePos();
+        m_pointsAtPress = m_points;
+    }
+    event->accept();
+}
+
+void MultiPointShapeItem::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
+{
+    if (!m_movingBody)
+        return;
+
+    QPointF delta = event->scenePos() - m_moveStartScene;
+    const QRectF &bounds = m_config.bounds;
+    if (!bounds.isEmpty() && !m_pointsAtPress.isEmpty()) {
+        // Keep the whole shape inside by limiting how far it may travel.
+        const QRectF extent = QPolygonF(m_pointsAtPress).boundingRect();
+        const double minDx = bounds.left() - extent.left();
+        const double maxDx = bounds.right() - extent.right();
+        const double minDy = bounds.top() - extent.top();
+        const double maxDy = bounds.bottom() - extent.bottom();
+        delta.setX(minDx <= maxDx ? std::clamp(delta.x(), minDx, maxDx) : minDx);
+        delta.setY(minDy <= maxDy ? std::clamp(delta.y(), minDy, maxDy) : minDy);
+    }
+
+    prepareGeometryChange();
+    for (int i = 0; i < m_points.size() && i < m_pointsAtPress.size(); ++i)
+        m_points[i] = m_pointsAtPress.at(i) + delta;
+    moveHandlesToPoints();
+    updateLabelPos();
+    update();
+}
+
+void MultiPointShapeItem::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
+{
+    Q_UNUSED(event);
+    if (!m_movingBody)
+        return;
+    m_movingBody = false;
+    // Emitted last: the handler may update this item.
+    if (m_points != m_pointsAtPress)
+        emit geometryChanged(m_shapeIndex, m_points);
+}
+
+void MultiPointShapeItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton && insertVertexAt(event->pos())) {
+        event->accept();
+        return;
+    }
+    QGraphicsObject::mouseDoubleClickEvent(event);
+}
+
+QVariant MultiPointShapeItem::itemChange(GraphicsItemChange change, const QVariant &value)
+{
+    if (change == ItemSelectedHasChanged && !value.toBool() && m_activeVertex >= 0) {
+        m_activeVertex = -1;
+        applyHandleStyles();
+    }
+    return QGraphicsObject::itemChange(change, value);
 }
 
 void MultiPointShapeItem::setLabelVisible(bool visible)

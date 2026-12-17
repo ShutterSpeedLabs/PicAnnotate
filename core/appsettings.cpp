@@ -13,6 +13,7 @@ const char *kShowShapeLabels = "ui/showShapeLabels";
 const char *kShowKeypointNames = "ui/showKeypointNames";
 const char *kRestoreLayout = "ui/restoreLayout";
 const char *kWheelAction = "canvas/wheelAction";
+const char *kClampShapes = "canvas/clampShapesToImage";
 const char *kDetectorConfidence = "ai/detectorConfidence";
 const char *kDetectorNms = "ai/detectorNmsThreshold";
 
@@ -43,6 +44,16 @@ double readClampedDouble(const char *key, double fallback, double lo, double hi)
 } // namespace
 
 namespace AppSettings {
+
+bool clampShapesToImage()
+{
+    return readBool(kClampShapes, true);
+}
+
+void setClampShapesToImage(bool clamp)
+{
+    writeBool(kClampShapes, clamp);
+}
 
 WheelAction wheelAction()
 {
