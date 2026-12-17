@@ -24,6 +24,7 @@ SOURCES += \
     ai/modelmanager.cpp \
     ai/modelregistry.cpp \
     ai/modelspec.cpp \
+    ai/onnxmetadata.cpp \
     ai/onnxsession.cpp \
     ai/predictioncontroller.cpp \
     ai/predictionstore.cpp \
@@ -85,6 +86,7 @@ HEADERS += \
     ai/modelmanager.h \
     ai/modelregistry.h \
     ai/modelspec.h \
+    ai/onnxmetadata.h \
     ai/onnxsession.h \
     ai/prediction.h \
     ai/predictioncontroller.h \

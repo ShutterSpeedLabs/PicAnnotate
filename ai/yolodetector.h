@@ -26,6 +26,14 @@
 // Note the transposition relative to YOLOv5: attributes are the *rows* and
 // anchors the columns, so the decode reads down columns.
 //
+// End-to-end (NMS-free) exports — YOLOv10, YOLO26 — instead emit final boxes:
+//
+//   detect   output0  [1, N, 6]                   x1 y1 x2 y2 score class
+//   segment  output0  [1, N, 6 + 32]              ...plus 32 mask coefficients
+//
+// with N the export's maximum detection count (300 by default). The layout is
+// told apart by whether either axis equals the anchor count for the input size.
+//
 // Not thread-safe — cv::dnn::Net::forward mutates the net. AutoAnnotator gives
 // its worker thread its own instance.
 class YoloDetector
@@ -56,9 +64,16 @@ public:
 
     // Number of classes the loaded graph actually predicts, which is not always
     // what the catalogue's label set says — a fine-tuned model reuses the
-    // architecture with a different class count.
+    // architecture with a different class count. 0 for an end-to-end model
+    // with no names in its metadata, whose class count the outputs do not show.
     int classCount() const { return m_classCount; }
     QStringList classNames() const { return m_classNames; }
+    bool isEndToEnd() const { return m_endToEnd; }
+
+    // Where the class names came from, for the UI to show: the model file's
+    // own metadata, the catalogue, or neither ("class 0", "class 1", ...).
+    enum class NameSource { Metadata, Catalogue, Generic };
+    NameSource nameSource() const { return m_nameSource; }
 
     // Runs on a BGR image and returns detections in that image's pixel
     // coordinates. Returns an empty vector and sets `error` on failure; an empty
@@ -83,6 +98,16 @@ private:
     // the export put anchors first.
     cv::Mat headAsAttributeMajor(const cv::Mat &head) const;
 
+    // Boxes, scores and mask coefficients from an end-to-end head. No NMS: the
+    // model has already done it.
+    QVector<Detection> decodeEndToEnd(const cv::Mat &head, const cv::Mat &proto,
+                                      const cv::Mat &bgrImage,
+                                      const ImageBlob::LetterboxTransform &transform,
+                                      const Options &options) const;
+
+    // Name for a class index, "class N" when the list does not cover it.
+    QString classNameFor(int classIndex) const;
+
     // Mask for one detection, decoded from its coefficients and the prototypes
     // and cropped to its box. Empty when the mask has no foreground.
     QVector<QPointF> decodeMask(const cv::Mat &proto, const float *coefficients,
@@ -93,6 +118,8 @@ private:
     cv::dnn::Net m_net;
     bool m_loaded = false;
     bool m_segmentation = false;
+    bool m_endToEnd = false;
+    NameSource m_nameSource = NameSource::Generic;
 
     QString m_modelPath;
     QString m_modelId;
