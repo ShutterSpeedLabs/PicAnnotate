@@ -47,6 +47,7 @@ SOURCES += \
     core/tracktimeline.cpp \
     core/videoframesource.cpp \
     io/cocoformat.cpp \
+    io/cocorle.cpp \
     io/datasetbuilder.cpp \
     io/datasetformat.cpp \
     io/datasetimporter.cpp \
@@ -111,6 +112,7 @@ HEADERS += \
     core/tracktimeline.h \
     core/videoframesource.h \
     io/cocoformat.h \
+    io/cocorle.h \
     io/datasetbuilder.h \
     io/datasetformat.h \
     io/datasetimporter.h \

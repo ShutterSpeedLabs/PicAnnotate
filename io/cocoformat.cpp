@@ -1,7 +1,9 @@
 #include "cocoformat.h"
+#include "cocorle.h"
 #include "frameexporter.h"
 #include "iogeometry.h"
 
+#include "../core/fileio.h"
 #include "../core/project.h"
 
 #include <QDir>
@@ -14,9 +16,23 @@
 #include <QSaveFile>
 #include <QSet>
 
+#include <opencv2/imgproc.hpp>
+
 #include <algorithm>
+#include <cmath>
 
 namespace {
+
+// Shape attributes that carry COCO structure through a round trip. A COCO
+// annotation can have several polygon parts (an object split by an
+// occluder); each becomes its own polygon here, tied together by the group,
+// and export writes them back as one annotation.
+constexpr const char *kShapeIdAttribute = "picannotate_id";
+constexpr const char *kGroupAttribute = "coco_group";
+constexpr const char *kCrowdAttribute = "iscrowd";
+// Ids of every part of a multi-part annotation, in ring order.
+constexpr const char *kPartIdsAttribute = "picannotate_part_ids";
+
 
 struct SplitWriter
 {
@@ -51,15 +67,70 @@ QJsonArray ringsToSegmentation(const QJsonArray &ring)
 }
 
 // Base file name for the JSON of a given task/split.
-QString annotationFileName(DatasetTask task, bool validation, bool split)
+QString annotationFileName(DatasetTask task, FrameExporter::Split split, bool hasSplits)
 {
     const QString stem = task == DatasetTask::Keypoints
         ? QStringLiteral("person_keypoints")
         : QStringLiteral("instances");
 
-    if (!split)
+    if (!hasSplits)
         return stem + QStringLiteral(".json");
-    return QStringLiteral("%1_%2.json").arg(stem, FrameExporter::splitName(validation));
+    return QStringLiteral("%1_%2.json").arg(stem, FrameExporter::splitName(split));
+}
+
+QRectF bboxToRect(const QJsonArray &bbox)
+{
+    return QRectF(bbox.at(0).toDouble(), bbox.at(1).toDouble(), bbox.at(2).toDouble(),
+                  bbox.at(3).toDouble());
+}
+
+// Outer contours of a 0/1 mask as polygon rings in image pixels. Holes cannot
+// be represented by a polygon and are filled.
+QVector<QVector<QPointF>> maskToRings(const QByteArray &mask, int width, int height)
+{
+    cv::Mat image(height, width, CV_8U, const_cast<char *>(mask.constData()));
+    std::vector<std::vector<cv::Point>> contours;
+    cv::findContours(image.clone(), contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+
+    QVector<QVector<QPointF>> rings;
+    for (const std::vector<cv::Point> &contour : contours) {
+        std::vector<cv::Point> simplified;
+        cv::approxPolyDP(contour, simplified, 0.75, true);
+        if (simplified.size() < 3)
+            continue;
+        QVector<QPointF> ring;
+        ring.reserve(int(simplified.size()));
+        for (const cv::Point &p : simplified)
+            ring.append(QPointF(p.x + 0.5, p.y + 0.5));
+        rings.append(ring);
+    }
+    return rings;
+}
+
+// Folds one more part of an object into the annotation already written for
+// it: its ring for segmentation, its box for detection, and its shape id.
+void mergePart(QJsonObject *annotation, const AnnoShape &shape, const QVector<QPointF> &ring,
+               const QRectF &bounds)
+{
+    if (!ring.isEmpty()) {
+        QJsonArray segmentation = (*annotation)["segmentation"].toArray();
+        segmentation.append(pointsToRing(ring));
+        (*annotation)["segmentation"] = segmentation;
+        (*annotation)["area"] = (*annotation)["area"].toDouble() + IoGeometry::polygonArea(ring);
+        (*annotation)["bbox"] = rectToBbox(bboxToRect((*annotation)["bbox"].toArray()).united(bounds));
+    } else {
+        const QRectF box = bboxToRect((*annotation)["bbox"].toArray()).united(bounds);
+        (*annotation)["bbox"] = rectToBbox(box);
+        (*annotation)["area"] = box.width() * box.height();
+    }
+
+    QJsonObject attributes = (*annotation)["attributes"].toObject();
+    QJsonArray partIds = attributes[QLatin1String(kPartIdsAttribute)].toArray();
+    if (partIds.isEmpty())
+        partIds.append(attributes[QLatin1String(kShapeIdAttribute)]);
+    partIds.append(shape.id());
+    attributes[QLatin1String(kPartIdsAttribute)] = partIds;
+    (*annotation)["attributes"] = attributes;
 }
 
 // Directories a COCO json's images might live in, most specific first. COCO
@@ -152,7 +223,7 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
         return report;
     }
 
-    const bool split = options.valSplit > 0.0;
+    const bool split = options.hasSplits();
     if (!outputRoot.mkpath(QStringLiteral("annotations"))) {
         report.fail(QStringLiteral("Could not create annotations directory."));
         return report;
@@ -160,14 +231,14 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
 
     const LabelSchema &schema = project.labelSchema();
 
-    // Category ids are 1-based and follow the schema's class order, so the same
-    // project always exports the same ids.
+    // Category ids are each class's stable export index + 1, so removing or
+    // reordering classes does not change the ids earlier exports used.
     QJsonArray categories;
     QHash<int, int> labelToCategory;
     const QVector<LabelClass> &classes = schema.classes();
     for (int i = 0; i < classes.size(); ++i) {
         const LabelClass &label = classes.at(i);
-        const int categoryId = i + 1;
+        const int categoryId = label.exportIndex + 1;
         labelToCategory.insert(label.id, categoryId);
 
         QJsonObject category;
@@ -196,8 +267,13 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
         return report;
     }
 
-    SplitWriter trainSplit;
-    SplitWriter valSplit;
+    QMap<FrameExporter::Split, SplitWriter> writers;
+    const QVector<FrameExporter::Split> splits =
+        FrameExporter::assignSplits(project, frameIndices, options);
+    FrameExporter::NameAllocator names;
+    QSet<QString> bareNames;
+    int ambiguousNames = 0;
+    int keypointsOutside = 0;
     int nextAnnotationId = 1;
 
     for (int ordinal = 0; ordinal < frameIndices.size(); ++ordinal) {
@@ -209,23 +285,27 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
             continue;
         }
 
-        const bool validation = split && FrameExporter::isValidationFrame(ordinal, options.valSplit);
-        SplitWriter &target = validation ? valSplit : trainSplit;
+        const FrameExporter::Split splitKind = splits.at(ordinal);
+        SplitWriter &target = writers[splitKind];
 
-        const QString fileName = FrameExporter::imageFileName(project, frameIndex);
+        const QString sourceName = FrameExporter::imageFileName(project, frameIndex);
         const int imageId = frameIndex + 1;
 
+        QString fileName = sourceName;
         QString imageRelativePath = fileName;
         if (options.copyImages) {
             QString subdir = QStringLiteral("images");
             if (split) {
-                subdir += QLatin1Char('/') + FrameExporter::splitName(validation);
+                subdir += QLatin1Char('/') + FrameExporter::splitName(splitKind);
                 if (!outputRoot.mkpath(subdir)) {
                     report.fail(QStringLiteral("Could not create directory: ") + subdir);
                     return report;
                 }
             }
 
+            // Two frames called a.jpg (from different folders) would overwrite
+            // each other's image and share one file_name.
+            fileName = names.claim(subdir, sourceName);
             const QString destPath = outputRoot.absoluteFilePath(subdir + QLatin1Char('/') + fileName);
             QString copyError;
             if (!FrameExporter::writeFrameImage(project, frameIndex, destPath, &copyError)) {
@@ -234,7 +314,10 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
                 continue;
             }
             imageRelativePath = subdir + QLatin1Char('/') + fileName;
+        } else if (bareNames.contains(sourceName.toLower())) {
+            ++ambiguousNames;
         }
+        bareNames.insert(sourceName.toLower());
 
         QJsonObject image;
         image["id"] = imageId;
@@ -245,6 +328,10 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
             image["frame_index"] = frameIndex;
         target.images.append(image);
         ++target.frames;
+
+        // Annotation (index into target.annotations) already written for each
+        // group of polygon parts on this frame.
+        QHash<QString, int> groupAnnotations;
 
         // The resolved view, so interpolated track frames export as real
         // annotations rather than being silently dropped.
@@ -260,7 +347,7 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
             annotation["id"] = nextAnnotationId;
             annotation["image_id"] = imageId;
             annotation["category_id"] = categoryIt.value();
-            annotation["iscrowd"] = 0;
+            annotation["iscrowd"] = shape.attributes().value(QLatin1String(kCrowdAttribute)).toInt() == 1 ? 1 : 0;
 
             bool emitted = false;
 
@@ -285,6 +372,24 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
                     report.warn(QStringLiteral("Rotated boxes were written as their axis-aligned bounds; "
                                                "COCO has no rotation field."));
                 }
+
+                // Parts of one object are one box.
+                const QString group =
+                    shape.attributes().value(QLatin1String(kGroupAttribute)).toString();
+                const QString groupKey = group.isEmpty()
+                    ? QString()
+                    : QStringLiteral("%1/%2").arg(shape.labelId()).arg(group);
+                const auto existing = groupKey.isEmpty() ? groupAnnotations.constEnd()
+                                                         : groupAnnotations.constFind(groupKey);
+                if (existing != groupAnnotations.constEnd()) {
+                    QJsonObject merged = target.annotations.at(existing.value()).toObject();
+                    mergePart(&merged, shape, {}, box);
+                    target.annotations.replace(existing.value(), merged);
+                    ++report.shapes;
+                    continue;
+                }
+                if (!groupKey.isEmpty())
+                    groupAnnotations.insert(groupKey, int(target.annotations.size()));
 
                 annotation["bbox"] = rectToBbox(box);
                 annotation["area"] = box.width() * box.height();
@@ -321,6 +426,26 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
                 }
 
                 const QRectF bounds = IoGeometry::boundsOfPoints(ring);
+
+                // Another part of an object already written on this frame:
+                // add the ring to that annotation instead of a new object.
+                const QString group =
+                    shape.attributes().value(QLatin1String(kGroupAttribute)).toString();
+                const QString groupKey = group.isEmpty()
+                    ? QString()
+                    : QStringLiteral("%1/%2").arg(shape.labelId()).arg(group);
+                const auto existing = groupKey.isEmpty() ? groupAnnotations.constEnd()
+                                                         : groupAnnotations.constFind(groupKey);
+                if (existing != groupAnnotations.constEnd()) {
+                    QJsonObject merged = target.annotations.at(existing.value()).toObject();
+                    mergePart(&merged, shape, ring, bounds);
+                    target.annotations.replace(existing.value(), merged);
+                    ++report.shapes;
+                    continue;
+                }
+                if (!groupKey.isEmpty())
+                    groupAnnotations.insert(groupKey, int(target.annotations.size()));
+
                 annotation["segmentation"] = ringsToSegmentation(pointsToRing(ring));
                 annotation["area"] = IoGeometry::polygonArea(ring);
                 annotation["bbox"] = rectToBbox(bounds);
@@ -360,6 +485,16 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
                     }
 
                     const QPointF p = points.at(i);
+                    // Off the image: clamping it to the edge and keeping its
+                    // visibility would record a position the point is not at.
+                    if (p.x() < -1.0 || p.y() < -1.0 || p.x() > imageSize.width() + 1.0
+                        || p.y() > imageSize.height() + 1.0) {
+                        keypoints.append(0);
+                        keypoints.append(0);
+                        keypoints.append(0);
+                        ++keypointsOutside;
+                        continue;
+                    }
                     keypoints.append(qBound(0.0, p.x(), static_cast<double>(imageSize.width())));
                     keypoints.append(qBound(0.0, p.y(), static_cast<double>(imageSize.height())));
                     keypoints.append(static_cast<int>(visibility));
@@ -390,11 +525,17 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
                 annotation["track_id"] = shape.trackId();
                 annotation["attributes"] = QJsonObject{{"track_id", shape.trackId()}};
             }
-            if (!shape.attributes().isEmpty()) {
+            {
                 QJsonObject attributes = annotation["attributes"].toObject();
                 const QVariantMap extra = shape.attributes();
-                for (auto it = extra.constBegin(); it != extra.constEnd(); ++it)
-                    attributes.insert(it.key(), QJsonValue::fromVariant(it.value()));
+                for (auto it = extra.constBegin(); it != extra.constEnd(); ++it) {
+                    // iscrowd is a top-level COCO field, written above.
+                    if (it.key() != QLatin1String(kCrowdAttribute))
+                        attributes.insert(it.key(), QJsonValue::fromVariant(it.value()));
+                }
+                // So a re-import into this project updates these shapes rather
+                // than adding a second copy of each.
+                attributes.insert(QLatin1String(kShapeIdAttribute), shape.id());
                 annotation["attributes"] = attributes;
             }
 
@@ -419,7 +560,7 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
     info["task"] = datasetTaskToString(options.task);
     info["version"] = QStringLiteral("1.0");
 
-    const auto writeSplit = [&](const SplitWriter &writer, bool validation) -> bool {
+    const auto writeSplit = [&](const SplitWriter &writer, FrameExporter::Split splitKind) -> bool {
         if (writer.images.isEmpty())
             return true;
 
@@ -431,7 +572,7 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
         root["categories"] = categories;
 
         const QString relativePath =
-            QStringLiteral("annotations/") + annotationFileName(options.task, validation, split);
+            QStringLiteral("annotations/") + annotationFileName(options.task, splitKind, split);
         const QString path = outputRoot.absoluteFilePath(relativePath);
 
         // QSaveFile: a partial write must fail the export rather than leave a
@@ -460,10 +601,26 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
         return true;
     };
 
-    if (!writeSplit(trainSplit, false))
-        return report;
-    if (split && !writeSplit(valSplit, true))
-        return report;
+    for (auto it = writers.constBegin(); it != writers.constEnd(); ++it) {
+        if (!writeSplit(it.value(), it.key()))
+            return report;
+    }
+
+    if (names.renamedCount() > 0) {
+        report.warn(QStringLiteral("%1 image(s) shared a file name with another frame and were "
+                                   "exported with a _N suffix.")
+                        .arg(names.renamedCount()));
+    }
+    if (ambiguousNames > 0) {
+        report.warn(QStringLiteral("%1 frame(s) share a file name with another frame. Without "
+                                   "copied images their file_name values are ambiguous.")
+                        .arg(ambiguousNames));
+    }
+    if (keypointsOutside > 0) {
+        report.warn(QStringLiteral("%1 keypoint(s) lay outside their image and were written as "
+                                   "not labeled.")
+                        .arg(keypointsOutside));
+    }
 
     if (!options.copyImages)
         report.warn(QStringLiteral("Images were not copied; file_name values are bare names "
@@ -599,8 +756,85 @@ IoReport CocoFormat::importDataset(const ImportOptions &options, ImportedDataset
     }
     out->imageDirectory = chosenDirectory;
 
+    // --- image sizes ---------------------------------------------------------
+    // The JSON's width/height can be stale (images resized after annotating)
+    // or describe the stored pixels of a photo that displays rotated. The file
+    // on disk wins; coordinates are rescaled when it is a plain resize.
+    QHash<int, QPointF> scaleByImage;
+    int resizedImages = 0;
+    int rotatedImages = 0;
+    int mismatchedImages = 0;
+    for (int imageId : imageOrder) {
+        CocoImage &image = images[imageId];
+        const QString resolved = resolvedPaths.value(imageId);
+        if (resolved.isEmpty())
+            continue;
+        const QSize actual = FileIO::imageSize(resolved);
+        if (!actual.isValid() || actual.isEmpty())
+            continue;
+        const QSize declared = image.size;
+        if (declared.isValid() && !declared.isEmpty() && declared != actual) {
+            const double sx = double(actual.width()) / declared.width();
+            const double sy = double(actual.height()) / declared.height();
+            if (std::abs(sx - sy) <= 0.01 * std::max(sx, sy)) {
+                scaleByImage.insert(imageId, QPointF(sx, sy));
+                ++resizedImages;
+            } else if (declared.transposed() == actual) {
+                ++rotatedImages;
+            } else {
+                ++mismatchedImages;
+            }
+        }
+        image.size = actual;
+    }
+    if (resizedImages > 0) {
+        report.warn(QStringLiteral("%1 image(s) are a different size than the JSON says; their "
+                                   "annotations were scaled to the actual image.")
+                        .arg(resizedImages));
+    }
+    if (rotatedImages > 0) {
+        report.warn(QStringLiteral("%1 image(s) are rotated 90 degrees relative to the JSON's "
+                                   "width/height (often an EXIF orientation tag). Their "
+                                   "annotations were imported unchanged and may be misplaced.")
+                        .arg(rotatedImages));
+    }
+    if (mismatchedImages > 0) {
+        report.warn(QStringLiteral("%1 image(s) differ in size and shape from what the JSON says; "
+                                   "their annotations may be misplaced.")
+                        .arg(mismatchedImages));
+    }
+
+    // Frames are matched by base name, so two different files with one name
+    // (cam1/0001.jpg, cam2/0001.jpg) would merge into one frame. The first
+    // keeps the name; the others are left out and reported.
+    QHash<QString, QString> pathByBaseName;
+    QSet<int> clashingImages;
+    for (int imageId : imageOrder) {
+        if (!chosenDirectory.isEmpty()) {
+            const auto resolved = resolvedPaths.constFind(imageId);
+            if (resolved == resolvedPaths.constEnd()
+                || QFileInfo(resolved.value()).absolutePath() != chosenDirectory) {
+                continue;
+            }
+        }
+        const QString relative = QDir::cleanPath(images.value(imageId).relativeName).toLower();
+        const QString base = QFileInfo(relative).fileName();
+        const auto it = pathByBaseName.constFind(base);
+        if (it == pathByBaseName.constEnd())
+            pathByBaseName.insert(base, relative);
+        else if (it.value() != relative)
+            clashingImages.insert(imageId);
+    }
+    if (!clashingImages.isEmpty()) {
+        report.warn(QStringLiteral("%1 image(s) share a file name with another image in a "
+                                   "different folder and were skipped.")
+                        .arg(clashingImages.size()));
+    }
+
     // --- annotations ---------------------------------------------------------
     QSet<QString> acceptedNames;
+    int multiPartAnnotations = 0;
+    int rleAnnotations = 0;
     const QJsonArray annotationsArray = root["annotations"].toArray();
     for (const QJsonValue &value : annotationsArray) {
         const QJsonObject obj = value.toObject();
@@ -609,6 +843,10 @@ IoReport CocoFormat::importDataset(const ImportOptions &options, ImportedDataset
         const auto imageIt = images.constFind(imageId);
         if (imageIt == images.constEnd()) {
             report.warn(QStringLiteral("Annotation referencing unknown image_id %1 skipped.").arg(imageId));
+            ++report.skipped;
+            continue;
+        }
+        if (clashingImages.contains(imageId)) {
             ++report.skipped;
             continue;
         }
@@ -635,8 +873,8 @@ IoReport CocoFormat::importDataset(const ImportOptions &options, ImportedDataset
         if (!imageSize.isValid() || imageSize.isEmpty())
             imageSize = QSize();
 
-        AnnoShape shape;
-        bool built = false;
+        // One annotation can be several parts of one object.
+        QVector<AnnoShape> parts;
 
         const QJsonArray keypoints = obj["keypoints"].toArray();
         if (!keypoints.isEmpty() && !category.keypointNames.isEmpty()) {
@@ -646,46 +884,49 @@ IoReport CocoFormat::importDataset(const ImportOptions &options, ImportedDataset
                 points.append(QPointF(keypoints.at(i).toDouble(), keypoints.at(i + 1).toDouble()));
                 flags.append(keypoints.at(i + 2).toInt());
             }
-            if (!points.isEmpty()) {
-                shape = AnnoShape::makeSkeleton(points, category.labelId, flags);
-                built = true;
-            }
+            if (!points.isEmpty())
+                parts.append(AnnoShape::makeSkeleton(points, category.labelId, flags));
         }
 
-        if (!built && obj.contains("segmentation")) {
+        if (parts.isEmpty() && obj.contains("segmentation")) {
             const QJsonValue segmentation = obj["segmentation"];
             if (isPolygonSegmentation(segmentation)) {
-                const QJsonArray rings = segmentation.toArray();
-                if (rings.size() > 1) {
-                    report.warn(QStringLiteral("Multi-part/holed segmentation flattened to its "
-                                               "first ring (polygon-only storage)."));
-                }
-                const QVector<QPointF> points = ringToPoints(rings.first().toArray());
-                if (points.size() >= 3) {
-                    shape = AnnoShape::makePolygon(points, category.labelId);
-                    built = true;
+                for (const QJsonValue &ringValue : segmentation.toArray()) {
+                    const QVector<QPointF> points = ringToPoints(ringValue.toArray());
+                    if (points.size() >= 3)
+                        parts.append(AnnoShape::makePolygon(points, category.labelId));
                 }
             } else if (segmentation.isObject()) {
-                report.warn(QStringLiteral("RLE (iscrowd) segmentation is not supported and was "
-                                           "skipped; only polygon segmentation is imported."));
-                ++report.skipped;
-                continue;
-            }
-        }
-
-        if (!built) {
-            const QJsonArray bbox = obj["bbox"].toArray();
-            if (bbox.size() == 4) {
-                const QRectF rect(bbox.at(0).toDouble(), bbox.at(1).toDouble(),
-                                  bbox.at(2).toDouble(), bbox.at(3).toDouble());
-                if (IoGeometry::isExportableRect(rect)) {
-                    shape = AnnoShape::makeRect(rect, category.labelId);
-                    built = true;
+                // A run-length mask, as crowd regions and mask-first datasets
+                // (SA-1B, most model outputs) store them: traced into polygons.
+                const QJsonObject rle = segmentation.toObject();
+                const QJsonArray size = rle["size"].toArray();
+                const int height = size.at(0).toInt();
+                const int width = size.at(1).toInt();
+                bool ok = false;
+                const QVector<quint32> runs = CocoRle::decodeCounts(rle["counts"], &ok);
+                const QByteArray mask = ok ? CocoRle::toMask(runs, width, height, &ok) : QByteArray();
+                if (ok) {
+                    for (const QVector<QPointF> &ring : maskToRings(mask, width, height))
+                        parts.append(AnnoShape::makePolygon(ring, category.labelId));
+                    ++rleAnnotations;
+                } else {
+                    report.warn(QStringLiteral("An RLE mask did not decode and its annotation "
+                                               "was imported as a box."));
                 }
             }
         }
 
-        if (!built) {
+        if (parts.isEmpty()) {
+            const QJsonArray bbox = obj["bbox"].toArray();
+            if (bbox.size() == 4) {
+                const QRectF rect = bboxToRect(bbox);
+                if (IoGeometry::isExportableRect(rect))
+                    parts.append(AnnoShape::makeRect(rect, category.labelId));
+            }
+        }
+
+        if (parts.isEmpty()) {
             report.warn(QStringLiteral("Annotation with no usable geometry skipped."));
             ++report.skipped;
             continue;
@@ -699,52 +940,101 @@ IoReport CocoFormat::importDataset(const ImportOptions &options, ImportedDataset
         // foreign attribute cannot invent geometry that is not there.
         const QString recordedType =
             attributes.value(QLatin1String(kShapeTypeAttribute)).toString().toLower();
-        if (recordedType == QLatin1String("polyline") && shape.type() == ShapeType::Polygon) {
-            shape = AnnoShape::makePolyline(shape.points(), category.labelId);
-        } else if (recordedType == QLatin1String("keypoint")
-                   && shape.type() == ShapeType::Skeleton) {
-            // The padding slots are written as unlabeled, so the real point is
-            // the only labeled one left.
-            const QVector<QPointF> points = shape.points();
-            int labeledIndex = -1;
-            for (int i = 0; i < points.size(); ++i) {
-                if (shape.visibilityAt(i) != PointVisibility::NotLabeled) {
-                    labeledIndex = i;
-                    break;
+        if (parts.size() == 1) {
+            AnnoShape &shape = parts.first();
+            if (recordedType == QLatin1String("polyline") && shape.type() == ShapeType::Polygon) {
+                shape = AnnoShape::makePolyline(shape.points(), category.labelId);
+            } else if (recordedType == QLatin1String("keypoint")
+                       && shape.type() == ShapeType::Skeleton) {
+                // The padding slots are written as unlabeled, so the real point
+                // is the only labeled one left.
+                const QVector<QPointF> points = shape.points();
+                int labeledIndex = -1;
+                for (int i = 0; i < points.size(); ++i) {
+                    if (shape.visibilityAt(i) != PointVisibility::NotLabeled) {
+                        labeledIndex = i;
+                        break;
+                    }
                 }
+                if (labeledIndex >= 0)
+                    shape = AnnoShape::makeKeypoint(points.at(labeledIndex), category.labelId);
             }
-            if (labeledIndex >= 0)
-                shape = AnnoShape::makeKeypoint(points.at(labeledIndex), category.labelId);
         }
 
         int trackId = obj["track_id"].toInt(-1);
         if (trackId < 0)
             trackId = attributes["track_id"].toInt(-1);
-        if (trackId >= 0)
-            shape.setTrackId(trackId);
 
         QVariantMap extra = attributes.toVariantMap();
         extra.remove(QStringLiteral("track_id"));
-        // Consumed above; it describes the encoding, not the annotation.
+        // Consumed here; they describe the encoding, not the annotation.
         extra.remove(QLatin1String(kShapeTypeAttribute));
-        if (!extra.isEmpty())
-            shape.setAttributes(extra);
+        extra.remove(QLatin1String(kShapeIdAttribute));
+        extra.remove(QLatin1String(kPartIdsAttribute));
+        extra.remove(QLatin1String(kGroupAttribute));
+        if (obj["iscrowd"].toInt() == 1)
+            extra.insert(QLatin1String(kCrowdAttribute), 1);
+        if (parts.size() > 1) {
+            // Ties the parts together so export writes them back as one object.
+            extra.insert(QLatin1String(kGroupAttribute),
+                         QString::number(obj["id"].toVariant().toLongLong()));
+            ++multiPartAnnotations;
+        }
 
+        // Shape ids from a PicAnnotate export, so a re-import into the same
+        // project updates those shapes instead of duplicating them.
+        const QString shapeId = attributes.value(QLatin1String(kShapeIdAttribute)).toString();
+        const QJsonArray partIds = attributes.value(QLatin1String(kPartIdsAttribute)).toArray();
+
+        const QPointF scale = scaleByImage.value(imageId, QPointF(1.0, 1.0));
         FrameAnnotations &frame = out->byFileName[baseName];
         if (imageSize.isValid() && !imageSize.isEmpty())
             frame.setImageSize(imageSize);
-        frame.addShape(shape);
+
+        for (int k = 0; k < parts.size(); ++k) {
+            AnnoShape &shape = parts[k];
+            if (scale != QPointF(1.0, 1.0)) {
+                QVector<QPointF> points = shape.points();
+                for (QPointF &point : points)
+                    point = QPointF(point.x() * scale.x(), point.y() * scale.y());
+                shape.setPoints(points);
+            }
+            if (trackId >= 0)
+                shape.setTrackId(trackId);
+            if (!extra.isEmpty())
+                shape.setAttributes(extra);
+
+            QString id = partIds.at(k).toString();
+            if (id.isEmpty() && !shapeId.isEmpty())
+                id = k == 0 ? shapeId : QStringLiteral("%1#%2").arg(shapeId).arg(k);
+            if (!id.isEmpty())
+                shape.setId(id);
+
+            frame.addShape(shape);
+            ++report.shapes;
+        }
 
         if (!acceptedNames.contains(baseName)) {
             acceptedNames.insert(baseName);
             out->imageFileNames.append(baseName);
         }
-        ++report.shapes;
+    }
+
+    if (multiPartAnnotations > 0) {
+        report.warn(QStringLiteral("%1 annotation(s) have several polygon parts; each part is a "
+                                   "polygon of its own, and COCO export joins them again.")
+                        .arg(multiPartAnnotations));
+    }
+    if (rleAnnotations > 0) {
+        report.warn(QStringLiteral("%1 RLE mask(s) were traced into polygons (holes are filled).")
+                        .arg(rleAnnotations));
     }
 
     // Frames listed by the dataset but carrying no annotations are still part of
     // it (negative samples), so keep them in the frame order.
     for (int imageId : imageOrder) {
+        if (clashingImages.contains(imageId))
+            continue;
         const QString baseName = QFileInfo(images.value(imageId).relativeName).fileName();
         if (acceptedNames.contains(baseName))
             continue;

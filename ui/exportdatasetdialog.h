@@ -39,6 +39,7 @@ private:
     QCheckBox *m_copyImagesCheck;
     QComboBox *m_emptyFramesCombo;
     QDoubleSpinBox *m_valSplitSpin;
+    QDoubleSpinBox *m_testSplitSpin;
     QPushButton *m_exportButton;
 };
 

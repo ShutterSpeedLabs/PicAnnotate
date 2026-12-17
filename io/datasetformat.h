@@ -48,9 +48,19 @@ struct ExportOptions
     EmptyFrames emptyFrames = EmptyFrames::Skip;
     bool includesEmptyFrames() const { return emptyFrames != EmptyFrames::Skip; }
 
-    // Fraction of frames routed to a validation split, 0 for none. The split is
-    // deterministic (every Nth frame) so re-exporting is reproducible.
+    // Fractions of the exported frames held out for validation and for test,
+    // 0 for none. Frames are shuffled with `splitSeed`, so exporting the same
+    // project again gives the same split. Video frames move in runs of nearby
+    // frames, so near-identical neighbours never straddle train and val.
     double valSplit = 0.0;
+    double testSplit = 0.0;
+    quint32 splitSeed = 0;
+    bool hasSplits() const { return valSplit > 0.0 || testSplit > 0.0; }
+
+    // Delete what an earlier export left in the output folder before writing
+    // (see IDatasetFormat::filesReplacedByExport). Without it, a frame dropped
+    // since then keeps its old label file and trains as if it were current.
+    bool replacePreviousExport = false;
 };
 
 struct ImportOptions
@@ -114,6 +124,17 @@ public:
     virtual QString importFileFilter() const { return QString(); }
 
     virtual IoReport exportDataset(const Project &project, const ExportOptions &options) const = 0;
+
+    // Files from an earlier export in options.outputDir that this export would
+    // delete when options.replacePreviousExport is set, for the UI to confirm.
+    // Never includes the project's own source images.
+    virtual QStringList filesReplacedByExport(const Project &project,
+                                              const ExportOptions &options) const
+    {
+        Q_UNUSED(project);
+        Q_UNUSED(options);
+        return {};
+    }
     virtual IoReport importDataset(const ImportOptions &options, ImportedDataset *out) const = 0;
 };
 

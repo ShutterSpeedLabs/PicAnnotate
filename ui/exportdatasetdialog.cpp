@@ -27,6 +27,7 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     , m_copyImagesCheck(new QCheckBox(QStringLiteral("Copy image files into the dataset"), this))
     , m_emptyFramesCombo(new QComboBox(this))
     , m_valSplitSpin(new QDoubleSpinBox(this))
+    , m_testSplitSpin(new QDoubleSpinBox(this))
 {
     setWindowTitle(QStringLiteral("Export Dataset"));
 
@@ -49,13 +50,17 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
                        "known to be empty; \"every frame\" also includes frames nobody has "
                        "annotated yet."));
 
-    m_valSplitSpin->setRange(0.0, 0.9);
-    m_valSplitSpin->setSingleStep(0.05);
-    m_valSplitSpin->setDecimals(2);
-    m_valSplitSpin->setValue(0.0);
-    m_valSplitSpin->setToolTip(
-        QStringLiteral("Fraction of frames routed to a validation split. The split is "
-                       "deterministic, so re-exporting gives the same result."));
+    const QString splitTip = QStringLiteral(
+        "Fraction of the exported frames held out. Frames are shuffled with a fixed seed, so "
+        "exporting again gives the same split. Video frames move in two-second runs, so "
+        "near-identical neighbours never land on both sides.");
+    for (QDoubleSpinBox *spin : {m_valSplitSpin, m_testSplitSpin}) {
+        spin->setRange(0.0, 0.5);
+        spin->setSingleStep(0.05);
+        spin->setDecimals(2);
+        spin->setValue(0.0);
+        spin->setToolTip(splitTip);
+    }
 
     auto *outputRow = new QHBoxLayout;
     outputRow->addWidget(m_outputEdit);
@@ -67,6 +72,7 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     form->addRow(QStringLiteral("Task:"), m_taskCombo);
     form->addRow(QStringLiteral("Output folder:"), outputRow);
     form->addRow(QStringLiteral("Validation split:"), m_valSplitSpin);
+    form->addRow(QStringLiteral("Test split:"), m_testSplitSpin);
     form->addRow(QStringLiteral("Frames with no shapes:"), m_emptyFramesCombo);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -154,5 +160,6 @@ ExportOptions ExportDatasetDialog::options() const
     options.emptyFrames =
         static_cast<ExportOptions::EmptyFrames>(m_emptyFramesCombo->currentData().toInt());
     options.valSplit = m_valSplitSpin->value();
+    options.testSplit = m_testSplitSpin->value();
     return options;
 }

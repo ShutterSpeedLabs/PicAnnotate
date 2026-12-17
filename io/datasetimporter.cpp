@@ -154,14 +154,25 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
     if (replaceExisting)
         project.clearAllAnnotations();
 
+    int updatedShapes = 0;
+
     for (auto it = resolvedFrames.constBegin(); it != resolvedFrames.constEnd(); ++it) {
         FrameAnnotations merged = replaceExisting ? it.value()
                                                   : project.annotationsAt(it.key());
         if (!replaceExisting) {
             if (it.value().hasImageSize())
                 merged.setImageSize(it.value().imageSize());
-            for (const AnnoShape &shape : it.value().shapes())
-                merged.addShape(shape);
+            for (const AnnoShape &shape : it.value().shapes()) {
+                // A shape exported from this project and imported back carries
+                // its id; update it in place rather than adding a duplicate.
+                const int existing = merged.indexOfShapeId(shape.id());
+                if (existing >= 0) {
+                    merged.replaceShapeAt(existing, shape);
+                    ++updatedShapes;
+                } else {
+                    merged.addShape(shape);
+                }
+            }
         }
 
         if (merged.shapes().isEmpty() && !merged.hasImageSize())
@@ -232,6 +243,11 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
     if (report.shapes == 0) {
         report.fail(QStringLiteral("Nothing could be applied to the open source."));
         return report;
+    }
+    if (updatedShapes > 0) {
+        report.warn(QStringLiteral("%1 shape(s) matched shapes already in the project by id and "
+                                   "replaced them.")
+                        .arg(updatedShapes));
     }
 
     report.ok = true;

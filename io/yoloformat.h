@@ -39,6 +39,20 @@ public:
     bool importsDirectory() const override { return true; }
 
     IoReport exportDataset(const Project &project, const ExportOptions &options) const override;
+
+    // Label files, Ultralytics label caches and images under labels/ and
+    // images/ (train, val, test) of the output folder. Ultralytics trains on
+    // every image it finds there, so leftovers from an earlier export become
+    // stale labels or false background images.
+    QStringList filesReplacedByExport(const Project &project,
+                                      const ExportOptions &options) const override;
+
+    // YOLO-pose flip_idx for a template: for each point, the index of its
+    // mirror image, found by swapping left/right in the point names
+    // ("left_eye" <-> "right_eye", "l_hand" <-> "r_hand", "wingL" <-> "wingR").
+    // Empty when no name has a left/right counterpart, since an identity list
+    // would tell Ultralytics that flipping changes nothing.
+    static QVector<int> flipIndices(const QStringList &pointNames);
     IoReport importDataset(const ImportOptions &options, ImportedDataset *out) const override;
 };
 

@@ -1535,7 +1535,26 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
     if (!format)
         return;
 
-    const IoReport report = format->exportDataset(project, dialog.options());
+    ExportOptions options = dialog.options();
+
+    // Files a previous export left in the folder would be trained on alongside
+    // the new ones, so they are replaced, but only with the user's say-so.
+    const QStringList leftovers = format->filesReplacedByExport(project, options);
+    if (!leftovers.isEmpty()) {
+        const auto reply = QMessageBox::question(
+            this, "Export",
+            QString("The output folder holds %1 file(s) from an earlier export under labels/ "
+                    "and images/.\n\nThey will be deleted so this dataset does not mix old "
+                    "and new labels. Your source images are never deleted.\n\nReplace the "
+                    "earlier export?")
+                .arg(leftovers.size()),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (reply != QMessageBox::Yes)
+            return;
+        options.replacePreviousExport = true;
+    }
+
+    const IoReport report = format->exportDataset(project, options);
     showIoReport(QStringLiteral("Export %1").arg(format->displayName()), report);
 }
 
