@@ -46,7 +46,9 @@ void FrameNavigator::setFrameCount(int count)
 
     m_updatingFromCode = true;
     m_slider->setRange(0, qMax(0, count - 1));
-    m_spinBox->setRange(0, qMax(0, count - 1));
+    // Numbered from 1 like the "Frame 1 / N" label beside it; the slider and
+    // everything behind them stay 0-based.
+    m_spinBox->setRange(count > 0 ? 1 : 0, count);
     m_updatingFromCode = false;
 
     updateEnabledState();
@@ -85,7 +87,7 @@ void FrameNavigator::setCurrentFrame(int index)
 
     m_updatingFromCode = true;
     m_slider->setValue(index);
-    m_spinBox->setValue(index);
+    m_spinBox->setValue(index + 1);
     m_updatingFromCode = false;
 
     updateLabel();
@@ -99,8 +101,8 @@ void FrameNavigator::onSliderValueChanged(int value)
 
 void FrameNavigator::onSpinBoxValueChanged(int value)
 {
-    if (!m_updatingFromCode)
-        requestFrame(value);
+    if (!m_updatingFromCode && value >= 1)
+        requestFrame(value - 1);
 }
 
 void FrameNavigator::onPlayPauseClicked()
