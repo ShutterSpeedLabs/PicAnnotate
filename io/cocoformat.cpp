@@ -88,20 +88,41 @@ QRectF bboxToRect(const QJsonArray &bbox)
 // be represented by a polygon and are filled.
 QVector<QVector<QPointF>> maskToRings(const QByteArray &mask, int width, int height)
 {
-    cv::Mat image(height, width, CV_8U, const_cast<char *>(mask.constData()));
+    // Outlines along pixel edges, not through pixel centres: a contour through
+    // the centres of the boundary pixels sits half a pixel inside the region on
+    // every side, so a 10x10 block came back as a 9x9 polygon. Traced on the
+    // mask at twice the size, a boundary point at even u is the left (or top)
+    // half of pixel u/2, so its edge is at u/2; at odd u it is the right half,
+    // with its edge at (u+1)/2. Doubling keeps a one-pixel gap between two
+    // regions open, where marking pixel corners would close it.
+    const cv::Mat image(height, width, CV_8U, const_cast<char *>(mask.constData()));
+    cv::Mat doubled;
+    cv::resize(image, doubled, cv::Size(width * 2, height * 2), 0, 0, cv::INTER_NEAREST);
     std::vector<std::vector<cv::Point>> contours;
-    cv::findContours(image.clone(), contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+    cv::findContours(doubled, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
 
     QVector<QVector<QPointF>> rings;
     for (const std::vector<cv::Point> &contour : contours) {
-        std::vector<cv::Point> simplified;
-        cv::approxPolyDP(contour, simplified, 0.75, true);
+        std::vector<cv::Point2f> edges;
+        edges.reserve(contour.size());
+        for (const cv::Point &p : contour) {
+            const cv::Point2f edge(float((p.x + 1) / 2), float((p.y + 1) / 2));
+            if (edges.empty() || edges.back() != edge)
+                edges.push_back(edge);
+        }
+        if (edges.size() > 1 && edges.front() == edges.back())
+            edges.pop_back();
+        if (edges.size() < 3)
+            continue;
+
+        std::vector<cv::Point2f> simplified;
+        cv::approxPolyDP(edges, simplified, 0.75, true);
         if (simplified.size() < 3)
             continue;
         QVector<QPointF> ring;
         ring.reserve(int(simplified.size()));
-        for (const cv::Point &p : simplified)
-            ring.append(QPointF(p.x + 0.5, p.y + 0.5));
+        for (const cv::Point2f &p : simplified)
+            ring.append(QPointF(p.x, p.y));
         rings.append(ring);
     }
     return rings;
