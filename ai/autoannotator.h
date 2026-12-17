@@ -112,6 +112,10 @@ private:
     ModelTask m_task = ModelTask::Detection;
     YoloDetector::Options m_options;
     QString m_activeModelId;
+    // Model id, file and class list the worker has loaded. A run reuses the
+    // loaded graph only when this matches exactly, so replacing the file or
+    // re-pinning the model reloads it.
+    QString m_activeModelKey;
 
     QList<int> m_queue;
     int m_cursor = 0;

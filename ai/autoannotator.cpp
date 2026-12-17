@@ -64,7 +64,7 @@ void AutoAnnotator::setTask(ModelTask task)
 
     m_task = task;
     // Force a reconfigure: the loaded graph belongs to the other task.
-    m_activeModelId.clear();
+    m_activeModelKey.clear();
 }
 
 void AutoAnnotator::ensureWorker()
@@ -149,7 +149,10 @@ bool AutoAnnotator::runOnFrames(const QList<int> &frames, QString *error)
 
     emit started(m_queue.size());
 
-    if (m_activeModelId == spec.id) {
+    const QString modelKey = QStringList{spec.id, ModelManager::fileStamp(path),
+                                         classNames.join(QLatin1Char('|'))}
+                                 .join(QLatin1Char('\n'));
+    if (m_activeModelKey == modelKey) {
         // Already loaded on the worker; go straight to the first frame.
         pumpNextFrame();
         return true;
@@ -157,6 +160,7 @@ bool AutoAnnotator::runOnFrames(const QList<int> &frames, QString *error)
 
     m_awaitingConfigure = true;
     m_activeModelId = spec.id;
+    m_activeModelKey = modelKey;
     QMetaObject::invokeMethod(m_worker, "configure", Qt::QueuedConnection,
                               Q_ARG(ModelSpec, spec), Q_ARG(QString, path),
                               Q_ARG(QStringList, classNames));
@@ -171,6 +175,7 @@ void AutoAnnotator::onConfigured(bool ok, const QString &error)
         // Do not remember a model that failed to load, or the next run would
         // skip configuring and detect with nothing loaded.
         m_activeModelId.clear();
+        m_activeModelKey.clear();
         stop(error);
         return;
     }

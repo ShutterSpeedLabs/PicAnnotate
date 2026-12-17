@@ -28,7 +28,14 @@ QString matchInput(const QStringList &names, const QStringList &keywords)
 
 } // namespace
 
-bool SamSegmenter::load(QString *error, QString *warning)
+QString SamSegmenter::Config::key() const
+{
+    return QStringList{encoderId, ModelManager::fileStamp(encoderPath), decoderId,
+                       ModelManager::fileStamp(decoderPath), executionProviderToString(provider)}
+        .join(QLatin1Char('\n'));
+}
+
+bool SamSegmenter::resolveConfig(Config *config, QString *error, QString *warning)
 {
     ModelManager &manager = ModelManager::instance();
 
@@ -67,11 +74,23 @@ bool SamSegmenter::load(QString *error, QString *warning)
                             decoderSpec->displayName);
     }
 
-    const ExecutionProvider provider = manager.preferredProvider();
+    config->encoderId = encoderSpec->id;
+    config->encoderPath = manager.localPath(encoderSpec->id);
+    config->decoderId = decoderSpec->id;
+    config->decoderPath = manager.localPath(decoderSpec->id);
+    config->provider = manager.preferredProvider();
+    return true;
+}
 
-    if (!m_encoder.load(manager.localPath(encoderSpec->id), provider, error))
+bool SamSegmenter::load(const Config &config, QString *error)
+{
+    // Always a fresh load: the caller only asks when something changed, and the
+    // session's own "same path" shortcut would miss a file replaced in place.
+    unload();
+
+    if (!m_encoder.load(config.encoderPath, config.provider, error))
         return false;
-    if (!m_decoder.load(manager.localPath(decoderSpec->id), provider, error)) {
+    if (!m_decoder.load(config.decoderPath, config.provider, error)) {
         m_encoder.unload();
         return false;
     }
@@ -81,8 +100,9 @@ bool SamSegmenter::load(QString *error, QString *warning)
         return false;
     }
 
-    m_encoderId = encoderSpec->id;
-    m_decoderId = decoderSpec->id;
+    m_encoderId = config.encoderId;
+    m_decoderId = config.decoderId;
+    m_configKey = config.key();
     clearImage();
     return true;
 }
@@ -122,6 +142,7 @@ void SamSegmenter::unload()
     m_decoderInputs = DecoderInputs();
     m_encoderId.clear();
     m_decoderId.clear();
+    m_configKey.clear();
     clearImage();
 }
 

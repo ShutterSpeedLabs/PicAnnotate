@@ -3,6 +3,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QDateTime>
 #include <QFileInfo>
 #include <QNetworkAccessManager>
 #include <QSettings>
@@ -243,4 +244,13 @@ ModelDownload *ModelManager::startDownload(const QString &modelId, QString *erro
 
     download->start();
     return download;
+}
+
+QString ModelManager::fileStamp(const QString &path)
+{
+    const QFileInfo info(path);
+    return QStringLiteral("%1|%2|%3")
+        .arg(info.absoluteFilePath())
+        .arg(info.size())
+        .arg(info.lastModified().toMSecsSinceEpoch());
 }

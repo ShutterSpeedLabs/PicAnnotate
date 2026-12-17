@@ -70,9 +70,17 @@ void ClipClassifier::unload()
     m_tokenizer.unload();
     m_candidates.clear();
     m_textEmbeddings.clear();
+    m_loadedKey.clear();
 }
 
-bool ClipClassifier::load(QString *error)
+QString ClipClassifier::Config::key() const
+{
+    return QStringList{ModelManager::fileStamp(imagePath), ModelManager::fileStamp(textPath),
+                       executionProviderToString(provider), tokenizerDirectories.join(QLatin1Char('|'))}
+        .join(QLatin1Char('\n'));
+}
+
+bool ClipClassifier::resolveConfig(Config *config, QString *error)
 {
     ModelManager &manager = ModelManager::instance();
 
@@ -94,16 +102,28 @@ bool ClipClassifier::load(QString *error)
         return false;
     }
 
-    const ExecutionProvider provider = manager.preferredProvider();
-    const QString textPath = manager.localPath(textSpec->id);
+    config->imagePath = manager.localPath(imageSpec->id);
+    config->textPath = manager.localPath(textSpec->id);
+    config->provider = manager.preferredProvider();
+    // Beside the text model first, then the standard model folders — the two
+    // small text files usually arrive with the .onnx but may have been dropped
+    // in the shared models directory instead.
+    config->tokenizerDirectories = QStringList{QFileInfo(config->textPath).absolutePath()}
+                                   + manager.searchPaths();
+    return true;
+}
 
-    if (!m_imageEncoder.load(manager.localPath(imageSpec->id), provider, error))
+bool ClipClassifier::load(const Config &config, QString *error)
+{
+    unload();
+
+    if (!m_imageEncoder.load(config.imagePath, config.provider, error))
         return false;
-    if (!m_textEncoder.load(textPath, provider, error)) {
+    if (!m_textEncoder.load(config.textPath, config.provider, error)) {
         m_imageEncoder.unload();
         return false;
     }
-    if (!loadTokenizer(textPath, error)) {
+    if (!loadTokenizer(config, error)) {
         m_imageEncoder.unload();
         m_textEncoder.unload();
         return false;
@@ -111,17 +131,13 @@ bool ClipClassifier::load(QString *error)
 
     m_candidates.clear();
     m_textEmbeddings.clear();
+    m_loadedKey = config.key();
     return true;
 }
 
-bool ClipClassifier::loadTokenizer(const QString &textModelPath, QString *error)
+bool ClipClassifier::loadTokenizer(const Config &config, QString *error)
 {
-    // Look beside the model first, then in the standard model folders — the two
-    // small text files usually arrive with the .onnx but may have been dropped
-    // in the shared models directory instead.
-    QStringList directories;
-    directories << QFileInfo(textModelPath).absolutePath();
-    directories << ModelManager::instance().searchPaths();
+    const QStringList &directories = config.tokenizerDirectories;
 
     for (const QString &directory : directories) {
         const QString vocab = QDir(directory).filePath(QStringLiteral("vocab.json"));

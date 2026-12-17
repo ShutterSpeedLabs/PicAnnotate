@@ -40,8 +40,27 @@ public:
         QString name;
     };
 
-    bool load(QString *error);
+    // Everything load() needs, resolved on the UI thread so the worker never
+    // reads ModelManager while the UI is changing it.
+    struct Config
+    {
+        QString imagePath;
+        QString textPath;
+        ExecutionProvider provider = ExecutionProvider::Cpu;
+        // Where vocab.json and merges.txt may be, in order.
+        QStringList tokenizerDirectories;
+        // Changes whenever any input above does, files replaced in place included.
+        QString key() const;
+    };
+    static bool resolveConfig(Config *config, QString *error);
+
+    // Loads both towers and the tokenizer, replacing what was loaded.
+    bool load(const Config &config, QString *error);
     void unload();
+
+    // The key of the loaded config; empty when nothing is loaded.
+    QString loadedKey() const { return m_loadedKey; }
+    ExecutionProvider activeProvider() const { return m_imageEncoder.activeProvider(); }
     bool isReady() const;
 
     // Embeds the class names. Costs one text-tower pass per name per prompt
@@ -69,8 +88,10 @@ public:
     void setContextMargin(double margin);
 
 private:
-    // Locates vocab.json and merges.txt beside the text model.
-    bool loadTokenizer(const QString &textModelPath, QString *error);
+    // Locates vocab.json and merges.txt in the config's directories.
+    bool loadTokenizer(const Config &config, QString *error);
+
+    QString m_loadedKey;
 
     // L2-normalised embedding for one crop.
     std::optional<QVector<float>> embedImage(const cv::Mat &bgrCrop, QString *error);

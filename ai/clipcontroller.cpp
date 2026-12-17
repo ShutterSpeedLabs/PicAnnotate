@@ -1,5 +1,7 @@
 #include "clipcontroller.h"
 
+#include "modelmanager.h"
+
 #include "../core/annotationcontroller.h"
 #include "../core/project.h"
 #include "../trackers/cvimageconvert.h"
@@ -7,18 +9,22 @@
 #include <QCryptographicHash>
 #include <QThread>
 
-void ClipWorker::configure(const QVector<ClipClassifier::Candidate> &candidates)
+void ClipWorker::configure(const ClipClassifier::Config &config,
+                           const QVector<ClipClassifier::Candidate> &candidates)
 {
     QString error;
-    if (!m_classifier.isReady() && !m_classifier.load(&error)) {
-        emit configured(false, error);
+    // Reload when the towers, their files or the provider changed.
+    if ((!m_classifier.isReady() || m_classifier.loadedKey() != config.key())
+        && !m_classifier.load(config, &error)) {
+        emit configured(false, error, static_cast<int>(ExecutionProvider::Cpu));
         return;
     }
+    const int provider = static_cast<int>(m_classifier.activeProvider());
     if (!m_classifier.setCandidates(candidates, &error)) {
-        emit configured(false, error);
+        emit configured(false, error, provider);
         return;
     }
-    emit configured(true, QString());
+    emit configured(true, QString(), provider);
 }
 
 void ClipWorker::classify(quint64 requestId, const cv::Mat &image, const QVector<QRectF> &boxes,
@@ -58,6 +64,7 @@ ClipController::ClipController(Project *project, AnnotationController *annotatio
     , m_annotations(annotations)
 {
     qRegisterMetaType<cv::Mat>("cv::Mat");
+    qRegisterMetaType<ClipClassifier::Config>("ClipClassifier::Config");
     qRegisterMetaType<ClipAssignment>("ClipAssignment");
     qRegisterMetaType<QVector<ClipAssignment>>("QVector<ClipAssignment>");
     qRegisterMetaType<ClipClassifier::Candidate>("ClipClassifier::Candidate");
@@ -184,21 +191,38 @@ bool ClipController::classifyShapes(int frameIndex, const QList<int> &shapeIndic
     m_pendingFrame = frameIndex;
     m_hasPending = true;
 
-    const QString fingerprint = candidateFingerprint();
+    // The model files and provider are part of the fingerprint, so picking
+    // another model or provider reloads on the next run rather than after a
+    // restart.
+    ClipClassifier::Config config;
+    if (!ClipClassifier::resolveConfig(&config, error)) {
+        m_hasPending = false;
+        return false;
+    }
+    const QString fingerprint = candidateFingerprint() + QLatin1Char('\n') + config.key();
     if (fingerprint == m_configuredFingerprint)
         return dispatch(error);
 
     m_configuring = true;
     m_configuredFingerprint = fingerprint;
+    m_config = config;
     emit statusChanged(tr("Embedding class names..."));
     QMetaObject::invokeMethod(m_worker, "configure", Qt::QueuedConnection,
+                              Q_ARG(ClipClassifier::Config, config),
                               Q_ARG(QVector<ClipClassifier::Candidate>, buildCandidates()));
     return true;
 }
 
-void ClipController::onConfigured(bool ok, const QString &error)
+void ClipController::onConfigured(bool ok, const QString &error, int provider)
 {
     m_configuring = false;
+
+    const ExecutionProvider active = static_cast<ExecutionProvider>(provider);
+    m_providerNote = executionProviderDisplayName(active);
+    if (ok && active != m_config.provider) {
+        m_providerNote = tr("%1, %2 is not available")
+                             .arg(m_providerNote, executionProviderDisplayName(m_config.provider));
+    }
 
     if (!ok) {
         // Do not remember a fingerprint that failed, or the next run would skip
@@ -258,7 +282,7 @@ bool ClipController::dispatch(QString *error)
     m_hasPending = false;
     m_dispatchedFrame = m_pendingFrame;
     m_inFlightRequestId = m_nextRequestId++;
-    emit statusChanged(tr("Classifying %1 region(s)...").arg(boxes.size()));
+    emit statusChanged(tr("Classifying %1 region(s) on %2...").arg(boxes.size()).arg(m_providerNote));
 
     QMetaObject::invokeMethod(m_worker, "classify", Qt::QueuedConnection,
                               Q_ARG(quint64, m_inFlightRequestId),
