@@ -38,6 +38,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QKeySequence>
 #include <QMenu>
 #include <QMessageBox>
 #include <QSettings>
@@ -269,6 +270,9 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     connect(labelPanel, &LabelPanel::labelsChanged,
             clipController, &ClipController::invalidateCandidates);
 
+    // F2 as well as Ctrl+E: the usual "rename the selected thing" key.
+    ui->actionEdit_Label->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_E), QKeySequence(Qt::Key_F2)});
+
     ui->listViewFiles->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(ui->listViewFiles, &QListView::customContextMenuRequested,
             this, &PicAnnotate::onFileListContextMenuRequested);
@@ -453,7 +457,7 @@ bool PicAnnotate::hasUnsavedChanges() const
 {
     if (!project.hasSource())
         return false;
-    return recoveredUnsaved || !annotations->undoStack()->isClean();
+    return unsavedOutsideUndo || !annotations->undoStack()->isClean();
 }
 
 bool PicAnnotate::saveProjectTo(const QString &filePath)
@@ -475,7 +479,7 @@ bool PicAnnotate::saveProjectTo(const QString &filePath)
     // here, the recovery copies are no longer needed, and the title's modified
     // marker clears through cleanChanged().
     annotations->undoStack()->setClean();
-    recoveredUnsaved = false;
+    unsavedOutsideUndo = false;
 
     if (!staleAutoSave.isEmpty() && QFileInfo::exists(staleAutoSave))
         QFile::remove(staleAutoSave);
@@ -666,7 +670,7 @@ void PicAnnotate::offerRecoveryAfterOpen()
     onSourceOpened();
     // Recovered work is not in the project file yet. onSourceOpened() has just
     // cleared the undo history, so the flag is what keeps the prompt honest.
-    recoveredUnsaved = true;
+    unsavedOutsideUndo = true;
     updateWindowModifiedState();
     statusBar()->showMessage(tr("Recovered annotations from the autosave copy."), 5000);
 }
@@ -677,6 +681,7 @@ void PicAnnotate::displayCurrentFrame()
     ui->graphicsView->setImage(project.currentFrame());
     frameNavigator->setCurrentFrame(project.currentIndex());
     refreshShapes();
+    updateFrameDoneAction();
 
     // SAM's embedding belongs to one frame, so moving the playhead invalidates
     // it and starts encoding the new one.
@@ -735,10 +740,60 @@ void PicAnnotate::refreshPredictions()
 
 void PicAnnotate::onFrameAnnotationsChanged(int frameIndex)
 {
+    refreshFileListRow(frameIndex);
+
     // Undo can target a frame the user has navigated away from; only redraw when
     // the change touches what is on screen.
-    if (frameIndex == project.currentIndex())
+    if (frameIndex == project.currentIndex()) {
         refreshShapes();
+        updateFrameDoneAction();
+    }
+}
+
+QString PicAnnotate::fileListEntry(int frameIndex) const
+{
+    const QString name = project.frameLabel(frameIndex);
+    if (project.annotationsAt(frameIndex).status() == ReviewStatus::Completed)
+        return QStringLiteral("\u2713 ") + name;
+    return name;
+}
+
+void PicAnnotate::refreshFileListRow(int frameIndex)
+{
+    if (frameIndex < 0 || frameIndex >= fileListModel.rowCount())
+        return;
+    const QModelIndex row = fileListModel.index(frameIndex);
+    const QString entry = fileListEntry(frameIndex);
+    if (fileListModel.data(row, Qt::DisplayRole).toString() != entry)
+        fileListModel.setData(row, entry);
+}
+
+void PicAnnotate::updateFrameDoneAction()
+{
+    const QSignalBlocker blocker(ui->actionMark_Frame_Done);
+    const int frameIndex = project.currentIndex();
+    ui->actionMark_Frame_Done->setEnabled(project.hasSource() && frameIndex >= 0);
+    ui->actionMark_Frame_Done->setChecked(
+        frameIndex >= 0
+        && std::as_const(project).annotationsAt(frameIndex).status() == ReviewStatus::Completed);
+}
+
+void PicAnnotate::on_actionMark_Frame_Done_triggered(bool checked)
+{
+    const int frameIndex = project.currentIndex();
+    if (!project.hasSource() || frameIndex < 0)
+        return;
+
+    FrameAnnotations updated = std::as_const(project).annotationsAt(frameIndex);
+    if (checked) {
+        updated.setStatus(ReviewStatus::Completed);
+    } else {
+        updated.setStatus(updated.shapes().isEmpty() ? ReviewStatus::Unlabeled
+                                                     : ReviewStatus::InProgress);
+    }
+    annotations->setFrameAnnotations(frameIndex, updated,
+                                     checked ? QStringLiteral("Mark frame done")
+                                             : QStringLiteral("Mark frame not done"));
 }
 
 void PicAnnotate::onTracksChanged()
@@ -750,7 +805,18 @@ void PicAnnotate::onTracksChanged()
 
 void PicAnnotate::onSourceOpened()
 {
-    fileListModel.setStringList(project.fileNames());
+    // Work still running against the previous source would land on this one:
+    // frame N of a new folder is a different image.
+    autoAnnotator->abort();
+    clipController->cancel();
+    samController->onSourceChanged();
+
+    QStringList entries;
+    const int frameCount = project.frameCount();
+    entries.reserve(frameCount);
+    for (int i = 0; i < frameCount; ++i)
+        entries << fileListEntry(i);
+    fileListModel.setStringList(entries);
     ui->listViewFiles->setModel(&fileListModel);
     frameNavigator->setFrameCount(project.frameCount());
     frameNavigator->setPlaybackFps(project.frameRate());
@@ -766,7 +832,7 @@ void PicAnnotate::onSourceOpened()
 
     // clearHistory() above left the undo stack clean, so nothing is unsaved
     // until the user changes something.
-    recoveredUnsaved = false;
+    unsavedOutsideUndo = false;
     updateWindowModifiedState();
 
     displayCurrentFrame();
@@ -823,9 +889,26 @@ void PicAnnotate::onLabelSchemaChanged()
     refreshShapes();
 }
 
+void PicAnnotate::setSourceActionsEnabled(bool enabled)
+{
+    // Opening or importing replaces the source a run is reading frames from.
+    for (QAction *action : {ui->actionOpen_Project, ui->actionOpen_Folder, ui->actionOpen_Image,
+                            ui->actionOpen_Video, ui->actionOpen_Annotation,
+                            ui->actionImport_Dataset, ui->actionCreate_Dataset}) {
+        action->setEnabled(enabled);
+    }
+
+    // SAM would re-encode every frame the run steps through, keeping the CPU busy
+    // for nothing; it is switched off for the run and can be turned back on after.
+    if (!enabled && ui->actionSAM_Segment->isChecked())
+        ui->actionSAM_Segment->setChecked(false);
+    ui->actionSAM_Segment->setEnabled(enabled);
+}
+
 void PicAnnotate::setTrackingUiActive(bool active)
 {
     runInProgress = active;
+    setSourceActionsEnabled(!active);
 
     frameNavigator->setInteractionEnabled(!active);
     trackPanel->setTrackingActive(active);
@@ -851,6 +934,7 @@ void PicAnnotate::onTrackingStopped()
 void PicAnnotate::setModelRunUiActive(bool active)
 {
     runInProgress = active;
+    setSourceActionsEnabled(!active);
 
     // A batch run drives the decoder frame by frame, so anything that also moves
     // the playhead has to stand down — same contract as a tracking run.
@@ -1167,6 +1251,90 @@ void PicAnnotate::showIoReport(const QString &title, const IoReport &report)
     box.exec();
 }
 
+bool PicAnnotate::openProjectFile(const QString &filePath)
+{
+    ProjectLoadResult result = project.loadProject(filePath);
+
+    bool relinked = false;
+    if (!result.ok && result.sourceMissing) {
+        const auto reply = QMessageBox::question(
+            this, "Locate Source",
+            result.error + "\n\nIt may have been moved or renamed. Locate it now?",
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+        if (reply != QMessageBox::Yes)
+            return false;
+
+        const QString start = QFileInfo(filePath).absolutePath();
+        QString located;
+        if (result.sourceType == "folder") {
+            located = QFileDialog::getExistingDirectory(this, "Locate Image Folder", start,
+                                                        QFileDialog::ShowDirsOnly);
+        } else if (result.sourceType == "video") {
+            located = QFileDialog::getOpenFileName(
+                this, "Locate Video", start,
+                "Video Files (*.mp4 *.avi *.mov *.mkv);;All Files (*)");
+        } else {
+            located = QFileDialog::getOpenFileName(
+                this, "Locate Image", start,
+                "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp);;All Files (*)");
+        }
+        if (located.isEmpty())
+            return false;
+
+        result = project.loadProject(filePath, located);
+        relinked = result.ok;
+    }
+
+    if (!result.ok) {
+        QMessageBox::warning(this, "Open Project", result.error);
+        return false;
+    }
+
+    currentProjectPath = filePath;
+    onSourceOpened();
+
+    // A relinked source is only remembered once the project is saved again, so
+    // the window has to say there is something to save.
+    if (relinked) {
+        unsavedOutsideUndo = true;
+        updateWindowModifiedState();
+    }
+
+    QStringList notes = result.warnings;
+    if (result.formatVersion < Project::currentFormatVersion()) {
+        notes << QString("Saving will update this project to format %1. A copy of the original "
+                         "is kept beside it as %2.v%3.bak.")
+                     .arg(Project::currentFormatVersion())
+                     .arg(QFileInfo(filePath).fileName())
+                     .arg(result.formatVersion);
+    }
+    if (!notes.isEmpty()) {
+        QMessageBox box(this);
+        box.setWindowTitle("Open Project");
+        box.setIcon(result.warnings.isEmpty() ? QMessageBox::Information : QMessageBox::Warning);
+        box.setText(notes.join("\n\n"));
+        box.exec();
+    }
+
+    offerRecoveryAfterOpen();
+    return true;
+}
+
+void PicAnnotate::on_actionOpen_Project_triggered()
+{
+    if (!confirmDiscardChanges())
+        return;
+
+    const QString filePath = QFileDialog::getOpenFileName(
+        this, "Open Project", RecentPaths::dir(RecentPaths::Projects),
+        "PicAnnotate Project (*.json)");
+    if (filePath.isEmpty())
+        return;
+    RecentPaths::remember(RecentPaths::Projects, filePath);
+
+    openProjectFile(filePath);
+}
+
 void PicAnnotate::on_actionOpen_Folder_triggered()
 {
     if (!confirmDiscardChanges())
@@ -1180,6 +1348,20 @@ void PicAnnotate::on_actionOpen_Folder_triggered()
         return;
     }
     RecentPaths::remember(RecentPaths::Images, folderPath);
+
+    // Save Directory writes annotations.json into the image folder; opening that
+    // folder again should bring those annotations back rather than start empty.
+    const QString savedProject = QDir(folderPath).filePath(QStringLiteral("annotations.json"));
+    if (QFileInfo::exists(savedProject) && Project::isProjectFile(savedProject)) {
+        const auto reply = QMessageBox::question(
+            this, "Open Folder",
+            "This folder has saved annotations (annotations.json). Open them?",
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+        if (reply == QMessageBox::Yes) {
+            openProjectFile(savedProject);
+            return;
+        }
+    }
 
     QString error;
     if (!project.openFolder(folderPath, &error)) {
@@ -1292,18 +1474,43 @@ void PicAnnotate::on_actionImport_Dataset_triggered()
 
     ImportedDataset dataset;
     IoReport report = format->importDataset(options, &dataset);
-    if (report.ok) {
-        // The read succeeded; applying it can still fail if the images cannot be
-        // matched to frames, so carry the reader's warnings into the result.
-        const QStringList readWarnings = report.warnings;
-        report = DatasetImporter::apply(project, dataset, options.replaceExisting,
-                                        options.groupTracks);
-        report.warnings = readWarnings + report.warnings;
+    if (!report.ok) {
+        showIoReport(QStringLiteral("Import %1").arg(format->displayName()), report);
+        return;
     }
 
-    if (report.ok) {
+    // An import that opens the dataset's own folder replaces the open source
+    // and everything annotated on it, so that is the moment to offer a save.
+    const bool opensNewSource = DatasetImporter::opensNewSource(project, dataset);
+    if (opensNewSource && !confirmDiscardChanges())
+        return;
+
+    const QString sourceBefore = project.sourcePath();
+    const ProjectAnnotationState stateBefore = project.annotationState();
+
+    // The read succeeded; applying it can still fail if the images cannot be
+    // matched to frames, so carry the reader's warnings into the result.
+    const QStringList readWarnings = report.warnings;
+    report = DatasetImporter::apply(project, dataset, options.replaceExisting,
+                                    options.groupTracks);
+    report.warnings = readWarnings + report.warnings;
+
+    const bool sourceChanged = project.sourcePath() != sourceBefore || opensNewSource;
+    if (sourceChanged && project.hasSource()) {
+        // A different source: the old project file and undo history describe
+        // something else now. The imported work exists only in memory, so the
+        // window must say it needs saving.
+        currentProjectPath.clear();
         onSourceOpened();
+        unsavedOutsideUndo = report.ok;
+        updateWindowModifiedState();
+    } else if (report.ok) {
+        // Merged into the open source: one undo step takes the whole import back.
+        annotations->recordProjectStateChange(stateBefore, project.annotationState(),
+                                              QStringLiteral("Import %1")
+                                                  .arg(format->displayName()));
         labelPanel->refresh();
+        refreshShapes();
     }
 
     showIoReport(QStringLiteral("Import %1").arg(format->displayName()), report);
@@ -1328,7 +1535,26 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
     if (!format)
         return;
 
-    const IoReport report = format->exportDataset(project, dialog.options());
+    ExportOptions options = dialog.options();
+
+    // Files a previous export left in the folder would be trained on alongside
+    // the new ones, so they are replaced, but only with the user's say-so.
+    const QStringList leftovers = format->filesReplacedByExport(project, options);
+    if (!leftovers.isEmpty()) {
+        const auto reply = QMessageBox::question(
+            this, "Export",
+            QString("The output folder holds %1 file(s) from an earlier export under labels/ "
+                    "and images/.\n\nThey will be deleted so this dataset does not mix old "
+                    "and new labels. Your source images are never deleted.\n\nReplace the "
+                    "earlier export?")
+                .arg(leftovers.size()),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (reply != QMessageBox::Yes)
+            return;
+        options.replacePreviousExport = true;
+    }
+
+    const IoReport report = format->exportDataset(project, options);
     showIoReport(QStringLiteral("Export %1").arg(format->displayName()), report);
 }
 

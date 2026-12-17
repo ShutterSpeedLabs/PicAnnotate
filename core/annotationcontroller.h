@@ -3,6 +3,7 @@
 
 #include "annoshape.h"
 #include "frameannotations.h"
+#include "project.h"
 #include "tracktimeline.h"
 
 #include <QObject>
@@ -29,6 +30,11 @@ public:
                              const QString &commandText);
     void clearFrame(int frameIndex);
     void clearAll();
+
+    // Records a bulk change already made to the project (an import) as one
+    // undoable step.
+    void recordProjectStateChange(const ProjectAnnotationState &before,
+                                  const ProjectAnnotationState &after, const QString &text);
 
     // ---- edits addressed the way the UI sees a frame ------------------------
     //

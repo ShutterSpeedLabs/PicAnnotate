@@ -1,4 +1,6 @@
 #include "annotationcommands.h"
+
+#include <algorithm>
 #include "annotationcontroller.h"
 #include "project.h"
 
@@ -212,4 +214,46 @@ void RemoveLabelClassCommand::undo()
 {
     m_project->labelSchema().insertClassAt(m_index, m_class);
     m_controller->notifyLabelSchemaChanged();
+}
+
+ProjectStateCommand::ProjectStateCommand(AnnotationController *controller, Project *project,
+                                         const ProjectAnnotationState &before,
+                                         const ProjectAnnotationState &after,
+                                         const QString &text)
+    : QUndoCommand(text)
+    , m_controller(controller)
+    , m_project(project)
+    , m_before(before)
+    , m_after(after)
+{
+}
+
+void ProjectStateCommand::redo()
+{
+    if (m_applied) {
+        m_applied = false;
+        return;
+    }
+    apply(m_after);
+}
+
+void ProjectStateCommand::undo()
+{
+    apply(m_before);
+}
+
+void ProjectStateCommand::apply(const ProjectAnnotationState &state)
+{
+    // Every frame either side touched may look different now.
+    QList<int> frames = m_project->annotationState().frames.keys();
+    frames.append(state.frames.keys());
+
+    m_project->restoreAnnotationState(state);
+
+    m_controller->notifyLabelSchemaChanged();
+    m_controller->notifyTracksChanged();
+    std::sort(frames.begin(), frames.end());
+    frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
+    for (int frame : frames)
+        m_controller->notifyFrameChanged(frame);
 }

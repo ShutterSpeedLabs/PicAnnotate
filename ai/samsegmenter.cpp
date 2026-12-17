@@ -11,13 +11,26 @@
 
 namespace {
 
-// Picks the graph input whose name contains any of `keywords`. Exports disagree
-// on names ("image_embeddings" vs "embeddings", "orig_im_size" vs
-// "original_size"), so matching loosely is more robust than a fixed table.
-QString matchInput(const QStringList &names, const QStringList &keywords)
+// Picks the graph input named by any of `keywords`. Exports disagree on names
+// ("image_embeddings" vs "embeddings", "orig_im_size" vs "original_size"), so
+// after an exact match it falls back to a name containing a keyword. Names
+// containing anything in `exclude` are skipped in that loose pass, or
+// "mask_input" would take "has_mask_input" whenever that one is listed first.
+QString matchInput(const QStringList &names, const QStringList &keywords,
+                   const QStringList &exclude = {})
 {
+    for (const QString &keyword : keywords) {
+        for (const QString &name : names) {
+            if (name.toLower() == keyword)
+                return name;
+        }
+    }
     for (const QString &name : names) {
         const QString lower = name.toLower();
+        const bool excluded = std::any_of(exclude.begin(), exclude.end(),
+                                          [&](const QString &e) { return lower.contains(e); });
+        if (excluded)
+            continue;
         for (const QString &keyword : keywords) {
             if (lower.contains(keyword))
                 return name;
@@ -28,7 +41,14 @@ QString matchInput(const QStringList &names, const QStringList &keywords)
 
 } // namespace
 
-bool SamSegmenter::load(QString *error, QString *warning)
+QString SamSegmenter::Config::key() const
+{
+    return QStringList{encoderId, ModelManager::fileStamp(encoderPath), decoderId,
+                       ModelManager::fileStamp(decoderPath), executionProviderToString(provider)}
+        .join(QLatin1Char('\n'));
+}
+
+bool SamSegmenter::resolveConfig(Config *config, QString *error, QString *warning)
 {
     ModelManager &manager = ModelManager::instance();
 
@@ -67,11 +87,23 @@ bool SamSegmenter::load(QString *error, QString *warning)
                             decoderSpec->displayName);
     }
 
-    const ExecutionProvider provider = manager.preferredProvider();
+    config->encoderId = encoderSpec->id;
+    config->encoderPath = manager.localPath(encoderSpec->id);
+    config->decoderId = decoderSpec->id;
+    config->decoderPath = manager.localPath(decoderSpec->id);
+    config->provider = manager.preferredProvider();
+    return true;
+}
 
-    if (!m_encoder.load(manager.localPath(encoderSpec->id), provider, error))
+bool SamSegmenter::load(const Config &config, QString *error)
+{
+    // Always a fresh load: the caller only asks when something changed, and the
+    // session's own "same path" shortcut would miss a file replaced in place.
+    unload();
+
+    if (!m_encoder.load(config.encoderPath, config.provider, error))
         return false;
-    if (!m_decoder.load(manager.localPath(decoderSpec->id), provider, error)) {
+    if (!m_decoder.load(config.decoderPath, config.provider, error)) {
         m_encoder.unload();
         return false;
     }
@@ -81,8 +113,9 @@ bool SamSegmenter::load(QString *error, QString *warning)
         return false;
     }
 
-    m_encoderId = encoderSpec->id;
-    m_decoderId = decoderSpec->id;
+    m_encoderId = config.encoderId;
+    m_decoderId = config.decoderId;
+    m_configKey = config.key();
     clearImage();
     return true;
 }
@@ -98,7 +131,8 @@ bool SamSegmenter::resolveDecoderInputs(QString *error)
                                                      QStringLiteral("coord")});
     m_decoderInputs.pointLabels = matchInput(names, {QStringLiteral("point_label"),
                                                      QStringLiteral("label")});
-    m_decoderInputs.maskInput = matchInput(names, {QStringLiteral("mask_input")});
+    m_decoderInputs.maskInput = matchInput(names, {QStringLiteral("mask_input")},
+                                           {QStringLiteral("has_")});
     m_decoderInputs.hasMaskInput = matchInput(names, {QStringLiteral("has_mask")});
     m_decoderInputs.originalSize = matchInput(names, {QStringLiteral("orig_im_size"),
                                                       QStringLiteral("orig_size"),
@@ -122,6 +156,7 @@ void SamSegmenter::unload()
     m_decoderInputs = DecoderInputs();
     m_encoderId.clear();
     m_decoderId.clear();
+    m_configKey.clear();
     clearImage();
 }
 
@@ -333,14 +368,17 @@ std::optional<SamSegmenter::Result> SamSegmenter::maskToResult(const Tensor &mas
 
     // SAM's mask logits are thresholded at zero, not at a sigmoid of 0.5 — the
     // two are equivalent, but the logits are what comes out of the graph.
-    cv::Mat binary;
-    cv::threshold(logits, binary, 0.0, 255.0, cv::THRESH_BINARY);
-    binary.convertTo(binary, CV_8U);
+    const auto toBinary = [](const cv::Mat &values) {
+        cv::Mat binary;
+        cv::threshold(values, binary, 0.0, 255.0, cv::THRESH_BINARY);
+        binary.convertTo(binary, CV_8U);
+        return binary;
+    };
 
     cv::Mat atSourceScale;
     if (maskWidth == m_sourceSize.width() && maskHeight == m_sourceSize.height()) {
         // The export took orig_im_size, so the mask is already in source space.
-        atSourceScale = binary;
+        atSourceScale = toBinary(logits);
     } else {
         // The export returns a 256x256 mask covering the *padded* 1024 square.
         // Crop away the padding before rescaling, or the mask ends up squashed
@@ -356,9 +394,14 @@ std::optional<SamSegmenter::Result> SamSegmenter::maskToResult(const Tensor &mas
         if (valid.width <= 0 || valid.height <= 0)
             return std::nullopt;
 
-        cv::resize(binary(valid), atSourceScale,
+        // Upsample the logits and threshold afterwards, as SAM itself does.
+        // Thresholding the 256x256 mask first and then scaling it up gives a
+        // staircase edge several source pixels per step.
+        cv::Mat upsampled;
+        cv::resize(logits(valid), upsampled,
                    cv::Size(m_sourceSize.width(), m_sourceSize.height()), 0, 0,
-                   cv::INTER_NEAREST);
+                   cv::INTER_LINEAR);
+        atSourceScale = toBinary(upsampled);
     }
 
     Result result;

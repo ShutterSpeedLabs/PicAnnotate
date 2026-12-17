@@ -41,10 +41,18 @@ public:
     int ensureClass(const QString &name, ShapeTypeFlags allowedTypes = AllShapeTypes,
                     const QString &keypointTemplateId = QString());
 
-    // Classes in declaration order, which is the order exporters use for
-    // category ids and YOLO class indices.
+    // Classes in declaration order, as the label panel lists them.
     QVector<int> orderedClassIds() const;
     int classIndex(int id) const;
+
+    // The class's stable export index (YOLO class index, COCO category id - 1),
+    // or -1 for an unknown id. Unlike classIndex() this never shifts.
+    int exportIndex(int id) const;
+    // One past the highest export index in use: YOLO's `nc`.
+    int exportClassCount() const;
+    // Names by export index, with "unused_N" where a removed class used to be,
+    // so the list lines up with the indices.
+    QStringList exportClassNames() const;
 
     const QVector<KeypointTemplate> &keypointTemplates() const { return m_keypointTemplates; }
     void addKeypointTemplate(const KeypointTemplate &tmpl);
@@ -62,9 +70,15 @@ public:
     static LabelSchema fromJsonObject(const QJsonObject &obj);
 
 private:
+    // Gives classes from older projects (no stored index) their list position,
+    // and repairs duplicates.
+    void normalizeExportIndices();
+
     QVector<LabelClass> m_classes;
     QVector<KeypointTemplate> m_keypointTemplates;
     int m_nextId = 0;
+    // Never decreases, so an index freed by removing a class is not reused.
+    int m_nextExportIndex = 0;
 };
 
 #endif // LABELSCHEMA_H

@@ -36,6 +36,10 @@ public:
     // Directories searched, in priority order, for the Model Manager to show.
     QStringList searchPaths() const;
 
+    // Path plus size and modification time: changes when the file at a path is
+    // replaced, so an engine knows to reload even though the path is the same.
+    static QString fileStamp(const QString &path);
+
     // Where downloads land: a writable per-user location, so the app does not
     // need to be installed somewhere writable to fetch a model.
     static QString downloadDirectory();

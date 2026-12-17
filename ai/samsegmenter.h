@@ -47,11 +47,31 @@ public:
         bool isValid() const { return polygon.size() >= 3; }
     };
 
-    // Resolves the selected encoder/decoder pair through ModelManager and loads
-    // both. Warns rather than fails when the two are not declared companions:
-    // mismatched exports produce plausible-looking nonsense, not an error.
-    bool load(QString *error, QString *warning = nullptr);
+    // Everything load() needs, resolved on the UI thread. The worker thread
+    // gets a copy, so it never reads ModelManager while the UI is changing it.
+    struct Config
+    {
+        QString encoderId;
+        QString encoderPath;
+        QString decoderId;
+        QString decoderPath;
+        ExecutionProvider provider = ExecutionProvider::Cpu;
+        // Changes whenever any input above does, files replaced in place included.
+        QString key() const;
+    };
+
+    // Looks up the selected encoder/decoder pair. Warns rather than fails when
+    // the two are not declared companions: mismatched exports produce
+    // plausible-looking nonsense, not an error. UI thread only.
+    static bool resolveConfig(Config *config, QString *error, QString *warning = nullptr);
+
+    // Loads both graphs, replacing whatever was loaded.
+    bool load(const Config &config, QString *error);
     void unload();
+
+    // Where the encoder actually runs, which is the CPU when the provider asked
+    // for is not in this ONNX Runtime build.
+    ExecutionProvider activeProvider() const { return m_encoder.activeProvider(); }
     bool isReady() const;
 
     QString encoderId() const { return m_encoderId; }
@@ -106,6 +126,7 @@ private:
 
     QString m_encoderId;
     QString m_decoderId;
+    QString m_configKey;
 
     // Cached embedding for the current image, plus the transform used to make
     // it — prompts have to be mapped into the same space.

@@ -62,6 +62,11 @@ enum class ShapeSource {
 // project save/load round trip.
 inline constexpr const char *kConfidenceAttribute = "confidence";
 
+// Attribute key set on a track's shape for frames the track marks occluded
+// (present but hidden). Derived from the keyframe flag on every read, so
+// exporters with an attribute channel (COCO) carry it without knowing tracks.
+inline constexpr const char *kOccludedAttribute = "occluded";
+
 // Attribute key recording which model produced a shape.
 inline constexpr const char *kModelAttribute = "model";
 

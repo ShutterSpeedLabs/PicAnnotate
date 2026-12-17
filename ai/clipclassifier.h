@@ -31,6 +31,12 @@ public:
         QString className;
         float similarity = 0.0f; // cosine similarity, roughly 0.15-0.35 in practice
         float probability = 0.0f;// softmax over the candidates, easier to read
+
+        // The probability with chance taken out: 0 for a guess no better than
+        // picking one of the candidates at random, 1 for certainty. The softmax
+        // winner among K classes always has at least 1/K, so with two classes
+        // a 0.5 bar on the probability passes everything; this does not.
+        float confidence = 0.0f;
     };
 
     // One class to score against: the project's class id and the name to embed.
@@ -40,8 +46,27 @@ public:
         QString name;
     };
 
-    bool load(QString *error);
+    // Everything load() needs, resolved on the UI thread so the worker never
+    // reads ModelManager while the UI is changing it.
+    struct Config
+    {
+        QString imagePath;
+        QString textPath;
+        ExecutionProvider provider = ExecutionProvider::Cpu;
+        // Where vocab.json and merges.txt may be, in order.
+        QStringList tokenizerDirectories;
+        // Changes whenever any input above does, files replaced in place included.
+        QString key() const;
+    };
+    static bool resolveConfig(Config *config, QString *error);
+
+    // Loads both towers and the tokenizer, replacing what was loaded.
+    bool load(const Config &config, QString *error);
     void unload();
+
+    // The key of the loaded config; empty when nothing is loaded.
+    QString loadedKey() const { return m_loadedKey; }
+    ExecutionProvider activeProvider() const { return m_imageEncoder.activeProvider(); }
     bool isReady() const;
 
     // Embeds the class names. Costs one text-tower pass per name per prompt
@@ -69,8 +94,14 @@ public:
     void setContextMargin(double margin);
 
 private:
-    // Locates vocab.json and merges.txt beside the text model.
-    bool loadTokenizer(const QString &textModelPath, QString *error);
+    // The output holding the projected embedding, or an empty list for "the
+    // first output" when no name says so.
+    static QStringList embeddingOutput(const OnnxSession &session);
+
+    // Locates vocab.json and merges.txt in the config's directories.
+    bool loadTokenizer(const Config &config, QString *error);
+
+    QString m_loadedKey;
 
     // L2-normalised embedding for one crop.
     std::optional<QVector<float>> embedImage(const cv::Mat &bgrCrop, QString *error);

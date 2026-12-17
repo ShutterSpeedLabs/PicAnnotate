@@ -1,5 +1,9 @@
 #include "yolodetector.h"
 
+#include "onnxmetadata.h"
+
+#include "../core/fileio.h"
+
 #include <QFileInfo>
 #include <QObject>
 
@@ -18,14 +22,23 @@ bool looksLikeAttributeMajor(int dim1, int dim2)
     return dim1 <= dim2;
 }
 
+// Anchor count of a YOLOv8-style head at strides 8, 16 and 32: 8400 for 640x640.
+int anchorCountFor(const cv::Size &input)
+{
+    int count = 0;
+    for (int stride : {8, 16, 32})
+        count += ((input.width + stride - 1) / stride) * ((input.height + stride - 1) / stride);
+    return count;
+}
+
 } // namespace
 
 bool YoloDetector::load(const ModelSpec &spec, const QString &modelPath,
                         const QStringList &classNames, QString *error)
 {
-    if (m_loaded && m_modelPath == modelPath)
-        return true;
-
+    // Always a fresh load: AutoAnnotator only asks when the model, its file or
+    // its class list changed, and a same-path shortcut would miss a file
+    // replaced in place.
     unload();
 
     if (!QFileInfo::exists(modelPath)) {
@@ -35,7 +48,7 @@ bool YoloDetector::load(const ModelSpec &spec, const QString &modelPath,
     }
 
     try {
-        m_net = cv::dnn::readNetFromONNX(modelPath.toStdString());
+        m_net = cv::dnn::readNetFromONNX(FileIO::narrowPath(modelPath));
     } catch (const cv::Exception &e) {
         if (error) {
             *error = QObject::tr("OpenCV could not read %1:\n%2\n\n"
@@ -55,12 +68,27 @@ bool YoloDetector::load(const ModelSpec &spec, const QString &modelPath,
     m_net.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
     m_net.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
 
+    // The file's own metadata names the classes it was trained on. The
+    // catalogue's label set is only a guess, and a wrong one for any model
+    // fine-tuned on other classes.
+    const QHash<QString, QString> metadata = OnnxMetadata::read(modelPath);
+    const QStringList metadataNames = OnnxMetadata::classNames(metadata);
+    const QSize metadataSize = OnnxMetadata::inputSize(metadata);
+
     m_modelPath = modelPath;
     m_modelId = spec.id;
-    m_classNames = classNames;
+    if (!metadataNames.isEmpty()) {
+        m_classNames = metadataNames;
+        m_nameSource = NameSource::Metadata;
+    } else {
+        m_classNames = classNames;
+        m_nameSource = classNames.isEmpty() ? NameSource::Generic : NameSource::Catalogue;
+    }
     m_segmentation = spec.task == ModelTask::Segmentation;
-    m_inputSize = spec.inputSize.isValid() ? cv::Size(spec.inputSize.width(), spec.inputSize.height())
-                                           : cv::Size(640, 640);
+    const QSize size = spec.inputSize.isValid() ? spec.inputSize
+                       : metadataSize.isValid() ? metadataSize
+                                                : QSize(640, 640);
+    m_inputSize = cv::Size(size.width(), size.height());
 
     if (!probeOutputLayout(error)) {
         unload();
@@ -76,6 +104,8 @@ void YoloDetector::unload()
     m_net = cv::dnn::Net();
     m_loaded = false;
     m_segmentation = false;
+    m_endToEnd = false;
+    m_nameSource = NameSource::Generic;
     m_modelPath.clear();
     m_modelId.clear();
     m_classNames.clear();
@@ -108,18 +138,41 @@ bool YoloDetector::probeOutputLayout(QString *error)
 
     const int dim1 = head.size[1];
     const int dim2 = head.size[2];
+    const int extra = m_segmentation ? kMaskCoefficients : 0;
+    const int anchors = anchorCountFor(m_inputSize);
 
-    // Prefer the axis whose length matches what the catalogue's label set
-    // implies; fall back to "the short axis is attributes" for a model whose
-    // class count we do not know in advance.
-    const int expected = m_classNames.isEmpty()
-                             ? -1
-                             : 4 + m_classNames.size() + (m_segmentation ? kMaskCoefficients : 0);
+    // End-to-end heads emit one row per final detection rather than one column
+    // per anchor. Decoding one as an anchor grid produces garbage boxes, so
+    // tell them apart before anything else.
+    if (dim1 != anchors && dim2 != anchors && dim2 == 6 + extra) {
+        m_endToEnd = true;
+        m_classCount = m_nameSource == NameSource::Generic ? 0 : int(m_classNames.size());
+        if (m_segmentation) {
+            if (proto.empty() || proto.dims != 4) {
+                if (error) {
+                    *error = QObject::tr("%1 is registered as a segmentation model but "
+                                         "emitted no mask prototypes.")
+                                 .arg(QFileInfo(m_modelPath).fileName());
+                }
+                return false;
+            }
+            m_protoScale = static_cast<double>(proto.size[3]) / m_inputSize.width;
+        }
+        return true;
+    }
+
+    // Prefer the axis whose length matches what the class names imply; then the
+    // axis that is not the anchor count; then "the short axis is attributes".
+    const int expected = m_classNames.isEmpty() ? -1 : 4 + int(m_classNames.size()) + extra;
 
     int attributes = 0;
     if (expected > 0 && dim1 == expected)
         attributes = dim1;
     else if (expected > 0 && dim2 == expected)
+        attributes = dim2;
+    else if (dim2 == anchors)
+        attributes = dim1;
+    else if (dim1 == anchors)
         attributes = dim2;
     else
         attributes = looksLikeAttributeMajor(dim1, dim2) ? dim1 : dim2;
@@ -152,8 +205,13 @@ bool YoloDetector::probeOutputLayout(QString *error)
         m_protoScale = static_cast<double>(proto.size[3]) / m_inputSize.width;
     }
 
-    // A class list shorter than the graph's class count would index out of
-    // bounds later; pad it so every detection still gets a usable name.
+    // Catalogue names for a graph with a different class count belong to some
+    // other model: "person, bicycle, car" on a three-class fine-tune would be
+    // silently wrong labels. Numbered names are at least honest.
+    if (m_classNames.size() != m_classCount && m_nameSource == NameSource::Catalogue) {
+        m_classNames.clear();
+        m_nameSource = NameSource::Generic;
+    }
     while (m_classNames.size() < m_classCount)
         m_classNames.append(QObject::tr("class %1").arg(m_classNames.size()));
     if (m_classNames.size() > m_classCount)
@@ -240,6 +298,9 @@ QVector<Detection> YoloDetector::detect(const cv::Mat &bgrImage, const Options &
     if (!splitOutputs(outputs, &head, &proto, error))
         return results;
 
+    if (m_endToEnd)
+        return decodeEndToEnd(head, proto, bgrImage, transform, options);
+
     const cv::Mat attributes = headAsAttributeMajor(head);
     const int anchorCount = attributes.cols;
     const int coefficientOffset = 4 + m_classCount;
@@ -314,7 +375,7 @@ QVector<Detection> YoloDetector::detect(const cv::Mat &bgrImage, const Options &
         Detection detection;
         detection.box = boxInSource;
         detection.classIndex = classIds[static_cast<size_t>(index)];
-        detection.className = m_classNames.value(detection.classIndex);
+        detection.className = classNameFor(detection.classIndex);
         detection.score = scores[static_cast<size_t>(index)];
 
         if (m_segmentation && !proto.empty()) {
@@ -325,6 +386,63 @@ QVector<Detection> YoloDetector::detect(const cv::Mat &bgrImage, const Options &
 
             detection.polygon = decodeMask(proto, coefficients.data(), kMaskCoefficients,
                                            boxInNetwork, transform, options.polygonEpsilon);
+        }
+
+        results.append(detection);
+    }
+
+    return results;
+}
+
+QString YoloDetector::classNameFor(int classIndex) const
+{
+    if (classIndex >= 0 && classIndex < m_classNames.size())
+        return m_classNames.at(classIndex);
+    return QObject::tr("class %1").arg(classIndex);
+}
+
+QVector<Detection> YoloDetector::decodeEndToEnd(const cv::Mat &head, const cv::Mat &proto,
+                                                const cv::Mat &bgrImage,
+                                                const ImageBlob::LetterboxTransform &transform,
+                                                const Options &options) const
+{
+    QVector<Detection> results;
+
+    const int rows = head.size[1];
+    const int columns = head.size[2];
+    const cv::Mat flat(rows, columns, CV_32F, const_cast<float *>(head.ptr<float>()));
+    const QRectF sourceBounds(0, 0, bgrImage.cols, bgrImage.rows);
+
+    // Rows come sorted by score, but nothing promises that; check every one.
+    for (int r = 0; r < rows && results.size() < options.maxDetections; ++r) {
+        const float *row = flat.ptr<float>(r);
+        const float score = row[4];
+        if (!(score >= options.confidenceThreshold))
+            continue;
+
+        const int classIndex = static_cast<int>(std::lround(row[5]));
+        if (classIndex < 0)
+            continue;
+        if (!options.classFilter.isEmpty() && !options.classFilter.contains(classIndex))
+            continue;
+
+        const QRectF boxInNetwork(QPointF(row[0], row[1]), QPointF(row[2], row[3]));
+        if (boxInNetwork.width() <= 0.0 || boxInNetwork.height() <= 0.0)
+            continue;
+
+        const QRectF boxInSource = transform.toSource(boxInNetwork).intersected(sourceBounds);
+        if (boxInSource.width() < 1.0 || boxInSource.height() < 1.0)
+            continue;
+
+        Detection detection;
+        detection.box = boxInSource;
+        detection.classIndex = classIndex;
+        detection.className = classNameFor(classIndex);
+        detection.score = score;
+
+        if (m_segmentation && !proto.empty() && columns >= 6 + kMaskCoefficients) {
+            detection.polygon = decodeMask(proto, row + 6, kMaskCoefficients, boxInNetwork,
+                                           transform, options.polygonEpsilon);
         }
 
         results.append(detection);
@@ -356,27 +474,26 @@ QVector<QPointF> YoloDetector::decodeMask(const cv::Mat &proto, const float *coe
     const cv::Mat combined = coefficientMat * protoMat;
     const cv::Mat logits = combined.reshape(1, protoHeight);
 
-    // Crop before the sigmoid and the upscale: the mask outside the box is
-    // discarded anyway, and a 160x160 exp() per instance adds up over a batch run.
+    // Work on the prototype cells the box touches, not the whole 160x160 grid:
+    // the mask outside the box is discarded anyway, and an exp() per cell per
+    // instance adds up over a batch run.
     const double scaleX = static_cast<double>(protoWidth) / transform.networkSize.width();
     const double scaleY = static_cast<double>(protoHeight) / transform.networkSize.height();
 
-    cv::Rect protoRoi(static_cast<int>(std::floor(boxInNetwork.left() * scaleX)),
-                      static_cast<int>(std::floor(boxInNetwork.top() * scaleY)),
-                      static_cast<int>(std::ceil(boxInNetwork.width() * scaleX)),
-                      static_cast<int>(std::ceil(boxInNetwork.height() * scaleY)));
-    protoRoi &= cv::Rect(0, 0, protoWidth, protoHeight);
-    if (protoRoi.width <= 0 || protoRoi.height <= 0)
+    const int x0 = std::max(0, static_cast<int>(std::floor(boxInNetwork.left() * scaleX)));
+    const int y0 = std::max(0, static_cast<int>(std::floor(boxInNetwork.top() * scaleY)));
+    const int x1 = std::min(protoWidth, static_cast<int>(std::ceil(boxInNetwork.right() * scaleX)));
+    const int y1 = std::min(protoHeight, static_cast<int>(std::ceil(boxInNetwork.bottom() * scaleY)));
+    if (x1 <= x0 || y1 <= y0)
         return {};
 
-    cv::Mat cropped = logits(protoRoi).clone();
+    cv::Mat cropped = logits(cv::Rect(x0, y0, x1 - x0, y1 - y0)).clone();
 
     cv::Mat negated;
     cv::exp(-cropped, negated);
     const cv::Mat probability = 1.0 / (1.0 + negated);
 
-    // Upscale straight to the box's size in source pixels, so the contour comes
-    // out in image coordinates with no further mapping.
+    // The box in source pixels, which is the area the mask is drawn into.
     const QRectF sourceBoxF = transform.toSource(boxInNetwork);
     const int left = std::max(0, static_cast<int>(std::floor(sourceBoxF.left())));
     const int top = std::max(0, static_cast<int>(std::floor(sourceBoxF.top())));
@@ -389,8 +506,24 @@ QVector<QPointF> YoloDetector::decodeMask(const cv::Mat &proto, const float *coe
     if (width <= 0 || height <= 0)
         return {};
 
+    // Map the cropped cells onto that area through their true position. The
+    // cells cover a little more than the box (they are whole cells), and one
+    // cell is several source pixels on a large frame — 24 for a 4K image — so
+    // stretching the crop to the box's size, as this used to, shifted and
+    // scaled the mask by up to a cell.
+    //
+    // Cell i's centre is at network x = (x0 + i + 0.5) / scaleX, which in
+    // source pixels is (that - padX) / scale; output pixel j's centre is at
+    // source x = left + j + 0.5.
+    const double kx = 1.0 / (scaleX * transform.scale);
+    const double ky = 1.0 / (scaleY * transform.scale);
+    const double tx = ((x0 + 0.5) / scaleX - transform.padX) / transform.scale - left - 0.5;
+    const double ty = ((y0 + 0.5) / scaleY - transform.padY) / transform.scale - top - 0.5;
+    const cv::Mat cellsToBox = (cv::Mat_<double>(2, 3) << kx, 0.0, tx, 0.0, ky, ty);
+
     cv::Mat upscaled;
-    cv::resize(probability, upscaled, cv::Size(width, height), 0, 0, cv::INTER_LINEAR);
+    cv::warpAffine(probability, upscaled, cellsToBox, cv::Size(width, height), cv::INTER_LINEAR,
+                   cv::BORDER_REPLICATE);
 
     cv::Mat binary;
     cv::threshold(upscaled, binary, 0.5, 255.0, cv::THRESH_BINARY);

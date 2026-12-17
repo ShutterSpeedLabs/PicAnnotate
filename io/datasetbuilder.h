@@ -1,6 +1,8 @@
 #ifndef DATASETBUILDER_H
 #define DATASETBUILDER_H
 
+#include <atomic>
+
 #include <QMetaType>
 #include <QObject>
 #include <QSize>
@@ -115,7 +117,8 @@ signals:
     void finished(const BuildReport &report);
 
 private:
-    bool m_cancelled = false;
+    // Set from the UI thread while run() reads it on the worker thread.
+    std::atomic<bool> m_cancelled{false};
 };
 
 #endif // DATASETBUILDER_H

@@ -1,23 +1,24 @@
 #include "samcontroller.h"
 
+#include "modelmanager.h"
+
 #include "../core/project.h"
 #include "../trackers/cvimageconvert.h"
 
 #include <QThread>
 
-void SamWorker::configure()
+void SamWorker::configure(const SamSegmenter::Config &config)
 {
     QString error;
-    QString warning;
-    const bool ok = m_segmenter.load(&error, &warning);
-    emit configured(ok, error, warning);
+    const bool ok = m_segmenter.load(config, &error);
+    emit configured(ok, error, static_cast<int>(m_segmenter.activeProvider()));
 }
 
-void SamWorker::encode(int frameIndex, const cv::Mat &image)
+void SamWorker::encode(quint64 encodeId, const cv::Mat &image)
 {
     QString error;
     const bool ok = m_segmenter.setImage(image, &error);
-    emit encoded(frameIndex, ok, error);
+    emit encoded(encodeId, ok, error);
 }
 
 void SamWorker::decode(quint64 requestId, const SamSegmenter::Prompt &prompt,
@@ -45,6 +46,21 @@ SamController::SamController(Project *project, QObject *parent)
 {
     qRegisterMetaType<cv::Mat>("cv::Mat");
     qRegisterMetaType<SamSegmenter::Prompt>("SamSegmenter::Prompt");
+    qRegisterMetaType<SamSegmenter::Config>("SamSegmenter::Config");
+
+    // A different model or provider picked in the Model Manager applies at
+    // once, not after a restart.
+    ModelManager &manager = ModelManager::instance();
+    connect(&manager, &ModelManager::selectionChanged, this, [this](ModelTask task) {
+        if (task == ModelTask::SamEncoder || task == ModelTask::SamDecoder)
+            reloadModels();
+    });
+    connect(&manager, &ModelManager::preferredProviderChanged, this,
+            &SamController::reloadModels);
+    connect(&manager, &ModelManager::availabilityChanged, this, [this](const QString &id) {
+        if (m_configured && (id == m_config.encoderId || id == m_config.decoderId))
+            reloadModels();
+    });
     qRegisterMetaType<QVector<QPointF>>("QVector<QPointF>");
 }
 
@@ -93,22 +109,75 @@ void SamController::setActive(bool active)
     ensureWorker();
 
     if (!m_configured) {
-        if (!m_configuring) {
-            m_configuring = true;
-            emit statusChanged(tr("Loading SAM models..."));
-            setBusy();
-            QMetaObject::invokeMethod(m_worker, "configure", Qt::QueuedConnection);
-        }
+        if (!m_configuring)
+            startConfigure();
         return;
     }
 
     requestEncode();
 }
 
-void SamController::onConfigured(bool ok, const QString &error, const QString &warning)
+void SamController::startConfigure()
+{
+    SamSegmenter::Config config;
+    QString error;
+    QString warning;
+    if (!SamSegmenter::resolveConfig(&config, &error, &warning)) {
+        m_active = false;
+        emit activeChanged(false);
+        emit statusChanged(QString());
+        setBusy();
+        emit failed(error);
+        return;
+    }
+    if (!warning.isEmpty())
+        emit failed(warning);
+
+    m_config = config;
+    m_configuring = true;
+    m_reconfigureWanted = false;
+    emit statusChanged(tr("Loading SAM models..."));
+    setBusy();
+    QMetaObject::invokeMethod(m_worker, "configure", Qt::QueuedConnection,
+                              Q_ARG(SamSegmenter::Config, config));
+}
+
+void SamController::reloadModels()
+{
+    // Whatever the worker holds was made by the old models.
+    m_configured = false;
+    m_encodedKey = FrameKey();
+    m_encodeInFlight = false;
+    m_encodeWanted = false;
+    m_encodeId = 0;   // a running encode's result is dropped when it lands
+    clearPrompt();
+
+    if (m_configuring) {
+        m_reconfigureWanted = true;
+        return;
+    }
+    if (m_active)
+        startConfigure();
+    else if (m_worker)
+        QMetaObject::invokeMethod(m_worker, "release", Qt::QueuedConnection);
+    setBusy();
+}
+
+void SamController::onConfigured(bool ok, const QString &error, int provider)
 {
     m_configuring = false;
     m_configured = ok;
+    m_activeProvider = static_cast<ExecutionProvider>(provider);
+
+    if (m_reconfigureWanted) {
+        // Loaded models the user has since replaced; load the new ones.
+        m_configured = false;
+        if (m_active)
+            startConfigure();
+        else
+            setBusy();
+        return;
+    }
 
     if (!ok) {
         m_active = false;
@@ -119,13 +188,18 @@ void SamController::onConfigured(bool ok, const QString &error, const QString &w
         return;
     }
 
-    if (!warning.isEmpty())
-        emit failed(warning);
-
     if (m_active)
         requestEncode();
     else
         setBusy();
+}
+
+SamController::FrameKey SamController::currentKey() const
+{
+    FrameKey key;
+    key.generation = m_generation;
+    key.frame = m_project->hasSource() ? m_project->currentIndex() : -1;
+    return key;
 }
 
 void SamController::requestEncode()
@@ -133,13 +207,21 @@ void SamController::requestEncode()
     if (!m_active || !m_configured || !m_project->hasSource())
         return;
 
-    const int frameIndex = m_project->currentIndex();
-    if (frameIndex < 0)
+    const FrameKey key = currentKey();
+    if (!key.isValid())
         return;
 
-    // Already have it, or already getting it.
-    if (frameIndex == m_encodedFrame || frameIndex == m_encodingFrame) {
+    // Already have it.
+    if (key == m_encodedKey && !m_encodeInFlight) {
         setBusy();
+        return;
+    }
+
+    if (m_encodeInFlight) {
+        // Never queue a second encode behind the first: by the time it ran the
+        // playhead would have moved on again. Remember that the current frame
+        // is wanted and decide what to encode when the running one lands.
+        m_encodeWanted = key != m_encodingKey;
         return;
     }
 
@@ -149,40 +231,54 @@ void SamController::requestEncode()
         return;
     }
 
-    m_encoding = true;
-    m_encodingFrame = frameIndex;
-    m_encodedFrame = -1;
+    m_encodeInFlight = true;
+    m_encodeWanted = false;
+    m_encodingKey = key;
+    m_encodeId = m_nextEncodeId++;
     setBusy();
-    emit statusChanged(tr("Encoding frame %1...").arg(frameIndex + 1));
+    emit statusChanged(tr("Encoding frame %1...").arg(key.frame + 1));
 
     QMetaObject::invokeMethod(m_worker, "encode", Qt::QueuedConnection,
-                              Q_ARG(int, frameIndex), Q_ARG(cv::Mat, qImageToBgrMat(frame)));
+                              Q_ARG(quint64, m_encodeId), Q_ARG(cv::Mat, qImageToBgrMat(frame)));
 }
 
-void SamController::onEncoded(int frameIndex, bool ok, const QString &error)
+void SamController::onEncoded(quint64 encodeId, bool ok, const QString &error)
 {
-    m_encoding = false;
-    m_encodingFrame = -1;
+    if (encodeId != m_encodeId)
+        return;
+
+    m_encodeInFlight = false;
+    const FrameKey encoded = m_encodingKey;
+    m_encodingKey = FrameKey();
+
+    // Whatever the worker holds now is this frame's embedding, or nothing.
+    m_encodedKey = ok ? encoded : FrameKey();
+
+    // The playhead moved (or a new source opened) while it ran: encode what is
+    // on screen now instead.
+    if (m_active && (m_encodeWanted || currentKey() != encoded)) {
+        m_encodeWanted = false;
+        requestEncode();
+        return;
+    }
 
     if (!ok) {
-        m_encodedFrame = -1;
         setBusy();
         emit statusChanged(QString());
         emit failed(error);
         return;
     }
 
-    m_encodedFrame = frameIndex;
-
-    // The playhead may have moved while the encode was running; if so the
-    // embedding is already stale, so start the right one instead of pretending.
-    if (m_active && m_project->currentIndex() != frameIndex) {
-        requestEncode();
-        return;
-    }
-
     setBusy();
-    emit statusChanged(tr("Ready — click to segment, Shift+click to exclude, Enter to accept."));
+    // Say where it runs: a silent CPU fallback looks like a slow GPU.
+    QString where = executionProviderDisplayName(m_activeProvider);
+    if (m_activeProvider != m_config.provider) {
+        where = tr("%1 (%2 is not available)")
+                    .arg(where, executionProviderDisplayName(m_config.provider));
+    }
+    emit statusChanged(tr("Ready on %1 — click to segment, Shift+click to exclude, Enter to "
+                          "accept.")
+                           .arg(where));
 
     // A prompt set while the encode was in flight is now runnable.
     if (!m_prompt.isEmpty())
@@ -191,8 +287,10 @@ void SamController::onEncoded(int frameIndex, bool ok, const QString &error)
 
 bool SamController::acceptsPrompts() const
 {
-    return m_active && m_configured && m_encodedFrame >= 0
-           && m_encodedFrame == m_project->currentIndex();
+    // An encode in flight will replace the worker's embedding before any decode
+    // queued behind it runs, so prompts wait for it.
+    return m_active && m_configured && !m_encodeInFlight && m_encodedKey.isValid()
+           && m_encodedKey == currentKey();
 }
 
 void SamController::setPrompt(const SamSegmenter::Prompt &prompt)
@@ -290,6 +388,14 @@ void SamController::onCurrentFrameChanged()
 
     clearPrompt();
     requestEncode();
+}
+
+void SamController::onSourceChanged()
+{
+    ++m_generation;
+    m_encodedKey = FrameKey();
+    m_encodeWanted = m_encodeInFlight;
+    clearPrompt();
 }
 
 void SamController::setPolygonEpsilon(double epsilon)

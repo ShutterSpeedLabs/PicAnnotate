@@ -3,20 +3,60 @@
 #include "imagefoldersource.h"
 #include "videoframesource.h"
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 
 #include <algorithm>
 
 namespace {
-constexpr int kProjectFormatVersion = 3;
+
+// 4: folder frames are identified by file name (source.files), the source path
+//    is also stored relative to the project file, empty frames with a review
+//    status are kept, and annotations for missing images survive in
+//    orphanFrames.
+constexpr int kProjectFormatVersion = 4;
+
+QStringList toStringList(const QJsonArray &array)
+{
+    QStringList list;
+    list.reserve(array.size());
+    for (const QJsonValue &value : array)
+        list.append(value.toString());
+    return list;
 }
+
+bool samePath(const QString &a, const QString &b)
+{
+    return QDir::cleanPath(a).compare(QDir::cleanPath(b), Qt::CaseInsensitive) == 0;
+}
+
+// Where the source a project recorded is now. The relative path wins when it
+// resolves: a project moved together with its images should follow them, even
+// if the old absolute location still happens to exist.
+QString resolveSourcePath(const QJsonObject &source, const QString &projectDir)
+{
+    const QString relative = source["relativePath"].toString();
+    if (!relative.isEmpty()) {
+        const QString candidate = QDir::cleanPath(QDir(projectDir).absoluteFilePath(relative));
+        if (QFileInfo::exists(candidate))
+            return candidate;
+    }
+
+    const QString absolute = source["path"].toString();
+    if (!absolute.isEmpty() && QFileInfo::exists(absolute))
+        return absolute;
+    return QString();
+}
+
+} // namespace
 
 bool Project::openFolder(const QString &path, QString *error)
 {
@@ -28,6 +68,7 @@ bool Project::openFolder(const QString &path, QString *error)
     m_sourceKind = SourceKind::Folder;
     m_sourcePath = path;
     m_currentIndex = 0;
+    m_explicitFileList = false;
     resetAnnotations();
     return true;
 }
@@ -42,6 +83,7 @@ bool Project::openImage(const QString &filePath, QString *error)
     m_sourceKind = SourceKind::Image;
     m_sourcePath = filePath;
     m_currentIndex = 0;
+    m_explicitFileList = false;
     resetAnnotations();
     return true;
 }
@@ -56,6 +98,7 @@ bool Project::openImageList(const QString &folderPath, const QStringList &fileNa
     m_sourceKind = SourceKind::Folder;
     m_sourcePath = folderPath;
     m_currentIndex = 0;
+    m_explicitFileList = true;
     resetAnnotations();
     return true;
 }
@@ -70,6 +113,7 @@ bool Project::openVideo(const QString &path, QString *error)
     m_sourceKind = SourceKind::Video;
     m_sourcePath = path;
     m_currentIndex = 0;
+    m_explicitFileList = false;
     resetAnnotations();
     return true;
 }
@@ -103,6 +147,7 @@ void Project::resetAnnotations()
     m_annotations.clear();
     m_tracks.clear();
     m_frameSizeCache.clear();
+    m_orphanFrames = QJsonObject();
 }
 
 QVector<AnnoShape> Project::resolvedShapes(int index) const
@@ -136,7 +181,7 @@ QVector<ShapeTarget> Project::shapeTargets(int index) const
     // Must walk tracks in the same order as resolvedShapes() so indices line up.
     for (int trackId : m_tracks.trackIds()) {
         const AnnoTrack *track = m_tracks.track(trackId);
-        if (!track || !track->shapeAt(index).has_value())
+        if (!track || !track->isLiveAt(index))
             continue;
 
         ShapeTarget target;
@@ -302,7 +347,10 @@ const FrameAnnotations &Project::annotationsAt(int index) const
 
 void Project::setAnnotations(int index, const FrameAnnotations &annotations)
 {
-    if (annotations.shapes().isEmpty() && !annotations.hasImageSize()) {
+    // A reviewed frame with no shapes is information ("nothing here"), so only a
+    // frame that is empty, unreviewed and unsized is dropped.
+    if (annotations.shapes().isEmpty() && !annotations.hasImageSize()
+        && annotations.status() == ReviewStatus::Unlabeled) {
         m_annotations.remove(index);
         return;
     }
@@ -326,6 +374,34 @@ QList<int> Project::annotatedFrameIndices() const
     return sorted;
 }
 
+ProjectAnnotationState Project::annotationState() const
+{
+    ProjectAnnotationState state;
+    state.frames = m_annotations;
+    state.tracks = m_tracks;
+    state.schema = m_labelSchema;
+    state.orphanFrames = m_orphanFrames;
+    return state;
+}
+
+void Project::restoreAnnotationState(const ProjectAnnotationState &state)
+{
+    m_annotations = state.frames;
+    m_tracks = state.tracks;
+    m_labelSchema = state.schema;
+    m_orphanFrames = state.orphanFrames;
+}
+
+QList<int> Project::framesWithStatus(ReviewStatus status) const
+{
+    QList<int> frames;
+    for (auto it = m_annotations.constBegin(); it != m_annotations.constEnd(); ++it) {
+        if (it.value().status() == status)
+            frames.append(it.key());
+    }
+    return frames;   // QMap iterates in key order
+}
+
 int Project::totalShapeCount() const
 {
     int count = 0;
@@ -333,9 +409,7 @@ int Project::totalShapeCount() const
         count += it.value().shapes().size();
 
     // Counts what a frame would actually show, interpolated frames included.
-    for (int frame : m_tracks.coveredFrames())
-        count += m_tracks.tracksOnFrame(frame).size();
-    return count;
+    return count + m_tracks.liveShapeCount();
 }
 
 bool Project::hasAnnotations(int index) const
@@ -355,6 +429,7 @@ void Project::clearAllAnnotations()
 {
     m_annotations.clear();
     m_tracks.clear();
+    m_orphanFrames = QJsonObject();
 }
 
 int Project::nextTrackId() const
@@ -421,6 +496,47 @@ QString Project::sourceDirectory() const
     return QFileInfo(m_sourcePath).absolutePath();
 }
 
+int Project::currentFormatVersion()
+{
+    return kProjectFormatVersion;
+}
+
+int Project::formatVersionOf(const QString &filePath)
+{
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly))
+        return 0;
+
+    // QJsonDocument writes keys in sorted order, so "version" is the last key of
+    // a PicAnnotate project: the tail of the file is enough, and reading only it
+    // keeps a save of a large project from parsing the old copy in full.
+    constexpr qint64 kTail = 512;
+    if (file.size() > kTail)
+        file.seek(file.size() - kTail);
+    const QString tail = QString::fromUtf8(file.read(kTail));
+    static const QRegularExpression versionPattern(QStringLiteral("\"version\"\\s*:\\s*(\\d+)"));
+    const QRegularExpressionMatch match = versionPattern.match(tail);
+    if (match.hasMatch())
+        return match.captured(1).toInt();
+
+    file.seek(0);
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    return doc.isObject() ? doc.object()["version"].toInt(1) : 0;
+}
+
+bool Project::isProjectFile(const QString &filePath)
+{
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+    if (!doc.isObject())
+        return false;
+    const QJsonObject root = doc.object();
+    return root["source"].isObject() && root["source"].toObject().contains("type")
+           && root.contains("frames");
+}
+
 bool Project::save(const QString &filePath, QString *error) const
 {
     QJsonObject root;
@@ -435,6 +551,15 @@ bool Project::save(const QString &filePath, QString *error) const
     QJsonObject source;
     source["type"] = sourceTypeName;
     source["path"] = m_sourcePath;
+
+    // Relative to the project file, so a project copied or moved together with
+    // its images still finds them. relativeFilePath() returns an absolute path
+    // across drives, which is no better than "path", so it is left out then.
+    const QString projectDir = QFileInfo(filePath).absolutePath();
+    const QString relative = QDir(projectDir).relativeFilePath(m_sourcePath);
+    if (!relative.isEmpty() && QDir::isRelativePath(relative))
+        source["relativePath"] = relative;
+
     if (m_sourceKind == SourceKind::Video && m_source) {
         const QSize size = m_source->frameSize(0);
         if (size.isValid() && !size.isEmpty()) {
@@ -443,6 +568,16 @@ bool Project::save(const QString &filePath, QString *error) const
         }
         source["frameRate"] = m_source->frameRate();
         source["frameCount"] = m_source->frameCount();
+    } else if (m_source) {
+        // The file behind every frame index used below. This is what lets a load
+        // put annotations back on the right image after the folder has changed.
+        QJsonArray files;
+        const int count = m_source->frameCount();
+        for (int i = 0; i < count; ++i)
+            files.append(m_source->frameLabel(i));
+        source["files"] = files;
+        if (m_explicitFileList)
+            source["explicitFileList"] = true;
     }
     root["source"] = source;
 
@@ -452,12 +587,26 @@ bool Project::save(const QString &filePath, QString *error) const
     QJsonObject frames;
     for (auto it = m_annotations.constBegin(); it != m_annotations.constEnd(); ++it) {
         // Merely visiting a frame records its size, which is not worth saving on
-        // its own — the source can always be asked again.
-        if (it.value().shapes().isEmpty())
+        // its own. A review status is, even with no shapes: it is what says an
+        // empty frame was looked at and really has nothing in it.
+        if (it.value().shapes().isEmpty() && it.value().status() == ReviewStatus::Unlabeled)
             continue;
         frames[QString::number(it.key())] = it.value().toJson();
     }
     root["frames"] = frames;
+    if (!m_orphanFrames.isEmpty())
+        root["orphanFrames"] = m_orphanFrames;
+
+    // Projects from an older format are rewritten in the new one on first save;
+    // keep the original once, so going back to an older build stays possible.
+    if (QFileInfo::exists(filePath)) {
+        const int oldVersion = formatVersionOf(filePath);
+        if (oldVersion > 0 && oldVersion < kProjectFormatVersion) {
+            const QString backup = filePath + QStringLiteral(".v%1.bak").arg(oldVersion);
+            if (!QFileInfo::exists(backup))
+                QFile::copy(filePath, backup);
+        }
+    }
 
     // QSaveFile rather than QFile: a short write or a full disk must not leave a
     // truncated project behind, and it must not be reported as a success.
@@ -488,54 +637,101 @@ bool Project::save(const QString &filePath, QString *error) const
 
 bool Project::load(const QString &filePath, QString *error)
 {
+    const ProjectLoadResult result = loadProject(filePath);
+    if (!result.ok && error)
+        *error = result.error;
+    return result.ok;
+}
+
+ProjectLoadResult Project::loadProject(const QString &filePath, const QString &sourceOverride)
+{
+    ProjectLoadResult result;
+
     QFile file(filePath);
     if (!file.open(QIODevice::ReadOnly)) {
-        if (error)
-            *error = "Could not read file: " + filePath;
-        return false;
+        result.error = "Could not read file: " + filePath;
+        return result;
     }
 
     QJsonParseError parseError;
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
-    if (doc.isNull()) {
-        if (error)
-            *error = "Invalid project file: " + parseError.errorString();
-        return false;
+    if (doc.isNull() || !doc.isObject()) {
+        result.error = "Invalid project file: " + parseError.errorString();
+        return result;
     }
 
     const QJsonObject root = doc.object();
-    if (root["version"].toInt(1) > kProjectFormatVersion) {
-        if (error) {
-            *error = QString("Project was written by a newer version (format %1, this build reads %2).")
-                         .arg(root["version"].toInt())
-                         .arg(kProjectFormatVersion);
-        }
-        return false;
+    result.formatVersion = root["version"].toInt(1);
+    if (result.formatVersion > kProjectFormatVersion) {
+        result.error = QString("Project was written by a newer version (format %1, this build reads %2).")
+                           .arg(result.formatVersion)
+                           .arg(kProjectFormatVersion);
+        return result;
     }
 
     const QJsonObject source = root["source"].toObject();
-    const QString sourceType = source["type"].toString();
-    const QString sourcePathValue = source["path"].toString();
+    result.sourceType = source["type"].toString();
+    result.recordedPath = source["path"].toString();
+
+    if (result.sourceType != "folder" && result.sourceType != "image" && result.sourceType != "video") {
+        result.error = "Unknown source type in project file";
+        return result;
+    }
+
+    const QString sourcePath = sourceOverride.isEmpty()
+                                   ? resolveSourcePath(source, QFileInfo(filePath).absolutePath())
+                                   : sourceOverride;
+    if (sourcePath.isEmpty() || !QFileInfo::exists(sourcePath)) {
+        result.sourceMissing = true;
+        result.error = QString("The %1 this project annotates was not found:\n%2")
+                           .arg(result.sourceType, result.recordedPath);
+        return result;
+    }
 
     bool opened = false;
-    if (sourceType == "folder") {
-        opened = openFolder(sourcePathValue, error);
-    } else if (sourceType == "image") {
-        opened = openImage(sourcePathValue, error);
-    } else if (sourceType == "video") {
-        opened = openVideo(sourcePathValue, error);
-    } else if (error) {
-        *error = "Unknown source type in project file";
+    if (result.sourceType == "folder") {
+        if (source["explicitFileList"].toBool(false) && source.contains("files")) {
+            // A dataset import chose these files and this order; keep both. Names
+            // of images that were missing last time are offered again so their
+            // annotations can reattach if the images are back.
+            QStringList files = toStringList(source["files"].toArray());
+            const QJsonObject orphans = root["orphanFrames"].toObject();
+            for (auto it = orphans.constBegin(); it != orphans.constEnd(); ++it) {
+                if (!files.contains(it.key()))
+                    files.append(it.key());
+            }
+            opened = openImageList(sourcePath, files, &result.error);
+        } else {
+            opened = openFolder(sourcePath, &result.error);
+        }
+    } else if (result.sourceType == "image") {
+        opened = openImage(sourcePath, &result.error);
+    } else {
+        opened = openVideo(sourcePath, &result.error);
     }
 
     if (!opened)
-        return false;
+        return result;
 
-    applyAnnotationsFromJson(root);
-    return true;
+    if (!samePath(sourcePath, result.recordedPath) && !result.recordedPath.isEmpty())
+        result.warnings << QString("The %1 was found at %2 (the project recorded %3).")
+                               .arg(result.sourceType, sourcePath, result.recordedPath);
+
+    if (result.sourceType == "video") {
+        const int savedCount = source["frameCount"].toInt(0);
+        if (savedCount > 0 && savedCount != frameCount())
+            result.warnings << QString("The video now reports %1 frames, but the project was saved "
+                                       "against %2. Check that it is the same file.")
+                                   .arg(frameCount())
+                                   .arg(savedCount);
+    }
+
+    applyAnnotationsFromJson(root, &result.warnings);
+    result.ok = true;
+    return result;
 }
 
-void Project::applyAnnotationsFromJson(const QJsonObject &root)
+void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *warnings)
 {
     // Format 1 wrote the schema as a bare array of classes; format 2 wraps it in
     // an object so keypoint templates travel with it.
@@ -544,18 +740,153 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root)
                                           : LabelSchema::fromJsonObject(labelsValue.toObject());
 
     resetAnnotations();
+
+    const int version = root["version"].toInt(1);
+    const QJsonObject source = root["source"].toObject();
+    const int count = frameCount();
+
+    // Image frames are identified by file, not by position: a folder that gained
+    // or lost an image shifts every later index, and the annotations must follow
+    // their files rather than their old positions. Video frames are positions.
+    const bool byName = m_sourceKind == SourceKind::Folder || m_sourceKind == SourceKind::Image;
+    bool legacyOrder = false;
+    QStringList savedFiles;
+    if (byName) {
+        if (source.contains("files")) {
+            savedFiles = toStringList(source["files"].toArray());
+        } else if (m_sourceKind == SourceKind::Image) {
+            savedFiles = {frameLabel(0)};
+        } else {
+            // Format 3 and earlier stored indices into the folder's name-sorted
+            // listing. Reproducing that listing maps them exactly as those builds
+            // would have, and from here on they are tracked by name.
+            savedFiles = ImageFolderSource::legacyFolderOrder(m_sourcePath);
+            legacyOrder = true;
+        }
+    }
+
+    QHash<QString, int> indexByName;
+    if (byName) {
+        indexByName.reserve(count);
+        for (int i = 0; i < count; ++i)
+            indexByName.insert(frameLabel(i), i);
+    }
+
+    const auto mapFrame = [&](int savedIndex) -> int {
+        if (!byName)
+            return savedIndex;
+        if (savedIndex < 0 || savedIndex >= savedFiles.size())
+            return -1;
+        return indexByName.value(savedFiles.at(savedIndex), -1);
+    };
+    const auto orphanKey = [&](int savedIndex) -> QString {
+        if (byName && savedIndex >= 0 && savedIndex < savedFiles.size())
+            return savedFiles.at(savedIndex);
+        return QStringLiteral("#%1").arg(savedIndex);
+    };
+
+    int moved = 0;
     const QJsonObject frames = root["frames"].toObject();
     for (auto it = frames.constBegin(); it != frames.constEnd(); ++it) {
         bool ok = false;
-        const int frameIndex = it.key().toInt(&ok);
-        if (ok)
-            m_annotations[frameIndex] = FrameAnnotations::fromJson(it.value().toObject());
+        const int savedIndex = it.key().toInt(&ok);
+        if (!ok)
+            continue;
+
+        const int frameIndex = mapFrame(savedIndex);
+        if (frameIndex < 0) {
+            m_orphanFrames.insert(orphanKey(savedIndex), it.value());
+            continue;
+        }
+        if (frameIndex != savedIndex)
+            ++moved;
+        m_annotations[frameIndex] = FrameAnnotations::fromJson(it.value().toObject());
     }
 
-    const int version = root["version"].toInt(1);
+    // Annotations left behind by an earlier load reattach when their image is
+    // back; the rest stay parked so the next save does not lose them.
+    int reattached = 0;
+    const QJsonObject orphans = root["orphanFrames"].toObject();
+    for (auto it = orphans.constBegin(); it != orphans.constEnd(); ++it) {
+        int frameIndex = -1;
+        if (it.key().startsWith(QLatin1Char('#'))) {
+            if (!byName) {
+                bool ok = false;
+                const int index = it.key().mid(1).toInt(&ok);
+                if (ok && index >= 0 && index < count)
+                    frameIndex = index;
+            }
+        } else if (byName) {
+            frameIndex = indexByName.value(it.key(), -1);
+        }
+
+        if (frameIndex >= 0 && !m_annotations.contains(frameIndex)) {
+            m_annotations[frameIndex] = FrameAnnotations::fromJson(it.value().toObject());
+            ++reattached;
+        } else {
+            m_orphanFrames.insert(it.key(), it.value());
+        }
+    }
+
+    int droppedKeyframes = 0;
     if (root.contains("tracks")) {
-        m_tracks = TrackTimeline::fromJson(root["tracks"].toArray());
+        QJsonArray tracks = root["tracks"].toArray();
+        if (byName) {
+            QJsonArray remapped;
+            for (const QJsonValue &trackValue : tracks) {
+                QJsonObject track = trackValue.toObject();
+                QJsonArray keyframes;
+                for (const QJsonValue &keyframeValue : track["keyframes"].toArray()) {
+                    QJsonObject keyframe = keyframeValue.toObject();
+                    const int frameIndex = mapFrame(keyframe["frame"].toInt(-1));
+                    if (frameIndex < 0) {
+                        ++droppedKeyframes;
+                        continue;
+                    }
+                    keyframe["frame"] = frameIndex;
+                    keyframes.append(keyframe);
+                }
+                if (keyframes.isEmpty())
+                    continue;
+                track["keyframes"] = keyframes;
+                remapped.append(track);
+            }
+            tracks = remapped;
+        }
+        m_tracks = TrackTimeline::fromJson(tracks);
     } else if (version < 3) {
         migrateFrameShapesToTracks();
+    }
+
+    if (!warnings)
+        return;
+
+    if (legacyOrder && !frames.isEmpty()) {
+        *warnings << QStringLiteral(
+            "This project was saved by an older version that stored annotations by position. "
+            "They were matched to the folder's images in name order, as before. If images were "
+            "added, removed or renamed since then, check the results; from now on annotations "
+            "are stored by file name.");
+    }
+    if (moved > 0 && !legacyOrder) {
+        *warnings << QString("%1 annotated image(s) changed position because the folder changed; "
+                             "their annotations moved with them.")
+                         .arg(moved);
+    }
+    if (reattached > 0) {
+        *warnings << QString("Annotations for %1 image(s) that were missing earlier have been "
+                             "reattached.")
+                         .arg(reattached);
+    }
+    if (!m_orphanFrames.isEmpty()) {
+        *warnings << QString("%1 annotated image(s) are missing from the %2. Their annotations "
+                             "are kept in the project file and reattach if the images return.")
+                         .arg(m_orphanFrames.size())
+                         .arg(m_sourceKind == SourceKind::Video ? "video" : "folder");
+    }
+    if (droppedKeyframes > 0) {
+        *warnings << QString("%1 track keyframe(s) referred to images that are no longer in the "
+                             "folder and were dropped.")
+                         .arg(droppedKeyframes);
     }
 }

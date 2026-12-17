@@ -79,6 +79,15 @@ public:
     // or inside an `outside` gap).
     std::optional<AnnoShape> shapeAt(int frame) const;
 
+    // Whether shapeAt(frame) would return a shape, without building it.
+    bool isLiveAt(int frame) const;
+
+    // The frames the track is live on, as [first, end) runs in order. Computed
+    // from the keyframes alone, so a track spanning 100k frames costs as much
+    // as its keyframe count, not its length.
+    QVector<QPair<int, int>> liveRuns() const;
+    int liveFrameCount() const;
+
     QJsonObject toJson() const;
     static AnnoTrack fromJson(const QJsonObject &obj);
 
@@ -115,6 +124,9 @@ public:
 
     // Every frame touched by any track, for exporters deciding what to write.
     QList<int> coveredFrames() const;
+
+    // Sum over tracks of the frames each is live on.
+    int liveShapeCount() const;
 
     QJsonArray toJson() const;
     static TrackTimeline fromJson(const QJsonArray &array);

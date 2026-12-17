@@ -18,20 +18,22 @@ class Project;
 class QThread;
 
 Q_DECLARE_METATYPE(SamSegmenter::Prompt)
+Q_DECLARE_METATYPE(SamSegmenter::Config)
 
 // Lives on the SAM thread and owns the only segmenter.
 class SamWorker : public QObject
 {
     Q_OBJECT
 public slots:
-    void configure();
-    void encode(int frameIndex, const cv::Mat &image);
+    void configure(const SamSegmenter::Config &config);
+    void encode(quint64 encodeId, const cv::Mat &image);
     void decode(quint64 requestId, const SamSegmenter::Prompt &prompt, double polygonEpsilon);
     void release();
 
 signals:
-    void configured(bool ok, const QString &error, const QString &warning);
-    void encoded(int frameIndex, bool ok, const QString &error);
+    // `provider` is where the encoder actually runs.
+    void configured(bool ok, const QString &error, int provider);
+    void encoded(quint64 encodeId, bool ok, const QString &error);
     void decoded(quint64 requestId, bool ok, const QVector<QPointF> &polygon, const QRectF &box,
                  float score, const QString &error);
 
@@ -58,8 +60,8 @@ public:
     bool isActive() const { return m_active; }
     void setActive(bool active);
 
-    bool isBusy() const { return m_encoding || m_decodeInFlight; }
-    bool isEncoding() const { return m_encoding; }
+    bool isBusy() const { return m_encodeInFlight || m_decodeInFlight; }
+    bool isEncoding() const { return m_encodeInFlight; }
 
     // True once the current frame's embedding is ready and prompts will answer.
     bool acceptsPrompts() const;
@@ -76,6 +78,14 @@ public:
 
     // Re-encodes when the playhead moves. A no-op while inactive.
     void onCurrentFrameChanged();
+
+    // A different source is open: frame N of it is a different image, so every
+    // embedding held or in flight is for the wrong picture.
+    void onSourceChanged();
+
+    // The selected SAM models or the execution provider changed: load them
+    // again (now if SAM is on, else the next time it is switched on).
+    void reloadModels();
 
     // Douglas-Peucker tolerance for the mask outline, as a fraction of its
     // perimeter. Exposed because the right value is a matter of taste: low
@@ -95,13 +105,14 @@ signals:
     void failed(const QString &message);
 
 private slots:
-    void onConfigured(bool ok, const QString &error, const QString &warning);
-    void onEncoded(int frameIndex, bool ok, const QString &error);
+    void onConfigured(bool ok, const QString &error, int provider);
+    void onEncoded(quint64 encodeId, bool ok, const QString &error);
     void onDecoded(quint64 requestId, bool ok, const QVector<QPointF> &polygon, const QRectF &box,
                    float score, const QString &error);
 
 private:
     void ensureWorker();
+    void startConfigure();
     void requestEncode();
     void dispatchPrompt();
     void setBusy();
@@ -113,13 +124,42 @@ private:
     bool m_active = false;
     bool m_configured = false;
     bool m_configuring = false;
-    bool m_encoding = false;
+    // The models changed while a configure was running; run it again after.
+    bool m_reconfigureWanted = false;
+
+    // What the worker was asked for, and where it ended up running.
+    SamSegmenter::Config m_config;
+    ExecutionProvider m_activeProvider = ExecutionProvider::Cpu;
+    bool m_encodeInFlight = false;
     bool m_decodeInFlight = false;
 
-    // Frame whose embedding the worker currently holds, and the one it is
-    // encoding. -1 for none.
-    int m_encodedFrame = -1;
-    int m_encodingFrame = -1;
+    // A frame is identified by the source it came from as well as its index:
+    // frame 0 of the folder opened a minute ago is not frame 0 of this one.
+    struct FrameKey
+    {
+        int generation = -1;
+        int frame = -1;
+        bool isValid() const { return frame >= 0; }
+        bool operator==(const FrameKey &other) const
+        {
+            return generation == other.generation && frame == other.frame;
+        }
+        bool operator!=(const FrameKey &other) const { return !(*this == other); }
+    };
+    FrameKey currentKey() const;
+
+    int m_generation = 0;
+
+    // What the worker holds, and what it is encoding now.
+    FrameKey m_encodedKey;
+    FrameKey m_encodingKey;
+    quint64 m_nextEncodeId = 1;
+    quint64 m_encodeId = 0;
+
+    // The playhead moved while an encode was running. Only one encode is ever in
+    // flight; when it lands, the frame on screen *then* is encoded, so scrubbing
+    // through fifty frames costs one extra encode rather than fifty.
+    bool m_encodeWanted = false;
 
     SamSegmenter::Prompt m_prompt;
 

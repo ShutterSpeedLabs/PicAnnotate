@@ -11,6 +11,8 @@ QJsonObject LabelClass::toJson() const
     obj["allowedTypes"] = static_cast<int>(allowedTypes);
     if (!keypointTemplateId.isEmpty())
         obj["keypointTemplateId"] = keypointTemplateId;
+    if (exportIndex >= 0)
+        obj["exportIndex"] = exportIndex;
     return obj;
 }
 
@@ -24,5 +26,8 @@ LabelClass LabelClass::fromJson(const QJsonObject &obj)
     // geometry, so that is the right default when the field is absent.
     label.allowedTypes = ShapeTypeFlags(obj["allowedTypes"].toInt(AllShapeTypes));
     label.keypointTemplateId = obj["keypointTemplateId"].toString();
+    // Absent in older projects; LabelSchema assigns their list position, which
+    // is what exports used then.
+    label.exportIndex = obj["exportIndex"].toInt(-1);
     return label;
 }

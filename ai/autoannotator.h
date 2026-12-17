@@ -33,12 +33,14 @@ class DetectionWorker : public QObject
     Q_OBJECT
 public slots:
     void configure(const ModelSpec &spec, const QString &modelPath, const QStringList &classNames);
-    void detect(int frameIndex, const cv::Mat &image, YoloDetector::Options options);
+    void detect(quint64 requestId, int frameIndex, const cv::Mat &image,
+                YoloDetector::Options options);
     void release();
 
 signals:
     void configured(bool ok, const QString &error);
-    void detected(int frameIndex, const QVector<Detection> &detections, const QString &error);
+    void detected(quint64 requestId, int frameIndex, const QVector<Detection> &detections,
+                  const QString &error);
 
 private:
     YoloDetector m_detector;
@@ -75,6 +77,10 @@ public:
 
     void cancel();
 
+    // Stops now and ignores the frame still being inferred. For when the source
+    // changes under a run: that frame's results belong to another image.
+    void abort();
+
 signals:
     void started(int totalFrames);
     void progress(int done, int total, int detectionsSoFar);
@@ -84,7 +90,8 @@ signals:
 
 private slots:
     void onConfigured(bool ok, const QString &error);
-    void onDetected(int frameIndex, const QVector<Detection> &detections, const QString &error);
+    void onDetected(quint64 requestId, int frameIndex, const QVector<Detection> &detections,
+                    const QString &error);
 
 private:
     void ensureWorker();
@@ -105,12 +112,21 @@ private:
     ModelTask m_task = ModelTask::Detection;
     YoloDetector::Options m_options;
     QString m_activeModelId;
+    // Model id, file and class list the worker has loaded. A run reuses the
+    // loaded graph only when this matches exactly, so replacing the file or
+    // re-pinning the model reloads it.
+    QString m_activeModelKey;
 
     QList<int> m_queue;
     int m_cursor = 0;
     int m_detectionCount = 0;
     bool m_running = false;
     bool m_cancelled = false;
+
+    // Identifies the frame request in flight. A result carrying any other id is
+    // from an aborted run and is dropped.
+    quint64 m_requestId = 0;
+    quint64 m_nextRequestId = 1;
 
     // Set while waiting for configure() to come back, so the first frame is not
     // sent to a worker with no model loaded.

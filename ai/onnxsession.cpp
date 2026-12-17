@@ -53,8 +53,12 @@ ExecutionProvider applyProvider(Ort::SessionOptions &options, ExecutionProvider 
         // sequential executor; both are hard requirements, not tuning.
         options.DisableMemPattern();
         options.SetExecutionMode(ORT_SEQUENTIAL);
-        if (OrtSessionOptionsAppendExecutionProvider_DML(options, 0) == nullptr)
+        if (OrtStatus *status = OrtSessionOptionsAppendExecutionProvider_DML(options, 0)) {
+            // The status is ours to free; dropping it leaked one per load.
+            Ort::GetApi().ReleaseStatus(status);
+        } else {
             return ExecutionProvider::DirectMl;
+        }
 #endif
         break;
 

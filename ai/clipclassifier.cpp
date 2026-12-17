@@ -70,9 +70,17 @@ void ClipClassifier::unload()
     m_tokenizer.unload();
     m_candidates.clear();
     m_textEmbeddings.clear();
+    m_loadedKey.clear();
 }
 
-bool ClipClassifier::load(QString *error)
+QString ClipClassifier::Config::key() const
+{
+    return QStringList{ModelManager::fileStamp(imagePath), ModelManager::fileStamp(textPath),
+                       executionProviderToString(provider), tokenizerDirectories.join(QLatin1Char('|'))}
+        .join(QLatin1Char('\n'));
+}
+
+bool ClipClassifier::resolveConfig(Config *config, QString *error)
 {
     ModelManager &manager = ModelManager::instance();
 
@@ -94,16 +102,28 @@ bool ClipClassifier::load(QString *error)
         return false;
     }
 
-    const ExecutionProvider provider = manager.preferredProvider();
-    const QString textPath = manager.localPath(textSpec->id);
+    config->imagePath = manager.localPath(imageSpec->id);
+    config->textPath = manager.localPath(textSpec->id);
+    config->provider = manager.preferredProvider();
+    // Beside the text model first, then the standard model folders — the two
+    // small text files usually arrive with the .onnx but may have been dropped
+    // in the shared models directory instead.
+    config->tokenizerDirectories = QStringList{QFileInfo(config->textPath).absolutePath()}
+                                   + manager.searchPaths();
+    return true;
+}
 
-    if (!m_imageEncoder.load(manager.localPath(imageSpec->id), provider, error))
+bool ClipClassifier::load(const Config &config, QString *error)
+{
+    unload();
+
+    if (!m_imageEncoder.load(config.imagePath, config.provider, error))
         return false;
-    if (!m_textEncoder.load(textPath, provider, error)) {
+    if (!m_textEncoder.load(config.textPath, config.provider, error)) {
         m_imageEncoder.unload();
         return false;
     }
-    if (!loadTokenizer(textPath, error)) {
+    if (!loadTokenizer(config, error)) {
         m_imageEncoder.unload();
         m_textEncoder.unload();
         return false;
@@ -111,17 +131,13 @@ bool ClipClassifier::load(QString *error)
 
     m_candidates.clear();
     m_textEmbeddings.clear();
+    m_loadedKey = config.key();
     return true;
 }
 
-bool ClipClassifier::loadTokenizer(const QString &textModelPath, QString *error)
+bool ClipClassifier::loadTokenizer(const Config &config, QString *error)
 {
-    // Look beside the model first, then in the standard model folders — the two
-    // small text files usually arrive with the .onnx but may have been dropped
-    // in the shared models directory instead.
-    QStringList directories;
-    directories << QFileInfo(textModelPath).absolutePath();
-    directories << ModelManager::instance().searchPaths();
+    const QStringList &directories = config.tokenizerDirectories;
 
     for (const QString &directory : directories) {
         const QString vocab = QDir(directory).filePath(QStringLiteral("vocab.json"));
@@ -137,6 +153,18 @@ bool ClipClassifier::loadTokenizer(const QString &textModelPath, QString *error)
                      .arg(directories.join(QStringLiteral("\n  ")));
     }
     return false;
+}
+
+QStringList ClipClassifier::embeddingOutput(const OnnxSession &session)
+{
+    // Exports of the projection models (Hugging Face / Optimum, transformers.js)
+    // emit the projected embedding as image_embeds / text_embeds next to
+    // last_hidden_state; take it by name rather than trusting output order.
+    for (const QString &name : session.outputNames()) {
+        if (name.toLower().contains(QLatin1String("embeds")))
+            return {name};
+    }
+    return {};   // a single-output export: its only output
 }
 
 std::optional<QVector<float>> ClipClassifier::embedClassName(const QString &name, QString *error)
@@ -178,7 +206,7 @@ std::optional<QVector<float>> ClipClassifier::embedClassName(const QString &name
         }
 
         QVector<Tensor> outputs;
-        if (!m_textEncoder.run(inputs, {}, &outputs, error))
+        if (!m_textEncoder.run(inputs, embeddingOutput(m_textEncoder), &outputs, error))
             return std::nullopt;
         if (outputs.isEmpty() || outputs.first().f32.empty()) {
             if (error)
@@ -274,7 +302,8 @@ std::optional<QVector<float>> ClipClassifier::embedImage(const cv::Mat &bgrCrop,
     }
 
     QVector<Tensor> outputs;
-    if (!m_imageEncoder.run({{inputNames.first(), input}}, {}, &outputs, error))
+    if (!m_imageEncoder.run({{inputNames.first(), input}}, embeddingOutput(m_imageEncoder),
+                            &outputs, error))
         return std::nullopt;
     if (outputs.isEmpty() || outputs.first().f32.empty()) {
         if (error)
@@ -299,6 +328,14 @@ QVector<ClipClassifier::Score> ClipClassifier::classifyCrop(const cv::Mat &bgrCr
     if (m_candidates.isEmpty()) {
         if (error)
             *error = QObject::tr("No classes have been embedded yet.");
+        return scores;
+    }
+    if (m_candidates.size() < 2) {
+        // With one class there is nothing to choose between: every region
+        // would get it at probability 1.
+        if (error)
+            *error = QObject::tr("CLIP picks between classes, so it needs at least two. Add "
+                                 "another class to the label list.");
         return scores;
     }
 
@@ -332,8 +369,13 @@ QVector<ClipClassifier::Score> ClipClassifier::classifyCrop(const cv::Mat &bgrCr
         exponentials.append(value);
         sum += value;
     }
-    for (int i = 0; i < scores.size(); ++i)
-        scores[i].probability = static_cast<float>(sum > 0.0 ? exponentials.at(i) / sum : 0.0);
+    const double chance = 1.0 / scores.size();
+    for (int i = 0; i < scores.size(); ++i) {
+        const double probability = sum > 0.0 ? exponentials.at(i) / sum : 0.0;
+        scores[i].probability = static_cast<float>(probability);
+        scores[i].confidence =
+            static_cast<float>(std::max(0.0, (probability - chance) / (1.0 - chance)));
+    }
 
     std::sort(scores.begin(), scores.end(),
               [](const Score &a, const Score &b) { return a.similarity > b.similarity; });
@@ -357,16 +399,29 @@ QVector<ClipClassifier::Score> ClipClassifier::classifyRegion(const cv::Mat &bgr
     const double side = std::max(box.width(), box.height()) * (1.0 + m_contextMargin);
     const double half = side / 2.0;
 
-    const int left = std::max(0, static_cast<int>(std::floor(centre.x() - half)));
-    const int top = std::max(0, static_cast<int>(std::floor(centre.y() - half)));
-    const int right = std::min(bgrImage.cols, static_cast<int>(std::ceil(centre.x() + half)));
-    const int bottom = std::min(bgrImage.rows, static_cast<int>(std::ceil(centre.y() + half)));
+    const cv::Rect square(static_cast<int>(std::floor(centre.x() - half)),
+                          static_cast<int>(std::floor(centre.y() - half)),
+                          static_cast<int>(std::ceil(side)), static_cast<int>(std::ceil(side)));
+    const cv::Rect inside = square & cv::Rect(0, 0, bgrImage.cols, bgrImage.rows);
 
-    if (right - left < 2 || bottom - top < 2) {
+    if (inside.width < 2 || inside.height < 2) {
         if (error)
             *error = QObject::tr("The region is too small to classify.");
         return {};
     }
 
-    return classifyCrop(bgrImage(cv::Rect(left, top, right - left, bottom - top)), error);
+    // Near an edge the square runs off the image. Pad the missing part with
+    // CLIP's mean colour (which normalises to zero) instead of cropping it
+    // away, or the crop stops being square and gets stretched when resized.
+    cv::Mat crop = bgrImage(inside);
+    if (inside != square) {
+        cv::Mat padded;
+        cv::copyMakeBorder(crop, padded, inside.y - square.y,
+                           square.br().y - inside.br().y, inside.x - square.x,
+                           square.br().x - inside.br().x, cv::BORDER_CONSTANT,
+                           cv::Scalar(104, 117, 123));
+        crop = padded;
+    }
+
+    return classifyCrop(crop, error);
 }

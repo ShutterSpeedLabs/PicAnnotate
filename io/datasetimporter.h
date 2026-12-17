@@ -19,6 +19,10 @@ namespace DatasetImporter {
 IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExisting,
                bool groupTracks = true);
 
+// True when apply() would open the dataset's own image folder rather than add to
+// the source that is open now, discarding whatever that source holds.
+bool opensNewSource(const Project &project, const ImportedDataset &dataset);
+
 } // namespace DatasetImporter
 
 #endif // DATASETIMPORTER_H

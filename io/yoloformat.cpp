@@ -11,6 +11,8 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QImageReader>
+
+#include "../core/fileio.h"
 #include <QMap>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -36,10 +38,59 @@ struct DataYaml
     int keypointDims = 3;
 };
 
+// A '#' starts a comment only outside quotes and at the start of the line or
+// after whitespace, so a class called "c#" or 'no #1' survives.
 QString stripInlineComment(const QString &line)
 {
-    const int hash = line.indexOf('#');
-    return hash < 0 ? line : line.left(hash);
+    QChar quote;
+    for (int i = 0; i < line.size(); ++i) {
+        const QChar c = line.at(i);
+        if (!quote.isNull()) {
+            if (c == quote)
+                quote = QChar();
+            continue;
+        }
+        if (c == QLatin1Char('\'') || c == QLatin1Char('"')) {
+            quote = c;
+        } else if (c == QLatin1Char('#') && (i == 0 || line.at(i - 1).isSpace())) {
+            return line.left(i);
+        }
+    }
+    return line;
+}
+
+// The value of a YAML scalar: quotes removed, '' inside single quotes and
+// backslash escapes inside double quotes undone.
+QString unquoteYaml(const QString &raw)
+{
+    const QString text = raw.trimmed();
+    if (text.size() >= 2 && text.startsWith(QLatin1Char('\'')) && text.endsWith(QLatin1Char('\'')))
+        return text.mid(1, text.size() - 2).replace(QStringLiteral("''"), QStringLiteral("'"));
+    if (text.size() >= 2 && text.startsWith(QLatin1Char('"')) && text.endsWith(QLatin1Char('"'))) {
+        QString out;
+        const QString body = text.mid(1, text.size() - 2);
+        for (int i = 0; i < body.size(); ++i) {
+            if (body.at(i) == QLatin1Char('\\') && i + 1 < body.size()) {
+                const QChar next = body.at(++i);
+                out.append(next == QLatin1Char('n') ? QChar(QLatin1Char('\n'))
+                           : next == QLatin1Char('t') ? QChar(QLatin1Char('\t'))
+                                                      : next);
+            } else {
+                out.append(body.at(i));
+            }
+        }
+        return out;
+    }
+    return text;
+}
+
+// Single-quoted, so names such as no, on, null, 1e3, "a: b" or "#1" come back
+// as the same string instead of a boolean, a number or a truncated comment.
+QString quoteYaml(const QString &value)
+{
+    QString escaped = value;
+    escaped.replace(QLatin1Char('\''), QStringLiteral("''"));
+    return QLatin1Char('\'') + escaped + QLatin1Char('\'');
 }
 
 QStringList parseInlineList(const QString &raw)
@@ -48,11 +99,28 @@ QStringList parseInlineList(const QString &raw)
     if (text.startsWith('[') && text.endsWith(']'))
         text = text.mid(1, text.size() - 2);
 
+    // Split on commas outside quotes.
+    QStringList parts;
+    QString current;
+    QChar quote;
+    for (const QChar c : text) {
+        if (!quote.isNull()) {
+            if (c == quote)
+                quote = QChar();
+        } else if (c == QLatin1Char('\'') || c == QLatin1Char('"')) {
+            quote = c;
+        } else if (c == QLatin1Char(',')) {
+            parts.append(current);
+            current.clear();
+            continue;
+        }
+        current.append(c);
+    }
+    parts.append(current);
+
     QStringList items;
-    for (const QString &part : text.split(',', Qt::SkipEmptyParts)) {
-        QString item = part.trimmed();
-        if ((item.startsWith('\'') && item.endsWith('\'')) || (item.startsWith('"') && item.endsWith('"')))
-            item = item.mid(1, item.size() - 2);
+    for (const QString &part : std::as_const(parts)) {
+        const QString item = unquoteYaml(part);
         if (!item.isEmpty())
             items.append(item);
     }
@@ -99,11 +167,11 @@ bool parseDataYaml(const QString &path, DataYaml *out, QString *error)
         const QString value = line.mid(colon + 1).trimmed();
 
         if (key == QStringLiteral("path")) {
-            out->rootPath = value;
+            out->rootPath = unquoteYaml(value);
         } else if (key == QStringLiteral("train")) {
-            out->trainEntry = value;
+            out->trainEntry = unquoteYaml(value);
         } else if (key == QStringLiteral("val")) {
-            out->valEntry = value;
+            out->valEntry = unquoteYaml(value);
         } else if (key == QStringLiteral("kpt_shape")) {
             const QStringList dims = parseInlineList(value);
             if (dims.size() >= 1)
@@ -126,12 +194,7 @@ bool parseDataYaml(const QString &path, DataYaml *out, QString *error)
 
                 const QString trimmed = child.trimmed();
                 if (trimmed.startsWith('-')) {
-                    QString item = trimmed.mid(1).trimmed();
-                    if ((item.startsWith('\'') && item.endsWith('\''))
-                        || (item.startsWith('"') && item.endsWith('"'))) {
-                        item = item.mid(1, item.size() - 2);
-                    }
-                    listedNames.append(item);
+                    listedNames.append(unquoteYaml(trimmed.mid(1)));
                     continue;
                 }
 
@@ -140,12 +203,8 @@ bool parseDataYaml(const QString &path, DataYaml *out, QString *error)
                     continue;
 
                 bool ok = false;
-                const int index = trimmed.left(childColon).trimmed().toInt(&ok);
-                QString item = trimmed.mid(childColon + 1).trimmed();
-                if ((item.startsWith('\'') && item.endsWith('\''))
-                    || (item.startsWith('"') && item.endsWith('"'))) {
-                    item = item.mid(1, item.size() - 2);
-                }
+                const int index = unquoteYaml(trimmed.left(childColon)).toInt(&ok);
+                const QString item = unquoteYaml(trimmed.mid(childColon + 1));
                 if (ok)
                     indexedNames.insert(index, item);
             }
@@ -223,7 +282,122 @@ QString normalizedPair(double x, double y)
          + IoGeometry::formatNormalized(IoGeometry::clamp01(y));
 }
 
+const QStringList &exportSplitNames()
+{
+    static const QStringList names{QStringLiteral("train"), QStringLiteral("val"),
+                                   QStringLiteral("test")};
+    return names;
+}
+
+// Swaps the first left/right marker in a point name, keeping its case and
+// separators: "left_eye" -> "right_eye", "L_Hand" -> "R_Hand", "wingL" ->
+// "wingR". Empty when the name has no marker.
+QString mirroredPointName(const QString &name)
+{
+    struct Pattern
+    {
+        QRegularExpression regex;
+        QString left;
+        QString right;
+    };
+    // Whole words first, then single-letter markers bounded by separators or a
+    // case change, so "leg" or "flat" are never read as containing an "l".
+    static const QVector<Pattern> patterns{
+        {QRegularExpression(QStringLiteral("left"), QRegularExpression::CaseInsensitiveOption),
+         QStringLiteral("left"), QStringLiteral("right")},
+        {QRegularExpression(QStringLiteral("right"), QRegularExpression::CaseInsensitiveOption),
+         QStringLiteral("right"), QStringLiteral("left")},
+        {QRegularExpression(QStringLiteral("(?<![A-Za-z])[lL](?=[_\\-. ]|[A-Z]|$)")),
+         QStringLiteral("l"), QStringLiteral("r")},
+        {QRegularExpression(QStringLiteral("(?<![A-Za-z])[rR](?=[_\\-. ]|[A-Z]|$)")),
+         QStringLiteral("r"), QStringLiteral("l")},
+        {QRegularExpression(QStringLiteral("(?<=[a-z_\\-. ])[L](?=[_\\-. ]|$)")),
+         QStringLiteral("l"), QStringLiteral("r")},
+        {QRegularExpression(QStringLiteral("(?<=[a-z_\\-. ])[R](?=[_\\-. ]|$)")),
+         QStringLiteral("r"), QStringLiteral("l")},
+    };
+
+    for (const Pattern &pattern : patterns) {
+        const QRegularExpressionMatch match = pattern.regex.match(name);
+        if (!match.hasMatch())
+            continue;
+        const QString found = match.captured(0);
+        QString replacement = pattern.right;
+        if (found.at(0).isUpper())
+            replacement[0] = replacement.at(0).toUpper();
+        if (found.size() > 1 && found == found.toUpper())
+            replacement = replacement.toUpper();
+        QString mirrored = name;
+        mirrored.replace(match.capturedStart(0), match.capturedLength(0), replacement);
+        return mirrored;
+    }
+    return QString();
+}
+
 } // namespace
+
+QVector<int> YoloFormat::flipIndices(const QStringList &pointNames)
+{
+    QHash<QString, int> byName;
+    for (int i = 0; i < pointNames.size(); ++i)
+        byName.insert(pointNames.at(i).toLower(), i);
+
+    QVector<int> flip(pointNames.size());
+    bool anyPair = false;
+    for (int i = 0; i < pointNames.size(); ++i) {
+        flip[i] = i;
+        const QString mirrored = mirroredPointName(pointNames.at(i)).toLower();
+        const auto it = byName.constFind(mirrored);
+        if (!mirrored.isEmpty() && it != byName.constEnd() && it.value() != i) {
+            flip[i] = it.value();
+            anyPair = true;
+        }
+    }
+    // The pairing must be symmetric, or flipping twice would scramble points.
+    for (int i = 0; i < flip.size(); ++i) {
+        if (flip.at(flip.at(i)) != i)
+            return {};
+    }
+    return anyPair ? flip : QVector<int>();
+}
+
+QStringList YoloFormat::filesReplacedByExport(const Project &project,
+                                              const ExportOptions &options) const
+{
+    QStringList result;
+    const QDir root(options.outputDir);
+    if (options.outputDir.isEmpty() || !root.exists())
+        return result;
+
+    // The project's own images may live under the output folder; those are
+    // never touched.
+    QSet<QString> sourceFiles;
+    for (int i = 0; i < project.frameCount(); ++i) {
+        const QString path = project.framePath(i);
+        if (!path.isEmpty())
+            sourceFiles.insert(QFileInfo(path).absoluteFilePath().toLower());
+    }
+
+    const QDir labelsRoot(root.absoluteFilePath(QStringLiteral("labels")));
+    for (const QFileInfo &cache : labelsRoot.entryInfoList({QStringLiteral("*.cache")}, QDir::Files))
+        result.append(cache.absoluteFilePath());
+
+    for (const QString &split : exportSplitNames()) {
+        const QDir labels(labelsRoot.absoluteFilePath(split));
+        for (const QFileInfo &file : labels.entryInfoList({QStringLiteral("*.txt")}, QDir::Files))
+            result.append(file.absoluteFilePath());
+
+        if (!options.copyImages)
+            continue;   // the user put these images there; leave them be
+        const QDir images(root.absoluteFilePath(QStringLiteral("images/") + split));
+        for (const QFileInfo &file :
+             images.entryInfoList(ImageFolderSource::supportedNameFilters(), QDir::Files)) {
+            if (!sourceFiles.contains(file.absoluteFilePath().toLower()))
+                result.append(file.absoluteFilePath());
+        }
+    }
+    return result;
+}
 
 IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &options) const
 {
@@ -288,7 +462,60 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
         }
     }
 
-    const bool split = options.valSplit > 0.0;
+    // One template shared by every skeleton class gives a flip_idx; mixed
+    // templates cannot share one, and Ultralytics then disables flipping.
+    QVector<int> flipIdx;
+    if (options.task == DatasetTask::Keypoints) {
+        QSet<QString> templateIds;
+        KeypointTemplate shared;
+        for (const LabelClass &label : schema.classes()) {
+            if (!label.allows(ShapeType::Skeleton))
+                continue;
+            const KeypointTemplate tmpl = schema.templateForClass(label.id);
+            templateIds.insert(tmpl.id);
+            shared = tmpl;
+        }
+        if (templateIds.size() == 1 && shared.pointCount() == keypointCount)
+            flipIdx = flipIndices(shared.pointNames);
+        if (flipIdx.isEmpty()) {
+            report.warn(QStringLiteral("No left/right point pairs were found in the keypoint "
+                                       "names, so data.yaml has no flip_idx and Ultralytics "
+                                       "will train without horizontal flips."));
+        }
+    }
+
+    if (options.replacePreviousExport) {
+        int removed = 0;
+        QStringList failed;
+        for (const QString &path : filesReplacedByExport(project, options)) {
+            if (QFile::remove(path))
+                ++removed;
+            else
+                failed.append(QFileInfo(path).fileName());
+        }
+        if (removed > 0) {
+            report.warn(QStringLiteral("Removed %1 file(s) left by an earlier export.")
+                            .arg(removed));
+        }
+        if (!failed.isEmpty()) {
+            report.warn(QStringLiteral("Could not remove %1 old file(s), e.g. %2; they will "
+                                       "be mixed into this dataset.")
+                            .arg(failed.size())
+                            .arg(failed.first()));
+        }
+    } else {
+        const int leftovers = filesReplacedByExport(project, options).size();
+        if (leftovers > 0) {
+            report.warn(QStringLiteral("The output folder already holds %1 label/image file(s) "
+                                       "from an earlier export, which Ultralytics will train on "
+                                       "too.")
+                            .arg(leftovers));
+        }
+    }
+
+    const QVector<FrameExporter::Split> splits =
+        FrameExporter::assignSplits(project, frameIndices, options);
+    FrameExporter::NameAllocator names;
     QSet<QString> createdDirs;
     const auto ensureDir = [&](const QString &relative) -> bool {
         if (createdDirs.contains(relative))
@@ -301,8 +528,9 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
         return true;
     };
 
-    int trainCount = 0;
-    int valCount = 0;
+    QMap<FrameExporter::Split, int> splitCounts;
+    int sameNameSkipped = 0;
+    int keypointsOutside = 0;
 
     for (int ordinal = 0; ordinal < frameIndices.size(); ++ordinal) {
         const int frameIndex = frameIndices.at(ordinal);
@@ -315,13 +543,13 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
 
         const double width = imageSize.width();
         const double height = imageSize.height();
-        const bool validation = split && FrameExporter::isValidationFrame(ordinal, options.valSplit);
-        const QString splitDir = FrameExporter::splitName(validation);
+        const FrameExporter::Split splitKind = splits.at(ordinal);
+        const QString splitDir = FrameExporter::splitName(splitKind);
 
         QStringList rows;
         // The resolved view, so interpolated track frames get labels too.
         for (const AnnoShape &shape : project.resolvedShapes(frameIndex)) {
-            const int classIndex = schema.classIndex(shape.labelId());
+            const int classIndex = schema.exportIndex(shape.labelId());
             if (classIndex < 0) {
                 report.warn(QStringLiteral("Shape with no label skipped on frame %1.").arg(frameIndex));
                 ++report.skipped;
@@ -462,6 +690,13 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                         continue;
                     }
                     const QPointF p = points.at(i);
+                    // Off the image: clamping it to the edge and keeping its
+                    // visibility would teach a position the point is not at.
+                    if (p.x() < -1.0 || p.y() < -1.0 || p.x() > width + 1.0 || p.y() > height + 1.0) {
+                        parts.append(QStringLiteral("0 0 0"));
+                        ++keypointsOutside;
+                        continue;
+                    }
                     parts.append(normalizedPair(p.x() / width, p.y() / height));
                     parts.append(QString::number(static_cast<int>(visibility)));
                 }
@@ -470,7 +705,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
             }
         }
 
-        if (rows.isEmpty() && !options.includeEmptyFrames)
+        if (rows.isEmpty() && !options.includesEmptyFrames())
             continue;
 
         const QString imagesRelative = QStringLiteral("images/") + splitDir;
@@ -478,7 +713,15 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
         if (!ensureDir(imagesRelative) || !ensureDir(labelsRelative))
             return report;
 
-        const QString fileName = FrameExporter::imageFileName(project, frameIndex);
+        const QString sourceName = FrameExporter::imageFileName(project, frameIndex);
+        // a.jpg and a.png would both write labels/a.txt; the second gets a_1.
+        const QString fileName = names.claim(splitDir, sourceName);
+        if (fileName != sourceName && !options.copyImages) {
+            // Without copying, the image keeps its name and the label must too.
+            ++sameNameSkipped;
+            ++report.skipped;
+            continue;
+        }
         if (options.copyImages) {
             const QString destPath =
                 outputRoot.absoluteFilePath(imagesRelative + QLatin1Char('/') + fileName);
@@ -519,10 +762,24 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
         }
 
         ++report.frames;
-        if (validation)
-            ++valCount;
-        else
-            ++trainCount;
+        ++splitCounts[splitKind];
+    }
+
+    if (names.renamedCount() > 0) {
+        report.warn(QStringLiteral("%1 image(s) shared a file name stem with another frame and "
+                                   "were exported with a _N suffix.")
+                        .arg(names.renamedCount()));
+    }
+    if (sameNameSkipped > 0) {
+        report.warn(QStringLiteral("%1 frame(s) were skipped: their file name stem is taken by "
+                                   "another frame (a.jpg / a.png share a.txt). Enable \"copy "
+                                   "images\" to export them renamed.")
+                        .arg(sameNameSkipped));
+    }
+    if (keypointsOutside > 0) {
+        report.warn(QStringLiteral("%1 keypoint(s) lay outside their image and were written as "
+                                   "not labeled.")
+                        .arg(keypointsOutside));
     }
 
     if (report.frames == 0) {
@@ -533,9 +790,12 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
     // --- data.yaml -----------------------------------------------------------
     QStringList yaml;
     yaml << QStringLiteral("# Generated by PicAnnotate (%1)").arg(datasetTaskToString(options.task));
-    yaml << QStringLiteral("path: %1").arg(QDir::toNativeSeparators(outputRoot.absolutePath()));
+    yaml << QStringLiteral("path: %1").arg(quoteYaml(QDir::toNativeSeparators(outputRoot.absolutePath())));
     yaml << QStringLiteral("train: images/train");
 
+    const int trainCount = splitCounts.value(FrameExporter::Split::Train);
+    const int valCount = splitCounts.value(FrameExporter::Split::Val);
+    const int testCount = splitCounts.value(FrameExporter::Split::Test);
     if (valCount > 0) {
         yaml << QStringLiteral("val: images/val");
     } else {
@@ -546,14 +806,32 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                                    "\"val\" at the training images."));
     }
 
-    yaml << QStringLiteral("nc: %1").arg(schema.classes().size());
-    if (options.task == DatasetTask::Keypoints)
+    if (testCount > 0)
+        yaml << QStringLiteral("test: images/test");
+
+    // Indices are each class's stable export index, so a removed class leaves a
+    // placeholder rather than shifting every later class down by one.
+    const QStringList classNames = schema.exportClassNames();
+    yaml << QStringLiteral("nc: %1").arg(classNames.size());
+    if (options.task == DatasetTask::Keypoints) {
         yaml << QStringLiteral("kpt_shape: [%1, 3]").arg(keypointCount);
+        if (!flipIdx.isEmpty()) {
+            QStringList values;
+            for (int index : std::as_const(flipIdx))
+                values.append(QString::number(index));
+            yaml << QStringLiteral("flip_idx: [%1]").arg(values.join(QStringLiteral(", ")));
+        }
+    }
 
     yaml << QStringLiteral("names:");
-    const QVector<LabelClass> &classes = schema.classes();
-    for (int i = 0; i < classes.size(); ++i)
-        yaml << QStringLiteral("  %1: %2").arg(i).arg(classes.at(i).name);
+    for (int i = 0; i < classNames.size(); ++i)
+        yaml << QStringLiteral("  %1: %2").arg(i).arg(quoteYaml(classNames.at(i)));
+    const int placeholders = int(classNames.size() - schema.classes().size());
+    if (placeholders > 0) {
+        report.warn(QStringLiteral("%1 class id(s) belong to removed classes and are listed as "
+                                   "unused_N, so the ids of earlier exports keep their meaning.")
+                        .arg(placeholders));
+    }
 
     const QString yamlPath = outputRoot.absoluteFilePath(QStringLiteral("data.yaml"));
     QSaveFile yamlFile(yamlPath);
@@ -582,6 +860,8 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                    << QStringLiteral("labels/train (%1 files)").arg(trainCount);
     if (valCount > 0)
         report.outputs << QStringLiteral("labels/val (%1 files)").arg(valCount);
+    if (testCount > 0)
+        report.outputs << QStringLiteral("labels/test (%1 files)").arg(testCount);
     if (options.copyImages)
         report.outputs << QStringLiteral("images/");
     else
@@ -692,7 +972,7 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
             continue;
         }
 
-        const QSize imageSize = QImageReader(imagePath).size();
+        const QSize imageSize = FileIO::imageSize(imagePath);
         if (!imageSize.isValid() || imageSize.isEmpty()) {
             report.warn(QStringLiteral("Could not read the size of %1.")
                             .arg(QFileInfo(imagePath).fileName()));

@@ -46,6 +46,7 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 
 private slots:
+    void on_actionOpen_Project_triggered();
     void on_actionOpen_Folder_triggered();
     void on_actionOpen_Image_triggered();
     void on_actionOpen_Video_triggered();
@@ -70,6 +71,7 @@ private slots:
     void on_actionDisplay_RectBox_toggled(bool checked);
     void on_actionDisplay_Label_toggled(bool checked);
     void on_actionClear_Frame_Annotations_triggered();
+    void on_actionMark_Frame_Done_triggered(bool checked);
     void on_actionModel_Manager_triggered();
     void on_actionCreate_Dataset_triggered();
 
@@ -182,6 +184,12 @@ private:
 
     void displayCurrentFrame();
     void refreshShapes();
+
+    // Frame-list text for one frame: its file name, prefixed with a check mark
+    // once the frame is marked done.
+    QString fileListEntry(int frameIndex) const;
+    void refreshFileListRow(int frameIndex);
+    void updateFrameDoneAction();
     void refreshTrackPanel();
     void refreshPredictions();
 
@@ -192,6 +200,10 @@ private:
     // Locks out every control that would move the playhead while a tracking run
     // owns it — playback, scrubbing, the frame list and the step actions.
     void setTrackingUiActive(bool active);
+
+    // Open/import actions and the SAM tool, which must not run alongside a
+    // tracking or batch-inference run.
+    void setSourceActionsEnabled(bool enabled);
     void onSourceOpened();
 
     // Offered separately from onSourceOpened(): a dataset import or a wizard run
@@ -199,6 +211,10 @@ private:
     // a stale recovery file.
     void offerRecoveryAfterOpen();
     void showIoReport(const QString &title, const IoReport &report);
+
+    // Opens a saved project with its source. When the source has moved, asks
+    // the user to locate it and retries, so annotations are never stranded.
+    bool openProjectFile(const QString &filePath);
 
     Ui::PicAnnotate *ui;
     Project project;
@@ -222,10 +238,11 @@ private:
 
     QTimer *autoSaveTimer;
 
-    // Set when annotations were restored from a recovery file. Those are unsaved
-    // with respect to the project file even though the undo stack is clean, so
-    // hasUnsavedChanges() has to consider both.
-    bool recoveredUnsaved = false;
+    // Set when the annotations differ from the project file without the undo
+    // stack knowing: restored from a recovery copy, imported into a freshly
+    // opened source, or relinked to a moved source. hasUnsavedChanges() has to
+    // consider both.
+    bool unsavedOutsideUndo = false;
 
     // Set while a tracking or batch-inference run owns the playhead. Autosave
     // skips its tick then: those runs write a keyframe per frame, and saving in

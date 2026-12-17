@@ -37,8 +37,9 @@ private:
     QLineEdit *m_outputEdit;
     QPushButton *m_browseButton;
     QCheckBox *m_copyImagesCheck;
-    QCheckBox *m_includeEmptyCheck;
+    QComboBox *m_emptyFramesCombo;
     QDoubleSpinBox *m_valSplitSpin;
+    QDoubleSpinBox *m_testSplitSpin;
     QPushButton *m_exportButton;
 };
 

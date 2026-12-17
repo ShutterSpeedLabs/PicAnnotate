@@ -1,5 +1,6 @@
 #include "datasetbuilder.h"
 
+#include "../core/fileio.h"
 #include "../core/imagefoldersource.h"
 #include "../trackers/cvimageconvert.h"
 
@@ -7,6 +8,8 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QSet>
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -156,7 +159,7 @@ int DatasetBuilder::estimateFrameCount(const IngestSource &source, const Samplin
     double fps = 0.0;
 
     if (source.kind == IngestSource::Kind::Video) {
-        cv::VideoCapture capture(source.path.toStdString());
+        cv::VideoCapture capture(FileIO::narrowPath(source.path));
         if (!capture.isOpened())
             return 0;
         available = static_cast<int>(capture.get(cv::CAP_PROP_FRAME_COUNT));
@@ -217,12 +220,26 @@ void DatasetBuilder::run(const BuildOptions &options)
         encodeParameters = {cv::IMWRITE_PNG_COMPRESSION, 3};
     }
 
+    // Output names start with the source's stem. Two sources can share one
+    // (cam1/clip.mp4 and cam2/clip.mp4) and would overwrite each other's
+    // frames, so later ones get _2, _3, ...
+    QStringList stems;
+    QSet<QString> usedStems;
+    for (const IngestSource &source : options.sources) {
+        const QString base = sanitisedStem(source.path);
+        QString stem = base;
+        for (int n = 2; usedStems.contains(stem.toLower()); ++n)
+            stem = QStringLiteral("%1_%2").arg(base).arg(n);
+        usedStems.insert(stem.toLower());
+        stems.append(stem);
+    }
+
     for (int sourceIndex = 0; sourceIndex < options.sources.size(); ++sourceIndex) {
         if (m_cancelled)
             break;
 
         const IngestSource &source = options.sources.at(sourceIndex);
-        const QString stem = sanitisedStem(source.path);
+        const QString stem = stems.at(sourceIndex);
 
         // Reset per source: a near-duplicate check that carried across sources
         // would drop the first frame of a new video for resembling the last
@@ -244,7 +261,7 @@ void DatasetBuilder::run(const BuildOptions &options)
         double fps = 0.0;
 
         if (source.kind == IngestSource::Kind::Video) {
-            capture.open(source.path.toStdString());
+            capture.open(FileIO::narrowPath(source.path));
             if (!capture.isOpened()) {
                 report.warnings << tr("Could not open video %1.").arg(source.path);
                 continue;
@@ -298,17 +315,15 @@ void DatasetBuilder::run(const BuildOptions &options)
                     continue;
                 }
                 const QString filePath = folderDir.filePath(folderFiles.at(index));
-                frame = cv::imread(filePath.toStdString(), cv::IMREAD_COLOR);
-                if (frame.empty()) {
-                    // A QImage-readable format OpenCV cannot decode (some TIFFs,
-                    // some WebP builds) still gets in this way.
-                    const QImage viaQt(filePath);
-                    if (viaQt.isNull()) {
-                        report.warnings << tr("Could not read %1.").arg(folderFiles.at(index));
-                        continue;
-                    }
-                    frame = qImageToBgrMat(viaQt);
+                // Through Qt rather than cv::imread: it opens any path, decodes
+                // formats some OpenCV builds lack, and applies EXIF orientation
+                // the same way the annotation canvas does.
+                const QImage image = FileIO::readImage(filePath);
+                if (image.isNull()) {
+                    report.warnings << tr("Could not read %1.").arg(folderFiles.at(index));
+                    continue;
                 }
+                frame = qImageToBgrMat(image);
             }
 
             if (frame.empty())
@@ -352,7 +367,26 @@ void DatasetBuilder::run(const BuildOptions &options)
                                          .arg(extension);
             const QString outputPath = QDir(imageDirectory).filePath(fileName);
 
-            if (!cv::imwrite(outputPath.toStdString(), frame, encodeParameters)) {
+            // Encoded in memory and written by Qt: cv::imwrite takes a narrow
+            // path and fails on every frame when the output folder's name is
+            // outside the ANSI code page.
+            std::vector<uchar> encoded;
+            bool written = false;
+            try {
+                written = cv::imencode(QStringLiteral(".%1").arg(extension).toStdString(), frame,
+                                       encoded, encodeParameters);
+            } catch (const cv::Exception &) {
+                written = false;
+            }
+            if (written) {
+                QSaveFile out(outputPath);
+                written = out.open(QIODevice::WriteOnly)
+                          && out.write(reinterpret_cast<const char *>(encoded.data()),
+                                       static_cast<qint64>(encoded.size()))
+                                 == static_cast<qint64>(encoded.size())
+                          && out.commit();
+            }
+            if (!written) {
                 report.warnings << tr("Could not write %1.").arg(fileName);
                 continue;
             }

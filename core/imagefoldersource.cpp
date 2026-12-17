@@ -1,11 +1,41 @@
 #include "imagefoldersource.h"
+#include "fileio.h"
 
+#include <QCollator>
 #include <QFileInfo>
 #include <QImageReader>
+
+#include <algorithm>
 
 QStringList ImageFolderSource::supportedNameFilters()
 {
     return {"*.png", "*.jpg", "*.jpeg", "*.bmp", "*.tif", "*.tiff", "*.webp"};
+}
+
+QStringList ImageFolderSource::legacyFolderOrder(const QString &path)
+{
+    QDir dir(path);
+    dir.setNameFilters(supportedNameFilters());
+    return dir.entryList(QDir::Files, QDir::Name);
+}
+
+QStringList ImageFolderSource::listFolder(const QString &path)
+{
+    QDir dir(path);
+    dir.setNameFilters(supportedNameFilters());
+    QStringList files = dir.entryList(QDir::Files, QDir::NoSort);
+
+    // Numeric-aware, case-insensitive: frame_2 before frame_10, as a file
+    // manager would show them. Ties fall back to the raw name so the order is
+    // total and stable across runs.
+    QCollator collator;
+    collator.setNumericMode(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    std::sort(files.begin(), files.end(), [&collator](const QString &a, const QString &b) {
+        const int order = collator.compare(a, b);
+        return order != 0 ? order < 0 : a < b;
+    });
+    return files;
 }
 
 bool ImageFolderSource::openFolder(const QString &path, QString *error)
@@ -17,10 +47,7 @@ bool ImageFolderSource::openFolder(const QString &path, QString *error)
         return false;
     }
 
-    dir.setNameFilters(supportedNameFilters());
-    dir.setFilter(QDir::Files);
-
-    const QStringList files = dir.entryList(QDir::Files, QDir::Name);
+    const QStringList files = listFolder(path);
     if (files.isEmpty()) {
         if (error)
             *error = "No supported image files found in: " + path;
@@ -85,7 +112,7 @@ QImage ImageFolderSource::frameAt(int index) const
 {
     if (index < 0 || index >= m_fileList.size())
         return QImage();
-    return QImage(m_directory.absoluteFilePath(m_fileList.at(index)));
+    return FileIO::readImage(m_directory.absoluteFilePath(m_fileList.at(index)));
 }
 
 QString ImageFolderSource::frameLabel(int index) const
@@ -104,10 +131,9 @@ QSize ImageFolderSource::frameSize(int index) const
     if (cached != m_sizeCache.constEnd())
         return cached.value();
 
-    // QImageReader reads only the header, so sizing a whole folder for export
-    // does not decode a single pixel.
-    QImageReader reader(m_directory.absoluteFilePath(m_fileList.at(index)));
-    const QSize size = reader.size();
+    // Header only, so sizing a whole folder for export does not decode a single
+    // pixel. EXIF orientation is applied, matching frameAt().
+    const QSize size = FileIO::imageSize(m_directory.absoluteFilePath(m_fileList.at(index)));
     m_sizeCache.insert(index, size);
     return size;
 }

@@ -133,15 +133,19 @@ void TrackController::stepForward()
         return;
     }
 
+    // Decide before writing: a box the tracker is unsure of would otherwise be
+    // saved as this frame's keyframe and then have to be found and deleted.
+    if (result->score < kAutoStopScoreThreshold) {
+        stop();
+        emit frameAdvanced(m_project->currentIndex());
+        emit statusChanged(QString("Stopped: low confidence (%1)").arg(result->score, 0, 'f', 2));
+        return;
+    }
+
     AnnoShape shape = AnnoShape::makeRect(result->box, m_labelId);
     shape.setSource(ShapeSource::Tracked);
     m_annotations->setTrackKeyframe(m_trackId, m_project->currentIndex(), shape,
                                     QStringLiteral("Track step"));
 
     emit frameAdvanced(m_project->currentIndex());
-
-    if (result->score < kAutoStopScoreThreshold) {
-        stop();
-        emit statusChanged(QString("Stopped: low confidence (%1)").arg(result->score, 0, 'f', 2));
-    }
 }

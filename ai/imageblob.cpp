@@ -51,9 +51,12 @@ LetterboxTransform letterbox(const cv::Mat &src, cv::Mat *dst, const cv::Size &t
     const int scaledWidth = std::max(1, static_cast<int>(std::round(src.cols * transform.scale)));
     const int scaledHeight = std::max(1, static_cast<int>(std::round(src.rows * transform.scale)));
 
+    // Whole pixels, and the same ones the copy below uses. An odd leftover
+    // gave a padding of x.5 here while the image went in at round(x.5), so
+    // every box mapped back sat half a network pixel off.
     if (centred) {
-        transform.padX = (target.width - scaledWidth) / 2.0;
-        transform.padY = (target.height - scaledHeight) / 2.0;
+        transform.padX = (target.width - scaledWidth) / 2;
+        transform.padY = (target.height - scaledHeight) / 2;
     }
 
     if (!dst)
@@ -67,8 +70,8 @@ LetterboxTransform letterbox(const cv::Mat &src, cv::Mat *dst, const cv::Size &t
     cv::resize(src, resized, cv::Size(scaledWidth, scaledHeight), 0, 0, interpolation);
 
     *dst = cv::Mat(target, src.type(), padValue);
-    const int offsetX = static_cast<int>(std::round(transform.padX));
-    const int offsetY = static_cast<int>(std::round(transform.padY));
+    const int offsetX = static_cast<int>(transform.padX);
+    const int offsetY = static_cast<int>(transform.padY);
     resized.copyTo((*dst)(cv::Rect(offsetX, offsetY, scaledWidth, scaledHeight)));
 
     return transform;

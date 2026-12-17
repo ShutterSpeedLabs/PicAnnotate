@@ -3,6 +3,8 @@
 
 #include "clipclassifier.h"
 
+#include "../core/annoshape.h"
+
 #include <QList>
 #include <QMetaType>
 #include <QObject>
@@ -23,6 +25,7 @@ struct ClipAssignment
     int labelId = -1;
     QString className;
     float probability = 0.0f;
+    float confidence = 0.0f;   // chance-adjusted; what the gate compares
 };
 
 Q_DECLARE_METATYPE(ClipAssignment)
@@ -30,18 +33,21 @@ Q_DECLARE_METATYPE(QVector<ClipAssignment>)
 Q_DECLARE_METATYPE(ClipClassifier::Candidate)
 Q_DECLARE_METATYPE(QVector<ClipClassifier::Candidate>)
 Q_DECLARE_METATYPE(QVector<QRectF>)
+Q_DECLARE_METATYPE(ClipClassifier::Config)
 
 class ClipWorker : public QObject
 {
     Q_OBJECT
 public slots:
-    void configure(const QVector<ClipClassifier::Candidate> &candidates);
+    void configure(const ClipClassifier::Config &config,
+                   const QVector<ClipClassifier::Candidate> &candidates);
     void classify(quint64 requestId, const cv::Mat &image, const QVector<QRectF> &boxes,
                   const QVector<int> &shapeIndices);
     void release();
 
 signals:
-    void configured(bool ok, const QString &error);
+    // `provider` is where the image tower actually runs.
+    void configured(bool ok, const QString &error, int provider);
     void classified(quint64 requestId, const QVector<ClipAssignment> &assignments,
                     const QString &error);
 
@@ -81,13 +87,17 @@ public:
     // label schema changes.
     void invalidateCandidates();
 
+    // Drops the pending run and ignores the result of one in flight. Called when
+    // a different source is opened.
+    void cancel();
+
 signals:
     void statusChanged(const QString &text);
     void finished(int classified, int skipped, const QString &error);
     void failed(const QString &message);
 
 private slots:
-    void onConfigured(bool ok, const QString &error);
+    void onConfigured(bool ok, const QString &error, int provider);
     void onClassified(quint64 requestId, const QVector<ClipAssignment> &assignments,
                       const QString &error);
 
@@ -110,12 +120,29 @@ private:
     bool m_configuring = false;
     bool m_inFlight = false;
     QString m_configuredFingerprint;
+    ClipClassifier::Config m_config;
+    QString m_providerNote;
+
+    // Shapes are remembered by identity, not by their index on the frame: the
+    // user can keep editing while CLIP runs, and an index taken before an edit
+    // points at a different shape after it.
+    struct ShapeRef
+    {
+        QString shapeId;
+        int trackId = -1;
+    };
+    static int findShape(const QVector<AnnoShape> &shapes, const ShapeRef &ref);
 
     // The run waiting for the class embeddings to finish.
     int m_pendingFrame = -1;
-    QList<int> m_pendingShapes;
+    QVector<ShapeRef> m_pendingRefs;
     bool m_hasPending = false;
 
+    // The shapes sent with the request in flight; assignments come back
+    // addressed by position in this list.
+    QVector<ShapeRef> m_dispatchedRefs;
+    int m_dispatchedFrame = -1;
+    quint64 m_inFlightRequestId = 0;
     quint64 m_nextRequestId = 1;
     double m_minimumConfidence = 0.25;
 };

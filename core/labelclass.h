@@ -23,6 +23,11 @@ struct LabelClass
     // "fall back to the built-in COCO-17 template".
     QString keypointTemplateId;
 
+    // YOLO class index / COCO category id - 1 this class exports with. Set
+    // once when the class is created and never renumbered, so removing or
+    // reordering classes does not change what earlier exports' ids mean.
+    int exportIndex = -1;
+
     bool allows(ShapeType type) const { return allowedTypes.testFlag(shapeTypeToFlag(type)); }
 
     QJsonObject toJson() const;

@@ -24,6 +24,7 @@ SOURCES += \
     ai/modelmanager.cpp \
     ai/modelregistry.cpp \
     ai/modelspec.cpp \
+    ai/onnxmetadata.cpp \
     ai/onnxsession.cpp \
     ai/predictioncontroller.cpp \
     ai/predictionstore.cpp \
@@ -35,6 +36,7 @@ SOURCES += \
     core/annotationcommands.cpp \
     core/annotationcontroller.cpp \
     core/appsettings.cpp \
+    core/fileio.cpp \
     core/frameannotations.cpp \
     core/imagefoldersource.cpp \
     core/keypointtemplate.cpp \
@@ -45,6 +47,7 @@ SOURCES += \
     core/tracktimeline.cpp \
     core/videoframesource.cpp \
     io/cocoformat.cpp \
+    io/cocorle.cpp \
     io/datasetbuilder.cpp \
     io/datasetformat.cpp \
     io/datasetimporter.cpp \
@@ -84,6 +87,7 @@ HEADERS += \
     ai/modelmanager.h \
     ai/modelregistry.h \
     ai/modelspec.h \
+    ai/onnxmetadata.h \
     ai/onnxsession.h \
     ai/prediction.h \
     ai/predictioncontroller.h \
@@ -96,6 +100,7 @@ HEADERS += \
     core/annotationcommands.h \
     core/annotationcontroller.h \
     core/appsettings.h \
+    core/fileio.h \
     core/frameannotations.h \
     core/framesource.h \
     core/imagefoldersource.h \
@@ -107,6 +112,7 @@ HEADERS += \
     core/tracktimeline.h \
     core/videoframesource.h \
     io/cocoformat.h \
+    io/cocorle.h \
     io/datasetbuilder.h \
     io/datasetformat.h \
     io/datasetimporter.h \
@@ -152,15 +158,28 @@ qnx: target.path = /tmp/$${TARGET}/bin
 else: unix:!android: target.path = /opt/$${TARGET}/bin
 !isEmpty(target.path): INSTALLS += target
 
-#INCLUDEPATH += /usr/local/include/opencv4
-INCLUDEPATH += C:\OpenCV\build\include
-
-#LIBS += -L/usr/local/lib -lopencv_core -lopencv_imgproc -lopencv_highgui
-LIBS += -LC:\OpenCV\build\x64\vc16\lib
-CONFIG(debug, debug|release) {
-    LIBS += -lopencv_world490d
+win32-g++ {
+    # MinGW cannot link the MSVC OpenCV below (different C++ ABI); it needs an
+    # OpenCV built with the same compiler. docs/BUILDING_MINGW.md shows how to
+    # build one from C:/OpenCV/sources. Point at it with OPENCV_MINGW_DIR, as an
+    # environment variable or a qmake argument.
+    isEmpty(OPENCV_MINGW_DIR): OPENCV_MINGW_DIR = $$(OPENCV_MINGW_DIR)
+    isEmpty(OPENCV_MINGW_DIR): OPENCV_MINGW_DIR = C:/OpenCV/mingw64
+    !exists($$OPENCV_MINGW_DIR/include/opencv2/core.hpp): \
+        error("No MinGW OpenCV at $$OPENCV_MINGW_DIR. See docs/BUILDING_MINGW.md.")
+    INCLUDEPATH += $$OPENCV_MINGW_DIR/include
+    LIBS += -L$$OPENCV_MINGW_DIR/x64/mingw/lib -lopencv_world490
 } else {
-    LIBS += -lopencv_world490
+    #INCLUDEPATH += /usr/local/include/opencv4
+    INCLUDEPATH += C:\OpenCV\build\include
+
+    #LIBS += -L/usr/local/lib -lopencv_core -lopencv_imgproc -lopencv_highgui
+    LIBS += -LC:\OpenCV\build\x64\vc16\lib
+    CONFIG(debug, debug|release) {
+        LIBS += -lopencv_world490d
+    } else {
+        LIBS += -lopencv_world490
+    }
 }
 
 # ---------------------------------------------------------------------------
@@ -219,6 +238,18 @@ MODELS_DEST_DIR = $$APP_DEST_DIR/models
 
 # The NanoTrack pair the tracker needs, plus anything else dropped in models/.
 QMAKE_POST_LINK += $$QMAKE_COPY_DIR $$shell_path($$PWD/models) $$shell_path($$MODELS_DEST_DIR) $$escape_expand(\\n\\t)
+
+# The MinGW OpenCV is not on PATH like the MSVC one usually is, so its DLL
+# goes next to the exe, with FFmpeg's videoio plugin (a C-only DLL, so the one
+# from the MSVC package works) if it was copied beside it.
+win32-g++ {
+    OPENCV_MINGW_BIN = $$OPENCV_MINGW_DIR/x64/mingw/bin
+    for(dll, $$list(libopencv_world490.dll opencv_videoio_ffmpeg490_64.dll)) {
+        exists($$OPENCV_MINGW_BIN/$$dll) {
+            QMAKE_POST_LINK += $$QMAKE_COPY $$shell_path($$OPENCV_MINGW_BIN/$$dll) $$shell_path($$APP_DEST_DIR) $$escape_expand(\\n\\t)
+        }
+    }
+}
 
 win32:contains(DEFINES, HAVE_ONNXRUNTIME) {
     ORT_RUNTIME_DLL = $$ONNXRUNTIME_DIR/lib/onnxruntime.dll
