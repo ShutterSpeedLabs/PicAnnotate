@@ -170,8 +170,18 @@ bool ClipController::classifyShapes(int frameIndex, const QList<int> &shapeIndic
 
     ensureWorker();
 
+    const QVector<AnnoShape> shapes = m_project->resolvedShapes(frameIndex);
+    m_pendingRefs.clear();
+    for (int index : shapeIndices) {
+        if (index < 0 || index >= shapes.size())
+            continue;
+        ShapeRef ref;
+        ref.shapeId = shapes.at(index).id();
+        ref.trackId = shapes.at(index).trackId();
+        m_pendingRefs.append(ref);
+    }
+
     m_pendingFrame = frameIndex;
-    m_pendingShapes = shapeIndices;
     m_hasPending = true;
 
     const QString fingerprint = candidateFingerprint();
@@ -195,7 +205,7 @@ void ClipController::onConfigured(bool ok, const QString &error)
         // configuring and classify against nothing.
         m_configuredFingerprint.clear();
         m_hasPending = false;
-        m_pendingShapes.clear();
+        m_pendingRefs.clear();
         emit statusChanged(QString());
         emit failed(error);
         return;
@@ -223,14 +233,18 @@ bool ClipController::dispatch(QString *error)
 
     QVector<QRectF> boxes;
     QVector<int> indices;
-    for (int index : m_pendingShapes) {
-        if (index < 0 || index >= shapes.size())
+    m_dispatchedRefs.clear();
+    for (const ShapeRef &ref : m_pendingRefs) {
+        const int index = findShape(shapes, ref);
+        if (index < 0)
             continue;
         const QRectF box = shapes.at(index).boundingRect();
         if (box.width() < 2.0 || box.height() < 2.0)
             continue;
         boxes.append(box);
-        indices.append(index);
+        // The worker echoes this back; it is a slot in m_dispatchedRefs.
+        indices.append(m_dispatchedRefs.size());
+        m_dispatchedRefs.append(ref);
     }
 
     if (boxes.isEmpty()) {
@@ -242,20 +256,48 @@ bool ClipController::dispatch(QString *error)
 
     m_inFlight = true;
     m_hasPending = false;
+    m_dispatchedFrame = m_pendingFrame;
+    m_inFlightRequestId = m_nextRequestId++;
     emit statusChanged(tr("Classifying %1 region(s)...").arg(boxes.size()));
 
     QMetaObject::invokeMethod(m_worker, "classify", Qt::QueuedConnection,
-                              Q_ARG(quint64, m_nextRequestId++),
+                              Q_ARG(quint64, m_inFlightRequestId),
                               Q_ARG(cv::Mat, qImageToBgrMat(frame)),
                               Q_ARG(QVector<QRectF>, boxes), Q_ARG(QVector<int>, indices));
     return true;
 }
 
+int ClipController::findShape(const QVector<AnnoShape> &shapes, const ShapeRef &ref)
+{
+    for (int i = 0; i < shapes.size(); ++i) {
+        const AnnoShape &shape = shapes.at(i);
+        // A track is one object whatever keyframe its shape came from.
+        if (ref.trackId >= 0 ? shape.trackId() == ref.trackId
+                             : (shape.trackId() < 0 && shape.id() == ref.shapeId))
+            return i;
+    }
+    return -1;
+}
+
+void ClipController::cancel()
+{
+    m_hasPending = false;
+    m_pendingRefs.clear();
+    m_dispatchedRefs.clear();
+    m_inFlightRequestId = 0;   // the running request's answer is now ignored
+    m_inFlight = false;
+    emit statusChanged(QString());
+}
+
 void ClipController::onClassified(quint64 requestId, const QVector<ClipAssignment> &assignments,
                                   const QString &error)
 {
-    Q_UNUSED(requestId);
+    // A cancelled or superseded request: its shapes may no longer exist.
+    if (requestId != m_inFlightRequestId)
+        return;
+
     m_inFlight = false;
+    m_inFlightRequestId = 0;
     emit statusChanged(QString());
 
     if (assignments.isEmpty()) {
@@ -265,7 +307,7 @@ void ClipController::onClassified(quint64 requestId, const QVector<ClipAssignmen
         return;
     }
 
-    const int frameIndex = m_pendingFrame;
+    const int frameIndex = m_dispatchedFrame;
     const QVector<AnnoShape> shapes = m_project->resolvedShapes(frameIndex);
 
     int applied = 0;
@@ -279,12 +321,18 @@ void ClipController::onClassified(quint64 requestId, const QVector<ClipAssignmen
             ++skipped;
             continue;
         }
-        if (assignment.shapeIndex < 0 || assignment.shapeIndex >= shapes.size()) {
+        // shapeIndex is the slot sent with the request; find where that shape
+        // is now, which edits made meanwhile may have changed.
+        const int slot = assignment.shapeIndex;
+        const int shapeIndex = (slot >= 0 && slot < m_dispatchedRefs.size())
+                                   ? findShape(shapes, m_dispatchedRefs.at(slot))
+                                   : -1;
+        if (shapeIndex < 0) {
             ++skipped;
             continue;
         }
 
-        AnnoShape shape = shapes.at(assignment.shapeIndex);
+        AnnoShape shape = shapes.at(shapeIndex);
         if (shape.labelId() == assignment.labelId) {
             // Already right; writing it again would add a no-op undo entry.
             ++skipped;
@@ -295,7 +343,7 @@ void ClipController::onClassified(quint64 requestId, const QVector<ClipAssignmen
         shape.setAttribute(QStringLiteral("clipConfidence"),
                            static_cast<double>(assignment.probability));
 
-        m_annotations->editShape(frameIndex, assignment.shapeIndex, shape,
+        m_annotations->editShape(frameIndex, shapeIndex, shape,
                                  tr("Classify as %1").arg(assignment.className));
         ++applied;
     }

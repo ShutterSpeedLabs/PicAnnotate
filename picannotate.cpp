@@ -38,6 +38,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QKeySequence>
 #include <QMenu>
 #include <QMessageBox>
 #include <QSettings>
@@ -268,6 +269,9 @@ PicAnnotate::PicAnnotate(QWidget *parent)
             clipController, &ClipController::invalidateCandidates);
     connect(labelPanel, &LabelPanel::labelsChanged,
             clipController, &ClipController::invalidateCandidates);
+
+    // F2 as well as Ctrl+E: the usual "rename the selected thing" key.
+    ui->actionEdit_Label->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_E), QKeySequence(Qt::Key_F2)});
 
     ui->listViewFiles->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(ui->listViewFiles, &QListView::customContextMenuRequested,
@@ -801,6 +805,12 @@ void PicAnnotate::onTracksChanged()
 
 void PicAnnotate::onSourceOpened()
 {
+    // Work still running against the previous source would land on this one:
+    // frame N of a new folder is a different image.
+    autoAnnotator->abort();
+    clipController->cancel();
+    samController->onSourceChanged();
+
     QStringList entries;
     const int frameCount = project.frameCount();
     entries.reserve(frameCount);
@@ -879,9 +889,26 @@ void PicAnnotate::onLabelSchemaChanged()
     refreshShapes();
 }
 
+void PicAnnotate::setSourceActionsEnabled(bool enabled)
+{
+    // Opening or importing replaces the source a run is reading frames from.
+    for (QAction *action : {ui->actionOpen_Project, ui->actionOpen_Folder, ui->actionOpen_Image,
+                            ui->actionOpen_Video, ui->actionOpen_Annotation,
+                            ui->actionImport_Dataset, ui->actionCreate_Dataset}) {
+        action->setEnabled(enabled);
+    }
+
+    // SAM would re-encode every frame the run steps through, keeping the CPU busy
+    // for nothing; it is switched off for the run and can be turned back on after.
+    if (!enabled && ui->actionSAM_Segment->isChecked())
+        ui->actionSAM_Segment->setChecked(false);
+    ui->actionSAM_Segment->setEnabled(enabled);
+}
+
 void PicAnnotate::setTrackingUiActive(bool active)
 {
     runInProgress = active;
+    setSourceActionsEnabled(!active);
 
     frameNavigator->setInteractionEnabled(!active);
     trackPanel->setTrackingActive(active);
@@ -907,6 +934,7 @@ void PicAnnotate::onTrackingStopped()
 void PicAnnotate::setModelRunUiActive(bool active)
 {
     runInProgress = active;
+    setSourceActionsEnabled(!active);
 
     // A batch run drives the decoder frame by frame, so anything that also moves
     // the playhead has to stand down — same contract as a tracking run.

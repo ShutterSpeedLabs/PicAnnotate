@@ -16,11 +16,12 @@ void DetectionWorker::configure(const ModelSpec &spec, const QString &modelPath,
     emit configured(ok, error);
 }
 
-void DetectionWorker::detect(int frameIndex, const cv::Mat &image, YoloDetector::Options options)
+void DetectionWorker::detect(quint64 requestId, int frameIndex, const cv::Mat &image,
+                             YoloDetector::Options options)
 {
     QString error;
     const QVector<Detection> detections = m_detector.detect(image, options, &error);
-    emit detected(frameIndex, detections, error);
+    emit detected(requestId, frameIndex, detections, error);
 }
 
 void DetectionWorker::release()
@@ -205,16 +206,18 @@ void AutoAnnotator::pumpNextFrame()
     }
 
     const cv::Mat bgr = qImageToBgrMat(frame);
+    m_requestId = m_nextRequestId++;
     QMetaObject::invokeMethod(m_worker, "detect", Qt::QueuedConnection,
-                              Q_ARG(int, frameIndex), Q_ARG(cv::Mat, bgr),
-                              Q_ARG(YoloDetector::Options, m_options));
+                              Q_ARG(quint64, m_requestId), Q_ARG(int, frameIndex),
+                              Q_ARG(cv::Mat, bgr), Q_ARG(YoloDetector::Options, m_options));
 }
 
-void AutoAnnotator::onDetected(int frameIndex, const QVector<Detection> &detections,
-                               const QString &error)
+void AutoAnnotator::onDetected(quint64 requestId, int frameIndex,
+                               const QVector<Detection> &detections, const QString &error)
 {
-    if (!m_running)
+    if (!m_running || requestId != m_requestId)
         return;
+    m_requestId = 0;
 
     if (!error.isEmpty()) {
         stop(error);
@@ -259,6 +262,16 @@ void AutoAnnotator::cancel()
     m_cancelled = true;
     // The in-flight frame still comes back; pumpNextFrame() sees the flag and
     // stops there rather than trying to interrupt an inference mid-call.
+}
+
+void AutoAnnotator::abort()
+{
+    if (!m_running)
+        return;
+
+    m_cancelled = true;
+    m_requestId = 0;   // whatever the worker returns now is dropped
+    stop(tr("Stopped: a different source was opened."));
 }
 
 void AutoAnnotator::stop(const QString &error)

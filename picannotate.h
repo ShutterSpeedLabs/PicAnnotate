@@ -200,6 +200,10 @@ private:
     // Locks out every control that would move the playhead while a tracking run
     // owns it — playback, scrubbing, the frame list and the step actions.
     void setTrackingUiActive(bool active);
+
+    // Open/import actions and the SAM tool, which must not run alongside a
+    // tracking or batch-inference run.
+    void setSourceActionsEnabled(bool enabled);
     void onSourceOpened();
 
     // Offered separately from onSourceOpened(): a dataset import or a wizard run
