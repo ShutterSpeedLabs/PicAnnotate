@@ -25,6 +25,7 @@ struct ClipAssignment
     int labelId = -1;
     QString className;
     float probability = 0.0f;
+    float confidence = 0.0f;   // chance-adjusted; what the gate compares
 };
 
 Q_DECLARE_METATYPE(ClipAssignment)

@@ -44,6 +44,7 @@ void ClipWorker::classify(quint64 requestId, const cv::Mat &image, const QVector
         assignment.labelId = scores.first().labelId;
         assignment.className = scores.first().className;
         assignment.probability = scores.first().probability;
+        assignment.confidence = scores.first().confidence;
         assignments.append(assignment);
     }
 
@@ -341,7 +342,7 @@ void ClipController::onClassified(quint64 requestId, const QVector<ClipAssignmen
         tr("Classify %1 shape(s) with CLIP").arg(assignments.size()));
 
     for (const ClipAssignment &assignment : assignments) {
-        if (assignment.probability < m_minimumConfidence || assignment.labelId < 0) {
+        if (assignment.confidence < m_minimumConfidence || assignment.labelId < 0) {
             ++skipped;
             continue;
         }
@@ -363,9 +364,17 @@ void ClipController::onClassified(quint64 requestId, const QVector<ClipAssignmen
             continue;
         }
 
+        if (shape.trackId() >= 0) {
+            // A track carries one label for all its frames; setting it on one
+            // frame's shape would be overwritten by the track's own label.
+            m_annotations->setTrackLabel(shape.trackId(), assignment.labelId);
+            ++applied;
+            continue;
+        }
+
         shape.setLabelId(assignment.labelId);
         shape.setAttribute(QStringLiteral("clipConfidence"),
-                           static_cast<double>(assignment.probability));
+                           static_cast<double>(assignment.confidence));
 
         m_annotations->editShape(frameIndex, shapeIndex, shape,
                                  tr("Classify as %1").arg(assignment.className));

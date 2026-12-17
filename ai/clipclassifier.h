@@ -31,6 +31,12 @@ public:
         QString className;
         float similarity = 0.0f; // cosine similarity, roughly 0.15-0.35 in practice
         float probability = 0.0f;// softmax over the candidates, easier to read
+
+        // The probability with chance taken out: 0 for a guess no better than
+        // picking one of the candidates at random, 1 for certainty. The softmax
+        // winner among K classes always has at least 1/K, so with two classes
+        // a 0.5 bar on the probability passes everything; this does not.
+        float confidence = 0.0f;
     };
 
     // One class to score against: the project's class id and the name to embed.

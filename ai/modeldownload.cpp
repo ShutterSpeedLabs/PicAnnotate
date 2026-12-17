@@ -109,9 +109,13 @@ void ModelDownload::onReadyRead()
         return;
 
     if (m_file->write(chunk) != chunk.size()) {
-        const QString reason = m_file->errorString();
-        m_reply->abort();
-        fail(tr("Could not write to %1: %2").arg(m_items.at(m_current).path, reason));
+        // Fail first, then abort: abort() finishes the reply at once, and
+        // onReplyFinished would otherwise report the disk error as "Operation
+        // canceled".
+        fail(tr("Could not write to %1: %2")
+                 .arg(m_items.at(m_current).path, m_file->errorString()));
+        if (m_reply)
+            m_reply->abort();
         return;
     }
     m_hash.addData(chunk);
