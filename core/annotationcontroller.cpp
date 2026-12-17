@@ -65,6 +65,13 @@ void AnnotationController::setFrameAnnotations(int frameIndex, const FrameAnnota
                                                      annotations, commandText));
 }
 
+void AnnotationController::recordProjectStateChange(const ProjectAnnotationState &before,
+                                                    const ProjectAnnotationState &after,
+                                                    const QString &text)
+{
+    m_undoStack->push(new ProjectStateCommand(this, m_project, before, after, text));
+}
+
 void AnnotationController::clearFrame(int frameIndex)
 {
     if (frameIndex < 0)
@@ -146,10 +153,16 @@ void AnnotationController::deleteShape(int frameIndex, int shapeIndex)
         if (!track)
             return;
 
-        // On a keyframe, delete just that keyframe; on an interpolated frame
-        // there is nothing to delete, so end the track here instead.
+        // On a keyframe, delete just that keyframe. On an interpolated frame
+        // there is nothing of its own to delete: hide the object from here to
+        // the next keyframe, which is what removing one box means. Ending the
+        // track would throw away every later keyframe, possibly hundreds of
+        // frames of work, for one press of Delete. Ending a track stays an
+        // explicit action in the Tracking panel.
         if (track->hasKeyframeAt(frameIndex) && track->keyframeCount() > 1)
             removeTrackKeyframe(target.trackId, frameIndex);
+        else if (!track->hasKeyframeAt(frameIndex) && track->keyframeAfter(frameIndex) >= 0)
+            setTrackOutside(target.trackId, frameIndex, true);
         else
             endTrackAt(target.trackId, frameIndex);
         return;

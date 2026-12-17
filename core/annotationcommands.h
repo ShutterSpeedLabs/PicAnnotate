@@ -4,6 +4,7 @@
 #include "annoshape.h"
 #include "frameannotations.h"
 #include "labelclass.h"
+#include "project.h"
 #include "tracktimeline.h"
 
 #include <QUndoCommand>
@@ -163,6 +164,30 @@ private:
     LabelClass m_class;
     int m_index = -1;
     bool m_valid = false;
+};
+
+// Swaps the whole annotation state of the project. Used for bulk changes made
+// outside the other commands (a dataset import merged into the open source), so
+// they are still one undo step. The change has already been made when the
+// command is pushed, so the first redo() is a no-op.
+class ProjectStateCommand : public QUndoCommand
+{
+public:
+    ProjectStateCommand(AnnotationController *controller, Project *project,
+                        const ProjectAnnotationState &before,
+                        const ProjectAnnotationState &after, const QString &text);
+
+    void undo() override;
+    void redo() override;
+
+private:
+    void apply(const ProjectAnnotationState &state);
+
+    AnnotationController *m_controller;
+    Project *m_project;
+    ProjectAnnotationState m_before;
+    ProjectAnnotationState m_after;
+    bool m_applied = true;
 };
 
 #endif // ANNOTATIONCOMMANDS_H

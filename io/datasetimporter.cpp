@@ -51,6 +51,13 @@ int countMatches(const QHash<QString, int> &frameIndex, const ImportedDataset &d
 
 namespace DatasetImporter {
 
+bool opensNewSource(const Project &project, const ImportedDataset &dataset)
+{
+    if (!project.hasSource())
+        return true;
+    return countMatches(buildFrameIndexByName(project), dataset) == 0;
+}
+
 IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExisting,
                bool groupTracks)
 {

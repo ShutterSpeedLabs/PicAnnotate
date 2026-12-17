@@ -453,7 +453,7 @@ bool PicAnnotate::hasUnsavedChanges() const
 {
     if (!project.hasSource())
         return false;
-    return recoveredUnsaved || !annotations->undoStack()->isClean();
+    return unsavedOutsideUndo || !annotations->undoStack()->isClean();
 }
 
 bool PicAnnotate::saveProjectTo(const QString &filePath)
@@ -475,7 +475,7 @@ bool PicAnnotate::saveProjectTo(const QString &filePath)
     // here, the recovery copies are no longer needed, and the title's modified
     // marker clears through cleanChanged().
     annotations->undoStack()->setClean();
-    recoveredUnsaved = false;
+    unsavedOutsideUndo = false;
 
     if (!staleAutoSave.isEmpty() && QFileInfo::exists(staleAutoSave))
         QFile::remove(staleAutoSave);
@@ -666,7 +666,7 @@ void PicAnnotate::offerRecoveryAfterOpen()
     onSourceOpened();
     // Recovered work is not in the project file yet. onSourceOpened() has just
     // cleared the undo history, so the flag is what keeps the prompt honest.
-    recoveredUnsaved = true;
+    unsavedOutsideUndo = true;
     updateWindowModifiedState();
     statusBar()->showMessage(tr("Recovered annotations from the autosave copy."), 5000);
 }
@@ -822,7 +822,7 @@ void PicAnnotate::onSourceOpened()
 
     // clearHistory() above left the undo stack clean, so nothing is unsaved
     // until the user changes something.
-    recoveredUnsaved = false;
+    unsavedOutsideUndo = false;
     updateWindowModifiedState();
 
     displayCurrentFrame();
@@ -1268,7 +1268,7 @@ bool PicAnnotate::openProjectFile(const QString &filePath)
     // A relinked source is only remembered once the project is saved again, so
     // the window has to say there is something to save.
     if (relinked) {
-        recoveredUnsaved = true;
+        unsavedOutsideUndo = true;
         updateWindowModifiedState();
     }
 
@@ -1446,18 +1446,43 @@ void PicAnnotate::on_actionImport_Dataset_triggered()
 
     ImportedDataset dataset;
     IoReport report = format->importDataset(options, &dataset);
-    if (report.ok) {
-        // The read succeeded; applying it can still fail if the images cannot be
-        // matched to frames, so carry the reader's warnings into the result.
-        const QStringList readWarnings = report.warnings;
-        report = DatasetImporter::apply(project, dataset, options.replaceExisting,
-                                        options.groupTracks);
-        report.warnings = readWarnings + report.warnings;
+    if (!report.ok) {
+        showIoReport(QStringLiteral("Import %1").arg(format->displayName()), report);
+        return;
     }
 
-    if (report.ok) {
+    // An import that opens the dataset's own folder replaces the open source
+    // and everything annotated on it, so that is the moment to offer a save.
+    const bool opensNewSource = DatasetImporter::opensNewSource(project, dataset);
+    if (opensNewSource && !confirmDiscardChanges())
+        return;
+
+    const QString sourceBefore = project.sourcePath();
+    const ProjectAnnotationState stateBefore = project.annotationState();
+
+    // The read succeeded; applying it can still fail if the images cannot be
+    // matched to frames, so carry the reader's warnings into the result.
+    const QStringList readWarnings = report.warnings;
+    report = DatasetImporter::apply(project, dataset, options.replaceExisting,
+                                    options.groupTracks);
+    report.warnings = readWarnings + report.warnings;
+
+    const bool sourceChanged = project.sourcePath() != sourceBefore || opensNewSource;
+    if (sourceChanged && project.hasSource()) {
+        // A different source: the old project file and undo history describe
+        // something else now. The imported work exists only in memory, so the
+        // window must say it needs saving.
+        currentProjectPath.clear();
         onSourceOpened();
+        unsavedOutsideUndo = report.ok;
+        updateWindowModifiedState();
+    } else if (report.ok) {
+        // Merged into the open source: one undo step takes the whole import back.
+        annotations->recordProjectStateChange(stateBefore, project.annotationState(),
+                                              QStringLiteral("Import %1")
+                                                  .arg(format->displayName()));
         labelPanel->refresh();
+        refreshShapes();
     }
 
     showIoReport(QStringLiteral("Import %1").arg(format->displayName()), report);

@@ -234,10 +234,11 @@ private:
 
     QTimer *autoSaveTimer;
 
-    // Set when annotations were restored from a recovery file. Those are unsaved
-    // with respect to the project file even though the undo stack is clean, so
-    // hasUnsavedChanges() has to consider both.
-    bool recoveredUnsaved = false;
+    // Set when the annotations differ from the project file without the undo
+    // stack knowing: restored from a recovery copy, imported into a freshly
+    // opened source, or relinked to a moved source. hasUnsavedChanges() has to
+    // consider both.
+    bool unsavedOutsideUndo = false;
 
     // Set while a tracking or batch-inference run owns the playhead. Autosave
     // skips its tick then: those runs write a keyframe per frame, and saving in

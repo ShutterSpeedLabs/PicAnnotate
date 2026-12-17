@@ -374,6 +374,24 @@ QList<int> Project::annotatedFrameIndices() const
     return sorted;
 }
 
+ProjectAnnotationState Project::annotationState() const
+{
+    ProjectAnnotationState state;
+    state.frames = m_annotations;
+    state.tracks = m_tracks;
+    state.schema = m_labelSchema;
+    state.orphanFrames = m_orphanFrames;
+    return state;
+}
+
+void Project::restoreAnnotationState(const ProjectAnnotationState &state)
+{
+    m_annotations = state.frames;
+    m_tracks = state.tracks;
+    m_labelSchema = state.schema;
+    m_orphanFrames = state.orphanFrames;
+}
+
 QList<int> Project::framesWithStatus(ReviewStatus status) const
 {
     QList<int> frames;

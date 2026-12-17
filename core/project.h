@@ -17,6 +17,16 @@
 // Outcome of opening a project file. A missing source is reported separately
 // from other failures so the caller can ask the user where it went and retry
 // with an override instead of giving up on the annotations.
+// Everything an import or other bulk edit can change, captured whole so the
+// change can be undone as one step.
+struct ProjectAnnotationState
+{
+    QMap<int, FrameAnnotations> frames;
+    TrackTimeline tracks;
+    LabelSchema schema;
+    QJsonObject orphanFrames;
+};
+
 struct ProjectLoadResult
 {
     bool ok = false;
@@ -134,6 +144,9 @@ public:
     // moved folder or video).
     ProjectLoadResult loadProject(const QString &filePath, const QString &sourceOverride = QString());
     bool load(const QString &filePath, QString *error);
+
+    ProjectAnnotationState annotationState() const;
+    void restoreAnnotationState(const ProjectAnnotationState &state);
 
     // Annotations kept for images that are no longer in the source folder. They
     // are written back on save and reattach if the images return.
