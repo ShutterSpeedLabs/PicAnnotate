@@ -5,6 +5,8 @@
 #include <QSet>
 
 #include <algorithm>
+#include <cmath>
+#include <iterator>
 
 namespace {
 
@@ -27,7 +29,10 @@ AnnoShape interpolateShape(const AnnoShape &from, const AnnoShape &to, double t)
         const QRectF b = to.rect();
         result.setRect(QRectF(lerpPoint(a.topLeft(), b.topLeft(), t),
                               lerpPoint(a.bottomRight(), b.bottomRight(), t)));
-        result.setRotation(from.rotation() + (to.rotation() - from.rotation()) * t);
+        // The short way round: 350 to 10 degrees turns through 0, not back
+        // through 180.
+        const double turn = std::remainder(to.rotation() - from.rotation(), 360.0);
+        result.setRotation(from.rotation() + turn * t);
         return result;
     }
 
@@ -132,7 +137,10 @@ void AnnoTrack::setKeyframe(int frame, const AnnoShape &shape, bool outside, boo
     keyframe.shape = shape;
     keyframe.shape.setTrackId(m_id);
     keyframe.shape.setLabelId(m_labelId);
-    keyframe.shape.setSource(ShapeSource::Manual);
+    // Keep where it came from (drawn, tracked, predicted). An interpolated
+    // shape pinned as a keyframe is a person's decision, so it becomes manual.
+    if (keyframe.shape.source() == ShapeSource::Interpolated)
+        keyframe.shape.setSource(ShapeSource::Manual);
     keyframe.outside = outside;
     keyframe.occluded = occluded;
     m_keyframes.insert(frame, keyframe);
@@ -186,9 +194,19 @@ std::optional<AnnoShape> AnnoTrack::shapeAt(int frame) const
     if (previous.outside)
         return std::nullopt;
 
+    // Occlusion steps like outside: it holds from a keyframe until the next.
+    const auto markOcclusion = [&previous](AnnoShape *shape) {
+        QVariantMap attributes = shape->attributes();
+        if (previous.occluded)
+            attributes.insert(QLatin1String(kOccludedAttribute), true);
+        else
+            attributes.remove(QLatin1String(kOccludedAttribute));
+        shape->setAttributes(attributes);
+    };
+
     if (previousFrame == frame) {
         AnnoShape shape = previous.shape;
-        shape.setSource(ShapeSource::Manual);
+        markOcclusion(&shape);
         return shape;
     }
 
@@ -208,10 +226,44 @@ std::optional<AnnoShape> AnnoTrack::shapeAt(int frame) const
     shape.setSource(ShapeSource::Interpolated);
     shape.setTrackId(m_id);
     shape.setLabelId(m_labelId);
+    markOcclusion(&shape);
     // Deterministic per-frame identity, so repeated reads of the same frame
     // produce the same shape id instead of a fresh UUID every time.
     shape.setId(QStringLiteral("track%1-frame%2").arg(m_id).arg(frame));
     return shape;
+}
+
+bool AnnoTrack::isLiveAt(int frame) const
+{
+    if (!spans(frame))
+        return false;
+    // Inside the span there is always a keyframe at or before the frame, and a
+    // later one unless the frame is the last keyframe itself.
+    return !m_keyframes.value(keyframeAtOrBefore(frame)).outside;
+}
+
+QVector<QPair<int, int>> AnnoTrack::liveRuns() const
+{
+    QVector<QPair<int, int>> runs;
+    for (auto it = m_keyframes.constBegin(); it != m_keyframes.constEnd(); ++it) {
+        if (it.value().outside)
+            continue;
+        const auto next = std::next(it);
+        const int end = next == m_keyframes.constEnd() ? it.key() + 1 : next.key();
+        if (!runs.isEmpty() && runs.last().second == it.key())
+            runs.last().second = end;   // continues the previous run
+        else
+            runs.append({it.key(), end});
+    }
+    return runs;
+}
+
+int AnnoTrack::liveFrameCount() const
+{
+    int count = 0;
+    for (const QPair<int, int> &run : liveRuns())
+        count += run.second - run.first;
+    return count;
 }
 
 QJsonObject AnnoTrack::toJson() const
@@ -305,7 +357,7 @@ QList<int> TrackTimeline::tracksOnFrame(int frame) const
 {
     QList<int> ids;
     for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
-        if (it.value().shapeAt(frame).has_value())
+        if (it.value().isLiveAt(frame))
             ids.append(it.key());
     }
     return ids;
@@ -315,11 +367,8 @@ QList<int> TrackTimeline::coveredFrames() const
 {
     QSet<int> frames;
     for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it) {
-        const AnnoTrack &track = it.value();
-        if (track.isEmpty())
-            continue;
-        for (int frame = track.firstFrame(); frame <= track.lastFrame(); ++frame) {
-            if (track.shapeAt(frame).has_value())
+        for (const QPair<int, int> &run : it.value().liveRuns()) {
+            for (int frame = run.first; frame < run.second; ++frame)
                 frames.insert(frame);
         }
     }
@@ -327,6 +376,14 @@ QList<int> TrackTimeline::coveredFrames() const
     QList<int> sorted = frames.values();
     std::sort(sorted.begin(), sorted.end());
     return sorted;
+}
+
+int TrackTimeline::liveShapeCount() const
+{
+    int count = 0;
+    for (auto it = m_tracks.constBegin(); it != m_tracks.constEnd(); ++it)
+        count += it.value().liveFrameCount();
+    return count;
 }
 
 QJsonArray TrackTimeline::toJson() const

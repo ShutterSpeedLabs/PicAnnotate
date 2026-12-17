@@ -5,6 +5,8 @@
 #include <QAction>
 #include <QUndoStack>
 
+#include <utility>
+
 namespace {
 // Bounds how much history is retained. A long tracking run pushes one command
 // per frame, so an unlimited stack grows without end over a session. Must be set
@@ -126,8 +128,11 @@ void AnnotationController::editShape(int frameIndex, int shapeIndex, const AnnoS
         return;
 
     if (target.isTrackShape()) {
-        // Editing anywhere on a track pins the result as a keyframe there.
-        setTrackKeyframe(target.trackId, frameIndex, shape,
+        // Editing anywhere on a track pins the result as a keyframe there, and
+        // a box a person corrected is theirs, whatever produced it before.
+        AnnoShape edited = shape;
+        edited.setSource(ShapeSource::Manual);
+        setTrackKeyframe(target.trackId, frameIndex, edited,
                          commandText.isEmpty() ? QStringLiteral("Set keyframe") : commandText);
         return;
     }
@@ -333,10 +338,13 @@ AnnotationController::LabelUsage AnnotationController::labelUsage(int labelId) c
     if (labelId < 0)
         return usage;
 
-    const int frameCount = m_project->frameCount();
-    for (int frame = 0; frame < frameCount; ++frame) {
+    // Stored frames only. Asking for every index through the non-const
+    // annotationsAt() also created an entry, and read the image header, for
+    // every frame of the source.
+    const QMap<int, FrameAnnotations> &frames = m_project->storedFrames();
+    for (auto it = frames.constBegin(); it != frames.constEnd(); ++it) {
         int onThisFrame = 0;
-        for (const AnnoShape &shape : m_project->annotationsAt(frame).shapes()) {
+        for (const AnnoShape &shape : it.value().shapes()) {
             if (shape.labelId() == labelId)
                 ++onThisFrame;
         }
@@ -363,9 +371,12 @@ void AnnotationController::removeLabelClass(int labelId)
 
     // Shapes are removed from the highest index down: each push executes
     // immediately, so removing low indices first would invalidate the ones above.
-    const int frameCount = m_project->frameCount();
-    for (int frame = 0; frame < frameCount; ++frame) {
-        const QVector<AnnoShape> shapes = m_project->annotationsAt(frame).shapes();
+    // Stored frames only (see labelUsage). The keys are copied first because
+    // each removal can drop an emptied frame from the map.
+    const QList<int> storedFrames = m_project->storedFrames().keys();
+    for (int frame : storedFrames) {
+        const QVector<AnnoShape> shapes =
+            std::as_const(*m_project).annotationsAt(frame).shapes();
         for (int i = shapes.size() - 1; i >= 0; --i) {
             if (shapes.at(i).labelId() != labelId)
                 continue;

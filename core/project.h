@@ -120,6 +120,10 @@ public:
 
     QList<int> annotatedFrameIndices() const;
 
+    // Only the frames that have something stored, by index. Walking these
+    // rather than 0..frameCount() matters on a 50k-image folder.
+    const QMap<int, FrameAnnotations> &storedFrames() const { return m_annotations; }
+
     // Frames whose review status is `status`, ascending.
     QList<int> framesWithStatus(ReviewStatus status) const;
     int totalShapeCount() const;

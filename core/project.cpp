@@ -181,7 +181,7 @@ QVector<ShapeTarget> Project::shapeTargets(int index) const
     // Must walk tracks in the same order as resolvedShapes() so indices line up.
     for (int trackId : m_tracks.trackIds()) {
         const AnnoTrack *track = m_tracks.track(trackId);
-        if (!track || !track->shapeAt(index).has_value())
+        if (!track || !track->isLiveAt(index))
             continue;
 
         ShapeTarget target;
@@ -409,9 +409,7 @@ int Project::totalShapeCount() const
         count += it.value().shapes().size();
 
     // Counts what a frame would actually show, interpolated frames included.
-    for (int frame : m_tracks.coveredFrames())
-        count += m_tracks.tracksOnFrame(frame).size();
-    return count;
+    return count + m_tracks.liveShapeCount();
 }
 
 bool Project::hasAnnotations(int index) const
