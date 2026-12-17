@@ -9,6 +9,7 @@
 #include <QImage>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -219,12 +220,26 @@ void DatasetBuilder::run(const BuildOptions &options)
         encodeParameters = {cv::IMWRITE_PNG_COMPRESSION, 3};
     }
 
+    // Output names start with the source's stem. Two sources can share one
+    // (cam1/clip.mp4 and cam2/clip.mp4) and would overwrite each other's
+    // frames, so later ones get _2, _3, ...
+    QStringList stems;
+    QSet<QString> usedStems;
+    for (const IngestSource &source : options.sources) {
+        const QString base = sanitisedStem(source.path);
+        QString stem = base;
+        for (int n = 2; usedStems.contains(stem.toLower()); ++n)
+            stem = QStringLiteral("%1_%2").arg(base).arg(n);
+        usedStems.insert(stem.toLower());
+        stems.append(stem);
+    }
+
     for (int sourceIndex = 0; sourceIndex < options.sources.size(); ++sourceIndex) {
         if (m_cancelled)
             break;
 
         const IngestSource &source = options.sources.at(sourceIndex);
-        const QString stem = sanitisedStem(source.path);
+        const QString stem = stems.at(sourceIndex);
 
         // Reset per source: a near-duplicate check that carried across sources
         // would drop the first frame of a new video for resembling the last

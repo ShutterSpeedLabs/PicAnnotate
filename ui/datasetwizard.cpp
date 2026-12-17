@@ -106,8 +106,10 @@ DatasetWizard::~DatasetWizard()
         if (m_builder)
             m_builder->cancel();
         m_thread->quit();
-        if (!m_thread->wait(5000))
-            m_thread->terminate();
+        // The builder checks for cancel between frames, so this returns after
+        // at most one frame. terminate() could kill it mid-write and leave a
+        // half-written image or a locked file behind.
+        m_thread->wait();
     }
 }
 
@@ -601,7 +603,7 @@ void DatasetWizard::done(int result)
         m_builder->cancel();
         if (m_thread) {
             m_thread->quit();
-            m_thread->wait(5000);
+            m_thread->wait();
         }
     }
 
