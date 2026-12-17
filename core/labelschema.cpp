@@ -2,6 +2,7 @@
 
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSet>
 
 // Golden-angle hue stepping keeps consecutive classes far apart on the wheel,
 // which matters more than hitting exact hues when one frame holds many labels.
@@ -29,6 +30,7 @@ int LabelSchema::addClass(const QString &name, const QColor &color, ShapeTypeFla
     label.color = color;
     label.allowedTypes = allowedTypes;
     label.keypointTemplateId = keypointTemplateId;
+    label.exportIndex = m_nextExportIndex++;
     m_classes.append(label);
     return label.id;
 }
@@ -49,7 +51,15 @@ bool LabelSchema::insertClassAt(int index, const LabelClass &label)
     if (label.id < 0 || findClass(label.id))
         return false;
 
-    m_classes.insert(qBound(0, index, m_classes.size()), label);
+    LabelClass restored = label;
+    bool indexTaken = restored.exportIndex < 0;
+    for (const LabelClass &existing : m_classes)
+        indexTaken = indexTaken || existing.exportIndex == restored.exportIndex;
+    if (indexTaken)
+        restored.exportIndex = m_nextExportIndex;
+    m_nextExportIndex = qMax(m_nextExportIndex, restored.exportIndex + 1);
+
+    m_classes.insert(qBound(0, index, m_classes.size()), restored);
     m_nextId = qMax(m_nextId, label.id + 1);
     return true;
 }
@@ -144,6 +154,60 @@ QVector<int> LabelSchema::orderedClassIds() const
     return ids;
 }
 
+int LabelSchema::exportIndex(int id) const
+{
+    const LabelClass *label = findClass(id);
+    return label ? label->exportIndex : -1;
+}
+
+int LabelSchema::exportClassCount() const
+{
+    int count = 0;
+    for (const LabelClass &label : m_classes)
+        count = qMax(count, label.exportIndex + 1);
+    return count;
+}
+
+QStringList LabelSchema::exportClassNames() const
+{
+    QStringList names;
+    for (int i = 0; i < exportClassCount(); ++i)
+        names.append(QStringLiteral("unused_%1").arg(i));
+    for (const LabelClass &label : m_classes) {
+        if (label.exportIndex >= 0)
+            names[label.exportIndex] = label.name;
+    }
+    return names;
+}
+
+void LabelSchema::normalizeExportIndices()
+{
+    QSet<int> used;
+    QVector<int> needIndex;
+    for (int i = 0; i < m_classes.size(); ++i) {
+        const int index = m_classes.at(i).exportIndex;
+        if (index >= 0 && !used.contains(index))
+            used.insert(index);
+        else
+            needIndex.append(i);
+    }
+
+    int highest = -1;
+    for (int index : std::as_const(used))
+        highest = qMax(highest, index);
+
+    for (int i : std::as_const(needIndex)) {
+        // A project from before export indices existed exported by position.
+        int index = i;
+        if (used.contains(index))
+            index = ++highest;
+        used.insert(index);
+        highest = qMax(highest, index);
+        m_classes[i].exportIndex = index;
+    }
+    m_nextExportIndex = qMax(m_nextExportIndex, highest + 1);
+}
+
 int LabelSchema::classIndex(int id) const
 {
     for (int i = 0; i < m_classes.size(); ++i) {
@@ -205,6 +269,7 @@ LabelSchema LabelSchema::fromJson(const QJsonArray &array)
             maxId = label.id;
     }
     schema.m_nextId = maxId + 1;
+    schema.normalizeExportIndices();
     return schema;
 }
 
@@ -217,12 +282,15 @@ QJsonObject LabelSchema::toJsonObject() const
     QJsonObject obj;
     obj["classes"] = toJson();
     obj["keypointTemplates"] = templatesArray;
+    obj["nextExportIndex"] = m_nextExportIndex;
     return obj;
 }
 
 LabelSchema LabelSchema::fromJsonObject(const QJsonObject &obj)
 {
     LabelSchema schema = fromJson(obj["classes"].toArray());
+    // Remembers indices of classes removed since, so they are not handed out again.
+    schema.m_nextExportIndex = qMax(schema.m_nextExportIndex, obj["nextExportIndex"].toInt(0));
 
     const QJsonArray templatesArray = obj["keypointTemplates"].toArray();
     for (const QJsonValue &v : templatesArray)
