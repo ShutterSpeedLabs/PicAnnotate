@@ -88,6 +88,10 @@ public:
     void setContextMargin(double margin);
 
 private:
+    // The output holding the projected embedding, or an empty list for "the
+    // first output" when no name says so.
+    static QStringList embeddingOutput(const OnnxSession &session);
+
     // Locates vocab.json and merges.txt in the config's directories.
     bool loadTokenizer(const Config &config, QString *error);
 

@@ -155,6 +155,18 @@ bool ClipClassifier::loadTokenizer(const Config &config, QString *error)
     return false;
 }
 
+QStringList ClipClassifier::embeddingOutput(const OnnxSession &session)
+{
+    // Exports of the projection models (Hugging Face / Optimum, transformers.js)
+    // emit the projected embedding as image_embeds / text_embeds next to
+    // last_hidden_state; take it by name rather than trusting output order.
+    for (const QString &name : session.outputNames()) {
+        if (name.toLower().contains(QLatin1String("embeds")))
+            return {name};
+    }
+    return {};   // a single-output export: its only output
+}
+
 std::optional<QVector<float>> ClipClassifier::embedClassName(const QString &name, QString *error)
 {
     const QStringList inputNames = m_textEncoder.inputNames();
@@ -194,7 +206,7 @@ std::optional<QVector<float>> ClipClassifier::embedClassName(const QString &name
         }
 
         QVector<Tensor> outputs;
-        if (!m_textEncoder.run(inputs, {}, &outputs, error))
+        if (!m_textEncoder.run(inputs, embeddingOutput(m_textEncoder), &outputs, error))
             return std::nullopt;
         if (outputs.isEmpty() || outputs.first().f32.empty()) {
             if (error)
@@ -290,7 +302,8 @@ std::optional<QVector<float>> ClipClassifier::embedImage(const cv::Mat &bgrCrop,
     }
 
     QVector<Tensor> outputs;
-    if (!m_imageEncoder.run({{inputNames.first(), input}}, {}, &outputs, error))
+    if (!m_imageEncoder.run({{inputNames.first(), input}}, embeddingOutput(m_imageEncoder),
+                            &outputs, error))
         return std::nullopt;
     if (outputs.isEmpty() || outputs.first().f32.empty()) {
         if (error)

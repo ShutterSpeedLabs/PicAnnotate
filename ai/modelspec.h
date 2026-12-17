@@ -99,6 +99,20 @@ struct ModelSpec
     // True when the app ships the file itself and no download is needed.
     bool bundled = false;
 
+    // Small files that must sit beside the model, fetched after it into the
+    // same folder: CLIP's tokenizer, for one. Checked by SHA-256, or by git blob
+    // SHA-1 where the host (Hugging Face, for files outside LFS) publishes only
+    // that; the latter needs `bytes`.
+    struct ExtraFile
+    {
+        QString url;
+        QString fileName;
+        QString sha256;
+        QString gitBlobSha1;
+        qint64 bytes = 0;
+    };
+    QVector<ExtraFile> extraFiles;
+
     bool isValid() const { return !id.isEmpty() && !fileName.isEmpty(); }
     bool isDownloadable() const { return !downloadUrl.isEmpty(); }
 

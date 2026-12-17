@@ -3,15 +3,17 @@
     "Catalogue of models PicAnnotate knows how to drive. This is data, not code:",
     "adding a model is an entry here, not a new class.",
     "",
-    "Most entries have no 'url'. These models are published as PyTorch checkpoints",
-    "with no canonical ONNX build to link to, so each carries a 'sourceHint' with the",
-    "one command that produces the exact file instead. Once you have a URL and a",
-    "SHA-256 you trust, add them in the Model Manager and the app will download and",
-    "verify the file for you.",
+    "Entries with a 'url' download from a pinned revision and are checked against",
+    "'sha256' (extra files such as CLIP's tokenizer by 'gitBlobSha1' + 'bytes', the",
+    "only checksum Hugging Face publishes for small files). The URLs are limited to",
+    "permissively licensed models (MIT / Apache-2.0). The others are published as",
+    "PyTorch checkpoints with no canonical ONNX build (SAM's hosted exports are zip",
+    "archives) or are AGPL-3.0 (Ultralytics), so they carry a 'sourceHint' with the",
+    "command that produces the exact file instead.",
     "",
     "Fields: id, displayName, description, task, runtime, fileName, url, sha256,",
-    "bytes, sourceHint, inputWidth, inputHeight, labelSet, companion, license,",
-    "licenseUrl."
+    "bytes, extraFiles, sourceHint, inputWidth, inputHeight, labelSet, companion,",
+    "license, licenseUrl."
   ],
 
   "labelSets": [
@@ -192,10 +194,13 @@
     {
       "id": "clip-vit-b32-image",
       "displayName": "CLIP ViT-B/32 — image encoder",
-      "description": "Embeds a crop into CLIP's shared image/text space. Paired with the text encoder this classifies regions against your own class names, with no training.",
+      "description": "Embeds a crop into CLIP's shared image/text space. Paired with the text encoder this classifies regions against your own class names, with no training. Full precision, 352 MB.",
       "task": "clip-image",
       "runtime": "onnxruntime",
       "fileName": "clip-vit-b32-image.onnx",
+      "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/vision_model.onnx",
+      "sha256": "fd6e1402a588279d1723c7534d4bcba5bc0b14b47dfab0e46f8c47b8270d7d40",
+      "bytes": 351685709,
       "inputWidth": 224,
       "inputHeight": 224,
       "companion": "clip-vit-b32-text",
@@ -206,14 +211,75 @@
     {
       "id": "clip-vit-b32-text",
       "displayName": "CLIP ViT-B/32 — text encoder",
-      "description": "Embeds class names into the same space as the image encoder. Runs once per label schema change, then the embeddings are cached.",
+      "description": "Embeds class names into the same space as the image encoder. Runs once per label schema change, then the embeddings are cached. Full precision, 254 MB; the tokenizer files come with it.",
       "task": "clip-text",
       "runtime": "onnxruntime",
       "fileName": "clip-vit-b32-text.onnx",
+      "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/text_model.onnx",
+      "sha256": "3f6571f5bad13a97c469c1622e1cfc4d9aef78b79fdbfcff804ca357bfada8cc",
+      "bytes": 254058553,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/vocab.json",
+          "fileName": "vocab.json",
+          "gitBlobSha1": "182766ce89b439768edadda342519f33802f5364",
+          "bytes": 862328
+        },
+        {
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/merges.txt",
+          "fileName": "merges.txt",
+          "gitBlobSha1": "76e821f1b6f0a9709293c3b6b51ed90980b3166b",
+          "bytes": 524619
+        }
+      ],
       "companion": "clip-vit-b32-image",
       "license": "MIT",
       "licenseUrl": "https://github.com/openai/CLIP/blob/main/LICENSE",
       "sourceHint": "See docs/AI_SETUP.md § CLIP — exports both towers from openai/clip-vit-base-patch32 with one script."
+    },
+    {
+      "id": "clip-vit-b32-image-int8",
+      "displayName": "CLIP ViT-B/32 — image encoder (int8, light)",
+      "description": "The same image encoder with 8-bit weights: a quarter of the download (89 MB) and faster on CPU, for slightly less accurate scores. Pair it with the int8 text encoder.",
+      "task": "clip-image",
+      "runtime": "onnxruntime",
+      "fileName": "clip-vit-b32-image-int8.onnx",
+      "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/vision_model_quantized.onnx",
+      "sha256": "583fd1110a514667812fee7d684952aaf82a99b959760c8d7dca7e0ab9839299",
+      "bytes": 89117001,
+      "inputWidth": 224,
+      "inputHeight": 224,
+      "companion": "clip-vit-b32-text-int8",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/openai/CLIP/blob/main/LICENSE"
+    },
+    {
+      "id": "clip-vit-b32-text-int8",
+      "displayName": "CLIP ViT-B/32 — text encoder (int8, light)",
+      "description": "The same text encoder with 8-bit weights (65 MB). The tokenizer files come with it.",
+      "task": "clip-text",
+      "runtime": "onnxruntime",
+      "fileName": "clip-vit-b32-text-int8.onnx",
+      "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/text_model_quantized.onnx",
+      "sha256": "73baab855d406190da9faa498cfedf65f15cf309f4cc7385b7b032e6d08e5c3a",
+      "bytes": 64504507,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/vocab.json",
+          "fileName": "vocab.json",
+          "gitBlobSha1": "182766ce89b439768edadda342519f33802f5364",
+          "bytes": 862328
+        },
+        {
+          "url": "https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/merges.txt",
+          "fileName": "merges.txt",
+          "gitBlobSha1": "76e821f1b6f0a9709293c3b6b51ed90980b3166b",
+          "bytes": 524619
+        }
+      ],
+      "companion": "clip-vit-b32-image-int8",
+      "license": "MIT",
+      "licenseUrl": "https://github.com/openai/CLIP/blob/main/LICENSE"
     }
   ]
 }

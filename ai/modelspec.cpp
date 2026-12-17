@@ -1,5 +1,7 @@
 #include "modelspec.h"
 
+#include <QFileInfo>
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
@@ -140,6 +142,22 @@ QJsonObject ModelSpec::toJson() const
         obj.insert(QStringLiteral("licenseUrl"), licenseUrl);
     if (bundled)
         obj.insert(QStringLiteral("bundled"), true);
+    if (!extraFiles.isEmpty()) {
+        QJsonArray extras;
+        for (const ExtraFile &extra : extraFiles) {
+            QJsonObject e;
+            e.insert(QStringLiteral("url"), extra.url);
+            e.insert(QStringLiteral("fileName"), extra.fileName);
+            if (!extra.sha256.isEmpty())
+                e.insert(QStringLiteral("sha256"), extra.sha256);
+            if (!extra.gitBlobSha1.isEmpty())
+                e.insert(QStringLiteral("gitBlobSha1"), extra.gitBlobSha1);
+            if (extra.bytes > 0)
+                e.insert(QStringLiteral("bytes"), static_cast<double>(extra.bytes));
+            extras.append(e);
+        }
+        obj.insert(QStringLiteral("extraFiles"), extras);
+    }
     return obj;
 }
 
@@ -167,6 +185,21 @@ ModelSpec ModelSpec::fromJson(const QJsonObject &obj)
     spec.license = obj.value(QStringLiteral("license")).toString();
     spec.licenseUrl = obj.value(QStringLiteral("licenseUrl")).toString();
     spec.bundled = obj.value(QStringLiteral("bundled")).toBool(false);
+
+    for (const QJsonValue &value : obj.value(QStringLiteral("extraFiles")).toArray()) {
+        const QJsonObject e = value.toObject();
+        ExtraFile extra;
+        extra.url = e.value(QStringLiteral("url")).toString();
+        extra.fileName = e.value(QStringLiteral("fileName")).toString();
+        extra.sha256 = e.value(QStringLiteral("sha256")).toString().trimmed().toLower();
+        extra.gitBlobSha1 = e.value(QStringLiteral("gitBlobSha1")).toString().trimmed().toLower();
+        extra.bytes = static_cast<qint64>(e.value(QStringLiteral("bytes")).toDouble());
+        // A bare name only: an extra may not write outside the model folder.
+        if (!extra.url.isEmpty() && !extra.fileName.isEmpty()
+            && extra.fileName == QFileInfo(extra.fileName).fileName()) {
+            spec.extraFiles.append(extra);
+        }
+    }
 
     // A spec with no explicit file name still needs one to look for on disk.
     if (spec.fileName.isEmpty() && !spec.id.isEmpty())

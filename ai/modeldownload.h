@@ -11,7 +11,7 @@ class QNetworkAccessManager;
 class QNetworkReply;
 class QSaveFile;
 
-// One model file being fetched.
+// One model file being fetched, then any extra files its spec lists.
 //
 // The bytes are streamed straight to a QSaveFile and hashed as they arrive, so a
 // 400MB encoder never sits in memory and a truncated or tampered download is
@@ -48,6 +48,19 @@ private slots:
     void onReplyFinished();
 
 private:
+    // One file to fetch: the model first, then its extras.
+    struct Item
+    {
+        QString url;
+        QString path;
+        QString sha256;
+        QString gitBlobSha1;
+        qint64 bytes = 0;
+    };
+
+    void startItem();
+    // Empty when the finished item checks out, else why not.
+    QString verifyItem() const;
     void fail(const QString &error);
     void cleanUpPartialFile();
 
@@ -56,7 +69,12 @@ private:
     QNetworkAccessManager *m_network;
     QNetworkReply *m_reply = nullptr;
     QSaveFile *m_file = nullptr;
+
+    QVector<Item> m_items;
+    int m_current = 0;
+    qint64 m_received = 0;
     QCryptographicHash m_hash{QCryptographicHash::Sha256};
+    QCryptographicHash m_gitHash{QCryptographicHash::Sha1};
 
     bool m_finished = false;
     bool m_cancelled = false;
