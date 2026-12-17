@@ -11,6 +11,8 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QImageReader>
+
+#include "../core/fileio.h"
 #include <QMap>
 #include <QRegularExpression>
 #include <QSaveFile>
@@ -692,7 +694,7 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
             continue;
         }
 
-        const QSize imageSize = QImageReader(imagePath).size();
+        const QSize imageSize = FileIO::imageSize(imagePath);
         if (!imageSize.isValid() || imageSize.isEmpty()) {
             report.warn(QStringLiteral("Could not read the size of %1.")
                             .arg(QFileInfo(imagePath).fileName()));

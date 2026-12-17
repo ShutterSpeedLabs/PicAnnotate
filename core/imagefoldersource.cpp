@@ -1,4 +1,5 @@
 #include "imagefoldersource.h"
+#include "fileio.h"
 
 #include <QCollator>
 #include <QFileInfo>
@@ -111,7 +112,7 @@ QImage ImageFolderSource::frameAt(int index) const
 {
     if (index < 0 || index >= m_fileList.size())
         return QImage();
-    return QImage(m_directory.absoluteFilePath(m_fileList.at(index)));
+    return FileIO::readImage(m_directory.absoluteFilePath(m_fileList.at(index)));
 }
 
 QString ImageFolderSource::frameLabel(int index) const
@@ -130,10 +131,9 @@ QSize ImageFolderSource::frameSize(int index) const
     if (cached != m_sizeCache.constEnd())
         return cached.value();
 
-    // QImageReader reads only the header, so sizing a whole folder for export
-    // does not decode a single pixel.
-    QImageReader reader(m_directory.absoluteFilePath(m_fileList.at(index)));
-    const QSize size = reader.size();
+    // Header only, so sizing a whole folder for export does not decode a single
+    // pixel. EXIF orientation is applied, matching frameAt().
+    const QSize size = FileIO::imageSize(m_directory.absoluteFilePath(m_fileList.at(index)));
     m_sizeCache.insert(index, size);
     return size;
 }

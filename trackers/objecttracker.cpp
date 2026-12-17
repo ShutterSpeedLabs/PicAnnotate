@@ -1,5 +1,7 @@
 #include "objecttracker.h"
 
+#include "../core/fileio.h"
+
 #include <opencv2/imgproc.hpp>
 
 bool ObjectTracker::ensureInitialized(const QString &backboneModelPath, const QString &neckheadModelPath, QString *error)
@@ -8,8 +10,8 @@ bool ObjectTracker::ensureInitialized(const QString &backboneModelPath, const QS
         return true;
 
     cv::TrackerNano::Params params;
-    params.backbone = backboneModelPath.toStdString();
-    params.neckhead = neckheadModelPath.toStdString();
+    params.backbone = FileIO::narrowPath(backboneModelPath);
+    params.neckhead = FileIO::narrowPath(neckheadModelPath);
 
     try {
         m_tracker = cv::TrackerNano::create(params);

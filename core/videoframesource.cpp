@@ -1,10 +1,11 @@
 #include "videoframesource.h"
+#include "fileio.h"
 
 #include <opencv2/imgproc.hpp>
 
 bool VideoFrameSource::openVideo(const QString &path, QString *error)
 {
-    if (!m_capture.open(path.toStdString())) {
+    if (!m_capture.open(FileIO::narrowPath(path))) {
         if (error)
             *error = "Could not open video: " + path;
         return false;

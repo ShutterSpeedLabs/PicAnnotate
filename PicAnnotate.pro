@@ -35,6 +35,7 @@ SOURCES += \
     core/annotationcommands.cpp \
     core/annotationcontroller.cpp \
     core/appsettings.cpp \
+    core/fileio.cpp \
     core/frameannotations.cpp \
     core/imagefoldersource.cpp \
     core/keypointtemplate.cpp \
@@ -96,6 +97,7 @@ HEADERS += \
     core/annotationcommands.h \
     core/annotationcontroller.h \
     core/appsettings.h \
+    core/fileio.h \
     core/frameannotations.h \
     core/framesource.h \
     core/imagefoldersource.h \

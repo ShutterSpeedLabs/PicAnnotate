@@ -1,5 +1,7 @@
 #include "yolodetector.h"
 
+#include "../core/fileio.h"
+
 #include <QFileInfo>
 #include <QObject>
 
@@ -35,7 +37,7 @@ bool YoloDetector::load(const ModelSpec &spec, const QString &modelPath,
     }
 
     try {
-        m_net = cv::dnn::readNetFromONNX(modelPath.toStdString());
+        m_net = cv::dnn::readNetFromONNX(FileIO::narrowPath(modelPath));
     } catch (const cv::Exception &e) {
         if (error) {
             *error = QObject::tr("OpenCV could not read %1:\n%2\n\n"
