@@ -46,6 +46,7 @@ protected:
     void closeEvent(QCloseEvent *event) override;
 
 private slots:
+    void on_actionOpen_Project_triggered();
     void on_actionOpen_Folder_triggered();
     void on_actionOpen_Image_triggered();
     void on_actionOpen_Video_triggered();
@@ -70,6 +71,7 @@ private slots:
     void on_actionDisplay_RectBox_toggled(bool checked);
     void on_actionDisplay_Label_toggled(bool checked);
     void on_actionClear_Frame_Annotations_triggered();
+    void on_actionMark_Frame_Done_triggered(bool checked);
     void on_actionModel_Manager_triggered();
     void on_actionCreate_Dataset_triggered();
 
@@ -182,6 +184,12 @@ private:
 
     void displayCurrentFrame();
     void refreshShapes();
+
+    // Frame-list text for one frame: its file name, prefixed with a check mark
+    // once the frame is marked done.
+    QString fileListEntry(int frameIndex) const;
+    void refreshFileListRow(int frameIndex);
+    void updateFrameDoneAction();
     void refreshTrackPanel();
     void refreshPredictions();
 
@@ -199,6 +207,10 @@ private:
     // a stale recovery file.
     void offerRecoveryAfterOpen();
     void showIoReport(const QString &title, const IoReport &report);
+
+    // Opens a saved project with its source. When the source has moved, asks
+    // the user to locate it and retries, so annotations are never stranded.
+    bool openProjectFile(const QString &filePath);
 
     Ui::PicAnnotate *ui;
     Project project;

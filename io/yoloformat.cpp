@@ -470,7 +470,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
             }
         }
 
-        if (rows.isEmpty() && !options.includeEmptyFrames)
+        if (rows.isEmpty() && !options.includesEmptyFrames())
             continue;
 
         const QString imagesRelative = QStringLiteral("images/") + splitDir;

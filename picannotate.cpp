@@ -677,6 +677,7 @@ void PicAnnotate::displayCurrentFrame()
     ui->graphicsView->setImage(project.currentFrame());
     frameNavigator->setCurrentFrame(project.currentIndex());
     refreshShapes();
+    updateFrameDoneAction();
 
     // SAM's embedding belongs to one frame, so moving the playhead invalidates
     // it and starts encoding the new one.
@@ -735,10 +736,60 @@ void PicAnnotate::refreshPredictions()
 
 void PicAnnotate::onFrameAnnotationsChanged(int frameIndex)
 {
+    refreshFileListRow(frameIndex);
+
     // Undo can target a frame the user has navigated away from; only redraw when
     // the change touches what is on screen.
-    if (frameIndex == project.currentIndex())
+    if (frameIndex == project.currentIndex()) {
         refreshShapes();
+        updateFrameDoneAction();
+    }
+}
+
+QString PicAnnotate::fileListEntry(int frameIndex) const
+{
+    const QString name = project.frameLabel(frameIndex);
+    if (project.annotationsAt(frameIndex).status() == ReviewStatus::Completed)
+        return QStringLiteral("\u2713 ") + name;
+    return name;
+}
+
+void PicAnnotate::refreshFileListRow(int frameIndex)
+{
+    if (frameIndex < 0 || frameIndex >= fileListModel.rowCount())
+        return;
+    const QModelIndex row = fileListModel.index(frameIndex);
+    const QString entry = fileListEntry(frameIndex);
+    if (fileListModel.data(row, Qt::DisplayRole).toString() != entry)
+        fileListModel.setData(row, entry);
+}
+
+void PicAnnotate::updateFrameDoneAction()
+{
+    const QSignalBlocker blocker(ui->actionMark_Frame_Done);
+    const int frameIndex = project.currentIndex();
+    ui->actionMark_Frame_Done->setEnabled(project.hasSource() && frameIndex >= 0);
+    ui->actionMark_Frame_Done->setChecked(
+        frameIndex >= 0
+        && std::as_const(project).annotationsAt(frameIndex).status() == ReviewStatus::Completed);
+}
+
+void PicAnnotate::on_actionMark_Frame_Done_triggered(bool checked)
+{
+    const int frameIndex = project.currentIndex();
+    if (!project.hasSource() || frameIndex < 0)
+        return;
+
+    FrameAnnotations updated = std::as_const(project).annotationsAt(frameIndex);
+    if (checked) {
+        updated.setStatus(ReviewStatus::Completed);
+    } else {
+        updated.setStatus(updated.shapes().isEmpty() ? ReviewStatus::Unlabeled
+                                                     : ReviewStatus::InProgress);
+    }
+    annotations->setFrameAnnotations(frameIndex, updated,
+                                     checked ? QStringLiteral("Mark frame done")
+                                             : QStringLiteral("Mark frame not done"));
 }
 
 void PicAnnotate::onTracksChanged()
@@ -750,7 +801,12 @@ void PicAnnotate::onTracksChanged()
 
 void PicAnnotate::onSourceOpened()
 {
-    fileListModel.setStringList(project.fileNames());
+    QStringList entries;
+    const int frameCount = project.frameCount();
+    entries.reserve(frameCount);
+    for (int i = 0; i < frameCount; ++i)
+        entries << fileListEntry(i);
+    fileListModel.setStringList(entries);
     ui->listViewFiles->setModel(&fileListModel);
     frameNavigator->setFrameCount(project.frameCount());
     frameNavigator->setPlaybackFps(project.frameRate());
@@ -1167,6 +1223,90 @@ void PicAnnotate::showIoReport(const QString &title, const IoReport &report)
     box.exec();
 }
 
+bool PicAnnotate::openProjectFile(const QString &filePath)
+{
+    ProjectLoadResult result = project.loadProject(filePath);
+
+    bool relinked = false;
+    if (!result.ok && result.sourceMissing) {
+        const auto reply = QMessageBox::question(
+            this, "Locate Source",
+            result.error + "\n\nIt may have been moved or renamed. Locate it now?",
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+        if (reply != QMessageBox::Yes)
+            return false;
+
+        const QString start = QFileInfo(filePath).absolutePath();
+        QString located;
+        if (result.sourceType == "folder") {
+            located = QFileDialog::getExistingDirectory(this, "Locate Image Folder", start,
+                                                        QFileDialog::ShowDirsOnly);
+        } else if (result.sourceType == "video") {
+            located = QFileDialog::getOpenFileName(
+                this, "Locate Video", start,
+                "Video Files (*.mp4 *.avi *.mov *.mkv);;All Files (*)");
+        } else {
+            located = QFileDialog::getOpenFileName(
+                this, "Locate Image", start,
+                "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp);;All Files (*)");
+        }
+        if (located.isEmpty())
+            return false;
+
+        result = project.loadProject(filePath, located);
+        relinked = result.ok;
+    }
+
+    if (!result.ok) {
+        QMessageBox::warning(this, "Open Project", result.error);
+        return false;
+    }
+
+    currentProjectPath = filePath;
+    onSourceOpened();
+
+    // A relinked source is only remembered once the project is saved again, so
+    // the window has to say there is something to save.
+    if (relinked) {
+        recoveredUnsaved = true;
+        updateWindowModifiedState();
+    }
+
+    QStringList notes = result.warnings;
+    if (result.formatVersion < Project::currentFormatVersion()) {
+        notes << QString("Saving will update this project to format %1. A copy of the original "
+                         "is kept beside it as %2.v%3.bak.")
+                     .arg(Project::currentFormatVersion())
+                     .arg(QFileInfo(filePath).fileName())
+                     .arg(result.formatVersion);
+    }
+    if (!notes.isEmpty()) {
+        QMessageBox box(this);
+        box.setWindowTitle("Open Project");
+        box.setIcon(result.warnings.isEmpty() ? QMessageBox::Information : QMessageBox::Warning);
+        box.setText(notes.join("\n\n"));
+        box.exec();
+    }
+
+    offerRecoveryAfterOpen();
+    return true;
+}
+
+void PicAnnotate::on_actionOpen_Project_triggered()
+{
+    if (!confirmDiscardChanges())
+        return;
+
+    const QString filePath = QFileDialog::getOpenFileName(
+        this, "Open Project", RecentPaths::dir(RecentPaths::Projects),
+        "PicAnnotate Project (*.json)");
+    if (filePath.isEmpty())
+        return;
+    RecentPaths::remember(RecentPaths::Projects, filePath);
+
+    openProjectFile(filePath);
+}
+
 void PicAnnotate::on_actionOpen_Folder_triggered()
 {
     if (!confirmDiscardChanges())
@@ -1180,6 +1320,20 @@ void PicAnnotate::on_actionOpen_Folder_triggered()
         return;
     }
     RecentPaths::remember(RecentPaths::Images, folderPath);
+
+    // Save Directory writes annotations.json into the image folder; opening that
+    // folder again should bring those annotations back rather than start empty.
+    const QString savedProject = QDir(folderPath).filePath(QStringLiteral("annotations.json"));
+    if (QFileInfo::exists(savedProject) && Project::isProjectFile(savedProject)) {
+        const auto reply = QMessageBox::question(
+            this, "Open Folder",
+            "This folder has saved annotations (annotations.json). Open them?",
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+        if (reply == QMessageBox::Yes) {
+            openProjectFile(savedProject);
+            return;
+        }
+    }
 
     QString error;
     if (!project.openFolder(folderPath, &error)) {

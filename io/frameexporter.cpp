@@ -52,7 +52,7 @@ bool writeFrameImage(const Project &project, int index, const QString &destPath,
 
 QList<int> framesToExport(const Project &project, const ExportOptions &options)
 {
-    if (options.includeEmptyFrames) {
+    if (options.emptyFrames == ExportOptions::EmptyFrames::All) {
         QList<int> all;
         const int count = project.frameCount();
         all.reserve(count);
@@ -61,9 +61,17 @@ QList<int> framesToExport(const Project &project, const ExportOptions &options)
         return all;
     }
 
-    QList<int> annotated = project.annotatedFrameIndices();
-    std::sort(annotated.begin(), annotated.end());
-    return annotated;
+    QList<int> frames = project.annotatedFrameIndices();
+    if (options.emptyFrames == ExportOptions::EmptyFrames::ReviewedOnly) {
+        const QList<int> reviewed = project.framesWithStatus(ReviewStatus::Completed);
+        frames.append(reviewed);
+        std::sort(frames.begin(), frames.end());
+        frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
+        return frames;
+    }
+
+    std::sort(frames.begin(), frames.end());
+    return frames;
 }
 
 bool isValidationFrame(int ordinal, double valSplit)

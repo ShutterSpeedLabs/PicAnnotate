@@ -40,8 +40,13 @@ struct ExportOptions
     // which have no on-disk frames to point at.
     bool copyImages = true;
 
-    // Emit entries for frames that have no shapes (negative/background samples).
-    bool includeEmptyFrames = false;
+    // Which frames without shapes become negative/background samples. Only a
+    // frame someone marked as done is known to be empty; an unvisited frame may
+    // simply not have been annotated yet, and exporting it as background
+    // teaches a model that its objects are not there.
+    enum class EmptyFrames { Skip, ReviewedOnly, All };
+    EmptyFrames emptyFrames = EmptyFrames::Skip;
+    bool includesEmptyFrames() const { return emptyFrames != EmptyFrames::Skip; }
 
     // Fraction of frames routed to a validation split, 0 for none. The split is
     // deterministic (every Nth frame) so re-exporting is reproducible.

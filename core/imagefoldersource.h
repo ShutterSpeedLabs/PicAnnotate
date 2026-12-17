@@ -19,6 +19,14 @@ public:
 
     static QStringList supportedNameFilters();
 
+    // The image files in `path`, in the order openFolder() presents them:
+    // natural order, so img2 sorts before img10.
+    static QStringList listFolder(const QString &path);
+
+    // The order format-3 projects assumed (plain QDir::Name), needed only to work
+    // out which file each of their frame indices referred to.
+    static QStringList legacyFolderOrder(const QString &path);
+
     int frameCount() const override;
     QImage frameAt(int index) const override;
     QString frameLabel(int index) const override;

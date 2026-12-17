@@ -25,7 +25,7 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     , m_outputEdit(new QLineEdit(this))
     , m_browseButton(new QPushButton(QStringLiteral("Browse..."), this))
     , m_copyImagesCheck(new QCheckBox(QStringLiteral("Copy image files into the dataset"), this))
-    , m_includeEmptyCheck(new QCheckBox(QStringLiteral("Include frames with no annotations"), this))
+    , m_emptyFramesCombo(new QComboBox(this))
     , m_valSplitSpin(new QDoubleSpinBox(this))
 {
     setWindowTitle(QStringLiteral("Export Dataset"));
@@ -37,8 +37,17 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     m_formatDescription->setStyleSheet(QStringLiteral("color: gray;"));
 
     m_copyImagesCheck->setChecked(true);
-    m_includeEmptyCheck->setToolTip(
-        QStringLiteral("Emits background samples: an image entry with no objects."));
+    m_emptyFramesCombo->addItem(QStringLiteral("Leave out"),
+                                static_cast<int>(ExportOptions::EmptyFrames::Skip));
+    m_emptyFramesCombo->addItem(QStringLiteral("Include frames marked Done"),
+                                static_cast<int>(ExportOptions::EmptyFrames::ReviewedOnly));
+    m_emptyFramesCombo->addItem(QStringLiteral("Include every frame"),
+                                static_cast<int>(ExportOptions::EmptyFrames::All));
+    m_emptyFramesCombo->setToolTip(
+        QStringLiteral("Frames with no shapes become background samples (an image with no "
+                       "objects). Only frames marked Done (Annotate > Mark Frame Done) are "
+                       "known to be empty; \"every frame\" also includes frames nobody has "
+                       "annotated yet."));
 
     m_valSplitSpin->setRange(0.0, 0.9);
     m_valSplitSpin->setSingleStep(0.05);
@@ -58,6 +67,7 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     form->addRow(QStringLiteral("Task:"), m_taskCombo);
     form->addRow(QStringLiteral("Output folder:"), outputRow);
     form->addRow(QStringLiteral("Validation split:"), m_valSplitSpin);
+    form->addRow(QStringLiteral("Frames with no shapes:"), m_emptyFramesCombo);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     m_exportButton = buttons->button(QDialogButtonBox::Ok);
@@ -66,7 +76,6 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(form);
     layout->addWidget(m_copyImagesCheck);
-    layout->addWidget(m_includeEmptyCheck);
     layout->addStretch();
     layout->addWidget(buttons);
 
@@ -142,7 +151,8 @@ ExportOptions ExportDatasetDialog::options() const
     options.outputDir = m_outputEdit->text().trimmed();
     options.task = static_cast<DatasetTask>(m_taskCombo->currentData().toInt());
     options.copyImages = m_copyImagesCheck->isChecked();
-    options.includeEmptyFrames = m_includeEmptyCheck->isChecked();
+    options.emptyFrames =
+        static_cast<ExportOptions::EmptyFrames>(m_emptyFramesCombo->currentData().toInt());
     options.valSplit = m_valSplitSpin->value();
     return options;
 }

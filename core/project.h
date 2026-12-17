@@ -8,12 +8,25 @@
 
 #include <QHash>
 #include <QImage>
+#include <QJsonObject>
 #include <QMap>
 #include <QSize>
 #include <QStringList>
 #include <memory>
 
-class QJsonObject;
+// Outcome of opening a project file. A missing source is reported separately
+// from other failures so the caller can ask the user where it went and retry
+// with an override instead of giving up on the annotations.
+struct ProjectLoadResult
+{
+    bool ok = false;
+    bool sourceMissing = false;
+    QString sourceType;      // "folder", "image" or "video", as recorded
+    QString recordedPath;    // the source path the file recorded
+    QString error;
+    QStringList warnings;    // remapping, orphaned frames, count mismatches
+    int formatVersion = 0;
+};
 
 // What a resolved shape index on a frame actually points at. Shapes shown on a
 // frame come from two places — shapes annotated on that frame alone, and tracks
@@ -96,6 +109,9 @@ public:
     const TrackTimeline &tracks() const { return m_tracks; }
 
     QList<int> annotatedFrameIndices() const;
+
+    // Frames whose review status is `status`, ascending.
+    QList<int> framesWithStatus(ReviewStatus status) const;
     int totalShapeCount() const;
 
     bool hasAnnotations(int index) const;
@@ -107,13 +123,34 @@ public:
     QString sourcePath() const { return m_sourcePath; }
     QString sourceDirectory() const;
 
+    // Writes the project. The source is recorded both absolutely and relative
+    // to `filePath`, and folder frames are recorded by file name, so the project
+    // survives being moved together with its images and survives images being
+    // added, removed or renamed.
     bool save(const QString &filePath, QString *error) const;
+
+    // Opens the project's source and applies its annotations. `sourceOverride`
+    // replaces the recorded source location (used after the user relinks a
+    // moved folder or video).
+    ProjectLoadResult loadProject(const QString &filePath, const QString &sourceOverride = QString());
     bool load(const QString &filePath, QString *error);
+
+    // Annotations kept for images that are no longer in the source folder. They
+    // are written back on save and reattach if the images return.
+    int orphanedFrameCount() const { return m_orphanFrames.size(); }
+
+    // Format version stored in a project file, or 0 if it cannot be read.
+    static int formatVersionOf(const QString &filePath);
+    static int currentFormatVersion();
+
+    // True for a JSON file written by Project::save (as opposed to, say, a COCO
+    // file that happens to share its name).
+    static bool isProjectFile(const QString &filePath);
 
 private:
     void resetAnnotations();
     void stampImageSize(int index);
-    void applyAnnotationsFromJson(const QJsonObject &root);
+    void applyAnnotationsFromJson(const QJsonObject &root, QStringList *warnings = nullptr);
 
     // Pre-v3 projects stored a tracked object as a separate shape on every frame.
     // Folds those into real tracks, one keyframe per frame, which is lossless.
@@ -123,6 +160,13 @@ private:
     SourceKind m_sourceKind = SourceKind::None;
     QString m_sourcePath;
     int m_currentIndex = -1;
+
+    // Set when the folder was opened from an explicit file list (a dataset
+    // import), so reopening keeps that list rather than every file present.
+    bool m_explicitFileList = false;
+
+    // Frame JSON for images missing from the folder, keyed by file name.
+    QJsonObject m_orphanFrames;
 
     LabelSchema m_labelSchema;
     QMap<int, FrameAnnotations> m_annotations;

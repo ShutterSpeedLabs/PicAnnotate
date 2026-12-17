@@ -48,6 +48,8 @@
     <property name="title">
      <string>File</string>
     </property>
+    <addaction name="actionOpen_Project"/>
+    <addaction name="separator"/>
     <addaction name="actionOpen_Image"/>
     <addaction name="actionOpen_Video"/>
     <addaction name="actionOpen_Folder"/>
@@ -82,6 +84,8 @@
     <addaction name="actionPolygone"/>
     <addaction name="actionKeypoint"/>
     <addaction name="actionSketlton"/>
+    <addaction name="separator"/>
+    <addaction name="actionMark_Frame_Done"/>
    </widget>
    <widget class="QMenu" name="menuView">
     <property name="title">
@@ -136,6 +140,7 @@
    <attribute name="toolBarBreak">
     <bool>false</bool>
    </attribute>
+   <addaction name="actionOpen_Project"/>
    <addaction name="actionOpen_Folder"/>
    <addaction name="actionOpen_Video"/>
    <addaction name="actionSave"/>
@@ -508,6 +513,31 @@
   <action name="actionAbout">
    <property name="text">
     <string>About PicAnnotate</string>
+   </property>
+  </action>
+  <action name="actionMark_Frame_Done">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Mark Frame Done</string>
+   </property>
+   <property name="toolTip">
+    <string>Record that this frame has been fully annotated. A done frame with no shapes is known to be empty and can be exported as a background sample.</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+Return</string>
+   </property>
+  </action>
+  <action name="actionOpen_Project">
+   <property name="text">
+    <string>Open Project...</string>
+   </property>
+   <property name="toolTip">
+    <string>Open a saved PicAnnotate project together with its images or video</string>
+   </property>
+   <property name="shortcut">
+    <string>Ctrl+O</string>
    </property>
   </action>
   <action name="actionOpen_Folder">
