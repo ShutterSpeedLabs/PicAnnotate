@@ -39,6 +39,9 @@ public:
     // A locked box can be selected but not moved, resized or rotated.
     void setLocked(bool locked) { m_locked = locked; }
 
+    // Fill opacity, 0-255, for boxes that are not interpolated.
+    void setFillAlpha(int alpha);
+
     // Class caption drawn above the box. An empty text removes it.
     //
     // A child QGraphicsSimpleTextItem rather than something painted in paint():
@@ -89,6 +92,9 @@ private:
     QString m_shapeId;
     QRectF m_bounds;
     bool m_locked = false;
+    QColor m_color;
+    bool m_interpolated = false;
+    int m_fillAlpha = 50;
     QGraphicsSimpleTextItem *m_labelItem = nullptr;
     bool m_labelVisible = true;
     DragMode m_dragMode = DragMode::None;

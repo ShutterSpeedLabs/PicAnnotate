@@ -51,6 +51,17 @@ enum class WheelAction { Zoom = 0, Scroll = 1, StepFrames = 2 };
 WheelAction wheelAction();
 void setWheelAction(WheelAction action);
 
+// Shape fill opacity on the canvas, in percent.
+int fillOpacityPercent();
+void setFillOpacityPercent(int percent);
+
+// Colour shapes by instance rather than by class.
+bool colorByInstance();
+void setColorByInstance(bool on);
+
+bool crosshairVisible();
+void setCrosshairVisible(bool visible);
+
 // Memory for decoded frames kept for quick stepping back and forth.
 int frameCacheMegabytes();
 void setFrameCacheMegabytes(int megabytes);

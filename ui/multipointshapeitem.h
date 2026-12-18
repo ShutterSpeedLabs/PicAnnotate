@@ -75,6 +75,9 @@ public:
     QPointF clampToBounds(const QPointF &point) const;
     void setBounds(const QRectF &bounds);
 
+    // Polygon fill opacity, 0-255 (a selected polygon gets a little more).
+    void setFillAlpha(int alpha);
+
     // A locked shape can be selected but not moved or reshaped.
     void setLocked(bool locked);
     bool isLocked() const { return m_locked; }
@@ -145,6 +148,7 @@ private:
     QPointF m_moveStartScene;
     int m_activeVertex = -1;
     bool m_locked = false;
+    int m_fillAlpha = 40;
 
     // Set while applyShape() moves the handles, whose position callbacks would
     // otherwise write back into m_points one by one.

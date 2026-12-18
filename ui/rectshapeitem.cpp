@@ -28,8 +28,18 @@ RectShapeItem::RectShapeItem(const QRectF &rect, int shapeIndex, const QColor &c
     applyStyle(color, interpolated);
 }
 
+void RectShapeItem::setFillAlpha(int alpha)
+{
+    if (alpha == m_fillAlpha)
+        return;
+    m_fillAlpha = alpha;
+    applyStyle(m_color, m_interpolated);
+}
+
 void RectShapeItem::applyStyle(const QColor &color, bool interpolated)
 {
+    m_color = color;
+    m_interpolated = interpolated;
     // Cosmetic pens keep a constant on-screen width at any zoom.
     if (interpolated) {
         QPen pen(color, 1, Qt::DashLine);
@@ -39,7 +49,7 @@ void RectShapeItem::applyStyle(const QColor &color, bool interpolated)
         setToolTip(QStringLiteral("Interpolated between keyframes — edit to pin a keyframe here"));
     } else {
         QColor fillColor = color;
-        fillColor.setAlpha(50);
+        fillColor.setAlpha(m_fillAlpha);
         QPen pen(color, 2);
         pen.setCosmetic(true);
         setPen(pen);

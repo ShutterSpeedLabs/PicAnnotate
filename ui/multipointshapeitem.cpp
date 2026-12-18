@@ -162,6 +162,14 @@ void MultiPointShapeItem::setBounds(const QRectF &bounds)
     m_config.bounds = bounds;
 }
 
+void MultiPointShapeItem::setFillAlpha(int alpha)
+{
+    if (alpha == m_fillAlpha)
+        return;
+    m_fillAlpha = alpha;
+    update();
+}
+
 void MultiPointShapeItem::setLocked(bool locked)
 {
     m_locked = locked;
@@ -305,7 +313,8 @@ void MultiPointShapeItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
         }
     } else if (m_config.closed) {
         QColor fill = m_color;
-        fill.setAlpha(m_config.interpolated ? 18 : (selected ? 70 : 40));
+        fill.setAlpha(m_config.interpolated ? m_fillAlpha / 2
+                                            : std::min(255, m_fillAlpha + (selected ? 30 : 0)));
         painter->setPen(solidPen);
         painter->setBrush(fill);
         painter->drawPolygon(QPolygonF(m_points));

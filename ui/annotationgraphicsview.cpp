@@ -17,6 +17,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QPainterPath>
 #include <QPen>
 #include <QPlainTextEdit>
@@ -92,12 +93,132 @@ QPointF AnnotationGraphicsView::clampToImage(const QPointF &scenePos) const
     return CanvasUtil::clamp(scenePos, editBounds());
 }
 
+namespace {
+
+// Brightness, contrast and gamma as one 256-entry table applied per channel.
+QImage adjustedImage(const QImage &source, double brightness, double contrast, double gamma)
+{
+    if (source.isNull()
+        || (qFuzzyIsNull(brightness) && qFuzzyIsNull(contrast) && qFuzzyCompare(gamma, 1.0))) {
+        return source;
+    }
+
+    // Contrast stretches about mid-grey: up to 5x at +1, flat at -1.
+    const double factor = contrast >= 0.0 ? 1.0 + 4.0 * contrast : 1.0 + contrast;
+    uchar table[256];
+    for (int i = 0; i < 256; ++i) {
+        double v = std::pow(i / 255.0, 1.0 / std::max(gamma, 0.05));
+        v = (v - 0.5) * factor + 0.5 + brightness * 0.5;
+        table[i] = static_cast<uchar>(std::clamp(qRound(v * 255.0), 0, 255));
+    }
+
+    QImage out = source.convertToFormat(source.hasAlphaChannel() ? QImage::Format_ARGB32
+                                                                 : QImage::Format_RGB32);
+    for (int y = 0; y < out.height(); ++y) {
+        auto *line = reinterpret_cast<QRgb *>(out.scanLine(y));
+        for (int x = 0; x < out.width(); ++x) {
+            const QRgb p = line[x];
+            line[x] = qRgba(table[qRed(p)], table[qGreen(p)], table[qBlue(p)], qAlpha(p));
+        }
+    }
+    return out;
+}
+
+} // namespace
+
 void AnnotationGraphicsView::setImage(const QImage &image)
 {
     m_image = image;
-    m_imageItem->setPixmap(QPixmap::fromImage(image));
+    applyImageAdjustment();
     m_scene->setSceneRect(image.rect());
     fitImageInView();
+}
+
+void AnnotationGraphicsView::applyImageAdjustment()
+{
+    m_displayedImage = adjustedImage(m_image, m_brightness, m_contrast, m_gamma);
+    m_imageItem->setPixmap(QPixmap::fromImage(m_displayedImage));
+}
+
+void AnnotationGraphicsView::setImageAdjustment(double brightness, double contrast, double gamma)
+{
+    m_brightness = std::clamp(brightness, -1.0, 1.0);
+    m_contrast = std::clamp(contrast, -1.0, 1.0);
+    m_gamma = std::clamp(gamma, 0.2, 3.0);
+    applyImageAdjustment();
+}
+
+QImage AnnotationGraphicsView::displayedImage() const
+{
+    return m_displayedImage;
+}
+
+void AnnotationGraphicsView::setFillOpacity(int percent)
+{
+    m_fillAlpha = std::clamp(qRound(percent * 2.55), 0, 255);
+    for (RectShapeItem *item : std::as_const(m_rectShapeItems))
+        item->setFillAlpha(m_fillAlpha);
+    for (MultiPointShapeItem *item : std::as_const(m_multiPointShapeItems))
+        item->setFillAlpha(m_fillAlpha);
+}
+
+void AnnotationGraphicsView::setColorByInstance(bool on)
+{
+    if (on == m_colorByInstance)
+        return;
+    m_colorByInstance = on;
+    setShapes(m_lastShapes, m_schema);
+}
+
+QColor AnnotationGraphicsView::colorFor(const AnnoShape &shape, const LabelSchema &schema) const
+{
+    if (m_colorByInstance) {
+        // Golden-ratio steps round the hue circle keep neighbours far apart.
+        const uint key = shape.trackId() >= 0 ? uint(shape.trackId()) * 2654435761u
+                                              : qHash(shape.id());
+        const double hue = std::fmod((key % 10007) * 0.618033988749895, 1.0);
+        return QColor::fromHsvF(hue, 0.65, 0.95);
+    }
+    const LabelClass *label = schema.findClass(shape.labelId());
+    return label ? label->color : QColor(Qt::yellow);
+}
+
+void AnnotationGraphicsView::setCrosshairVisible(bool visible)
+{
+    m_crosshair = visible;
+    viewport()->update();
+}
+
+void AnnotationGraphicsView::updateCrosshairStrips(const QPoint &previous, const QPoint &current)
+{
+    const int w = viewport()->width();
+    const int h = viewport()->height();
+    QRegion region;
+    for (const QPoint &p : {previous, current}) {
+        region += QRect(0, p.y() - 2, w, 5);
+        region += QRect(p.x() - 2, 0, 5, h);
+    }
+    viewport()->update(region);
+}
+
+void AnnotationGraphicsView::drawForeground(QPainter *painter, const QRectF &rect)
+{
+    QGraphicsView::drawForeground(painter, rect);
+    if (!m_crosshair || !m_cursorInViewport || m_image.isNull())
+        return;
+
+    const QRectF image(m_image.rect());
+    const QPointF p = mapToScene(m_cursorViewportPos);
+    if (!image.contains(p))
+        return;
+
+    painter->save();
+    QPen pen(QColor(255, 255, 255, 170), 1, Qt::DashLine);
+    pen.setCosmetic(true);
+    painter->setPen(pen);
+    painter->drawLine(QPointF(image.left(), p.y()), QPointF(image.right(), p.y()));
+    painter->drawLine(QPointF(p.x(), image.top()), QPointF(p.x(), image.bottom()));
+    painter->restore();
 }
 
 void AnnotationGraphicsView::resizeEvent(QResizeEvent *event)
@@ -206,6 +327,9 @@ void AnnotationGraphicsView::enterEvent(QEnterEvent *event)
 
 void AnnotationGraphicsView::leaveEvent(QEvent *event)
 {
+    m_cursorInViewport = false;
+    if (m_crosshair)
+        updateCrosshairStrips(m_cursorViewportPos, m_cursorViewportPos);
     emit cursorLeftCanvas();
     QGraphicsView::leaveEvent(event);
 }
@@ -228,6 +352,10 @@ void AnnotationGraphicsView::restoreModeCursor()
 
 void AnnotationGraphicsView::reportCursor(const QPoint &viewportPos)
 {
+    if (m_crosshair)
+        updateCrosshairStrips(m_cursorViewportPos, viewportPos);
+    m_cursorViewportPos = viewportPos;
+    m_cursorInViewport = true;
     const QPointF scenePos = mapToScene(viewportPos);
     const QPoint pixel(static_cast<int>(std::floor(scenePos.x())),
                        static_cast<int>(std::floor(scenePos.y())));
@@ -259,6 +387,7 @@ void AnnotationGraphicsView::clearShapeItems()
 void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const LabelSchema &schema)
 {
     m_schema = schema;
+    m_lastShapes = shapes;
 
     // Items are matched to shapes by id and updated in place, so an edit costs
     // one item rather than a rebuild of the frame, and selection, hover and a
@@ -287,17 +416,18 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
 
     for (int i = 0; i < shapes.size(); ++i) {
         const AnnoShape &shape = shapes.at(i);
-        const LabelClass *label = schema.findClass(shape.labelId());
-        const QColor color = label ? label->color : QColor(Qt::yellow);
+        const QColor color = colorFor(shape, schema);
 
         const bool interpolated = shape.source() == ShapeSource::Interpolated;
 
         if (shape.type() == ShapeType::Rect) {
             RectShapeItem *item = shape.id().isEmpty() ? nullptr : oldRects.take(shape.id());
             if (item) {
+                item->setFillAlpha(m_fillAlpha);
                 item->applyShape(shape.rect(), shape.rotation(), color, interpolated);
             } else {
                 item = new RectShapeItem(shape.rect(), i, color, interpolated, shape.rotation());
+                item->setFillAlpha(m_fillAlpha);
                 item->setShapeId(shape.id());
                 connect(item, &RectShapeItem::geometryChanged, this, &AnnotationGraphicsView::shapeGeometryChanged);
                 connect(item, &RectShapeItem::rotationChanged, this, &AnnotationGraphicsView::shapeRotationChanged);
@@ -346,6 +476,7 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
         }
         item->setShapeIndex(i);
         item->setLocked(shape.isLocked());
+        item->setFillAlpha(m_fillAlpha);
         multis.append(item);
     }
 

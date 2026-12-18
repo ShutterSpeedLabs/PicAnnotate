@@ -96,6 +96,8 @@ void registerMainWindowActions(ActionRegistry *r, Ui::PicAnnotate *ui, const Cod
            QStringLiteral("maximize"));
     r->add(ui->actionActual_Size, view, {key(Qt::CTRL | Qt::Key_1)});
     r->add(ui->actionDisplay_RectBox, view, {key(Qt::Key_H)}, QStringLiteral("eye"));
+    r->add(extra.crosshair, view, {key(Qt::Key_C)}, QStringLiteral("crosshair"));
+    r->add(extra.imageAdjust, view, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_B)}, QStringLiteral("sun"));
     r->add(ui->actionDisplay_Label, view, {});
     r->add(ui->actionShow_Keypoint_Names, view, {});
     r->add(ui->actionReset_Layout, view, {});

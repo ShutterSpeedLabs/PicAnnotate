@@ -23,6 +23,7 @@
 #include "ui/exportdatasetdialog.h"
 #include "ui/framelistpanel.h"
 #include "ui/framenavigator.h"
+#include "ui/imageadjustpanel.h"
 #include "ui/importdatasetdialog.h"
 #include "ui/labelpanel.h"
 #include "ui/modelmanagerdialog.h"
@@ -255,6 +256,51 @@ PicAnnotate::PicAnnotate(QWidget *parent)
         classKeyActions.append(action);
     }
 
+    // ---- view adjustments ------------------------------------------------------
+    QAction *crosshairAction = makeAction(tr("Crosshair"), "actionCrosshair");
+    crosshairAction->setCheckable(true);
+    crosshairAction->setChecked(AppSettings::crosshairVisible());
+    ui->graphicsView->setCrosshairVisible(crosshairAction->isChecked());
+    connect(crosshairAction, &QAction::toggled, this, [this](bool on) {
+        ui->graphicsView->setCrosshairVisible(on);
+        AppSettings::setCrosshairVisible(on);
+    });
+
+    imageAdjustPanel = new ImageAdjustPanel(ui->graphicsView);
+    imageAdjustPanel->setFillOpacity(AppSettings::fillOpacityPercent());
+    imageAdjustPanel->setColorByInstance(AppSettings::colorByInstance());
+    imageAdjustPanel->hide();
+    ui->graphicsView->setFillOpacity(AppSettings::fillOpacityPercent());
+    ui->graphicsView->setColorByInstance(AppSettings::colorByInstance());
+    ui->graphicsView->installEventFilter(this);
+    connect(imageAdjustPanel, &ImageAdjustPanel::imageAdjustmentChanged, ui->graphicsView,
+            &AnnotationGraphicsView::setImageAdjustment);
+    connect(imageAdjustPanel, &ImageAdjustPanel::fillOpacityChanged, this, [this](int percent) {
+        ui->graphicsView->setFillOpacity(percent);
+        AppSettings::setFillOpacityPercent(percent);
+    });
+    connect(imageAdjustPanel, &ImageAdjustPanel::colorByInstanceChanged, this, [this](bool on) {
+        ui->graphicsView->setColorByInstance(on);
+        AppSettings::setColorByInstance(on);
+    });
+    QAction *imageAdjustAction = makeAction(tr("Image Adjustments"), "actionImage_Adjustments");
+    imageAdjustAction->setCheckable(true);
+    imageAdjustAction->setToolTip(tr("Brightness, contrast, gamma, fill opacity and colours"));
+    connect(imageAdjustAction, &QAction::toggled, this, [this](bool on) {
+        imageAdjustPanel->setVisible(on);
+        if (on) {
+            imageAdjustPanel->adjustSize();
+            placeImageAdjustPanel();
+            imageAdjustPanel->raise();
+        }
+    });
+    ui->menuView->insertAction(ui->actionZoom_In, crosshairAction);
+    ui->menuView->insertAction(ui->actionZoom_In, imageAdjustAction);
+    ui->menuView->insertSeparator(ui->actionZoom_In);
+    ui->toolBarTools->addSeparator();
+    ui->toolBarTools->addAction(crosshairAction);
+    ui->toolBarTools->addAction(imageAdjustAction);
+
     actionShortcuts = new QAction(tr("Keyboard Shortcuts..."), this);
     actionShortcuts->setObjectName(QStringLiteral("actionKeyboard_Shortcuts"));
     ui->menuEdit->addAction(actionShortcuts);
@@ -457,6 +503,8 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     codeActions.previousUnannotated = findChild<QAction *>(QStringLiteral("actionPrevious_Unannotated"));
     codeActions.nextKeyframe = findChild<QAction *>(QStringLiteral("actionNext_Keyframe"));
     codeActions.previousKeyframe = findChild<QAction *>(QStringLiteral("actionPrevious_Keyframe"));
+    codeActions.crosshair = findChild<QAction *>(QStringLiteral("actionCrosshair"));
+    codeActions.imageAdjust = findChild<QAction *>(QStringLiteral("actionImage_Adjustments"));
     registerMainWindowActions(actionRegistry, ui, codeActions);
 
     // ---- unsaved-changes tracking ------------------------------------------
@@ -2479,6 +2527,21 @@ void PicAnnotate::jumpToKeyframe(int step)
         return;
     }
     onFrameRequested(frame);
+}
+
+bool PicAnnotate::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == ui->graphicsView && event->type() == QEvent::Resize && imageAdjustPanel
+        && imageAdjustPanel->isVisible()) {
+        placeImageAdjustPanel();
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void PicAnnotate::placeImageAdjustPanel()
+{
+    const int margin = 12;
+    imageAdjustPanel->move(ui->graphicsView->width() - imageAdjustPanel->width() - margin, margin);
 }
 
 void PicAnnotate::scheduleTimelineMarkers()

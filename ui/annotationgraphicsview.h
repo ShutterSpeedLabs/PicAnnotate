@@ -81,6 +81,22 @@ public:
     // Keep new and edited shapes inside the image.
     void setClampToImage(bool clamp);
 
+    // ---- display adjustments (U12) --------------------------------------------
+
+    // Brightness and contrast in -1..1 (0 = as is), gamma 0.2..3 (1 = as is).
+    // Display only: the pixel readout and every model still see the real image.
+    void setImageAdjustment(double brightness, double contrast, double gamma);
+    QImage displayedImage() const;
+
+    // Shape fill opacity in percent.
+    void setFillOpacity(int percent);
+
+    // Each shape (each track) in its own colour rather than its class colour.
+    void setColorByInstance(bool on);
+
+    // Full-width and full-height lines through the pointer.
+    void setCrosshairVisible(bool visible);
+
     void setDrawMode(DrawMode mode);
     DrawMode drawMode() const { return m_drawMode; }
 
@@ -176,6 +192,7 @@ protected:
     void leaveEvent(QEvent *event) override;
     void focusOutEvent(QFocusEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void drawForeground(QPainter *painter, const QRectF &rect) override;
 
 private:
     // Scales by `factor` (clamped to kMinZoom..kMaxZoom overall) keeping the
@@ -183,6 +200,9 @@ private:
     void zoomAround(double factor, const QPointF &viewportPos);
     void restoreModeCursor();
     void reportCursor(const QPoint &viewportPos);
+    void applyImageAdjustment();
+    void updateCrosshairStrips(const QPoint &previous, const QPoint &current);
+    QColor colorFor(const AnnoShape &shape, const LabelSchema &schema) const;
 
     // The rectangle shapes are kept inside: the image, or nothing when clamping
     // is off.
@@ -269,6 +289,18 @@ private:
     bool m_showShapeLabels = true;
     bool m_shapesVisible = true;
     QSet<int> m_hiddenShapeIndices;
+
+    // ---- display adjustments --------------------------------------------------
+    double m_brightness = 0.0;
+    double m_contrast = 0.0;
+    double m_gamma = 1.0;
+    QImage m_displayedImage;
+    int m_fillAlpha = 51;
+    bool m_colorByInstance = false;
+    QVector<AnnoShape> m_lastShapes;   // for recolouring without a new frame
+    bool m_crosshair = false;
+    bool m_cursorInViewport = false;
+    QPoint m_cursorViewportPos;
 
     // While set, the image is refitted on every resize. The first fit happens
     // during construction when the viewport is still tiny, so without this the

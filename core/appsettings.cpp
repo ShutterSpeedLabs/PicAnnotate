@@ -16,6 +16,9 @@ const char *kWheelAction = "canvas/wheelAction";
 const char *kClampShapes = "canvas/clampShapesToImage";
 const char *kAskClass = "canvas/askClassAfterDrawing";
 const char *kFrameCacheMb = "performance/frameCacheMegabytes";
+const char *kFillOpacity = "canvas/fillOpacityPercent";
+const char *kColorByInstance = "canvas/colorByInstance";
+const char *kCrosshair = "canvas/crosshair";
 const char *kDetectorConfidence = "ai/detectorConfidence";
 const char *kDetectorNms = "ai/detectorNmsThreshold";
 
@@ -46,6 +49,40 @@ double readClampedDouble(const char *key, double fallback, double lo, double hi)
 } // namespace
 
 namespace AppSettings {
+
+int fillOpacityPercent()
+{
+    QSettings settings;
+    bool ok = false;
+    const int value = settings.value(QLatin1String(kFillOpacity), 20).toInt(&ok);
+    return ok ? std::clamp(value, 0, 100) : 20;
+}
+
+void setFillOpacityPercent(int percent)
+{
+    QSettings settings;
+    settings.setValue(QLatin1String(kFillOpacity), std::clamp(percent, 0, 100));
+}
+
+bool colorByInstance()
+{
+    return readBool(kColorByInstance, false);
+}
+
+void setColorByInstance(bool on)
+{
+    writeBool(kColorByInstance, on);
+}
+
+bool crosshairVisible()
+{
+    return readBool(kCrosshair, false);
+}
+
+void setCrosshairVisible(bool visible)
+{
+    writeBool(kCrosshair, visible);
+}
 
 int frameCacheMegabytes()
 {

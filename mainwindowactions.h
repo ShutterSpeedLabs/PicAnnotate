@@ -29,6 +29,8 @@ struct CodeActions
     QAction *previousUnannotated = nullptr;
     QAction *nextKeyframe = nullptr;
     QAction *previousKeyframe = nullptr;
+    QAction *crosshair = nullptr;
+    QAction *imageAdjust = nullptr;
 };
 
 // The table of every main-window command: category, default shortcuts and

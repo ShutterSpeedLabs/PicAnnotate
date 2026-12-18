@@ -23,6 +23,7 @@ class AutoAnnotator;
 class ClipController;
 class LabelPanel;
 class FrameListPanel;
+class ImageAdjustPanel;
 class FrameNavigator;
 class ShapeTablePanel;
 class PredictionController;
@@ -212,6 +213,10 @@ private:
     void scheduleTimelineMarkers();
     void updateTimelineMarkers();
 
+    // Keeps the image-adjustment panel in the canvas's top-right corner.
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void placeImageAdjustPanel();
+
     // Sets every shape at `shapeIndices` on the current frame to `labelId`,
     // skipping shapes the class does not allow. One undo step. Returns how
     // many were skipped.
@@ -255,6 +260,7 @@ private:
     Ui::PicAnnotate *ui;
     Project project;
     FrameListPanel *framePanel = nullptr;
+    ImageAdjustPanel *imageAdjustPanel = nullptr;
     ShapeTablePanel *shapeTable = nullptr;
 
     // Shapes hidden from the canvas this session (see hideKey()).

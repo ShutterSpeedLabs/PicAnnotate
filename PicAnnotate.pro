@@ -81,6 +81,7 @@ SOURCES += \
     ui/actionregistry.cpp \
     ui/classpicker.cpp \
     ui/framelistpanel.cpp \
+    ui/imageadjustpanel.cpp \
     ui/shapetablepanel.cpp \
     ui/rectshapeitem.cpp \
     ui/shortcutsdialog.cpp \
@@ -156,6 +157,7 @@ HEADERS += \
     ui/canvasutil.h \
     ui/classpicker.h \
     ui/framelistpanel.h \
+    ui/imageadjustpanel.h \
     ui/shapetablepanel.h \
     ui/rectshapeitem.h \
     ui/shortcutsdialog.h \
