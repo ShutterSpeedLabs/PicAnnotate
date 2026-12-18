@@ -73,19 +73,19 @@ spin box is 0-based while the label says "Frame 1 / N" (`ui/framenavigator.cpp`)
 
 | ID | Finding | Recommendation | Effort | Rec |
 |---|---|---|---|---|
-| U1 | No mouse-wheel zoom, zoom isn't anchored at the cursor, no panning (wheel just scrolls). | Ctrl/plain-wheel zoom at cursor, Space+drag / middle-drag pan, zoom % in status bar, 1:1 shortcut. | S | **DO** |
-| U2 | No shortcuts for draw tools, next/prev frame, zoom or fit (only S for SAM). | Defaults: `R` box, `P` polygon, `L` polyline, `K` point, `O` skeleton, `S` SAM, `V`/Esc select, `A`/`D` prev/next, `Ctrl+wheel`, `F` fit, `1–9` pick class, `Ctrl+D` duplicate, `Del`. Add a shortcut editor in Preferences. | S | **DO** |
-| U3 | No icons at all — `.ui` uses freedesktop theme names (`zoom-in`, `go-next`) that don't exist on Windows; tool buttons are text-only. | Bundle an SVG icon set (e.g. Lucide/Material Symbols — permissive) in `resources.qrc`, light/dark aware. | S | **DO** |
-| U4 | Polygons/polylines can't be moved as a whole, vertices can't be inserted or deleted; while drawing, no Backspace-to-undo-point and no click-first-point-to-close. | Drag body to move; double-click/`Alt+click` edge inserts vertex; `Shift+click`/`Del` on vertex removes; close on first point; Backspace removes last point. | S | **DO** |
-| U5 | Shapes can be drawn/dragged outside the image. | Clamp to image rect (setting). | S | **DO** |
-| U6 | Relabelling is a modal `QInputDialog`; new shapes always take the panel's current class. | Number keys assign class to selection; optional LabelMe-style quick popup with type-to-filter after drawing; recent classes first. | S | **DO** |
-| U7 | Every edit rebuilds the whole scene (`setShapes` deletes all items) → selection lost after each edit, slow with hundreds of shapes. | Incremental item updates keyed by shape id; keep selection across edits. | M | **DO** |
-| U8 | Single selection only; no copy/paste, duplicate, or "copy annotations from previous frame". | Rubber-band multi-select, batch relabel/delete, Ctrl+C/V across frames, "Repeat previous frame" (Roboflow). | M | **DO** |
-| U9 | Frame list is a plain file-name list. | Status icons (none / in-progress / done / empty / has predictions), shape count, filter by status/class/name, natural sort; optional thumbnail grid view. | M | **DO** (grid: LATER) |
-| U10 | "Annotations on this frame" is a plain string list. | Table: colour swatch, class, type, source (manual/AI/tracked), confidence, eye (hide), lock; hide-by-class; hover links list ↔ canvas. | M | **DO** |
-| U11 | Frame slider decodes synchronously on every value while dragging (laggy scrub); no timeline markers; no speed control. | Throttled scrub (decode latest only), keyframe/annotated-frame ticks on the timeline, playback speed, jump to next unannotated / next keyframe. | M | **DO** |
-| U12 | No crosshair guide, brightness/contrast/gamma, fill opacity, or colour-by-instance. | Add to View menu + small overlay toolbar. | S | **DO** |
-| U13 | Status bar shows only transient messages. | Permanent: cursor x,y (image px), pixel value, zoom %, image size, shape count, active model/provider. | S | **DO** |
+| U1 | No mouse-wheel zoom, zoom isn't anchored at the cursor, no panning (wheel just scrolls). | Ctrl/plain-wheel zoom at cursor, Space+drag / middle-drag pan, zoom % in status bar, 1:1 shortcut. | S | **DONE** |
+| U2 | No shortcuts for draw tools, next/prev frame, zoom or fit (only S for SAM). | Defaults: `R` box, `P` polygon, `L` polyline, `K` point, `O` skeleton, `S` SAM, `V`/Esc select, `A`/`D` prev/next, `Ctrl+wheel`, `F` fit, `1–9` pick class, `Ctrl+D` duplicate, `Del`. Add a shortcut editor in Preferences. | S | **DONE** |
+| U3 | No icons at all — `.ui` uses freedesktop theme names (`zoom-in`, `go-next`) that don't exist on Windows; tool buttons are text-only. | Bundle an SVG icon set (e.g. Lucide/Material Symbols — permissive) in `resources.qrc`, light/dark aware. | S | **DONE** |
+| U4 | Polygons/polylines can't be moved as a whole, vertices can't be inserted or deleted; while drawing, no Backspace-to-undo-point and no click-first-point-to-close. | Drag body to move; double-click/`Alt+click` edge inserts vertex; `Shift+click`/`Del` on vertex removes; close on first point; Backspace removes last point. | S | **DONE** |
+| U5 | Shapes can be drawn/dragged outside the image. | Clamp to image rect (setting). | S | **DONE** |
+| U6 | Relabelling is a modal `QInputDialog`; new shapes always take the panel's current class. | Number keys assign class to selection; optional LabelMe-style quick popup with type-to-filter after drawing; recent classes first. | S | **DONE** |
+| U7 | Every edit rebuilds the whole scene (`setShapes` deletes all items) → selection lost after each edit, slow with hundreds of shapes. | Incremental item updates keyed by shape id; keep selection across edits. | M | **DONE** |
+| U8 | Single selection only; no copy/paste, duplicate, or "copy annotations from previous frame". | Rubber-band multi-select, batch relabel/delete, Ctrl+C/V across frames, "Repeat previous frame" (Roboflow). | M | **DONE** |
+| U9 | Frame list is a plain file-name list. | Status icons (none / in-progress / done / empty / has predictions), shape count, filter by status/class/name, natural sort; optional thumbnail grid view. | M | **DONE** (grid: LATER) |
+| U10 | "Annotations on this frame" is a plain string list. | Table: colour swatch, class, type, source (manual/AI/tracked), confidence, eye (hide), lock; hide-by-class; hover links list ↔ canvas. | M | **DONE** |
+| U11 | Frame slider decodes synchronously on every value while dragging (laggy scrub); no timeline markers; no speed control. | Throttled scrub (decode latest only), keyframe/annotated-frame ticks on the timeline, playback speed, jump to next unannotated / next keyframe. | M | **DONE** |
+| U12 | No crosshair guide, brightness/contrast/gamma, fill opacity, or colour-by-instance. | Add to View menu + small overlay toolbar. | S | **DONE** |
+| U13 | Status bar shows only transient messages. | Permanent: cursor x,y (image px), pixel value, zoom %, image size, shape count, active model/provider. | S | **DONE** |
 | U14 | `picannotate.cpp` is a 1,963-line god class wiring every controller. | Split incrementally: `ToolController` (draw modes/shortcuts), `FrameSession` (navigation + caching), `AiCoordinator` (SAM/CLIP/YOLO/tracking run-locking). Do as part of the touched features, not as a big-bang rewrite. | M | **DO (incremental)** |
 | U15 | First-run experience: empty canvas, no hint. | Welcome panel with Open Folder / Open Video / Recent projects. | S | LATER |
 
@@ -95,15 +95,15 @@ spin box is 0-based while the label says "Frame 1 / N" (`ui/framenavigator.cpp`)
 
 | ID | Issue | Fix | Effort | Rec |
 |---|---|---|---|---|
-| P1 | Every frame decoded on the GUI thread, no cache, no prefetch (folders and video); tracker decodes each frame twice. | Background decoder thread + LRU frame cache (N frames / MB budget) + prefetch next/prev; share decoded frame with tracker/SAM. | M | **DO** |
+| P1 | Every frame decoded on the GUI thread, no cache, no prefetch (folders and video); tracker decodes each frame twice. | Background decoder thread + LRU frame cache (N frames / MB budget) + prefetch next/prev; share decoded frame with tracker/SAM. | M | **DONE** |
 | P2 | `labelUsage`/`removeLabelClass` touch every frame (reads 50k image headers on a 50k folder); `coveredFrames`/`totalShapeCount` build millions of shapes on Export click; `shapeTargetAt` + `resolvedShapes` recomputed per edit. | Iterate only stored frames; compute track coverage from keyframe intervals; cache resolved shapes per frame with invalidation. | S | **DO** |
-| P3 | Save/autosave serialise indented JSON on the GUI thread. | Compact JSON, serialise snapshot on worker thread. | S | **DO** |
+| P3 | Save/autosave serialise indented JSON on the GUI thread. | Compact JSON, serialise snapshot on worker thread. | S | **DONE** |
 | P4 | YOLO always runs on CPU via `cv::dnn` (DNN_TARGET_CPU), column-strided decode loop, no top-k. | Run YOLO through ORT (gets DirectML/CUDA), transpose once, top-k before NMS. | M | **DO** |
 | P5 | Batch pipeline fully serial (decode → infer → post). | Pipeline decode of frame N+1 during inference of N. | S | **DO** |
 | P6 | SAM: ~5 full-image copies in preprocessing, 4 MB embedding copied per click, single-frame embedding cache, no IO binding. | Reduce copies, LRU of last K embeddings, IO binding for DirectML. | M | LATER |
 | P7 | CLIP: 4×N text runs and one run per region at batch 1. | Batch text prompts and crops. | S | LATER |
 | P8 | ORT: no intra-op thread cap (oversubscription with OpenCV/Qt pools), no optimised-model cache, no FP16/INT8 tensors, no run cancellation. | Thread caps, `SetOptimizedModelFilePath`, float16 support, `RunOptions::SetTerminate`. | M | LATER |
-| P9 | Export runs synchronously, no progress/cancel. | Worker + progress dialog. | S | **DO** |
+| P9 | Export runs synchronously, no progress/cancel. | Worker + progress dialog. | S | **DONE** |
 
 ---
 
