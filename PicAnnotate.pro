@@ -43,6 +43,7 @@ SOURCES += \
     core/fileio.cpp \
     core/framecache.cpp \
     core/framesearch.cpp \
+    core/imagetext.cpp \
     core/frameannotations.cpp \
     core/imagefoldersource.cpp \
     core/keypointtemplate.cpp \
@@ -118,6 +119,7 @@ HEADERS += \
     core/fileio.h \
     core/framecache.h \
     core/framesearch.h \
+    core/imagetext.h \
     core/frameannotations.h \
     core/framesource.h \
     core/imagefoldersource.h \

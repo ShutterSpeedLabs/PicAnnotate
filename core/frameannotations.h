@@ -2,6 +2,7 @@
 #define FRAMEANNOTATIONS_H
 
 #include "annoshape.h"
+#include "imagetext.h"
 
 #include <QSize>
 #include <QVector>
@@ -28,6 +29,13 @@ public:
     int indexOfShapeId(const QString &id) const;
     bool isEmpty() const { return m_shapes.isEmpty(); }
 
+    // Captions, questions with answers and OCR text about the whole image.
+    const QVector<ImageText> &texts() const { return m_texts; }
+    void setTexts(const QVector<ImageText> &texts) { m_texts = texts; }
+
+    // Shapes or text: anything a person wrote on this frame.
+    bool hasContent() const { return !m_shapes.isEmpty() || !m_texts.isEmpty(); }
+
     // Pixel size of the frame these shapes were drawn on. Every dataset writer
     // needs it — COCO records it, YOLO normalises by it — and recovering it
     // later means decoding the source again, so it is stored with the shapes.
@@ -43,6 +51,7 @@ public:
 
 private:
     QVector<AnnoShape> m_shapes;
+    QVector<ImageText> m_texts;
     QSize m_imageSize;
     ReviewStatus m_status = ReviewStatus::Unlabeled;
 };

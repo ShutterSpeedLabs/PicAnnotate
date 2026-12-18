@@ -117,7 +117,8 @@ bool FrameListModel::hasPredictions(int frame) const
 FrameListModel::Status FrameListModel::statusOf(int frame) const
 {
     const bool done = m_project->annotationsAt(frame).status() == ReviewStatus::Completed;
-    const bool hasShapes = shapeCount(frame) > 0;
+    // Text about the image counts as work on it, as shapes do.
+    const bool hasShapes = shapeCount(frame) > 0 || !m_project->annotationsAt(frame).texts().isEmpty();
     if (done)
         return hasShapes ? Status::Done : Status::DoneEmpty;
     return hasShapes ? Status::InProgress : Status::NotStarted;

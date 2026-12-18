@@ -79,7 +79,7 @@ void AnnotationController::clearFrame(int frameIndex)
     if (frameIndex < 0)
         return;
 
-    const bool hasFrameShapes = !m_project->annotationsAt(frameIndex).shapes().isEmpty();
+    const bool hasFrameShapes = m_project->annotationsAt(frameIndex).hasContent();
     const QList<int> tracksHere = m_project->tracks().tracksOnFrame(frameIndex);
     if (!hasFrameShapes && tracksHere.isEmpty())
         return;
@@ -109,7 +109,7 @@ void AnnotationController::clearAll()
 
     m_undoStack->beginMacro(QStringLiteral("Clear all annotations"));
     for (int index : indices) {
-        if (m_project->annotationsAt(index).shapes().isEmpty())
+        if (!m_project->annotationsAt(index).hasContent())
             continue;
         FrameAnnotations cleared;
         cleared.setImageSize(m_project->annotationsAt(index).imageSize());

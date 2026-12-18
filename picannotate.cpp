@@ -1057,8 +1057,8 @@ void PicAnnotate::on_actionMark_Frame_Done_triggered(bool checked)
     if (checked) {
         updated.setStatus(ReviewStatus::Completed);
     } else {
-        updated.setStatus(updated.shapes().isEmpty() ? ReviewStatus::Unlabeled
-                                                     : ReviewStatus::InProgress);
+        updated.setStatus(updated.hasContent() ? ReviewStatus::InProgress
+                                               : ReviewStatus::Unlabeled);
     }
     annotations->setFrameAnnotations(frameIndex, updated,
                                      checked ? QStringLiteral("Mark frame done")

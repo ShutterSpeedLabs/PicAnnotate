@@ -363,7 +363,7 @@ void Project::setAnnotations(int index, const FrameAnnotations &annotations)
 {
     // A reviewed frame with no shapes is information ("nothing here"), so only a
     // frame that is empty, unreviewed and unsized is dropped.
-    if (annotations.shapes().isEmpty() && !annotations.hasImageSize()
+    if (!annotations.hasContent() && !annotations.hasImageSize()
         && annotations.status() == ReviewStatus::Unlabeled) {
         m_annotations.remove(index);
         return;
@@ -377,7 +377,7 @@ QList<int> Project::annotatedFrameIndices() const
 {
     QSet<int> indices;
     for (auto it = m_annotations.constBegin(); it != m_annotations.constEnd(); ++it) {
-        if (!it.value().shapes().isEmpty())
+        if (it.value().hasContent())
             indices.insert(it.key());
     }
     for (int frame : m_tracks.coveredFrames())
@@ -429,7 +429,7 @@ int Project::totalShapeCount() const
 bool Project::hasAnnotations(int index) const
 {
     const auto it = m_annotations.constFind(index);
-    if (it != m_annotations.constEnd() && !it.value().shapes().isEmpty())
+    if (it != m_annotations.constEnd() && it.value().hasContent())
         return true;
     return !m_tracks.tracksOnFrame(index).isEmpty();
 }
@@ -493,10 +493,12 @@ void Project::migrateFrameShapesToTracks()
         m_tracks.insertTrack(track);
     }
 
-    // Drop frames left holding nothing but a recorded image size.
+    // Drop frames left holding nothing but a recorded image size. A review
+    // status or text is information, so those frames stay.
     const QList<int> frames = m_annotations.keys();
     for (int frame : frames) {
-        if (m_annotations.value(frame).shapes().isEmpty())
+        const FrameAnnotations &annotations = m_annotations.value(frame);
+        if (!annotations.hasContent() && annotations.status() == ReviewStatus::Unlabeled)
             m_annotations.remove(frame);
     }
 }
@@ -618,7 +620,7 @@ bool Project::writeSnapshot(const ProjectSnapshot &snap, const QString &filePath
         // Merely visiting a frame records its size, which is not worth saving on
         // its own. A review status is, even with no shapes: it is what says an
         // empty frame was looked at and really has nothing in it.
-        if (it.value().shapes().isEmpty() && it.value().status() == ReviewStatus::Unlabeled)
+        if (!it.value().hasContent() && it.value().status() == ReviewStatus::Unlabeled)
             continue;
         frames[QString::number(it.key())] = it.value().toJson();
     }

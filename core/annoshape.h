@@ -6,6 +6,8 @@
 #include <QRectF>
 #include <QString>
 #include <QVariantMap>
+
+#include "imagetext.h"
 #include <QVector>
 
 class QJsonObject;
@@ -106,6 +108,10 @@ public:
     ShapeSource source() const { return m_source; }
     void setSource(ShapeSource source) { m_source = source; }
 
+    // A phrase that picks this shape out, or the words written inside it.
+    const ShapeText &text() const { return m_text; }
+    void setText(const ShapeText &text) { m_text = text; }
+
     // Locked shapes can be selected and relabelled but not dragged, reshaped
     // or deleted. Saved in the project file only; exporters never see it.
     bool isLocked() const { return m_locked; }
@@ -153,6 +159,7 @@ private:
     int m_trackId = -1;
     ShapeSource m_source = ShapeSource::Manual;
     bool m_locked = false;
+    ShapeText m_text;
     QString m_id;
     double m_rotation = 0.0;
     QVariantMap m_attributes;

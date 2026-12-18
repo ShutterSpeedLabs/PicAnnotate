@@ -90,6 +90,12 @@ QJsonObject FrameAnnotations::toJson() const
         obj["imageWidth"] = m_imageSize.width();
         obj["imageHeight"] = m_imageSize.height();
     }
+    if (!m_texts.isEmpty()) {
+        QJsonArray texts;
+        for (const ImageText &text : m_texts)
+            texts.append(text.toJson());
+        obj["texts"] = texts;
+    }
     return obj;
 }
 
@@ -106,5 +112,7 @@ FrameAnnotations FrameAnnotations::fromJson(const QJsonObject &obj)
     const QJsonArray shapesArray = obj["shapes"].toArray();
     for (const QJsonValue &v : shapesArray)
         frame.m_shapes.append(AnnoShape::fromJson(v.toObject()));
+    for (const QJsonValue &v : obj["texts"].toArray())
+        frame.m_texts.append(ImageText::fromJson(v.toObject()));
     return frame;
 }
