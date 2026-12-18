@@ -498,10 +498,16 @@ QString AnnotationGraphicsView::labelTextForShape(const AnnoShape &shape,
                                                   const LabelSchema &schema) const
 {
     const LabelClass *label = schema.findClass(shape.labelId());
-    const QString name = label ? label->name : QStringLiteral("unlabelled");
+    QString caption = label ? label->name : QStringLiteral("unlabelled");
     if (shape.trackId() >= 0)
-        return QStringLiteral("%1 #%2").arg(name).arg(shape.trackId());
-    return name;
+        caption = QStringLiteral("%1 #%2").arg(caption).arg(shape.trackId());
+    if (!shape.text().isEmpty()) {
+        QString text = shape.text().text.simplified();
+        if (text.size() > 28)
+            text = text.left(27) + QChar(0x2026);
+        caption += QStringLiteral(" “%1”").arg(text);
+    }
+    return caption;
 }
 
 void AnnotationGraphicsView::setShowShapeLabels(bool show)

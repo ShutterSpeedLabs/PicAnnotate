@@ -88,6 +88,7 @@ SOURCES += \
     ui/rectshapeitem.cpp \
     ui/shortcutsdialog.cpp \
     ui/statusinfo.cpp \
+    ui/textpanel.cpp \
     ui/trackpanel.cpp \
     ui/vertexhandle.cpp
 
@@ -166,6 +167,7 @@ HEADERS += \
     ui/rectshapeitem.h \
     ui/shortcutsdialog.h \
     ui/statusinfo.h \
+    ui/textpanel.h \
     ui/trackpanel.h \
     ui/vertexhandle.h
 

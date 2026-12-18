@@ -31,6 +31,7 @@ class PredictionPanel;
 class PredictionStore;
 class SamController;
 class StatusInfo;
+class TextPanel;
 class TrackPanel;
 class TrackController;
 class QActionGroup;
@@ -106,6 +107,10 @@ private slots:
     void onFrameListContextMenu(int frameIndex, const QPoint &globalPos);
     void onShapeVisibilityToggled(int shapeIndex);
     void onShapeLockToggled(int shapeIndex);
+    void onImageTextsEdited(const QVector<ImageText> &texts);
+    void onShapeTextEdited(const ShapeText &text);
+    // Points the Text panel at the current frame and selected shape.
+    void refreshTextPanel();
     void onCurrentLabelChanged(int labelId);
     void onRemoveClassRequested(int labelId);
     void onLabelSchemaChanged();
@@ -322,6 +327,8 @@ private:
     QDockWidget *trackDock = nullptr;
     QDockWidget *navigatorDock = nullptr;
     QDockWidget *predictionDock = nullptr;
+    QDockWidget *textDock = nullptr;
+    TextPanel *textPanel = nullptr;
 
     // Captured once the default arrangement is built, so Reset Layout has
     // something to go back to after the user has rearranged things.

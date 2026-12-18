@@ -34,6 +34,7 @@
 #include "ui/shapetablepanel.h"
 #include "ui/shortcutsdialog.h"
 #include "ui/statusinfo.h"
+#include "ui/textpanel.h"
 #include "ui/theme.h"
 #include "ui/trackpanel.h"
 
@@ -120,6 +121,7 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     delete ui->listViewFiles;
     ui->listViewFiles = nullptr;
     shapeTable = new ShapeTablePanel(this);
+    textPanel = new TextPanel(this);
     ui->dockAnnotationsLayout->replaceWidget(ui->listViewClass, shapeTable);
     delete ui->listViewClass;
     ui->listViewClass = nullptr;
@@ -479,6 +481,10 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     connect(shapeTable, &ShapeTablePanel::visibilityToggled, this,
             &PicAnnotate::onShapeVisibilityToggled);
     connect(shapeTable, &ShapeTablePanel::lockToggled, this, &PicAnnotate::onShapeLockToggled);
+    connect(textPanel, &TextPanel::imageTextsEdited, this, &PicAnnotate::onImageTextsEdited);
+    connect(textPanel, &TextPanel::shapeTextEdited, this, &PicAnnotate::onShapeTextEdited);
+    connect(ui->graphicsView, &AnnotationGraphicsView::selectionChanged, this,
+            [this] { refreshTextPanel(); });
     connect(labelPanel, &LabelPanel::hiddenClassesChanged, this, [this] { refreshShapes(); });
     connect(predictionStore, &PredictionStore::storeCleared, framePanel,
             &FrameListPanel::allFramesChanged);
@@ -582,6 +588,10 @@ void PicAnnotate::setupDocks()
     trackDock->setObjectName(QStringLiteral("dockTracking"));
     trackDock->setWidget(trackPanel);
 
+    textDock = new QDockWidget(QStringLiteral("Text"), this);
+    textDock->setObjectName(QStringLiteral("dockText"));
+    textDock->setWidget(textPanel);
+
     predictionDock = new QDockWidget(QStringLiteral("Predictions"), this);
     predictionDock->setObjectName(QStringLiteral("dockPredictions"));
     predictionDock->setWidget(predictionPanel);
@@ -607,6 +617,10 @@ void PicAnnotate::setupDocks()
     // one slot. Frames stays on top: it is what a new user needs first.
     tabifyDockWidget(ui->dockFiles, trackDock);
     tabifyDockWidget(trackDock, predictionDock);
+    // Captions and Q&A are about the image the shapes are on, so Text shares
+    // the Shapes slot.
+    tabifyDockWidget(ui->dockAnnotations, textDock);
+    ui->dockAnnotations->raise();
     ui->dockFiles->raise();
 
     // resizeDocks() is only honoured once the window has been laid out, so the
@@ -623,7 +637,7 @@ void PicAnnotate::setupPanelsMenu()
 {
     // Each dock contributes its own show/hide action, so a panel closed by
     // accident can always be brought back.
-    for (QDockWidget *dock : {labelDock, ui->dockAnnotations, ui->dockFiles, trackDock,
+    for (QDockWidget *dock : {labelDock, ui->dockAnnotations, textDock, ui->dockFiles, trackDock,
                               predictionDock}) {
         ui->menuPanels->addAction(dock->toggleViewAction());
     }
@@ -952,6 +966,7 @@ void PicAnnotate::refreshShapes()
 
     shapeTable->setShapes(shapes, project.labelSchema(), hidden);
     shapeTable->setSelectedRows(ui->graphicsView->selectedShapeIndices());
+    refreshTextPanel();
 
     refreshTrackPanel();
     refreshPredictions();
@@ -1014,6 +1029,54 @@ void PicAnnotate::onShapeVisibilityToggled(int shapeIndex)
     else
         hiddenShapeKeys.insert(key);
     refreshShapes();
+}
+
+void PicAnnotate::refreshTextPanel()
+{
+    textPanel->setEnabled(project.hasSource());
+    if (!project.hasSource()) {
+        textPanel->setImageTexts({});
+        textPanel->setShapeText(false, ShapeText());
+        return;
+    }
+    const int frameIndex = project.currentIndex();
+    textPanel->setImageTexts(std::as_const(project).annotationsAt(frameIndex).texts());
+
+    const QVector<int> selected = ui->graphicsView->selectedShapeIndices();
+    const QVector<AnnoShape> shapes = project.resolvedShapes(frameIndex);
+    if (selected.size() == 1 && selected.first() < shapes.size())
+        textPanel->setShapeText(true, shapes.at(selected.first()).text());
+    else
+        textPanel->setShapeText(false, ShapeText());
+}
+
+void PicAnnotate::onImageTextsEdited(const QVector<ImageText> &texts)
+{
+    const int frameIndex = project.currentIndex();
+    if (!project.hasSource() || frameIndex < 0)
+        return;
+    FrameAnnotations updated = std::as_const(project).annotationsAt(frameIndex);
+    if (updated.texts() == texts)
+        return;
+    updated.setTexts(texts);
+    if (updated.status() == ReviewStatus::Unlabeled && updated.hasContent())
+        updated.setStatus(ReviewStatus::InProgress);
+    annotations->setFrameAnnotations(frameIndex, updated, tr("Edit image text"));
+}
+
+void PicAnnotate::onShapeTextEdited(const ShapeText &text)
+{
+    const int frameIndex = project.currentIndex();
+    const QVector<int> selected = ui->graphicsView->selectedShapeIndices();
+    const QVector<AnnoShape> shapes = project.resolvedShapes(frameIndex);
+    if (selected.size() != 1 || selected.first() >= shapes.size())
+        return;
+    AnnoShape updated = shapes.at(selected.first());
+    if (updated.text() == text)
+        return;
+    updated.setText(text);
+    annotations->editShape(frameIndex, selected.first(), updated, tr("Edit shape text"));
+    ui->graphicsView->selectShapes(selected);
 }
 
 void PicAnnotate::onShapeLockToggled(int shapeIndex)

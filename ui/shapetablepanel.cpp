@@ -102,6 +102,8 @@ QVariant ShapeTableModel::headerData(int section, Qt::Orientation orientation, i
             return tr("Source");
         case ConfidenceColumn:
             return tr("Conf.");
+        case TextColumn:
+            return tr("Text");
         default:
             return QString();
         }
@@ -172,6 +174,16 @@ QVariant ShapeTableModel::data(const QModelIndex &index, int role) const
         if (role == Qt::TextAlignmentRole)
             return int(Qt::AlignRight | Qt::AlignVCenter);
         break;
+    case TextColumn:
+        if (role == Qt::DisplayRole)
+            return shape.text().text.simplified();
+        if (role == Qt::ToolTipRole && !shape.text().isEmpty()) {
+            return QStringLiteral("%1 [%2]: %3")
+                .arg(shape.text().kind == ShapeText::Kind::Words ? tr("Words in it")
+                                                                  : tr("Describes it"),
+                     shape.text().language, shape.text().text);
+        }
+        break;
     default:
         break;
     }
@@ -197,6 +209,7 @@ ShapeTablePanel::ShapeTablePanel(QWidget *parent)
     QHeaderView *header = m_view->horizontalHeader();
     header->setSectionResizeMode(QHeaderView::ResizeToContents);
     header->setSectionResizeMode(ShapeTableModel::ClassColumn, QHeaderView::Stretch);
+    header->setSectionResizeMode(ShapeTableModel::TextColumn, QHeaderView::Interactive);
     header->setHighlightSections(false);
 
     auto *layout = new QVBoxLayout(this);

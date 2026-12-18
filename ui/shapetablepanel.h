@@ -18,7 +18,7 @@ class ShapeTableModel : public QAbstractTableModel
     Q_OBJECT
 public:
     enum Column { VisibleColumn, LockColumn, ClassColumn, TypeColumn, SourceColumn,
-                  ConfidenceColumn, ColumnCount };
+                  ConfidenceColumn, TextColumn, ColumnCount };
 
     struct Row
     {
