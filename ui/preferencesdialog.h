@@ -37,6 +37,7 @@ private:
     QComboBox *m_wheelAction;
     QCheckBox *m_clampShapes;
     QCheckBox *m_askClass;
+    QSpinBox *m_frameCache;
 
     QDoubleSpinBox *m_confidence;
     QDoubleSpinBox *m_nms;

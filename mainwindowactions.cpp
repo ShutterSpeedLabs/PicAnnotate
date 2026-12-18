@@ -83,6 +83,10 @@ void registerMainWindowActions(ActionRegistry *r, Ui::PicAnnotate *ui, const Cod
     r->add(ui->actionNext_Frame, navigate, {key(Qt::Key_D)}, QStringLiteral("chevron-right"));
     // Space alone pans the canvas, so playback takes Ctrl+Space.
     r->add(extra.playPause, navigate, {key(Qt::CTRL | Qt::Key_Space)}, QStringLiteral("play"));
+    r->add(extra.nextUnannotated, navigate, {key(Qt::SHIFT | Qt::Key_D)});
+    r->add(extra.previousUnannotated, navigate, {key(Qt::SHIFT | Qt::Key_A)});
+    r->add(extra.nextKeyframe, navigate, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_D)});
+    r->add(extra.previousKeyframe, navigate, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_A)});
 
     const QString view = tr("View");
     r->add(ui->actionZoom_In, view, {key(Qt::CTRL | Qt::Key_Equal), key(Qt::CTRL | Qt::Key_Plus)},

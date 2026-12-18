@@ -11,6 +11,7 @@
 #include "core/annoshape.h"
 #include "core/appsettings.h"
 #include "core/frameannotations.h"
+#include "core/framesearch.h"
 #include "io/datasetimporter.h"
 #include "io/formatregistry.h"
 #include "trackers/trackcontroller.h"
@@ -196,6 +197,22 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     menuNavigate->addAction(ui->actionPrevious_Frame);
     menuNavigate->addAction(ui->actionNext_Frame);
     menuNavigate->addAction(actionPlayPause);
+    menuNavigate->addSeparator();
+    const auto navigationAction = [this, menuNavigate](const QString &text, const char *name,
+                                                      auto handler) {
+        auto *action = new QAction(text, this);
+        action->setObjectName(QString::fromLatin1(name));
+        connect(action, &QAction::triggered, this, handler);
+        menuNavigate->addAction(action);
+        return action;
+    };
+    navigationAction(tr("Next Unannotated Frame"), "actionNext_Unannotated",
+                     [this] { jumpToUnannotated(1); });
+    navigationAction(tr("Previous Unannotated Frame"), "actionPrevious_Unannotated",
+                     [this] { jumpToUnannotated(-1); });
+    navigationAction(tr("Next Keyframe"), "actionNext_Keyframe", [this] { jumpToKeyframe(1); });
+    navigationAction(tr("Previous Keyframe"), "actionPrevious_Keyframe",
+                     [this] { jumpToKeyframe(-1); });
     menuBar()->insertMenu(ui->menuAI->menuAction(), menuNavigate);
 
     // ---- selection, clipboard and class keys --------------------------------
@@ -436,6 +453,10 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     codeActions.deleteSelected = findChild<QAction *>(QStringLiteral("actionDelete_Selected"));
     for (int n = 1; n <= 9; ++n)
         codeActions.classKeys.append(findChild<QAction *>(QStringLiteral("actionUse_Class_%1").arg(n)));
+    codeActions.nextUnannotated = findChild<QAction *>(QStringLiteral("actionNext_Unannotated"));
+    codeActions.previousUnannotated = findChild<QAction *>(QStringLiteral("actionPrevious_Unannotated"));
+    codeActions.nextKeyframe = findChild<QAction *>(QStringLiteral("actionNext_Keyframe"));
+    codeActions.previousKeyframe = findChild<QAction *>(QStringLiteral("actionPrevious_Keyframe"));
     registerMainWindowActions(actionRegistry, ui, codeActions);
 
     // ---- unsaved-changes tracking ------------------------------------------
@@ -830,6 +851,8 @@ void PicAnnotate::displayCurrentFrame()
     ui->graphicsView->setImage(frame);
     statusInfo->setImageSize(frame.size());
     framePanel->setCurrentFrame(project.currentIndex());
+    // Decode the frames likely to be wanted next while the user looks at this one.
+    project.prefetchAround(project.currentIndex());
     frameNavigator->setCurrentFrame(project.currentIndex());
     refreshShapes();
     updateFrameDoneAction();
@@ -877,6 +900,7 @@ void PicAnnotate::refreshPredictions()
 void PicAnnotate::onFrameAnnotationsChanged(int frameIndex)
 {
     framePanel->frameChanged(frameIndex);
+    scheduleTimelineMarkers();
 
     // Undo can target a frame the user has navigated away from; only redraw when
     // the change touches what is on screen.
@@ -971,6 +995,7 @@ void PicAnnotate::onTracksChanged()
     // whether the current frame was affected.
     refreshShapes();
     framePanel->allFramesChanged();
+    scheduleTimelineMarkers();
 }
 
 void PicAnnotate::onSourceOpened()
@@ -984,6 +1009,7 @@ void PicAnnotate::onSourceOpened()
     hiddenShapeKeys.clear();
     framePanel->resetSource();
     frameNavigator->setFrameCount(project.frameCount());
+    scheduleTimelineMarkers();
     frameNavigator->setPlaybackFps(project.frameRate());
     labelPanel->refresh();
     // History from the previous source would undo into annotations that no
@@ -2053,6 +2079,7 @@ void PicAnnotate::applyDisplaySettings()
     ui->graphicsView->setShowPointNames(showNames);
     ui->graphicsView->setWheelAction(AppSettings::wheelAction());
     ui->graphicsView->setClampToImage(AppSettings::clampShapesToImage());
+    project.frameCache().setBudgetBytes(qint64(AppSettings::frameCacheMegabytes()) * 1024 * 1024);
 }
 
 // ---------------------------------------------------------------------------
@@ -2426,6 +2453,47 @@ void PicAnnotate::applyClassKey(int number)
                           .arg(skipped)
                     : tr("Set %1 shape(s) to %2.").arg(selected.size()).arg(label.name),
         3000);
+}
+
+void PicAnnotate::jumpToUnannotated(int step)
+{
+    if (!project.hasSource())
+        return;
+    const int frame = FrameSearch::nextUnannotated(project, project.currentIndex(), step);
+    if (frame < 0) {
+        statusBar()->showMessage(step > 0 ? tr("No unannotated frame after this one.")
+                                          : tr("No unannotated frame before this one."), 3000);
+        return;
+    }
+    onFrameRequested(frame);
+}
+
+void PicAnnotate::jumpToKeyframe(int step)
+{
+    if (!project.hasSource())
+        return;
+    const int frame = FrameSearch::nextKeyframe(project, project.currentIndex(), step);
+    if (frame < 0) {
+        statusBar()->showMessage(step > 0 ? tr("No keyframe after this one.")
+                                          : tr("No keyframe before this one."), 3000);
+        return;
+    }
+    onFrameRequested(frame);
+}
+
+void PicAnnotate::scheduleTimelineMarkers()
+{
+    if (timelineMarkersPending)
+        return;
+    timelineMarkersPending = true;
+    QTimer::singleShot(0, this, &PicAnnotate::updateTimelineMarkers);
+}
+
+void PicAnnotate::updateTimelineMarkers()
+{
+    timelineMarkersPending = false;
+    frameNavigator->setMarkers(FrameSearch::framesWithOwnShapes(project),
+                               FrameSearch::allKeyframes(project));
 }
 
 void PicAnnotate::copySelection()

@@ -25,6 +25,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     , m_wheelAction(new QComboBox(this))
     , m_clampShapes(new QCheckBox(tr("Keep shapes inside the image"), this))
     , m_askClass(new QCheckBox(tr("Ask for the class after drawing each shape"), this))
+    , m_frameCache(new QSpinBox(this))
     , m_confidence(new QDoubleSpinBox(this))
     , m_nms(new QDoubleSpinBox(this))
     , m_provider(new QComboBox(this))
@@ -77,6 +78,13 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     m_wheelAction->setToolTip(tr("Pan with Space+drag or the middle mouse button in every mode."));
     auto *wheelForm = new QFormLayout;
     wheelForm->addRow(tr("Mouse wheel:"), m_wheelAction);
+    m_frameCache->setRange(AppSettings::kMinFrameCacheMb, AppSettings::kMaxFrameCacheMb);
+    m_frameCache->setSingleStep(128);
+    m_frameCache->setSuffix(tr(" MB"));
+    m_frameCache->setToolTip(tr("Decoded frames kept in memory, so stepping back and forth does "
+                                "not decode them again. A 1080p frame takes about 8 MB, a 4K "
+                                "frame about 33 MB."));
+    wheelForm->addRow(tr("Frame cache:"), m_frameCache);
     canvasLayout->addLayout(wheelForm);
 
     // --- detection -----------------------------------------------------------
@@ -140,6 +148,7 @@ void PreferencesDialog::load()
     m_restoreLayout->setChecked(AppSettings::restoreLayoutOnStart());
     m_clampShapes->setChecked(AppSettings::clampShapesToImage());
     m_askClass->setChecked(AppSettings::askClassAfterDrawing());
+    m_frameCache->setValue(AppSettings::frameCacheMegabytes());
     const int wheelIndex = m_wheelAction->findData(static_cast<int>(AppSettings::wheelAction()));
     m_wheelAction->setCurrentIndex(wheelIndex >= 0 ? wheelIndex : 0);
 
@@ -163,6 +172,7 @@ void PreferencesDialog::accept()
     AppSettings::setRestoreLayoutOnStart(m_restoreLayout->isChecked());
     AppSettings::setClampShapesToImage(m_clampShapes->isChecked());
     AppSettings::setAskClassAfterDrawing(m_askClass->isChecked());
+    AppSettings::setFrameCacheMegabytes(m_frameCache->value());
     AppSettings::setWheelAction(
         static_cast<AppSettings::WheelAction>(m_wheelAction->currentData().toInt()));
 

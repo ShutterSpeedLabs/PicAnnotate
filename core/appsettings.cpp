@@ -15,6 +15,7 @@ const char *kRestoreLayout = "ui/restoreLayout";
 const char *kWheelAction = "canvas/wheelAction";
 const char *kClampShapes = "canvas/clampShapesToImage";
 const char *kAskClass = "canvas/askClassAfterDrawing";
+const char *kFrameCacheMb = "performance/frameCacheMegabytes";
 const char *kDetectorConfidence = "ai/detectorConfidence";
 const char *kDetectorNms = "ai/detectorNmsThreshold";
 
@@ -45,6 +46,21 @@ double readClampedDouble(const char *key, double fallback, double lo, double hi)
 } // namespace
 
 namespace AppSettings {
+
+int frameCacheMegabytes()
+{
+    QSettings settings;
+    bool ok = false;
+    const int value = settings.value(QLatin1String(kFrameCacheMb), 512).toInt(&ok);
+    return ok ? std::clamp(value, kMinFrameCacheMb, kMaxFrameCacheMb) : 512;
+}
+
+void setFrameCacheMegabytes(int megabytes)
+{
+    QSettings settings;
+    settings.setValue(QLatin1String(kFrameCacheMb),
+                      std::clamp(megabytes, kMinFrameCacheMb, kMaxFrameCacheMb));
+}
 
 bool askClassAfterDrawing()
 {

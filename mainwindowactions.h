@@ -25,6 +25,10 @@ struct CodeActions
     QAction *repeatPrevious = nullptr;
     QAction *deleteSelected = nullptr;
     QList<QAction *> classKeys;   // "Use class 1".."Use class 9"
+    QAction *nextUnannotated = nullptr;
+    QAction *previousUnannotated = nullptr;
+    QAction *nextKeyframe = nullptr;
+    QAction *previousKeyframe = nullptr;
 };
 
 // The table of every main-window command: category, default shortcuts and

@@ -1,6 +1,7 @@
 #ifndef PROJECT_H
 #define PROJECT_H
 
+#include "framecache.h"
 #include "framesource.h"
 #include "frameannotations.h"
 #include "labelschema.h"
@@ -81,6 +82,12 @@ public:
 
     QImage currentFrame() const;
     QImage frameAt(int index) const;
+
+    // Decodes the frames likely to be wanted next in the background: the next
+    // two, and for an image folder the previous one too (stepping back in a
+    // video costs a seek, which would compete with the frame being shown).
+    void prefetchAround(int index);
+    FrameCache &frameCache() { return *m_frames; }
     QString currentLabel() const;
     QString frameLabel(int index) const;
     QString framePath(int index) const;
@@ -173,7 +180,10 @@ private:
     // Folds those into real tracks, one keyframe per frame, which is lossless.
     void migrateFrameShapesToTracks();
 
-    std::unique_ptr<FrameSource> m_source;
+    // Shared with the frame cache's prefetch thread, which may still be
+    // decoding from a source the project has just replaced.
+    std::shared_ptr<FrameSource> m_source;
+    std::unique_ptr<FrameCache> m_frames = std::make_unique<FrameCache>();
     SourceKind m_sourceKind = SourceKind::None;
     QString m_sourcePath;
     int m_currentIndex = -1;

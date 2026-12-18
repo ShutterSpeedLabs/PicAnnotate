@@ -204,6 +204,14 @@ private:
     void repeatPreviousFrame();
     void applyClassKey(int number);
 
+    // ---- navigation (U11) -----------------------------------------------------
+    void jumpToUnannotated(int step);
+    void jumpToKeyframe(int step);
+    // Timeline marks are rebuilt once per event-loop turn, however many edits
+    // asked for it.
+    void scheduleTimelineMarkers();
+    void updateTimelineMarkers();
+
     // Sets every shape at `shapeIndices` on the current frame to `labelId`,
     // skipping shapes the class does not allow. One undo step. Returns how
     // many were skipped.
@@ -277,6 +285,8 @@ private:
     // Shapes copied with Ctrl+C, and the frame they came from.
     QVector<AnnoShape> shapeClipboard;
     int clipboardFrame = -1;
+
+    bool timelineMarkersPending = false;
 
     // Most recently used classes first, for the class picker.
     QList<int> recentLabelIds;

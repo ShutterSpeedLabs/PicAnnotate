@@ -51,6 +51,12 @@ enum class WheelAction { Zoom = 0, Scroll = 1, StepFrames = 2 };
 WheelAction wheelAction();
 void setWheelAction(WheelAction action);
 
+// Memory for decoded frames kept for quick stepping back and forth.
+int frameCacheMegabytes();
+void setFrameCacheMegabytes(int megabytes);
+inline constexpr int kMinFrameCacheMb = 64;
+inline constexpr int kMaxFrameCacheMb = 16384;
+
 // ---- window ---------------------------------------------------------------
 bool restoreLayoutOnStart();
 void setRestoreLayoutOnStart(bool restore);

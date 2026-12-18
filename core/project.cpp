@@ -65,6 +65,7 @@ bool Project::openFolder(const QString &path, QString *error)
         return false;
 
     m_source = std::move(source);
+    m_frames->setSource(m_source);
     m_sourceKind = SourceKind::Folder;
     m_sourcePath = path;
     m_currentIndex = 0;
@@ -80,6 +81,7 @@ bool Project::openImage(const QString &filePath, QString *error)
         return false;
 
     m_source = std::move(source);
+    m_frames->setSource(m_source);
     m_sourceKind = SourceKind::Image;
     m_sourcePath = filePath;
     m_currentIndex = 0;
@@ -95,6 +97,7 @@ bool Project::openImageList(const QString &folderPath, const QStringList &fileNa
         return false;
 
     m_source = std::move(source);
+    m_frames->setSource(m_source);
     m_sourceKind = SourceKind::Folder;
     m_sourcePath = folderPath;
     m_currentIndex = 0;
@@ -110,6 +113,7 @@ bool Project::openVideo(const QString &path, QString *error)
         return false;
 
     m_source = std::move(source);
+    m_frames->setSource(m_source);
     m_sourceKind = SourceKind::Video;
     m_sourcePath = path;
     m_currentIndex = 0;
@@ -229,7 +233,17 @@ QImage Project::frameAt(int index) const
 {
     if (!m_source || index < 0 || index >= m_source->frameCount())
         return QImage();
-    return m_source->frameAt(index);
+    return m_frames->frame(index);
+}
+
+void Project::prefetchAround(int index)
+{
+    if (!m_source)
+        return;
+    QVector<int> wanted{index + 1, index + 2};
+    if (m_sourceKind != SourceKind::Video)
+        wanted.append(index - 1);
+    m_frames->prefetch(wanted);
 }
 
 QString Project::currentLabel() const
