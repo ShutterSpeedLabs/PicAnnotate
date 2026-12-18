@@ -4,6 +4,7 @@
 #include "ai/autoannotator.h"
 #include "ai/clipcontroller.h"
 #include "ai/modelmanager.h"
+#include "ai/paligemmamaskencoder.h"
 #include "ai/predictioncontroller.h"
 #include "ai/predictionstore.h"
 #include "ai/samcontroller.h"
@@ -1866,7 +1867,23 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
         return;
     }
 
+    // PaliGemma "segment" samples need the mask encoder; load it up front so
+    // the dialog can say whether segmentation will be written.
+    std::shared_ptr<PaliGemmaMaskEncoder> maskEncoder;
+    if (const ModelSpec *spec = ModelManager::instance().selectedModel(ModelTask::MaskEncoder)) {
+        const QString path = ModelManager::instance().localPath(spec->id);
+        if (!path.isEmpty()) {
+            auto encoder = std::make_shared<PaliGemmaMaskEncoder>();
+            QString error;
+            if (encoder->load(path, &error))
+                maskEncoder = encoder;
+            else
+                statusBar()->showMessage(tr("PaliGemma mask encoder not loaded: %1").arg(error), 6000);
+        }
+    }
+
     ExportDatasetDialog dialog(project.isVideoSource(), this);
+    dialog.setMaskEncoderAvailable(maskEncoder != nullptr);
     if (dialog.exec() != QDialog::Accepted)
         return;
 
@@ -1875,6 +1892,11 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
         return;
 
     ExportOptions options = dialog.options();
+    if (maskEncoder) {
+        options.vlm.maskTokenizer = [maskEncoder](const QImage &mask64) {
+            return maskEncoder->encode(mask64);
+        };
+    }
 
     // Files a previous export left in the folder would be trained on alongside
     // the new ones, so they are replaced, but only with the user's say-so.

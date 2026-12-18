@@ -10,7 +10,8 @@
 
 namespace PaliGemmaSyntax {
 
-// "<loc0123>": a normalised coordinate on PaliGemma's 1024-step grid.
+// "<loc0123>": a normalised coordinate on PaliGemma's 1024-step grid,
+// round(v * 1023) as in PaliGemma's own training data.
 QString loc(double normalised);
 
 // The four tokens of a box, y before x: ymin, xmin, ymax, xmax.

@@ -16,9 +16,9 @@ namespace PaliGemmaSyntax {
 
 QString loc(double normalised)
 {
-    // The bin a coordinate falls in, so decoding with value / 1024 (as
-    // PaliGemma's own tools do) lands at the start of that bin.
-    const int value = std::clamp(int(std::floor(normalised * 1024.0)), 0, 1023);
+    // As big_vision made PaliGemma's training data: round(v * 1023), rounding
+    // halves to even like tf.round, clipped to the 1024 tokens.
+    const int value = std::clamp(int(std::nearbyint(normalised * 1023.0)), 0, 1023);
     return QStringLiteral("<loc%1>").arg(value, 4, 10, QLatin1Char('0'));
 }
 

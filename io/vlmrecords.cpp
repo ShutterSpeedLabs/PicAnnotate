@@ -314,11 +314,13 @@ QVector<Record> recordsForFrame(const QVector<AnnoShape> &shapes,
 
 QImage maskCrop64(const QVector<QPointF> &polygon, const Box &box, const QSize &imageSize)
 {
-    // The box in pixels, at least one pixel each way.
-    const double x0 = box.xmin * imageSize.width();
-    const double y0 = box.ymin * imageSize.height();
-    const int w = std::max(1, int(std::ceil(box.xmax * imageSize.width() - x0)));
-    const int h = std::max(1, int(std::ceil(box.ymax * imageSize.height() - y0)));
+    // The crop window as big_vision computes it for PaliGemma: each edge at
+    // round(size * coordinate), halves to even, end exclusive. At least one
+    // pixel each way.
+    const int x0 = int(std::nearbyint(box.xmin * imageSize.width()));
+    const int y0 = int(std::nearbyint(box.ymin * imageSize.height()));
+    const int w = std::max(1, int(std::nearbyint(box.xmax * imageSize.width())) - x0);
+    const int h = std::max(1, int(std::nearbyint(box.ymax * imageSize.height())) - y0);
 
     QImage crop(w, h, QImage::Format_ARGB32_Premultiplied);
     crop.fill(Qt::black);
@@ -332,16 +334,10 @@ QImage maskCrop64(const QVector<QPointF> &polygon, const Box &box, const QSize &
     painter.drawPolygon(pixels);
     painter.end();
 
-    // Resized smoothly and thresholded again, so the 64x64 mask follows the
-    // outline instead of a nearest-neighbour staircase.
-    QImage small = crop.scaled(64, 64, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
-                       .convertToFormat(QImage::Format_Grayscale8);
-    for (int y = 0; y < small.height(); ++y) {
-        uchar *line = small.scanLine(y);
-        for (int x = 0; x < small.width(); ++x)
-            line[x] = line[x] >= 128 ? 255 : 0;
-    }
-    return small;
+    // Smooth (antialiased) resize, kept soft: big_vision feeds the encoder the
+    // filtered values, not a re-thresholded mask.
+    return crop.scaled(64, 64, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+        .convertToFormat(QImage::Format_Grayscale8);
 }
 
 } // namespace Vlm

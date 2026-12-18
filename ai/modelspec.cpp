@@ -23,6 +23,7 @@ const TaskName kTaskNames[] = {
     {ModelTask::ClipImage,      "clip-image"},
     {ModelTask::ClipText,       "clip-text"},
     {ModelTask::Classification, "classification"},
+    {ModelTask::MaskEncoder,    "mask-encoder"},
 };
 
 } // namespace
@@ -46,6 +47,7 @@ QString modelTaskDisplayName(ModelTask task)
     case ModelTask::ClipImage:      return QObject::tr("CLIP image encoder");
     case ModelTask::ClipText:       return QObject::tr("CLIP text encoder");
     case ModelTask::Classification: return QObject::tr("Classification");
+    case ModelTask::MaskEncoder:    return QObject::tr("PaliGemma mask encoder");
     case ModelTask::Unknown:        break;
     }
     return QObject::tr("Unknown");

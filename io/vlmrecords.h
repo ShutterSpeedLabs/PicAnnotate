@@ -113,7 +113,8 @@ QStringList classesInUse(const QVector<QVector<AnnoShape>> &shapesPerFrame,
 using MaskTokenizer = std::function<std::optional<QVector<int>>(const QImage &mask64)>;
 
 // Rasterises a normalised polygon over the box and returns the 64x64 crop the
-// tokenizer expects.
+// tokenizer expects: grayscale, antialiased (values between 0 and 255 along
+// the outline), cropped the way PaliGemma's training data was.
 QImage maskCrop64(const QVector<QPointF> &polygon, const Box &box, const QSize &imageSize);
 
 } // namespace Vlm

@@ -192,6 +192,18 @@
     },
 
     {
+      "id": "paligemma-mask-encoder",
+      "displayName": "PaliGemma mask encoder (VQ-VAE)",
+      "description": "Turns object outlines into PaliGemma's 16 <seg> tokens when exporting a PaliGemma segmentation dataset. A few megabytes; runs on the CPU, no ONNX Runtime needed.",
+      "task": "mask-encoder",
+      "runtime": "opencv-dnn",
+      "fileName": "paligemma-mask-encoder.pgvq",
+      "license": "Gemma Terms of Use",
+      "licenseUrl": "https://ai.google.dev/gemma/terms",
+      "sourceHint": "1. Download Google's checkpoint:\n   https://storage.googleapis.com/big_vision/paligemma/vae-oid.npz\n2. Convert it (needs Python with numpy):\n   python tools/paligemma_mask_encoder.py convert vae-oid.npz paligemma-mask-encoder.pgvq\n3. Use \"Locate file\" here on paligemma-mask-encoder.pgvq."
+    },
+
+    {
       "id": "clip-vit-b32-image",
       "displayName": "CLIP ViT-B/32 — image encoder",
       "description": "Embeds a crop into CLIP's shared image/text space. Paired with the text encoder this classifies regions against your own class names, with no training. Full precision, 352 MB.",

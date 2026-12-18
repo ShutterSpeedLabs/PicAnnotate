@@ -37,6 +37,7 @@ const ModelTask kGroupedTasks[] = {
     ModelTask::ClipImage,
     ModelTask::ClipText,
     ModelTask::Classification,
+    ModelTask::MaskEncoder,
 };
 
 QString formatBytes(qint64 bytes)
@@ -112,7 +113,7 @@ public:
                                       : m_file->text();
             const QString path = QFileDialog::getOpenFileName(
                 this, QStringLiteral("Select model file"), start,
-                QStringLiteral("ONNX models (*.onnx);;All files (*)"));
+                QStringLiteral("Model files (*.onnx *.pgvq);;All files (*)"));
             if (!path.isEmpty()) {
                 RecentPaths::remember(RecentPaths::Models, path);
                 m_file->setText(path);
@@ -489,7 +490,7 @@ void ModelManagerDialog::onLocateClicked()
     const QString path = QFileDialog::getOpenFileName(
         this, QStringLiteral("Locate %1").arg(spec->displayName),
         RecentPaths::dir(RecentPaths::Models, ModelManager::downloadDirectory()),
-        QStringLiteral("ONNX models (*.onnx);;All files (*)"));
+        QStringLiteral("Model files (*.onnx *.pgvq);;All files (*)"));
     if (path.isEmpty())
         return;
     RecentPaths::remember(RecentPaths::Models, path);

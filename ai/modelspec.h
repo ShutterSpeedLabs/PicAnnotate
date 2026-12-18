@@ -20,6 +20,7 @@ enum class ModelTask {
     ClipImage,      // image -> embedding
     ClipText,       // token ids -> embedding
     Classification, // crop -> class scores over a fixed label set
+    MaskEncoder,    // object mask -> PaliGemma <seg> codes, for dataset export
     Unknown
 };
 
