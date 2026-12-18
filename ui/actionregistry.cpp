@@ -1,7 +1,10 @@
 #include "actionregistry.h"
 
 #include <QAction>
+#include <QColor>
 #include <QIcon>
+#include <QPainter>
+#include <QPixmap>
 #include <QRegularExpression>
 #include <QSettings>
 
@@ -109,6 +112,22 @@ void ActionRegistry::refreshToolTip(QAction *action) const
 QIcon ActionRegistry::icon(const QString &name)
 {
     return QIcon(QStringLiteral(":/icons/%1.svg").arg(name));
+}
+
+QIcon ActionRegistry::tintedIcon(const QString &name, const QColor &color)
+{
+    QIcon tinted;
+    for (const int size : {16, 32}) {
+        QPixmap pixmap = icon(name).pixmap(size, size);
+        if (pixmap.isNull())
+            continue;
+        QPainter painter(&pixmap);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        painter.fillRect(pixmap.rect(), color);
+        painter.end();
+        tinted.addPixmap(pixmap);
+    }
+    return tinted;
 }
 
 QString ActionRegistry::plainText(const QAction *action)

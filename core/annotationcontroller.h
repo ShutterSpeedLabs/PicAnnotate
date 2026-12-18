@@ -54,6 +54,7 @@ public:
     void setTrackOutside(int trackId, int frameIndex, bool outside);
     void setTrackOccluded(int trackId, int frameIndex, bool occluded);
     void setTrackLabel(int trackId, int labelId);
+    void setTrackLocked(int trackId, bool locked);
     void deleteTrack(int trackId);
 
     // Converts a frame shape into a one-keyframe track, so an object first drawn

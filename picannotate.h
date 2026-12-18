@@ -4,6 +4,7 @@
 #include <QMainWindow>
 #include <QPointF>
 #include <QRectF>
+#include <QSet>
 #include <QStringListModel>
 #include <QVector>
 
@@ -21,7 +22,9 @@ class AnnotationController;
 class AutoAnnotator;
 class ClipController;
 class LabelPanel;
+class FrameListPanel;
 class FrameNavigator;
+class ShapeTablePanel;
 class PredictionController;
 class PredictionPanel;
 class PredictionStore;
@@ -98,9 +101,9 @@ private slots:
     void onEndTrackRequested(int trackId, int frameIndex);
     void onToggleOutsideRequested(int trackId, int frameIndex);
     void onToggleOccludedRequested(int trackId, int frameIndex);
-    void onFileListContextMenuRequested(const QPoint &pos);
-    void onFileListItemClicked(const QModelIndex &index);
-    void onAnnotationListItemClicked(const QModelIndex &index);
+    void onFrameListContextMenu(int frameIndex, const QPoint &globalPos);
+    void onShapeVisibilityToggled(int shapeIndex);
+    void onShapeLockToggled(int shapeIndex);
     void onCurrentLabelChanged(int labelId);
     void onRemoveClassRequested(int labelId);
     void onLabelSchemaChanged();
@@ -211,10 +214,9 @@ private:
     int labelForNewShape(ShapeType type);
     void noteLabelUsed(int labelId);
 
-    // Frame-list text for one frame: its file name, prefixed with a check mark
-    // once the frame is marked done.
-    QString fileListEntry(int frameIndex) const;
-    void refreshFileListRow(int frameIndex);
+    // Hide state is per shape on a frame, and per track across frames.
+    static QString hideKey(const AnnoShape &shape);
+    QSet<int> hiddenIndicesFor(const QVector<AnnoShape> &shapes) const;
     void updateFrameDoneAction();
     void refreshTrackPanel();
     void refreshPredictions();
@@ -244,8 +246,11 @@ private:
 
     Ui::PicAnnotate *ui;
     Project project;
-    QStringListModel fileListModel;
-    QStringListModel annotationListModel;
+    FrameListPanel *framePanel = nullptr;
+    ShapeTablePanel *shapeTable = nullptr;
+
+    // Shapes hidden from the canvas this session (see hideKey()).
+    QSet<QString> hiddenShapeKeys;
     AnnotationController *annotations;
     LabelPanel *labelPanel;
     FrameNavigator *frameNavigator;

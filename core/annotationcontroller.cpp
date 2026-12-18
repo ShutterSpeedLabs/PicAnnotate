@@ -289,6 +289,18 @@ void AnnotationController::setTrackLabel(int trackId, int labelId)
     pushTrackState(trackId, updated, QStringLiteral("Change track label"));
 }
 
+void AnnotationController::setTrackLocked(int trackId, bool locked)
+{
+    const AnnoTrack *existing = m_project->tracks().track(trackId);
+    if (!existing || existing->isLocked() == locked)
+        return;
+
+    AnnoTrack updated = *existing;
+    updated.setLocked(locked);
+    pushTrackState(trackId, updated, locked ? QStringLiteral("Lock track")
+                                            : QStringLiteral("Unlock track"));
+}
+
 void AnnotationController::deleteTrack(int trackId)
 {
     if (!m_project->tracks().track(trackId))

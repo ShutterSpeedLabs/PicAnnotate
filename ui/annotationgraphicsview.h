@@ -9,6 +9,7 @@
 #include "../core/labelschema.h"
 
 #include <QImage>
+#include <QSet>
 
 class QGraphicsItem;
 class QGraphicsPixmapItem;
@@ -36,6 +37,7 @@ public:
     };
 
     explicit AnnotationGraphicsView(QWidget *parent = nullptr);
+    ~AnnotationGraphicsView() override;
 
     void setImage(const QImage &image);
     void setShapes(const QVector<AnnoShape> &shapes, const LabelSchema &schema);
@@ -106,6 +108,10 @@ public:
     int selectedShapeIndex() const;
     void selectShape(int shapeIndex);
 
+    // Shapes the canvas should not draw (hidden in the shapes table, or of a
+    // hidden class). Hidden shapes cannot be clicked either.
+    void setHiddenShapeIndices(const QSet<int> &shapeIndices);
+
     // Every selected shape, ascending.
     QVector<int> selectedShapeIndices() const;
     void selectShapes(const QVector<int> &shapeIndices);
@@ -126,6 +132,9 @@ signals:
     void shapeRotationChanged(int shapeIndex, double degrees);
     void multiPointShapeGeometryChanged(int shapeIndex, const QVector<QPointF> &points);
     void shapeVisibilityChanged(int shapeIndex, const QVector<int> &visibility);
+    // The canvas selection changed (click, rubber band, Ctrl+A ...).
+    void selectionChanged(const QVector<int> &shapeIndices);
+
     // Delete pressed with these shapes selected, ascending.
     void deleteRequested(const QVector<int> &shapeIndices);
 
@@ -259,6 +268,7 @@ private:
     bool m_showPointNames = false;
     bool m_showShapeLabels = true;
     bool m_shapesVisible = true;
+    QSet<int> m_hiddenShapeIndices;
 
     // While set, the image is refitted on every resize. The first fit happens
     // during construction when the viewport is still tiny, so without this the

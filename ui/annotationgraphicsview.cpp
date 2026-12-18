@@ -52,11 +52,24 @@ AnnotationGraphicsView::AnnotationGraphicsView(QWidget *parent)
     viewport()->setMouseTracking(true);
     setFocusPolicy(Qt::StrongFocus);
 
+    connect(m_scene, &QGraphicsScene::selectionChanged, this,
+            [this] { emit selectionChanged(selectedShapeIndices()); });
+
     // Polygon hit areas are a few screen pixels wide, so they change with zoom.
     connect(this, &AnnotationGraphicsView::zoomChanged, this, [this] {
         for (MultiPointShapeItem *item : std::as_const(m_multiPointShapeItems))
             item->viewScaleChanged();
     });
+}
+
+AnnotationGraphicsView::~AnnotationGraphicsView()
+{
+    // The scene is a child and is deleted after this body runs. As it deletes
+    // its items it emits selectionChanged for each selected one, and answering
+    // that would walk item lists that already point at freed items.
+    m_scene->disconnect(this);
+    m_rectShapeItems.clear();
+    m_multiPointShapeItems.clear();
 }
 
 void AnnotationGraphicsView::setClampToImage(bool clamp)
@@ -292,6 +305,7 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
             }
             item->setShapeIndex(i);
             item->setBounds(editBounds());
+            item->setLocked(shape.isLocked());
             item->setLabelVisible(m_showShapeLabels);
             item->setLabelText(labelTextForShape(shape, schema));
             rects.append(item);
@@ -331,6 +345,7 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
             m_scene->addItem(item);
         }
         item->setShapeIndex(i);
+        item->setLocked(shape.isLocked());
         multis.append(item);
     }
 
@@ -370,15 +385,27 @@ void AnnotationGraphicsView::setShapesVisible(bool visible)
     applyDisplayOptions();
 }
 
+void AnnotationGraphicsView::setHiddenShapeIndices(const QSet<int> &shapeIndices)
+{
+    m_hiddenShapeIndices = shapeIndices;
+    applyDisplayOptions();
+}
+
 void AnnotationGraphicsView::applyDisplayOptions()
 {
     for (RectShapeItem *item : m_rectShapeItems) {
         item->setLabelVisible(m_showShapeLabels);
-        item->setVisible(m_shapesVisible);
+        const bool visible = m_shapesVisible && !m_hiddenShapeIndices.contains(item->shapeIndex());
+        if (!visible)
+            item->setSelected(false);
+        item->setVisible(visible);
     }
     for (MultiPointShapeItem *item : m_multiPointShapeItems) {
         item->setLabelVisible(m_showShapeLabels);
-        item->setVisible(m_shapesVisible);
+        const bool visible = m_shapesVisible && !m_hiddenShapeIndices.contains(item->shapeIndex());
+        if (!visible)
+            item->setSelected(false);
+        item->setVisible(visible);
     }
 }
 

@@ -78,6 +78,8 @@ SOURCES += \
     mainwindowactions.cpp \
     ui/actionregistry.cpp \
     ui/classpicker.cpp \
+    ui/framelistpanel.cpp \
+    ui/shapetablepanel.cpp \
     ui/rectshapeitem.cpp \
     ui/shortcutsdialog.cpp \
     ui/statusinfo.cpp \
@@ -149,6 +151,8 @@ HEADERS += \
     ui/actionregistry.h \
     ui/canvasutil.h \
     ui/classpicker.h \
+    ui/framelistpanel.h \
+    ui/shapetablepanel.h \
     ui/rectshapeitem.h \
     ui/shortcutsdialog.h \
     ui/statusinfo.h \

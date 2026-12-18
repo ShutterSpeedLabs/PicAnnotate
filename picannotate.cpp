@@ -20,6 +20,7 @@
 #include "ui/classpicker.h"
 #include "ui/datasetwizard.h"
 #include "ui/exportdatasetdialog.h"
+#include "ui/framelistpanel.h"
 #include "ui/framenavigator.h"
 #include "ui/importdatasetdialog.h"
 #include "ui/labelpanel.h"
@@ -27,6 +28,7 @@
 #include "ui/predictionpanel.h"
 #include "ui/preferencesdialog.h"
 #include "ui/recentpaths.h"
+#include "ui/shapetablepanel.h"
 #include "ui/shortcutsdialog.h"
 #include "ui/statusinfo.h"
 #include "ui/theme.h"
@@ -106,6 +108,16 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     , autoSaveTimer(new QTimer(this))
 {
     ui->setupUi(this);
+
+    // The Frames and Shapes docks get richer widgets than the .ui's plain lists.
+    framePanel = new FrameListPanel(&project, predictionStore, this);
+    ui->dockFilesLayout->replaceWidget(ui->listViewFiles, framePanel);
+    delete ui->listViewFiles;
+    ui->listViewFiles = nullptr;
+    shapeTable = new ShapeTablePanel(this);
+    ui->dockAnnotationsLayout->replaceWidget(ui->listViewClass, shapeTable);
+    delete ui->listViewClass;
+    ui->listViewClass = nullptr;
 
     setupDocks();
     labelPanel->setLabelSchema(&project.labelSchema());
@@ -384,20 +396,26 @@ PicAnnotate::PicAnnotate(QWidget *parent)
 
     // F2 as well as Ctrl+E: the usual "rename the selected thing" key.
 
-    ui->listViewFiles->setContextMenuPolicy(Qt::CustomContextMenu);
-    connect(ui->listViewFiles, &QListView::customContextMenuRequested,
-            this, &PicAnnotate::onFileListContextMenuRequested);
-    connect(ui->listViewFiles, &QListView::clicked, this, &PicAnnotate::onFileListItemClicked);
+    connect(framePanel, &FrameListPanel::frameActivated, this, &PicAnnotate::onFrameRequested);
+    connect(framePanel, &FrameListPanel::contextMenuRequested, this,
+            &PicAnnotate::onFrameListContextMenu);
 
-    ui->listViewClass->setModel(&annotationListModel);
-    connect(ui->listViewClass, &QListView::clicked, this, &PicAnnotate::onAnnotationListItemClicked);
-    // Double-click relabels: the same thing Ctrl+E does, reached the way a list
-    // of things normally offers to edit one of them.
-    connect(ui->listViewClass, &QListView::doubleClicked, this,
-            [this](const QModelIndex &index) {
-                onAnnotationListItemClicked(index);
-                on_actionEdit_Label_triggered();
-            });
+    // The shapes table and the canvas share one selection.
+    connect(shapeTable, &ShapeTablePanel::selectionChanged, ui->graphicsView,
+            &AnnotationGraphicsView::selectShapes);
+    connect(ui->graphicsView, &AnnotationGraphicsView::selectionChanged, shapeTable,
+            &ShapeTablePanel::setSelectedRows);
+    // Double-click relabels: the same thing Ctrl+E does.
+    connect(shapeTable, &ShapeTablePanel::editRequested, this, [this](int row) {
+        ui->graphicsView->selectShapes({row});
+        on_actionEdit_Label_triggered();
+    });
+    connect(shapeTable, &ShapeTablePanel::visibilityToggled, this,
+            &PicAnnotate::onShapeVisibilityToggled);
+    connect(shapeTable, &ShapeTablePanel::lockToggled, this, &PicAnnotate::onShapeLockToggled);
+    connect(labelPanel, &LabelPanel::hiddenClassesChanged, this, [this] { refreshShapes(); });
+    connect(predictionStore, &PredictionStore::storeCleared, framePanel,
+            &FrameListPanel::allFramesChanged);
 
     setupPanelsMenu();
 
@@ -471,12 +489,12 @@ void PicAnnotate::setupDocks()
     for (QWidget *panel : {static_cast<QWidget *>(labelPanel),
                            static_cast<QWidget *>(trackPanel),
                            static_cast<QWidget *>(predictionPanel),
-                           static_cast<QWidget *>(ui->listViewClass),
-                           static_cast<QWidget *>(ui->listViewFiles)}) {
+                           static_cast<QWidget *>(shapeTable),
+                           static_cast<QWidget *>(framePanel)}) {
         panel->setMinimumWidth(kPanelMinWidth);
     }
-    ui->listViewClass->setMinimumHeight(60);
-    ui->listViewFiles->setMinimumHeight(60);
+    shapeTable->setMinimumHeight(60);
+    framePanel->setMinimumHeight(60);
     ui->graphicsView->setMinimumSize(320, 240);
 
     labelDock = new QDockWidget(QStringLiteral("Labels"), this);
@@ -811,6 +829,7 @@ void PicAnnotate::displayCurrentFrame()
     const QImage frame = project.currentFrame();
     ui->graphicsView->setImage(frame);
     statusInfo->setImageSize(frame.size());
+    framePanel->setCurrentFrame(project.currentIndex());
     frameNavigator->setCurrentFrame(project.currentIndex());
     refreshShapes();
     updateFrameDoneAction();
@@ -828,28 +847,12 @@ void PicAnnotate::refreshShapes()
     // which is what the edit handlers address.
     const QVector<AnnoShape> shapes = project.resolvedShapes(project.currentIndex());
     ui->graphicsView->setShapes(shapes, project.labelSchema());
+    const QSet<int> hidden = hiddenIndicesFor(shapes);
+    ui->graphicsView->setHiddenShapeIndices(hidden);
     statusInfo->setShapeCount(shapes.size());
 
-    QStringList entries;
-    entries.reserve(shapes.size());
-    for (int i = 0; i < shapes.size(); ++i) {
-        const AnnoShape &shape = shapes.at(i);
-        const LabelClass *label = project.labelSchema().findClass(shape.labelId());
-
-        QString suffix;
-        if (shape.trackId() >= 0) {
-            suffix = QString(" · track %1%2")
-                         .arg(shape.trackId())
-                         .arg(shape.source() == ShapeSource::Interpolated ? " (interp)" : " (key)");
-        }
-
-        entries << QString("%1: %2 — %3%4")
-                       .arg(i)
-                       .arg(shapeTypeName(shape.type()))
-                       .arg(label ? label->name : "Unlabeled")
-                       .arg(suffix);
-    }
-    annotationListModel.setStringList(entries);
+    shapeTable->setShapes(shapes, project.labelSchema(), hidden);
+    shapeTable->setSelectedRows(ui->graphicsView->selectedShapeIndices());
 
     refreshTrackPanel();
     refreshPredictions();
@@ -873,7 +876,7 @@ void PicAnnotate::refreshPredictions()
 
 void PicAnnotate::onFrameAnnotationsChanged(int frameIndex)
 {
-    refreshFileListRow(frameIndex);
+    framePanel->frameChanged(frameIndex);
 
     // Undo can target a frame the user has navigated away from; only redraw when
     // the change touches what is on screen.
@@ -883,22 +886,55 @@ void PicAnnotate::onFrameAnnotationsChanged(int frameIndex)
     }
 }
 
-QString PicAnnotate::fileListEntry(int frameIndex) const
+QString PicAnnotate::hideKey(const AnnoShape &shape)
 {
-    const QString name = project.frameLabel(frameIndex);
-    if (project.annotationsAt(frameIndex).status() == ReviewStatus::Completed)
-        return QStringLiteral("\u2713 ") + name;
-    return name;
+    return shape.trackId() >= 0 ? QStringLiteral("track:%1").arg(shape.trackId()) : shape.id();
 }
 
-void PicAnnotate::refreshFileListRow(int frameIndex)
+QSet<int> PicAnnotate::hiddenIndicesFor(const QVector<AnnoShape> &shapes) const
 {
-    if (frameIndex < 0 || frameIndex >= fileListModel.rowCount())
+    const QSet<int> hiddenClasses = labelPanel->hiddenClassIds();
+    QSet<int> hidden;
+    for (int i = 0; i < shapes.size(); ++i) {
+        const AnnoShape &shape = shapes.at(i);
+        if (hiddenShapeKeys.contains(hideKey(shape)) || hiddenClasses.contains(shape.labelId()))
+            hidden.insert(i);
+    }
+    return hidden;
+}
+
+void PicAnnotate::onShapeVisibilityToggled(int shapeIndex)
+{
+    const QVector<AnnoShape> shapes = project.resolvedShapes(project.currentIndex());
+    if (shapeIndex < 0 || shapeIndex >= shapes.size())
         return;
-    const QModelIndex row = fileListModel.index(frameIndex);
-    const QString entry = fileListEntry(frameIndex);
-    if (fileListModel.data(row, Qt::DisplayRole).toString() != entry)
-        fileListModel.setData(row, entry);
+    const QString key = hideKey(shapes.at(shapeIndex));
+    if (hiddenShapeKeys.contains(key))
+        hiddenShapeKeys.remove(key);
+    else
+        hiddenShapeKeys.insert(key);
+    refreshShapes();
+}
+
+void PicAnnotate::onShapeLockToggled(int shapeIndex)
+{
+    const int frameIndex = project.currentIndex();
+    const QVector<AnnoShape> shapes = project.resolvedShapes(frameIndex);
+    if (shapeIndex < 0 || shapeIndex >= shapes.size())
+        return;
+    const AnnoShape &shape = shapes.at(shapeIndex);
+    const bool lock = !shape.isLocked();
+
+    // A track's shapes are one object across frames, so the track is locked.
+    const ShapeTarget target = project.shapeTargetAt(frameIndex, shapeIndex);
+    if (target.isTrackShape()) {
+        annotations->setTrackLocked(target.trackId, lock);
+        return;
+    }
+    AnnoShape updated = shape;
+    updated.setLocked(lock);
+    annotations->editShape(frameIndex, shapeIndex, updated,
+                           lock ? QStringLiteral("Lock shape") : QStringLiteral("Unlock shape"));
 }
 
 void PicAnnotate::updateFrameDoneAction()
@@ -934,6 +970,7 @@ void PicAnnotate::onTracksChanged()
     // A track edit can change any frame it spans, so there is no cheap test for
     // whether the current frame was affected.
     refreshShapes();
+    framePanel->allFramesChanged();
 }
 
 void PicAnnotate::onSourceOpened()
@@ -944,13 +981,8 @@ void PicAnnotate::onSourceOpened()
     clipController->cancel();
     samController->onSourceChanged();
 
-    QStringList entries;
-    const int frameCount = project.frameCount();
-    entries.reserve(frameCount);
-    for (int i = 0; i < frameCount; ++i)
-        entries << fileListEntry(i);
-    fileListModel.setStringList(entries);
-    ui->listViewFiles->setModel(&fileListModel);
+    hiddenShapeKeys.clear();
+    framePanel->resetSource();
     frameNavigator->setFrameCount(project.frameCount());
     frameNavigator->setPlaybackFps(project.frameRate());
     labelPanel->refresh();
@@ -1020,6 +1052,8 @@ void PicAnnotate::onLabelSchemaChanged()
     labelPanel->refresh();
     ui->graphicsView->setActiveLabelId(labelPanel->currentLabelId());
     refreshShapes();
+    framePanel->refreshClasses();
+    framePanel->allFramesChanged();
 }
 
 void PicAnnotate::setSourceActionsEnabled(bool enabled)
@@ -1048,7 +1082,7 @@ void PicAnnotate::setTrackingUiActive(bool active)
 
     // The frame list and the step actions move the playhead too, and the tracker
     // assumes it advances one frame at a time.
-    ui->listViewFiles->setEnabled(!active);
+    framePanel->setEnabled(!active);
     ui->actionNext_Frame->setEnabled(!active);
     ui->actionPrevious_Frame->setEnabled(!active);
 }
@@ -1072,7 +1106,7 @@ void PicAnnotate::setModelRunUiActive(bool active)
     // A batch run drives the decoder frame by frame, so anything that also moves
     // the playhead has to stand down — same contract as a tracking run.
     frameNavigator->setInteractionEnabled(!active);
-    ui->listViewFiles->setEnabled(!active);
+    framePanel->setEnabled(!active);
     ui->actionNext_Frame->setEnabled(!active);
     ui->actionPrevious_Frame->setEnabled(!active);
     ui->actionDetect_On_Frame->setEnabled(!active);
@@ -1152,6 +1186,7 @@ void PicAnnotate::onPredictionsChangedForFrame(int frameIndex)
         refreshPredictions();
     else
         predictionPanel->refresh();
+    framePanel->frameChanged(frameIndex);
 }
 
 void PicAnnotate::onAcceptPredictionRequested(int frameIndex, const QString &predictionId)
@@ -2156,19 +2191,16 @@ void PicAnnotate::on_actionCreate_Dataset_triggered()
     }
 }
 
-void PicAnnotate::onFileListContextMenuRequested(const QPoint &pos)
+void PicAnnotate::onFrameListContextMenu(int frameIndex, const QPoint &globalPos)
 {
-    const QModelIndex index = ui->listViewFiles->indexAt(pos);
-    if (!index.isValid())
+    if (frameIndex < 0 || frameIndex >= project.frameCount())
         return;
-
-    const int frameIndex = index.row();
 
     QMenu menu(this);
     QAction *deleteAction = menu.addAction("Delete Annotations for This Frame");
     deleteAction->setEnabled(project.hasAnnotations(frameIndex));
 
-    if (menu.exec(ui->listViewFiles->viewport()->mapToGlobal(pos)) != deleteAction)
+    if (menu.exec(globalPos) != deleteAction)
         return;
 
     const auto reply = QMessageBox::question(
@@ -2181,22 +2213,6 @@ void PicAnnotate::onFileListContextMenuRequested(const QPoint &pos)
     annotations->clearFrame(frameIndex);
 }
 
-void PicAnnotate::onFileListItemClicked(const QModelIndex &index)
-{
-    if (!index.isValid())
-        return;
-
-    if (project.goToFrame(index.row()))
-        displayCurrentFrame();
-}
-
-void PicAnnotate::onAnnotationListItemClicked(const QModelIndex &index)
-{
-    if (!index.isValid())
-        return;
-
-    ui->graphicsView->selectShape(index.row());
-}
 
 void PicAnnotate::onRectDrawn(const QRectF &imageRect)
 {
@@ -2292,11 +2308,24 @@ void PicAnnotate::onShapeVisibilityChanged(int shapeIndex, const QVector<int> &v
                            QStringLiteral("Change point visibility"));
 }
 
-void PicAnnotate::onDeleteRequested(const QVector<int> &shapeIndices)
+void PicAnnotate::onDeleteRequested(const QVector<int> &requested)
 {
+    const int frameIndex = project.currentIndex();
+    // Locked shapes stay: protecting them from a stray Delete is the point.
+    const QVector<AnnoShape> shapes = project.resolvedShapes(frameIndex);
+    QVector<int> shapeIndices;
+    int locked = 0;
+    for (int index : requested) {
+        if (index >= 0 && index < shapes.size() && shapes.at(index).isLocked())
+            ++locked;
+        else
+            shapeIndices.append(index);
+    }
+    if (locked > 0)
+        statusBar()->showMessage(tr("%n locked shape(s) kept. Unlock them in the Shapes panel to "
+                                    "delete.", nullptr, locked), 4000);
     if (shapeIndices.isEmpty())
         return;
-    const int frameIndex = project.currentIndex();
     if (shapeIndices.size() == 1) {
         annotations->deleteShape(frameIndex, shapeIndices.first());
         return;
@@ -2414,6 +2443,7 @@ void PicAnnotate::copySelection()
         AnnoShape shape = shapes.at(index);
         shape.setTrackId(-1);
         shape.setSource(ShapeSource::Manual);
+        shape.setLocked(false);
         QVariantMap attributes = shape.attributes();
         attributes.remove(QLatin1String(kOccludedAttribute));
         shape.setAttributes(attributes);
@@ -2488,8 +2518,10 @@ void PicAnnotate::repeatPreviousFrame()
         return;
     // The previous frame's own shapes; its tracks already continue onto this one.
     QVector<AnnoShape> shapes = std::as_const(project).annotationsAt(frameIndex - 1).shapes();
-    for (AnnoShape &shape : shapes)
+    for (AnnoShape &shape : shapes) {
         shape.setSource(ShapeSource::Manual);
+        shape.setLocked(false);
+    }
     if (shapes.isEmpty()) {
         statusBar()->showMessage(tr("The previous frame has no shapes of its own."), 3000);
         return;

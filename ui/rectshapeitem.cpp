@@ -165,7 +165,7 @@ void RectShapeItem::mousePressEvent(QGraphicsSceneMouseEvent *event)
     // Selection as the default handler does it: a plain click selects this box
     // alone, Ctrl+click toggles it.
     CanvasUtil::selectOnPress(this, event->modifiers());
-    m_dragMode = isSelected() ? hitTest(event->pos()) : DragMode::None;
+    m_dragMode = isSelected() && !m_locked ? hitTest(event->pos()) : DragMode::None;
     m_dragStartRect = rect();
     m_dragStartPos = event->pos();
     m_dragStartRotation = rotation();
@@ -309,6 +309,6 @@ void RectShapeItem::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
 
 void RectShapeItem::hoverMoveEvent(QGraphicsSceneHoverEvent *event)
 {
-    setCursor(cursorForDragMode(hitTest(event->pos())));
+    setCursor(m_locked ? Qt::ArrowCursor : cursorForDragMode(hitTest(event->pos())));
     QGraphicsRectItem::hoverMoveEvent(event);
 }

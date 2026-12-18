@@ -36,6 +36,9 @@ public:
     // only); empty means anywhere.
     void setBounds(const QRectF &bounds) { m_bounds = bounds; }
 
+    // A locked box can be selected but not moved, resized or rotated.
+    void setLocked(bool locked) { m_locked = locked; }
+
     // Class caption drawn above the box. An empty text removes it.
     //
     // A child QGraphicsSimpleTextItem rather than something painted in paint():
@@ -85,6 +88,7 @@ private:
     int m_shapeIndex;
     QString m_shapeId;
     QRectF m_bounds;
+    bool m_locked = false;
     QGraphicsSimpleTextItem *m_labelItem = nullptr;
     bool m_labelVisible = true;
     DragMode m_dragMode = DragMode::None;

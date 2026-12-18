@@ -1,6 +1,7 @@
 #ifndef LABELPANEL_H
 #define LABELPANEL_H
 
+#include <QSet>
 #include <QWidget>
 
 #include "../core/labelschema.h"
@@ -24,8 +25,12 @@ public:
     // currentLabelChanged). Unknown ids are ignored.
     void setCurrentLabelId(int id) { selectClass(id); }
 
+    // Classes whose checkbox is cleared: the canvas does not draw them.
+    QSet<int> hiddenClassIds() const { return m_hiddenClassIds; }
+
 signals:
     void labelsChanged();
+    void hiddenClassesChanged(const QSet<int> &hiddenIds);
     void currentLabelChanged(int labelId);
 
     // Removal is a request, not something this panel performs. Deleting a class
@@ -47,6 +52,8 @@ private:
     void updateButtonState();
 
     LabelSchema *m_schema = nullptr;
+    QSet<int> m_hiddenClassIds;
+    bool m_refreshing = false;
     QListWidget *m_listWidget;
     QPushButton *m_editButton;
     QPushButton *m_removeButton;

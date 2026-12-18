@@ -310,6 +310,8 @@ QJsonObject AnnoShape::toJson() const
         obj["rotation"] = m_rotation;
     if (!m_attributes.isEmpty())
         obj["attributes"] = QJsonObject::fromVariantMap(m_attributes);
+    if (m_locked)
+        obj["locked"] = true;
     return obj;
 }
 
@@ -344,6 +346,7 @@ AnnoShape AnnoShape::fromJson(const QJsonObject &obj)
     shape.m_source = sourceFromString(obj["source"].toString());
     shape.m_rotation = obj["rotation"].toDouble(0.0);
     shape.m_attributes = obj["attributes"].toObject().toVariantMap();
+    shape.m_locked = obj["locked"].toBool(false);
     shape.m_id = obj["id"].toString();
     shape.initIdentity();
     return shape;

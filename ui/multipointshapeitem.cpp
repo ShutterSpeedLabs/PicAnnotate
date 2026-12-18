@@ -93,6 +93,8 @@ void MultiPointShapeItem::rebuildHandles()
     }
     m_applying = false;
     applyHandleStyles();
+    if (m_locked)
+        setLocked(true);
 }
 
 void MultiPointShapeItem::moveHandlesToPoints()
@@ -158,6 +160,16 @@ void MultiPointShapeItem::applyShape(const QVector<QPointF> &points, const QVect
 void MultiPointShapeItem::setBounds(const QRectF &bounds)
 {
     m_config.bounds = bounds;
+}
+
+void MultiPointShapeItem::setLocked(bool locked)
+{
+    m_locked = locked;
+    setCursor(locked ? Qt::ArrowCursor : Qt::SizeAllCursor);
+    for (VertexHandle *handle : std::as_const(m_handles)) {
+        handle->setFlag(QGraphicsItem::ItemIsMovable, !locked);
+        handle->setCursor(locked ? Qt::ArrowCursor : Qt::SizeAllCursor);
+    }
 }
 
 QPointF MultiPointShapeItem::clampToBounds(const QPointF &point) const
@@ -331,6 +343,8 @@ void MultiPointShapeItem::handleMoved(int index, const QPointF &newPos)
 void MultiPointShapeItem::handlePressed(int index, Qt::KeyboardModifiers modifiers)
 {
     CanvasUtil::selectOnPress(this, modifiers);
+    if (m_locked)
+        return;
     m_activeVertex = index;
     applyHandleStyles();
     m_draggingHandle = true;
@@ -350,7 +364,7 @@ void MultiPointShapeItem::handleReleased()
 
 bool MultiPointShapeItem::removeVertex(int index)
 {
-    if (!canEditPoints() || index < 0 || index >= m_points.size()
+    if (m_locked || !canEditPoints() || index < 0 || index >= m_points.size()
         || m_points.size() <= minimumPoints()) {
         return false;
     }
@@ -394,7 +408,7 @@ int MultiPointShapeItem::edgeAt(const QPointF &pos, QPointF *onEdge) const
 
 bool MultiPointShapeItem::insertVertexAt(const QPointF &pos)
 {
-    if (!canEditPoints())
+    if (m_locked || !canEditPoints())
         return false;
     QPointF onEdge;
     const int edge = edgeAt(pos, &onEdge);
@@ -427,7 +441,7 @@ void MultiPointShapeItem::mousePressEvent(QGraphicsSceneMouseEvent *event)
     }
 
     // A Ctrl+click that just deselected the shape does not also start a move.
-    if (isSelected() && m_points.size() >= 2) {
+    if (isSelected() && !m_locked && m_points.size() >= 2) {
         m_movingBody = true;
         m_moveStartScene = event->scenePos();
         m_pointsAtPress = m_points;

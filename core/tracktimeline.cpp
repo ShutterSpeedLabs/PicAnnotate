@@ -207,6 +207,7 @@ std::optional<AnnoShape> AnnoTrack::shapeAt(int frame) const
     if (previousFrame == frame) {
         AnnoShape shape = previous.shape;
         markOcclusion(&shape);
+        shape.setLocked(m_locked);
         return shape;
     }
 
@@ -226,6 +227,7 @@ std::optional<AnnoShape> AnnoTrack::shapeAt(int frame) const
     shape.setSource(ShapeSource::Interpolated);
     shape.setTrackId(m_id);
     shape.setLabelId(m_labelId);
+    shape.setLocked(m_locked);
     markOcclusion(&shape);
     // Deterministic per-frame identity, so repeated reads of the same frame
     // produce the same shape id instead of a fresh UUID every time.
@@ -280,6 +282,8 @@ QJsonObject AnnoTrack::toJson() const
     obj["labelId"] = m_labelId;
     obj["type"] = shapeTypeToString(m_type);
     obj["keyframes"] = keyframesArray;
+    if (m_locked)
+        obj["locked"] = true;
     return obj;
 }
 
@@ -289,6 +293,7 @@ AnnoTrack AnnoTrack::fromJson(const QJsonObject &obj)
     track.m_id = obj["id"].toInt(-1);
     track.m_labelId = obj["labelId"].toInt(-1);
     track.m_type = shapeTypeFromString(obj["type"].toString());
+    track.m_locked = obj["locked"].toBool(false);
 
     const QJsonArray keyframesArray = obj["keyframes"].toArray();
     for (const QJsonValue &value : keyframesArray) {

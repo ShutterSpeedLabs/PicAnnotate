@@ -75,6 +75,10 @@ public:
     QPointF clampToBounds(const QPointF &point) const;
     void setBounds(const QRectF &bounds);
 
+    // A locked shape can be selected but not moved or reshaped.
+    void setLocked(bool locked);
+    bool isLocked() const { return m_locked; }
+
     // Removes a vertex and commits the edit. False when the shape would drop
     // below its minimum (3 for a polygon, 2 for a polyline) or is not one whose
     // points can be removed.
@@ -140,6 +144,7 @@ private:
     bool m_movingBody = false;
     QPointF m_moveStartScene;
     int m_activeVertex = -1;
+    bool m_locked = false;
 
     // Set while applyShape() moves the handles, whose position callbacks would
     // otherwise write back into m_points one by one.

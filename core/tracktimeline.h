@@ -51,6 +51,10 @@ public:
 
     ShapeType type() const { return m_type; }
 
+    // A locked track's shapes cannot be dragged or deleted on any frame.
+    bool isLocked() const { return m_locked; }
+    void setLocked(bool locked) { m_locked = locked; }
+
     const QMap<int, TrackKeyframe> &keyframes() const { return m_keyframes; }
     QList<int> keyframeFrames() const;
     int keyframeCount() const { return m_keyframes.size(); }
@@ -95,6 +99,7 @@ private:
     int m_id = -1;
     int m_labelId = -1;
     ShapeType m_type = ShapeType::Rect;
+    bool m_locked = false;
     QMap<int, TrackKeyframe> m_keyframes;
 };
 

@@ -106,6 +106,11 @@ public:
     ShapeSource source() const { return m_source; }
     void setSource(ShapeSource source) { m_source = source; }
 
+    // Locked shapes can be selected and relabelled but not dragged, reshaped
+    // or deleted. Saved in the project file only; exporters never see it.
+    bool isLocked() const { return m_locked; }
+    void setLocked(bool locked) { m_locked = locked; }
+
     // Stable identity, needed so an export/import round trip can re-attach a
     // region to the same annotation instead of creating a duplicate.
     QString id() const { return m_id; }
@@ -147,6 +152,7 @@ private:
     int m_labelId = -1;
     int m_trackId = -1;
     ShapeSource m_source = ShapeSource::Manual;
+    bool m_locked = false;
     QString m_id;
     double m_rotation = 0.0;
     QVariantMap m_attributes;

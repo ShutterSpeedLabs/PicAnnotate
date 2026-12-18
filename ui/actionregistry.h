@@ -8,6 +8,7 @@
 #include <QVector>
 
 class QAction;
+class QColor;
 class QIcon;
 
 // Every user-facing command with its category, icon and default shortcuts.
@@ -51,6 +52,9 @@ public:
 
     // A bundled icon by Lucide name, e.g. "save".
     static QIcon icon(const QString &name);
+
+    // The same icon drawn in another colour, for status marks.
+    static QIcon tintedIcon(const QString &name, const QColor &color);
 
     // Plain action text: no mnemonic ampersands, no trailing "...".
     static QString plainText(const QAction *action);

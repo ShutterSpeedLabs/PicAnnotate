@@ -28,6 +28,19 @@ LabelPanel::LabelPanel(QWidget *parent)
     connect(m_removeButton, &QPushButton::clicked, this, &LabelPanel::onRemoveClicked);
     connect(m_listWidget, &QListWidget::currentRowChanged, this, &LabelPanel::onSelectionChanged);
     connect(m_listWidget, &QListWidget::itemDoubleClicked, this, &LabelPanel::onItemDoubleClicked);
+    connect(m_listWidget, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
+        if (m_refreshing || !item)
+            return;
+        const int id = item->data(Qt::UserRole).toInt();
+        const bool hidden = item->checkState() == Qt::Unchecked;
+        if (hidden == m_hiddenClassIds.contains(id))
+            return;
+        if (hidden)
+            m_hiddenClassIds.insert(id);
+        else
+            m_hiddenClassIds.remove(id);
+        emit hiddenClassesChanged(m_hiddenClassIds);
+    });
 
     updateButtonState();
 }
@@ -40,11 +53,20 @@ void LabelPanel::setLabelSchema(LabelSchema *schema)
 
 void LabelPanel::refresh()
 {
+    // Rebuilding the list must not move the current class back to the first.
+    const int currentId = currentLabelId();
+    m_refreshing = true;
     m_listWidget->clear();
     if (!m_schema) {
+        m_refreshing = false;
         updateButtonState();
         return;
     }
+
+    QSet<int> stillThere;
+    for (const LabelClass &label : m_schema->classes())
+        stillThere.insert(label.id);
+    m_hiddenClassIds.intersect(stillThere);
 
     for (const LabelClass &label : m_schema->classes()) {
         auto *item = new QListWidgetItem(label.name);
@@ -67,9 +89,16 @@ void LabelPanel::refresh()
             item->setToolTip(tr("Can be drawn as: %1").arg(allowed.join(", ")));
         }
 
+        // The checkbox shows or hides the class on the canvas.
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(m_hiddenClassIds.contains(label.id) ? Qt::Unchecked : Qt::Checked);
+
         m_listWidget->addItem(item);
     }
+    m_refreshing = false;
 
+    if (currentId >= 0)
+        selectClass(currentId);
     if (m_listWidget->count() > 0 && m_listWidget->currentRow() < 0)
         m_listWidget->setCurrentRow(0);
 
