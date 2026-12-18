@@ -1,5 +1,6 @@
 #include "formatregistry.h"
 #include "cocoformat.h"
+#include "vlmformat.h"
 #include "yoloformat.h"
 
 #include <memory>
@@ -11,6 +12,8 @@ const QVector<std::shared_ptr<IDatasetFormat>> &registeredFormats()
     static const QVector<std::shared_ptr<IDatasetFormat>> formats = {
         std::make_shared<CocoFormat>(),
         std::make_shared<YoloFormat>(),
+        std::make_shared<VlmFormat>(VlmFormat::Model::PaliGemma),
+        std::make_shared<VlmFormat>(VlmFormat::Model::Gemma4),
     };
     return formats;
 }

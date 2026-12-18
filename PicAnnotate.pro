@@ -61,6 +61,9 @@ SOURCES += \
     io/formatregistry.cpp \
     io/frameexporter.cpp \
     io/iogeometry.cpp \
+    io/vlmformat.cpp \
+    io/vlmrecords.cpp \
+    io/vlmsyntax.cpp \
     io/yoloformat.cpp \
     trackers/cvimageconvert.cpp \
     trackers/objecttracker.cpp \
@@ -139,6 +142,9 @@ HEADERS += \
     io/formatregistry.h \
     io/frameexporter.h \
     io/iogeometry.h \
+    io/vlmformat.h \
+    io/vlmrecords.h \
+    io/vlmsyntax.h \
     io/yoloformat.h \
     trackers/cvimageconvert.h \
     trackers/objecttracker.h \

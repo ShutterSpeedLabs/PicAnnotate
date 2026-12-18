@@ -6,6 +6,8 @@
 
 #include <functional>
 
+#include "vlmrecords.h"
+
 #include <QMap>
 #include <QSet>
 #include <QString>
@@ -69,6 +71,17 @@ struct ExportOptions
     // "Export cancelled." and whatever it had written stays in the folder.
     std::function<bool(int done, int total)> progress;
     bool keepGoing(int done, int total) const { return !progress || progress(done, total); }
+
+    // PaliGemma / Gemma 4 exports only.
+    struct Vlm
+    {
+        ::Vlm::Options records;           // which kinds of sample to write
+        bool writeTrainingScript = true;  // starter train_<model>.py beside the data
+        // PaliGemma "segment" answers need the model's mask codes; empty when
+        // the encoder is not set up, and segmentation samples are then skipped.
+        ::Vlm::MaskTokenizer maskTokenizer;
+    };
+    Vlm vlm;
 };
 
 struct ImportOptions
