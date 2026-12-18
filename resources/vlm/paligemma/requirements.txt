@@ -1,0 +1,8 @@
+# Install PyTorch first, built for CUDA 12.8 (needed by RTX 50-series GPUs):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+transformers>=4.47
+peft>=0.19
+accelerate>=1.0
+pillow
+# Only for --qlora (4-bit base model):
+bitsandbytes

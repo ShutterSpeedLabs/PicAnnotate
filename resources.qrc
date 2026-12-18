@@ -43,4 +43,12 @@
         <file alias="zoom-in.svg">resources/icons/zoom-in.svg</file>
         <file alias="zoom-out.svg">resources/icons/zoom-out.svg</file>
     </qresource>
+    <qresource prefix="/vlm">
+        <file alias="paligemma/train_paligemma.py">resources/vlm/paligemma/train_paligemma.py</file>
+        <file alias="paligemma/requirements.txt">resources/vlm/paligemma/requirements.txt</file>
+        <file alias="paligemma/README.md">resources/vlm/paligemma/README.md</file>
+        <file alias="gemma4/train_gemma4.py">resources/vlm/gemma4/train_gemma4.py</file>
+        <file alias="gemma4/requirements.txt">resources/vlm/gemma4/requirements.txt</file>
+        <file alias="gemma4/README.md">resources/vlm/gemma4/README.md</file>
+    </qresource>
 </RCC>
