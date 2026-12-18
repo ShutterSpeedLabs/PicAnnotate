@@ -1860,7 +1860,8 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
         QMessageBox::information(this, "Export", "Open a source first.");
         return;
     }
-    if (project.totalShapeCount() == 0) {
+    // Text alone is enough for a caption or Q&A dataset.
+    if (project.totalShapeCount() == 0 && project.annotatedFrameIndices().isEmpty()) {
         QMessageBox::information(this, "Export", "There are no annotations to export.");
         return;
     }

@@ -8,6 +8,8 @@
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QGroupBox;
+class QSpinBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -22,6 +24,12 @@ public:
 
     const IDatasetFormat *selectedFormat() const;
     ExportOptions options() const;
+
+    // Whether PaliGemma's mask encoder is set up; without it the dialog says
+    // that segmentation samples will be skipped.
+    void setMaskEncoderAvailable(bool available);
+
+    void accept() override;
 
 private slots:
     void onFormatChanged();
@@ -40,7 +48,29 @@ private:
     QComboBox *m_emptyFramesCombo;
     QDoubleSpinBox *m_valSplitSpin;
     QDoubleSpinBox *m_testSplitSpin;
-    QPushButton *m_exportButton;
+    QPushButton *m_exportButton = nullptr;
+
+    // ---- PaliGemma / Gemma 4 ----------------------------------------------------
+    bool isVlmFormat() const;
+    void loadVlmChoices();
+    void saveVlmChoices() const;
+    void updateVlmNote();
+
+    QLabel *m_taskLabel = nullptr;
+    QLabel *m_emptyFramesLabel = nullptr;
+    QGroupBox *m_vlmBox;
+    QCheckBox *m_vlmDetectAll;
+    QCheckBox *m_vlmDetectClass;
+    QSpinBox *m_vlmAbsent;
+    QCheckBox *m_vlmSegment;
+    QCheckBox *m_vlmKeypoints;
+    QCheckBox *m_vlmCaptions;
+    QCheckBox *m_vlmQuestions;
+    QCheckBox *m_vlmOcr;
+    QCheckBox *m_vlmRegionText;
+    QCheckBox *m_vlmScript;
+    QLabel *m_vlmNote;
+    bool m_maskEncoderAvailable = false;
 };
 
 #endif // EXPORTDATASETDIALOG_H
