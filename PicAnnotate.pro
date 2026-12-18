@@ -82,6 +82,7 @@ SOURCES += \
     ui/classpicker.cpp \
     ui/framelistpanel.cpp \
     ui/imageadjustpanel.cpp \
+    ui/progressrunner.cpp \
     ui/shapetablepanel.cpp \
     ui/rectshapeitem.cpp \
     ui/shortcutsdialog.cpp \
@@ -158,6 +159,7 @@ HEADERS += \
     ui/classpicker.h \
     ui/framelistpanel.h \
     ui/imageadjustpanel.h \
+    ui/progressrunner.h \
     ui/shapetablepanel.h \
     ui/rectshapeitem.h \
     ui/shortcutsdialog.h \

@@ -533,6 +533,11 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
     int keypointsOutside = 0;
 
     for (int ordinal = 0; ordinal < frameIndices.size(); ++ordinal) {
+        if (!options.keepGoing(ordinal, frameIndices.size())) {
+            report.error = QStringLiteral("Export cancelled. Files already written to the output "
+                                          "folder were left there.");
+            return report;
+        }
         const int frameIndex = frameIndices.at(ordinal);
         const QSize imageSize = project.frameSize(frameIndex);
         if (!imageSize.isValid() || imageSize.isEmpty()) {

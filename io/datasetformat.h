@@ -4,6 +4,8 @@
 #include "../core/frameannotations.h"
 #include "../core/labelschema.h"
 
+#include <functional>
+
 #include <QMap>
 #include <QSet>
 #include <QString>
@@ -61,6 +63,12 @@ struct ExportOptions
     // (see IDatasetFormat::filesReplacedByExport). Without it, a frame dropped
     // since then keeps its old label file and trains as if it were current.
     bool replacePreviousExport = false;
+
+    // Called once per exported frame with (frames done, total), on the thread
+    // doing the export. Returning false stops it: the export then ends with
+    // "Export cancelled." and whatever it had written stays in the folder.
+    std::function<bool(int done, int total)> progress;
+    bool keepGoing(int done, int total) const { return !progress || progress(done, total); }
 };
 
 struct ImportOptions

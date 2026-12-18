@@ -29,6 +29,7 @@
 #include "ui/modelmanagerdialog.h"
 #include "ui/predictionpanel.h"
 #include "ui/preferencesdialog.h"
+#include "ui/progressrunner.h"
 #include "ui/recentpaths.h"
 #include "ui/shapetablepanel.h"
 #include "ui/shortcutsdialog.h"
@@ -53,10 +54,12 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPointer>
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QThreadPool>
 #include <QTimer>
 #include <QToolBar>
 #include <QUndoStack>
@@ -514,6 +517,8 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     connect(annotations->undoStack(), &QUndoStack::cleanChanged,
             this, &PicAnnotate::onUndoCleanChanged);
 
+    autoSavePool = new QThreadPool(this);
+    autoSavePool->setMaxThreadCount(1);
     autoSaveTimer->setSingleShot(false);
     connect(autoSaveTimer, &QTimer::timeout, this, &PicAnnotate::onAutoSaveTimeout);
 
@@ -545,6 +550,9 @@ PicAnnotate::PicAnnotate(QWidget *parent)
 
 PicAnnotate::~PicAnnotate()
 {
+    // An autosave still writing must finish before the window goes away.
+    if (autoSavePool)
+        autoSavePool->waitForDone();
     delete ui;
 }
 
@@ -679,6 +687,9 @@ bool PicAnnotate::hasUnsavedChanges() const
 
 bool PicAnnotate::saveProjectTo(const QString &filePath)
 {
+    // An autosave finishing after this save would put the recovery copy back.
+    autoSavePool->waitForDone();
+
     QString error;
     if (!project.save(filePath, &error)) {
         QMessageBox::warning(this, "Save", error);
@@ -832,11 +843,28 @@ void PicAnnotate::onAutoSaveTimeout()
 
     // Deliberately not saveProjectTo(): an autosave is a recovery copy, so it
     // must not mark the undo stack clean or claim to be the project's location.
-    QString error;
-    if (project.save(path, &error))
-        statusBar()->showMessage(tr("Autosaved a recovery copy."), 3000);
-    else
-        statusBar()->showMessage(tr("Autosave failed: %1").arg(error), 5000);
+    //
+    // The snapshot is taken here and written on a worker thread, so a large
+    // project does not freeze the window every few minutes. One at a time: a
+    // tick that finds the previous autosave still writing skips.
+    if (autoSaveRunning)
+        return;
+    autoSaveRunning = true;
+    const ProjectSnapshot snapshot = project.snapshot(path);
+    QPointer<PicAnnotate> self(this);
+    autoSavePool->start([snapshot, path, self] {
+        QString error;
+        const bool ok = Project::writeSnapshot(snapshot, path, &error);
+        QMetaObject::invokeMethod(qApp, [self, ok, error] {
+            if (!self)
+                return;
+            self->autoSaveRunning = false;
+            if (ok)
+                self->statusBar()->showMessage(tr("Autosaved a recovery copy."), 3000);
+            else
+                self->statusBar()->showMessage(tr("Autosave failed: %1").arg(error), 5000);
+        });
+    });
 }
 
 void PicAnnotate::removeAutoSave()
@@ -1133,9 +1161,12 @@ void PicAnnotate::onLabelSchemaChanged()
 void PicAnnotate::setSourceActionsEnabled(bool enabled)
 {
     // Opening or importing replaces the source a run is reading frames from.
+    // Export reads the annotations on a worker thread, so it waits for runs
+    // that write them.
     for (QAction *action : {ui->actionOpen_Project, ui->actionOpen_Folder, ui->actionOpen_Image,
                             ui->actionOpen_Video, ui->actionOpen_Annotation,
-                            ui->actionImport_Dataset, ui->actionCreate_Dataset}) {
+                            ui->actionImport_Dataset, ui->actionCreate_Dataset,
+                            ui->actionExport_Dataset}) {
         action->setEnabled(enabled);
     }
 
@@ -1798,7 +1829,19 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
         options.replacePreviousExport = true;
     }
 
-    const IoReport report = format->exportDataset(project, options);
+    // Nothing may change the project while the export reads it on its thread:
+    // playback stops, and a CLIP result still on its way is dropped.
+    if (frameNavigator->isPlaying())
+        frameNavigator->togglePlayback();
+    clipController->cancel();
+
+    IoReport report;
+    ProgressRunner::run(this, tr("Export %1").arg(format->displayName()),
+                        tr("Exporting frame %1 of %2..."),
+                        [&](const ProgressRunner::Progress &progress) {
+                            options.progress = progress;
+                            report = format->exportDataset(project, options);
+                        });
     showIoReport(QStringLiteral("Export %1").arg(format->displayName()), report);
 }
 

@@ -35,6 +35,7 @@ class TrackPanel;
 class TrackController;
 class QActionGroup;
 class QDockWidget;
+class QThreadPool;
 class QTimer;
 struct IoReport;
 
@@ -301,6 +302,10 @@ private:
     QString currentProjectPath;
 
     QTimer *autoSaveTimer;
+
+    // Autosaves are written here, one at a time, off the UI thread.
+    QThreadPool *autoSavePool = nullptr;
+    bool autoSaveRunning = false;
 
     // Set when the annotations differ from the project file without the undo
     // stack knowing: restored from a recovery copy, imported into a freshly

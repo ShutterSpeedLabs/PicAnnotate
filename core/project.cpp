@@ -553,8 +553,12 @@ bool Project::isProjectFile(const QString &filePath)
 
 bool Project::save(const QString &filePath, QString *error) const
 {
-    QJsonObject root;
-    root["version"] = kProjectFormatVersion;
+    return writeSnapshot(snapshot(filePath), filePath, error);
+}
+
+ProjectSnapshot Project::snapshot(const QString &filePath) const
+{
+    ProjectSnapshot snap;
 
     QString sourceTypeName = "image";
     if (m_sourceKind == SourceKind::Folder)
@@ -593,13 +597,24 @@ bool Project::save(const QString &filePath, QString *error) const
         if (m_explicitFileList)
             source["explicitFileList"] = true;
     }
-    root["source"] = source;
+    snap.source = source;
+    snap.schema = m_labelSchema;
+    snap.tracks = m_tracks;
+    snap.frames = m_annotations;
+    snap.orphanFrames = m_orphanFrames;
+    return snap;
+}
 
-    root["labels"] = m_labelSchema.toJsonObject();
-    root["tracks"] = m_tracks.toJson();
+bool Project::writeSnapshot(const ProjectSnapshot &snap, const QString &filePath, QString *error)
+{
+    QJsonObject root;
+    root["version"] = kProjectFormatVersion;
+    root["source"] = snap.source;
+    root["labels"] = snap.schema.toJsonObject();
+    root["tracks"] = snap.tracks.toJson();
 
     QJsonObject frames;
-    for (auto it = m_annotations.constBegin(); it != m_annotations.constEnd(); ++it) {
+    for (auto it = snap.frames.constBegin(); it != snap.frames.constEnd(); ++it) {
         // Merely visiting a frame records its size, which is not worth saving on
         // its own. A review status is, even with no shapes: it is what says an
         // empty frame was looked at and really has nothing in it.
@@ -608,8 +623,8 @@ bool Project::save(const QString &filePath, QString *error) const
         frames[QString::number(it.key())] = it.value().toJson();
     }
     root["frames"] = frames;
-    if (!m_orphanFrames.isEmpty())
-        root["orphanFrames"] = m_orphanFrames;
+    if (!snap.orphanFrames.isEmpty())
+        root["orphanFrames"] = snap.orphanFrames;
 
     // Projects from an older format are rewritten in the new one on first save;
     // keep the original once, so going back to an older build stays possible.
@@ -624,7 +639,9 @@ bool Project::save(const QString &filePath, QString *error) const
 
     // QSaveFile rather than QFile: a short write or a full disk must not leave a
     // truncated project behind, and it must not be reported as a success.
-    const QByteArray json = QJsonDocument(root).toJson();
+    // Compact: indentation made large projects several times bigger and slower
+    // to write and read, for a file people rarely open by hand.
+    const QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Compact);
 
     QSaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly)) {

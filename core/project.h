@@ -28,6 +28,19 @@ struct ProjectAnnotationState
     QJsonObject orphanFrames;
 };
 
+// Everything a project file holds, copied out of the project so it can be
+// turned into JSON and written on another thread while editing goes on. The
+// Qt containers inside share their data with the project until one of them
+// changes, so taking a snapshot is cheap.
+struct ProjectSnapshot
+{
+    QJsonObject source;
+    LabelSchema schema;
+    TrackTimeline tracks;
+    QMap<int, FrameAnnotations> frames;
+    QJsonObject orphanFrames;
+};
+
 struct ProjectLoadResult
 {
     bool ok = false;
@@ -149,6 +162,12 @@ public:
     // survives being moved together with its images and survives images being
     // added, removed or renamed.
     bool save(const QString &filePath, QString *error) const;
+
+    // save() in two halves: snapshot() on the UI thread, writeSnapshot() on
+    // any thread. The snapshot is specific to `filePath` (relative paths).
+    ProjectSnapshot snapshot(const QString &filePath) const;
+    static bool writeSnapshot(const ProjectSnapshot &snapshot, const QString &filePath,
+                              QString *error);
 
     // Opens the project's source and applies its annotations. `sourceOverride`
     // replaces the recorded source location (used after the user relinks a
