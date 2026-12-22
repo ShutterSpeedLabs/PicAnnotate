@@ -86,3 +86,7 @@ cmake_install.cmake
 .cache/
 .qtc_clangd/
 
+
+# Models compiled into the executable: fetched by tools/bundle_models.py, never committed.
+/bundled-models/
+/bundled-models-work/

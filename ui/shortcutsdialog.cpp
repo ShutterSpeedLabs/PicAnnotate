@@ -112,7 +112,7 @@ void ShortcutsDialog::populate()
             categories.insert(entry.category, parent);
         }
         auto *item = new QTreeWidgetItem(parent);
-        item->setText(0, ActionRegistry::plainText(entry.action));
+        item->setText(0, entry.name);
         item->setIcon(0, entry.action->icon());
         item->setData(0, Qt::UserRole, QVariant::fromValue(entry.action));
         m_rows.insert(entry.action, item);
@@ -176,7 +176,7 @@ void ShortcutsDialog::updateConflictNote()
                 if (entry.action != action && shortcutsOf(entry.action).contains(sequence)) {
                     clashes << tr("%1 is also used by “%2”.")
                                    .arg(sequence.toString(QKeySequence::NativeText),
-                                        ActionRegistry::plainText(entry.action));
+                                        entry.name);
                 }
             }
         }

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 584 128" width="584" height="128">
+  <title>PicAnnotate</title>
+  <!-- Logo and name, for light backgrounds. textLength keeps the name the same width
+       whichever sans-serif font the viewer substitutes. -->
+  <g>
+    <path d="M28 12 H73.5 L101 36.5 V57.5 L73.5 82 H28 Z" fill="#12A594" fill-opacity="0.2"
+          stroke="#12A594" stroke-width="10" stroke-linejoin="round"/>
+    <path d="M28 12 V116" fill="none" stroke="#12A594" stroke-width="10" stroke-linecap="round"/>
+    <g fill="#FFFFFF" stroke="#12A594" stroke-width="3.5">
+      <circle cx="28" cy="116" r="8"/><circle cx="28" cy="12" r="8"/>
+      <circle cx="73.5" cy="12" r="8"/><circle cx="101" cy="36.5" r="8"/>
+      <circle cx="101" cy="57.5" r="8"/><circle cx="73.5" cy="82" r="8"/>
+      <circle cx="28" cy="82" r="8"/>
+    </g>
+  </g>
+  <text x="149" y="87" textLength="432" lengthAdjust="spacingAndGlyphs"
+        font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="77" font-weight="700"><tspan fill="#1C1F26">Pic</tspan><tspan fill="#12A594">Annotate</tspan></text>
+</svg>

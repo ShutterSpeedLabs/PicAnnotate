@@ -1,0 +1,116 @@
+#ifndef MCPTOOLS_H
+#define MCPTOOLS_H
+
+#include "mcpserver.h"
+
+#include "../core/annoshape.h"
+
+#include <QHash>
+#include <QObject>
+#include <QStringList>
+
+#include <functional>
+#include <memory>
+
+class PicAnnotate;
+class QThreadPool;
+
+// Everything the window can do, as MCP tools. Works on the window's own
+// project, undo history and controllers, so an agent's edits look and behave
+// exactly like the user's: they appear at once and Undo takes them back.
+//
+// Frames are numbered from 1 and geometry is in image pixels, as the window
+// shows them. Nothing here opens a dialog: a plain message the app shows while
+// a tool runs is closed and passed to the agent instead.
+class McpTools : public QObject
+{
+    Q_OBJECT
+public:
+    // `headless`: no one is watching, so any message box is closed.
+    McpTools(PicAnnotate *window, McpServer *server, bool headless, QObject *parent = nullptr);
+    ~McpTools() override;
+
+    static QString instructions();
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    enum Need {
+        NeedNothing = 0,
+        NeedSource = 1,   // something open, in a folder agents may use
+        NeedIdle = 2,     // no job running and no dialog open
+        NeedBoth = NeedSource | NeedIdle
+    };
+    using Handler = std::function<void(const QJsonObject &, const McpDone &)>;
+    using Simple = std::function<McpResult(const QJsonObject &)>;
+
+    void add(const QString &name, const QString &title, const QString &description,
+             const QJsonObject &schema, int needs, bool readOnly, bool destructive,
+             const Handler &handler);
+    void add(const QString &name, const QString &title, const QString &description,
+             const QJsonObject &schema, int needs, bool readOnly, bool destructive,
+             const Simple &handler);
+
+    void addProjectTools();
+    void addFrameTools();
+    void addClassTools();
+    void addShapeTools();
+    void addTrackTools();
+    void addModelTools();
+    void addWindowTools();
+
+    // ---- jobs: work that outlives one call ---------------------------------
+    struct Job
+    {
+        int id = 0;
+        QString kind;
+        bool running = true;
+        bool cancelled = false;
+        int done = 0;
+        int total = 0;
+        QString message;
+        QString error;
+        QJsonObject result;
+        std::function<void()> cancel;
+        std::function<void()> cleanup;   // disconnects what the job listened to
+        QVector<std::pair<int, std::function<void()>>> waiters;
+    };
+    std::shared_ptr<Job> startJob(const QString &kind, int total);
+    void finishJob(const std::shared_ptr<Job> &job, const QJsonObject &result,
+                   const QString &error = QString());
+    // Answers when the job ends, or with its progress after `seconds`.
+    void answerWhenDone(const std::shared_ptr<Job> &job, double seconds, const McpDone &done);
+    QJsonObject jobJson(const Job &job) const;
+
+    // ---- helpers -----------------------------------------------------------
+    QString sourceProblem() const;
+    int frameFrom(const QJsonObject &args, QString *error,
+                  const QString &key = QStringLiteral("frame")) const;   // 0-based, -1 on error
+    void showFrame(int frame);
+    void afterSourceOpened(const QString &projectPath);
+    QString shapeRef(const AnnoShape &shape) const;
+    int findShape(int frame, const QString &ref) const;
+    QJsonObject shapeJson(const AnnoShape &shape, int number) const;
+    QJsonObject frameJson(int frame, bool withShapes) const;
+    QJsonObject stateJson() const;
+    QJsonObject classesJson() const;
+    bool readShape(const QJsonObject &from, AnnoShape *shape, bool isNew, bool createClasses,
+                   QString *error);
+    QImage renderFrame(int frame, const QJsonObject &args, QJsonObject *info) const;
+    void classesChanged();
+
+    PicAnnotate *w;
+    McpServer *m_server;
+    bool m_headless;
+    int m_toolDepth = 0;
+    QStringList m_notices;   // messages the app showed during this call or job
+    QHash<int, std::shared_ptr<Job>> m_jobs;
+    std::shared_ptr<Job> m_active;
+    int m_nextJob = 1;
+    std::unique_ptr<QThreadPool> m_pool;   // one thread: SAM keeps one image ready
+    struct SamState;
+    std::shared_ptr<SamState> m_sam;
+};
+
+#endif // MCPTOOLS_H

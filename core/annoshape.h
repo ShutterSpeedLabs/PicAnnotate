@@ -10,6 +10,8 @@
 #include "imagetext.h"
 #include <QVector>
 
+#include <optional>
+
 class QJsonObject;
 
 enum class ShapeType {
@@ -84,6 +86,18 @@ public:
     AnnoShape() = default;
 
     static AnnoShape makeRect(const QRectF &rect, int labelId);
+
+    // The upright rectangle whose four corners these points are, in any order
+    // (a closing point repeating the first is allowed); nullopt otherwise.
+    // Detection datasets often store each box as a 4-point "segmentation",
+    // sometimes in crossed order (top-left, top-right, bottom-left,
+    // bottom-right), which drawn as a polygon looks like an hourglass.
+    static std::optional<QRectF> rectFromCorners(const QVector<QPointF> &points,
+                                                 double tolerance = 0.5);
+
+    // This shape as a box when it is a polygon whose points are a box's
+    // corners; id, class, source, attributes, text and lock carry over.
+    std::optional<AnnoShape> asBoxIfRectangular(double tolerance = 0.5) const;
     static AnnoShape makePolygon(const QVector<QPointF> &points, int labelId);
     static AnnoShape makePolyline(const QVector<QPointF> &points, int labelId);
     static AnnoShape makeKeypoint(const QPointF &point, int labelId);

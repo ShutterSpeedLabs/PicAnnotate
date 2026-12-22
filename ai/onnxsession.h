@@ -40,6 +40,18 @@ public:
     QString modelPath() const;
     ExecutionProvider activeProvider() const;
 
+    // Why activeProvider() is the CPU although DirectML was asked for: an
+    // integer-quantised model, or DirectML failing or disagreeing with the CPU
+    // on its first run. Empty otherwise.
+    QString fallbackReason() const;
+
+    // A DirectML failure is remembered across runs, because trying again can
+    // hang the GPU for every program on the PC. While one is recorded, load()
+    // uses the CPU without touching the GPU. ModelManager clears it when the
+    // user picks DirectML again. Empty when none is recorded.
+    static QString recordedDirectMlFailure();
+    static void recordDirectMlFailure(const QString &reason);   // empty clears it
+
     QStringList inputNames() const;
     QStringList outputNames() const;
 

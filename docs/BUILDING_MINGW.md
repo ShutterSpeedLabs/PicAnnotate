@@ -1,3 +1,5 @@
+<img src="../resources/brand/picannotate.svg" width="48" alt="PicAnnotate logo">
+
 # Building with Qt's MinGW kit
 
 The project normally builds with MSVC against the prebuilt OpenCV in
@@ -73,7 +75,62 @@ are copied next to `PicAnnotate.exe` after linking.
 To run the exe outside Qt Creator, also run `windeployqt` on it once. This
 copies the Qt DLLs and the platform plugin beside it.
 
-ONNX Runtime (SAM and CLIP) is optional and detected as described in
-`docs/AI_SETUP.md`. Its C++ API is a header-only wrapper over a C API, so the
-prebuilt Windows SDK should work with MinGW too. That combination has not been
-tested yet.
+## 4. ONNX Runtime with DirectML (SAM and CLIP)
+
+Microsoft's prebuilt ONNX Runtime works with MinGW: its C++ API is a
+header-only wrapper over a C API. The DirectML build, which runs SAM and CLIP
+on any DirectX 12 GPU (Intel, AMD or NVIDIA), ships only as two NuGet packages:
+
+| Package | What to take |
+|---|---|
+| [Microsoft.ML.OnnxRuntime.DirectML](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML) | `build/native/include/*` and `runtimes/win-x64/native/*` |
+| [Microsoft.AI.DirectML](https://www.nuget.org/packages/Microsoft.AI.DirectML) | `bin/x64-win/DirectML.dll` and `.lib`, `include/DirectML*.h` |
+
+A `.nupkg` is a zip file. Arrange the files as one SDK folder:
+
+```text
+onnxruntime-directml-1.24.4  include\   onnxruntime_cxx_api.h, dml_provider_factory.h, DirectML.h, ...
+  lib\       onnxruntime.dll, onnxruntime.lib, DirectML.dll, DirectML.lib
+```
+
+Then pass it to qmake:
+
+```sh
+qmake ../../PicAnnotate.pro CONFIG+=release ONNXRUNTIME_DIR=D:/sdk/onnxruntime-directml-1.24.4
+```
+
+qmake prints *DirectML provider available*, and both DLLs are copied next to
+`PicAnnotate.exe`. They must stay there: Windows has its own, older
+`onnxruntime.dll` in System32, which it would otherwise load first.
+
+`DirectML.h` uses MSVC-only annotations that MinGW cannot parse, so under
+MinGW `ai/onnxsession.cpp` declares the one function it needs,
+`OrtSessionOptionsAppendExecutionProvider_DML`, instead of including the
+header. That function is a plain C export of `onnxruntime.dll`.
+
+## 5. Bundle the models into the executable
+
+`tools/bundle_models.py` gathers the models compiled into `PicAnnotate.exe`:
+YOLOv8 n/s/m, YOLOv8 n/s-seg, YOLO11 n/n-seg, MobileSAM, CLIP ViT-B/32 int8,
+NanoTrack and the PaliGemma mask encoder. It writes them, with
+`bundled_models.qrc`, into `bundled-models\`, which git ignores. When that file
+exists, qmake compiles every model in (*Bundled models found*); without it the
+app builds as before and finds models on disk.
+
+The YOLO and MobileSAM exports run PyTorch, so use a separate environment:
+
+```sh
+python -m venv ../PicAnnotate-models/venv
+../PicAnnotate-models/venv/Scripts/python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+../PicAnnotate-models/venv/Scripts/python -m pip install ultralytics onnx onnxslim timm
+../PicAnnotate-models/venv/Scripts/python -m pip install git+https://github.com/ChaoningZhang/MobileSAM.git
+../PicAnnotate-models/venv/Scripts/python tools/bundle_models.py --pgvq path/to/paligemma-mask-encoder.pgvq
+```
+
+The models are about 450 MB, and the executable grows by that much. They are
+stored uncompressed, so YOLO, SAM and CLIP are read straight from the
+executable's memory. NanoTrack is unpacked once to the cache folder, because
+OpenCV's tracker only opens files.
+
+A file with the same name in `<application folder>\models\` or the download
+folder replaces the built-in copy.

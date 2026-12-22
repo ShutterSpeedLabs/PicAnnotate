@@ -56,6 +56,7 @@ void registerMainWindowActions(ActionRegistry *r, Ui::PicAnnotate *ui, const Cod
     r->add(extra.duplicate, edit, {key(Qt::CTRL | Qt::Key_D)});
     r->add(extra.repeatPrevious, edit, {key(Qt::CTRL | Qt::Key_R)});
     r->add(extra.deleteSelected, edit, {key(Qt::Key_Delete)});
+    r->add(extra.convertBoxPolygons, edit, {});
     r->add(ui->actionClear_Frame_Annotations, edit, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_Delete)},
            QStringLiteral("trash-2"));
     r->add(ui->actionAuto_Save, edit, {});

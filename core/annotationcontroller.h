@@ -31,6 +31,11 @@ public:
     void clearFrame(int frameIndex);
     void clearAll();
 
+    // Turns every polygon on every frame whose points are a box's four corners
+    // into a box (see AnnoShape::asBoxIfRectangular). One undo step. Returns
+    // how many shapes changed.
+    int convertBoxPolygonsToRects();
+
     // Records a bulk change already made to the project (an import) as one
     // undoable step.
     void recordProjectStateChange(const ProjectAnnotationState &before,

@@ -8,6 +8,8 @@
 #include <QStringListModel>
 #include <QVector>
 
+#include <memory>
+
 #include "core/annoshape.h"
 #include "core/project.h"
 
@@ -32,6 +34,10 @@ class PredictionStore;
 class SamController;
 class StatusInfo;
 class TextPanel;
+class WelcomeOverlay;
+class McpHost;
+class QLabel;
+class PaliGemmaMaskEncoder;
 class TrackPanel;
 class TrackController;
 class QActionGroup;
@@ -39,6 +45,8 @@ class QDockWidget;
 class QThreadPool;
 class QTimer;
 struct IoReport;
+struct ImportOptions;
+struct ImportedDataset;
 
 class PicAnnotate : public QMainWindow
 {
@@ -46,6 +54,9 @@ class PicAnnotate : public QMainWindow
 
 public:
     PicAnnotate(QWidget *parent = nullptr);
+
+    // Adds AI > Agents (MCP) and shows in the status bar what agents do.
+    void setMcpHost(McpHost *host);
     ~PicAnnotate();
 
 protected:
@@ -107,8 +118,8 @@ private slots:
     void onFrameListContextMenu(int frameIndex, const QPoint &globalPos);
     void onShapeVisibilityToggled(int shapeIndex);
     void onShapeLockToggled(int shapeIndex);
-    void onImageTextsEdited(const QVector<ImageText> &texts);
-    void onShapeTextEdited(const ShapeText &text);
+    void onImageTextsEdited(int frameIndex, const QVector<ImageText> &texts);
+    void onShapeTextEdited(int frameIndex, const QString &shapeId, const ShapeText &text);
     // Points the Text panel at the current frame and selected shape.
     void refreshTextPanel();
     void onCurrentLabelChanged(int labelId);
@@ -209,6 +220,16 @@ private:
                      const QString &commandText);
     void duplicateSelection();
     void repeatPreviousFrame();
+    void convertBoxPolygons();
+    void updateWelcomeOverlay();
+    // Follows the box at `shapeIndex` on the current frame through the video.
+    bool startTrackingShape(int shapeIndex, QString *error);
+    // Puts a dataset that has been read into the project, as one undo step when
+    // it belongs to the open source, or as a new source otherwise.
+    IoReport applyImportedDataset(const ImportedDataset &dataset, const ImportOptions &options,
+                                  const QString &formatName, const IoReport &read);
+    // The encoder PaliGemma's segmentation samples need, or null.
+    std::shared_ptr<PaliGemmaMaskEncoder> loadMaskEncoder(QString *error = nullptr) const;
     void applyClassKey(int number);
 
     // ---- navigation (U11) -----------------------------------------------------
@@ -329,6 +350,12 @@ private:
     QDockWidget *predictionDock = nullptr;
     QDockWidget *textDock = nullptr;
     TextPanel *textPanel = nullptr;
+    WelcomeOverlay *welcomeOverlay = nullptr;
+
+    // Lets agents use the window over MCP; its tools work on the members here.
+    friend class McpTools;
+    McpHost *mcpHost = nullptr;
+    QLabel *agentStatus = nullptr;
 
     // Captured once the default arrangement is built, so Reset Layout has
     // something to go back to after the user has rearranged things.

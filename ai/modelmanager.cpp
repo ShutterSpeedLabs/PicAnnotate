@@ -1,5 +1,7 @@
 #include "modelmanager.h"
+#include "bundledmodels.h"
 #include "modeldownload.h"
+#include "onnxsession.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -32,11 +34,13 @@ ModelManager::ModelManager()
 
 QStringList ModelManager::searchPaths() const
 {
-    // Next to the executable first: that is where the .pro copies bundled models
-    // (the NanoTrack pair already lives there), so a shipped build works with no
-    // per-user state at all.
+    // Next to the executable first: that is where the .pro copies the models/
+    // folder (the NanoTrack pair), so a shipped build works with no per-user
+    // state at all. Then the download folder. Last, the models compiled into the
+    // executable (tools/bundle_models.py), so a file on disk with the same name
+    // always overrides the built-in copy.
     return {QCoreApplication::applicationDirPath() + QStringLiteral("/models"),
-            downloadDirectory()};
+            downloadDirectory(), BundledModels::directory()};
 }
 
 QString ModelManager::downloadDirectory()
@@ -162,6 +166,10 @@ void ModelManager::setPreferredProvider(ExecutionProvider provider)
 {
     if (provider == preferredProvider())
         return;
+
+    // Choosing DirectML is a request to try it, whatever happened before.
+    if (provider == ExecutionProvider::DirectMl)
+        OnnxSession::recordDirectMlFailure(QString());
 
     QSettings settings;
     settings.setValue(QLatin1String(kProviderKey), executionProviderToString(provider));

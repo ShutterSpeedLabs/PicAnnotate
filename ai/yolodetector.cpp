@@ -1,5 +1,6 @@
 #include "yolodetector.h"
 
+#include "bundledmodels.h"
 #include "onnxmetadata.h"
 
 #include "../core/fileio.h"
@@ -48,7 +49,19 @@ bool YoloDetector::load(const ModelSpec &spec, const QString &modelPath,
     }
 
     try {
-        m_net = cv::dnn::readNetFromONNX(FileIO::narrowPath(modelPath));
+        if (BundledModels::isEmbedded(modelPath)) {
+            // Built into the executable: read straight from its memory.
+            QString readError;
+            const QByteArray bytes = BundledModels::bytes(modelPath, &readError);
+            if (bytes.isEmpty()) {
+                if (error)
+                    *error = readError;
+                return false;
+            }
+            m_net = cv::dnn::readNetFromONNX(bytes.constData(), size_t(bytes.size()));
+        } else {
+            m_net = cv::dnn::readNetFromONNX(FileIO::narrowPath(modelPath));
+        }
     } catch (const cv::Exception &e) {
         if (error) {
             *error = QObject::tr("OpenCV could not read %1:\n%2\n\n"

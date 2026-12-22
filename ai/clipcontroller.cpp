@@ -335,11 +335,16 @@ void ClipController::onClassified(quint64 requestId, const QVector<ClipAssignmen
     const int frameIndex = m_dispatchedFrame;
     const QVector<AnnoShape> shapes = m_project->resolvedShapes(frameIndex);
 
-    int applied = 0;
     int skipped = 0;
 
-    m_annotations->beginCompound(
-        tr("Classify %1 shape(s) with CLIP").arg(assignments.size()));
+    // What will change is worked out first: an undo step is added only when
+    // something does, and names the number of shapes that did.
+    struct Change
+    {
+        int shapeIndex;
+        ClipAssignment assignment;
+    };
+    QVector<Change> changes;
 
     for (const ClipAssignment &assignment : assignments) {
         if (assignment.confidence < m_minimumConfidence || assignment.labelId < 0) {
@@ -357,18 +362,28 @@ void ClipController::onClassified(quint64 requestId, const QVector<ClipAssignmen
             continue;
         }
 
-        AnnoShape shape = shapes.at(shapeIndex);
-        if (shape.labelId() == assignment.labelId) {
+        if (shapes.at(shapeIndex).labelId() == assignment.labelId) {
             // Already right; writing it again would add a no-op undo entry.
             ++skipped;
             continue;
         }
+        changes.append({shapeIndex, assignment});
+    }
 
+    if (changes.isEmpty()) {
+        emit finished(0, skipped, QString());
+        return;
+    }
+
+    m_annotations->beginCompound(tr("Classify %1 shape(s) with CLIP").arg(changes.size()));
+    for (const Change &change : std::as_const(changes)) {
+        const ClipAssignment &assignment = change.assignment;
+        const int shapeIndex = change.shapeIndex;
+        AnnoShape shape = shapes.at(shapeIndex);
         if (shape.trackId() >= 0) {
             // A track carries one label for all its frames; setting it on one
             // frame's shape would be overwritten by the track's own label.
             m_annotations->setTrackLabel(shape.trackId(), assignment.labelId);
-            ++applied;
             continue;
         }
 
@@ -378,10 +393,9 @@ void ClipController::onClassified(quint64 requestId, const QVector<ClipAssignmen
 
         m_annotations->editShape(frameIndex, shapeIndex, shape,
                                  tr("Classify as %1").arg(assignment.className));
-        ++applied;
     }
 
     m_annotations->endCompound();
 
-    emit finished(applied, skipped, QString());
+    emit finished(int(changes.size()), skipped, QString());
 }

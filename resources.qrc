@@ -1,4 +1,9 @@
 <RCC>
+    <qresource prefix="/brand">
+        <file alias="picannotate.svg">resources/brand/picannotate.svg</file>
+        <file alias="picannotate-medium.svg">resources/brand/picannotate-medium.svg</file>
+        <file alias="picannotate-small.svg">resources/brand/picannotate-small.svg</file>
+    </qresource>
     <qresource prefix="/theme">
         <file alias="theme.qss">resources/theme.qss</file>
     </qresource>

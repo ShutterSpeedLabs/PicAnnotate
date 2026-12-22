@@ -332,6 +332,11 @@ void PredictionPanel::updateButtons()
     m_rejectAllButton->setEnabled(!m_busy && hasStore && !m_store->isEmpty());
 }
 
+void PredictionPanel::clearStatus()
+{
+    m_status->clear();
+}
+
 void PredictionPanel::onRunStarted(int totalFrames)
 {
     setBusy(true);

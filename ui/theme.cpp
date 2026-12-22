@@ -1,6 +1,7 @@
 #include "theme.h"
 
 #include <QApplication>
+#include <QEvent>
 #include <QFile>
 #include <QPalette>
 #include <QStyleFactory>
@@ -11,10 +12,36 @@
 #include <windows.h>
 #endif
 
+namespace {
+
+// Gives every window with a title bar (dialogs, message boxes, floating
+// panels) the main window's dark one, instead of Windows' accent colour.
+class WindowChromeFilter : public QObject
+{
+public:
+    using QObject::QObject;
+
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::Show && watched->isWidgetType()) {
+            auto *widget = static_cast<QWidget *>(watched);
+            const Qt::WindowType type = widget->windowType();
+            if (widget->isWindow() && (type == Qt::Window || type == Qt::Dialog || type == Qt::Tool))
+                Theme::applyWindowChrome(widget);
+        }
+        return QObject::eventFilter(watched, event);
+    }
+};
+
+} // namespace
+
 namespace Theme {
 
 void apply(QApplication &app)
 {
+    app.installEventFilter(new WindowChromeFilter(&app));
+
+
     // Fusion first: the native Windows style ignores much of a stylesheet and
     // mixes its own colours in, which is what makes themed Qt apps look
     // half-painted. Fusion honours both the palette and the stylesheet.

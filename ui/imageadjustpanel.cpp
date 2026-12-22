@@ -129,6 +129,14 @@ void ImageAdjustPanel::setColorByInstance(bool on)
     m_instanceColors->setChecked(on);
 }
 
+void ImageAdjustPanel::setImageAdjustment(double brightness, double contrast, double gamma)
+{
+    // The sliders report each change themselves.
+    m_brightness->setValue(qRound(brightness * 100.0));
+    m_contrast->setValue(qRound(contrast * 100.0));
+    m_gamma->setValue(qRound(gamma * 100.0));
+}
+
 void ImageAdjustPanel::emitImageAdjustment()
 {
     emit imageAdjustmentChanged(brightness(), contrast(), gamma());

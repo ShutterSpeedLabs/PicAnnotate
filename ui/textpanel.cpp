@@ -242,8 +242,32 @@ void TextPanel::loadEditor()
     m_updating = false;
 }
 
-void TextPanel::setImageTexts(const QVector<ImageText> &texts)
+void TextPanel::commitPending()
 {
+    commitEditor();
+    commitShapeText();
+}
+
+void TextPanel::clear()
+{
+    m_frame = -1;
+    m_texts.clear();
+    m_current = -1;
+    rebuildList();
+    m_shapeBox->setEnabled(false);   // so nothing typed for the old shape is reported
+    setShapeText(false, ShapeText());
+}
+
+void TextPanel::setImageTexts(int frame, const QVector<ImageText> &texts)
+{
+    if (frame != m_frame) {
+        commitEditor();   // still reported for m_frame
+        m_frame = frame;
+        m_texts = texts;
+        m_current = m_texts.isEmpty() ? -1 : 0;
+        rebuildList();
+        return;
+    }
     // Leave a field being typed in alone; it is committed when the user leaves it.
     QWidget *focus = QApplication::focusWidget();
     const bool editing = focus && isAncestorOf(focus)
@@ -281,7 +305,7 @@ void TextPanel::removeEntry()
         m_current = m_texts.size() - 1;
     rebuildList();
     if (wasStored)
-        emit imageTextsEdited(nonEmpty(m_texts));
+        emit imageTextsEdited(m_frame, nonEmpty(m_texts));
 }
 
 void TextPanel::onEntrySelected()
@@ -314,14 +338,20 @@ void TextPanel::commitEditor()
 
     const QVector<ImageText> after = nonEmpty(m_texts);
     if (after != before)
-        emit imageTextsEdited(after);
+        emit imageTextsEdited(m_frame, after);
 }
 
-void TextPanel::setShapeText(bool available, const ShapeText &text)
+void TextPanel::setShapeText(bool available, const ShapeText &text, int frame,
+                             const QString &shapeId)
 {
+    const bool sameShape = available && frame == m_shapeFrame && shapeId == m_shapeId;
+    if (!sameShape)
+        commitShapeText();   // still reported for the shape it was typed for
+    else if (m_shapeText->hasFocus())
+        return;              // being typed in
+    m_shapeFrame = available ? frame : -1;
+    m_shapeId = available ? shapeId : QString();
     m_shapeBox->setEnabled(available);
-    if (m_shapeText->hasFocus() && available)
-        return;   // being typed in
     m_updating = true;
     m_shapeValue = available ? text : ShapeText();
     m_shapeKind->setCurrentIndex(m_shapeKind->findData(static_cast<int>(m_shapeValue.kind)));
@@ -349,7 +379,7 @@ void TextPanel::commitShapeText()
     m_shapeValue = edited;
     if (!edited.isEmpty())
         m_lastLanguage = edited.language;
-    emit shapeTextEdited(edited);
+    emit shapeTextEdited(m_shapeFrame, m_shapeId, edited);
 }
 
 void TextPanel::setEnabledForSource(bool enabled)

@@ -18,7 +18,9 @@ void SamWorker::encode(quint64 encodeId, const cv::Mat &image)
 {
     QString error;
     const bool ok = m_segmenter.setImage(image, &error);
-    emit encoded(encodeId, ok, error);
+    // The encoder may have left DirectML for the CPU on its first run (see
+    // OnnxSession::run()), so say where it ran.
+    emit encoded(encodeId, ok, error, static_cast<int>(m_segmenter.activeProvider()));
 }
 
 void SamWorker::decode(quint64 requestId, const SamSegmenter::Prompt &prompt,
@@ -242,10 +244,12 @@ void SamController::requestEncode()
                               Q_ARG(quint64, m_encodeId), Q_ARG(cv::Mat, qImageToBgrMat(frame)));
 }
 
-void SamController::onEncoded(quint64 encodeId, bool ok, const QString &error)
+void SamController::onEncoded(quint64 encodeId, bool ok, const QString &error, int provider)
 {
     if (encodeId != m_encodeId)
         return;
+
+    m_activeProvider = static_cast<ExecutionProvider>(provider);
 
     m_encodeInFlight = false;
     const FrameKey encoded = m_encodingKey;

@@ -23,6 +23,7 @@ void ActionRegistry::add(QAction *action, const QString &category,
 
     Entry entry;
     entry.action = action;
+    entry.name = plainText(action);
     entry.category = category;
     entry.defaults = defaults;
     entry.shortcutInToolTip = shortcutInToolTip;

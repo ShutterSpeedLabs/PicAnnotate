@@ -177,6 +177,13 @@ QPushButton:default {
     font-weight: 600;
 }
 
+/* After :default, which would otherwise paint an unavailable button as active. */
+QPushButton:default:disabled {
+    background: #1A1D23;
+    border-color: #262B33;
+    color: #5B6270;
+}
+
 QPushButton:default:hover {
     background: #6BA0FF;
 }

@@ -1,16 +1,30 @@
 #include "onnxsession.h"
 
+#include "bundledmodels.h"
+
+#include <QFile>
 #include <QFileInfo>
 #include <QObject>
+#include <QSettings>
 
 #ifdef HAVE_ONNXRUNTIME
 
 #include <onnxruntime_cxx_api.h>
 
 #ifdef HAVE_ORT_DIRECTML
+#if defined(__MINGW32__)
+// dml_provider_factory.h includes DirectML.h, whose MSVC-only SAL annotations
+// (_Maybenull_ and others) MinGW cannot parse. The one function used here is a
+// plain C export of onnxruntime.dll, so declare it directly.
+extern "C" OrtStatus *ORT_API_CALL
+OrtSessionOptionsAppendExecutionProvider_DML(OrtSessionOptions *options, int device_id);
+#else
 #include <dml_provider_factory.h>
 #endif
+#endif
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -54,6 +68,9 @@ ExecutionProvider applyProvider(Ort::SessionOptions &options, ExecutionProvider 
         options.DisableMemPattern();
         options.SetExecutionMode(ORT_SEQUENTIAL);
         if (OrtStatus *status = OrtSessionOptionsAppendExecutionProvider_DML(options, 0)) {
+            // Say why: a silent CPU fallback is indistinguishable from a slow GPU.
+            qWarning("DirectML could not be added, using the CPU: %s",
+                     Ort::GetApi().GetErrorMessage(status));
             // The status is ours to free; dropping it leaked one per load.
             Ort::GetApi().ReleaseStatus(status);
         } else {
@@ -81,199 +98,92 @@ ExecutionProvider applyProvider(Ort::SessionOptions &options, ExecutionProvider 
     return ExecutionProvider::Cpu;
 }
 
-} // namespace
-
-#endif // HAVE_ONNXRUNTIME
-
-struct OnnxSession::Private
+// A session for `modelPath` on `requested`, or on the CPU when that provider is
+// not in this runtime (`active` says which). Throws like Ort::Session does; a
+// null result with `error` set means the model bytes could not be read.
+std::unique_ptr<Ort::Session> createSession(const QString &modelPath, ExecutionProvider requested,
+                                            int intraOpThreads, ExecutionProvider *active,
+                                            QString *error)
 {
-    QString path;
-    ExecutionProvider requested = ExecutionProvider::Cpu;
-    ExecutionProvider active = ExecutionProvider::Cpu;
-    int intraOpThreads = 0;
-    bool loaded = false;
+    Ort::SessionOptions options;
+    options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
+    if (intraOpThreads > 0)
+        options.SetIntraOpNumThreads(intraOpThreads);
+    *active = applyProvider(options, requested);
 
-    QStringList inputNames;
-    QStringList outputNames;
-    QVector<QVector<qint64>> inputShapes;
-    QVector<QVector<qint64>> outputShapes;
-
-#ifdef HAVE_ONNXRUNTIME
-    std::unique_ptr<Ort::Session> session;
-
-    // ORT hands out allocator-owned name strings; these are the copies the
-    // const char* arrays passed to Run() actually point at.
-    std::vector<std::string> inputNameStore;
-    std::vector<std::string> outputNameStore;
-#endif
-};
-
-OnnxSession::OnnxSession()
-    : d(std::make_unique<Private>())
-{
+    if (BundledModels::isEmbedded(modelPath)) {
+        // Built into the executable: ONNX Runtime parses it from memory.
+        const QByteArray bytes = BundledModels::bytes(modelPath, error);
+        if (bytes.isEmpty())
+            return nullptr;
+        return std::make_unique<Ort::Session>(ortEnv(), bytes.constData(), size_t(bytes.size()),
+                                              options);
+    }
+    const OrtPathString nativePath = toOrtPath(modelPath);
+    return std::make_unique<Ort::Session>(ortEnv(), nativePath.c_str(), options);
 }
 
-OnnxSession::~OnnxSession() = default;
-
-bool OnnxSession::isLoaded() const
+// True when the graph uses ONNX's integer-quantised operators. DirectML runs
+// them badly or not at all on some GPUs (the int8 CLIP image encoder crashes
+// the process on an Intel Iris Xe), and they are made for the CPU anyway.
+bool usesIntegerQuantisation(const QString &modelPath)
 {
-    return d->loaded;
-}
-
-QString OnnxSession::modelPath() const
-{
-    return d->path;
-}
-
-ExecutionProvider OnnxSession::activeProvider() const
-{
-    return d->active;
-}
-
-QStringList OnnxSession::inputNames() const
-{
-    return d->inputNames;
-}
-
-QStringList OnnxSession::outputNames() const
-{
-    return d->outputNames;
-}
-
-QVector<QVector<qint64>> OnnxSession::inputShapes() const
-{
-    return d->inputShapes;
-}
-
-QVector<QVector<qint64>> OnnxSession::outputShapes() const
-{
-    return d->outputShapes;
-}
-
-void OnnxSession::setIntraOpThreads(int threads)
-{
-    d->intraOpThreads = threads > 0 ? threads : 0;
-}
-
-int OnnxSession::intraOpThreads() const
-{
-    return d->intraOpThreads;
-}
-
-void OnnxSession::unload()
-{
-#ifdef HAVE_ONNXRUNTIME
-    d->session.reset();
-    d->inputNameStore.clear();
-    d->outputNameStore.clear();
-#endif
-    d->loaded = false;
-    d->path.clear();
-    d->inputNames.clear();
-    d->outputNames.clear();
-    d->inputShapes.clear();
-    d->outputShapes.clear();
-}
-
-bool OnnxSession::load(const QString &modelPath, ExecutionProvider requested, QString *error)
-{
-#ifndef HAVE_ONNXRUNTIME
-    Q_UNUSED(modelPath);
-    Q_UNUSED(requested);
-    if (error) {
-        *error = QObject::tr("This build has no ONNX Runtime, so ONNX models cannot be run. "
-                             "See docs/AI_SETUP.md for how to rebuild with it.");
+    QByteArray bytes;
+    QFile file;
+    if (BundledModels::isEmbedded(modelPath)) {
+        bytes = BundledModels::bytes(modelPath);
+    } else {
+        file.setFileName(modelPath);
+        if (!file.open(QIODevice::ReadOnly) || file.size() <= 0)
+            return false;
+        const uchar *mapped = file.map(0, file.size());
+        if (!mapped)
+            return false;
+        bytes = QByteArray::fromRawData(reinterpret_cast<const char *>(mapped),
+                                        qsizetype(file.size()));
+    }
+    // Operator types are plain strings in the protobuf.
+    for (const char *op : {"ConvInteger", "MatMulInteger", "DynamicQuantizeLinear",
+                           "QLinearConv", "QLinearMatMul"}) {
+        if (bytes.contains(op))
+            return true;
     }
     return false;
-#else
-    if (d->loaded && d->path == modelPath && d->requested == requested)
-        return true;
-
-    if (!QFileInfo::exists(modelPath)) {
-        if (error)
-            *error = QObject::tr("Model file not found: %1").arg(modelPath);
-        return false;
-    }
-
-    unload();
-
-    try {
-        Ort::SessionOptions options;
-        options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-        if (d->intraOpThreads > 0)
-            options.SetIntraOpNumThreads(d->intraOpThreads);
-
-        const ExecutionProvider active = applyProvider(options, requested);
-
-        const OrtPathString nativePath = toOrtPath(modelPath);
-        d->session = std::make_unique<Ort::Session>(ortEnv(), nativePath.c_str(), options);
-
-        Ort::AllocatorWithDefaultOptions allocator;
-
-        const size_t inputCount = d->session->GetInputCount();
-        d->inputNameStore.reserve(inputCount);
-        for (size_t i = 0; i < inputCount; ++i) {
-            Ort::AllocatedStringPtr name = d->session->GetInputNameAllocated(i, allocator);
-            d->inputNameStore.emplace_back(name.get());
-            d->inputNames.append(QString::fromUtf8(name.get()));
-            d->inputShapes.append(toShapeVector(
-                d->session->GetInputTypeInfo(i).GetTensorTypeAndShapeInfo().GetShape()));
-        }
-
-        const size_t outputCount = d->session->GetOutputCount();
-        d->outputNameStore.reserve(outputCount);
-        for (size_t i = 0; i < outputCount; ++i) {
-            Ort::AllocatedStringPtr name = d->session->GetOutputNameAllocated(i, allocator);
-            d->outputNameStore.emplace_back(name.get());
-            d->outputNames.append(QString::fromUtf8(name.get()));
-            d->outputShapes.append(toShapeVector(
-                d->session->GetOutputTypeInfo(i).GetTensorTypeAndShapeInfo().GetShape()));
-        }
-
-        d->path = modelPath;
-        d->requested = requested;
-        d->active = active;
-        d->loaded = true;
-        return true;
-    } catch (const Ort::Exception &e) {
-        unload();
-        if (error) {
-            *error = QObject::tr("Could not load %1:\n%2")
-                         .arg(QFileInfo(modelPath).fileName(), QString::fromUtf8(e.what()));
-        }
-        return false;
-    } catch (const std::exception &e) {
-        unload();
-        if (error) {
-            *error = QObject::tr("Could not load %1:\n%2")
-                         .arg(QFileInfo(modelPath).fileName(), QString::fromUtf8(e.what()));
-        }
-        return false;
-    }
-#endif
 }
 
-bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wantedOutputs,
-                      QVector<Tensor> *outputs, QString *error)
+// Whether two runs of one graph agree: same outputs and shapes, integers equal,
+// floats within 2% of each output's own range. GPU kernels reorder sums and use
+// faster maths, which moves results by far less than that; wrong results are
+// off by about the whole range.
+bool sameResults(const QVector<Tensor> &a, const QVector<Tensor> &b)
 {
-#ifndef HAVE_ONNXRUNTIME
-    Q_UNUSED(inputs);
-    Q_UNUSED(wantedOutputs);
-    Q_UNUSED(outputs);
-    if (error)
-        *error = QObject::tr("This build has no ONNX Runtime.");
-    return false;
-#else
-    if (!d->loaded || !d->session) {
-        if (error)
-            *error = QObject::tr("No model is loaded.");
+    if (a.size() != b.size())
         return false;
+    for (int i = 0; i < a.size(); ++i) {
+        const Tensor &x = a.at(i);
+        const Tensor &y = b.at(i);
+        if (x.type != y.type || x.shape != y.shape || x.f32.size() != y.f32.size())
+            return false;
+        if (x.i64 != y.i64 || x.i32 != y.i32)
+            return false;
+        double range = 0.0;
+        double worst = 0.0;
+        for (size_t k = 0; k < y.f32.size(); ++k) {
+            range = std::max(range, double(std::fabs(y.f32[k])));
+            worst = std::max(worst, double(std::fabs(x.f32[k] - y.f32[k])));
+        }
+        if (std::isnan(worst) || worst > 0.02 * range + 1e-4)
+            return false;
     }
-    if (!outputs) {
-        if (error)
-            *error = QObject::tr("No output buffer was supplied.");
-        return false;
-    }
+    return true;
+}
+
+// One Run() of `session`, outputs copied out as Tensors. An empty wanted-list
+// means every output in `defaultOutputs`.
+bool runSession(Ort::Session &session, const QStringList &defaultOutputs,
+                const QVector<NamedTensor> &inputs, const QStringList &wantedOutputs,
+                QVector<Tensor> *outputs, QString *error)
+{
     outputs->clear();
 
     try {
@@ -333,7 +243,7 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
         // An empty wanted-list means "everything the graph produces".
         QStringList requestedNames = wantedOutputs;
         if (requestedNames.isEmpty())
-            requestedNames = d->outputNames;
+            requestedNames = defaultOutputs;
 
         std::vector<std::string> outputNameStore;
         std::vector<const char *> outputNamePtrs;
@@ -344,7 +254,7 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
             outputNamePtrs.push_back(outputNameStore.back().c_str());
         }
 
-        std::vector<Ort::Value> results = d->session->Run(
+        std::vector<Ort::Value> results = session.Run(
             Ort::RunOptions{nullptr}, inputNamePtrs.data(), inputValues.data(),
             inputValues.size(), outputNamePtrs.data(), outputNamePtrs.size());
 
@@ -404,5 +314,290 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
         outputs->clear();
         return false;
     }
+}
+
+} // namespace
+
+#endif // HAVE_ONNXRUNTIME
+
+struct OnnxSession::Private
+{
+    QString path;
+    ExecutionProvider requested = ExecutionProvider::Cpu;
+    ExecutionProvider active = ExecutionProvider::Cpu;
+    int intraOpThreads = 0;
+    bool loaded = false;
+    // DirectML's first run has been compared with the CPU's (see run()).
+    bool gpuChecked = false;
+    // Why `active` differs from `requested`, when it does for a reason other
+    // than the provider being missing from this runtime.
+    QString fallbackReason;
+
+    QStringList inputNames;
+    QStringList outputNames;
+    QVector<QVector<qint64>> inputShapes;
+    QVector<QVector<qint64>> outputShapes;
+
+#ifdef HAVE_ONNXRUNTIME
+    std::unique_ptr<Ort::Session> session;
+
+    // ORT hands out allocator-owned name strings; these are the copies the
+    // const char* arrays passed to Run() actually point at.
+    std::vector<std::string> inputNameStore;
+    std::vector<std::string> outputNameStore;
+#endif
+};
+
+OnnxSession::OnnxSession()
+    : d(std::make_unique<Private>())
+{
+}
+
+OnnxSession::~OnnxSession() = default;
+
+bool OnnxSession::isLoaded() const
+{
+    return d->loaded;
+}
+
+QString OnnxSession::recordedDirectMlFailure()
+{
+    return QSettings().value(QStringLiteral("ai/directMlFailure")).toString();
+}
+
+void OnnxSession::recordDirectMlFailure(const QString &reason)
+{
+    QSettings settings;
+    if (reason.isEmpty())
+        settings.remove(QStringLiteral("ai/directMlFailure"));
+    else
+        settings.setValue(QStringLiteral("ai/directMlFailure"), reason);
+}
+
+QString OnnxSession::fallbackReason() const
+{
+    return d->fallbackReason;
+}
+
+QString OnnxSession::modelPath() const
+{
+    return d->path;
+}
+
+ExecutionProvider OnnxSession::activeProvider() const
+{
+    return d->active;
+}
+
+QStringList OnnxSession::inputNames() const
+{
+    return d->inputNames;
+}
+
+QStringList OnnxSession::outputNames() const
+{
+    return d->outputNames;
+}
+
+QVector<QVector<qint64>> OnnxSession::inputShapes() const
+{
+    return d->inputShapes;
+}
+
+QVector<QVector<qint64>> OnnxSession::outputShapes() const
+{
+    return d->outputShapes;
+}
+
+void OnnxSession::setIntraOpThreads(int threads)
+{
+    d->intraOpThreads = threads > 0 ? threads : 0;
+}
+
+int OnnxSession::intraOpThreads() const
+{
+    return d->intraOpThreads;
+}
+
+void OnnxSession::unload()
+{
+#ifdef HAVE_ONNXRUNTIME
+    d->session.reset();
+    d->inputNameStore.clear();
+    d->outputNameStore.clear();
+#endif
+    d->loaded = false;
+    d->gpuChecked = false;
+    d->fallbackReason.clear();
+    d->path.clear();
+    d->inputNames.clear();
+    d->outputNames.clear();
+    d->inputShapes.clear();
+    d->outputShapes.clear();
+}
+
+bool OnnxSession::load(const QString &modelPath, ExecutionProvider requested, QString *error)
+{
+#ifndef HAVE_ONNXRUNTIME
+    Q_UNUSED(modelPath);
+    Q_UNUSED(requested);
+    if (error) {
+        *error = QObject::tr("This build has no ONNX Runtime, so ONNX models cannot be run. "
+                             "See docs/AI_SETUP.md for how to rebuild with it.");
+    }
+    return false;
+#else
+    if (d->loaded && d->path == modelPath && d->requested == requested)
+        return true;
+
+    if (!QFileInfo::exists(modelPath)) {
+        if (error)
+            *error = QObject::tr("Model file not found: %1").arg(modelPath);
+        return false;
+    }
+
+    unload();
+
+    try {
+        ExecutionProvider effective = requested;
+        QString reason;
+        if (requested == ExecutionProvider::DirectMl && usesIntegerQuantisation(modelPath)) {
+            effective = ExecutionProvider::Cpu;
+            reason = QObject::tr("integer-quantised models run on the CPU: DirectML does not "
+                                 "run them reliably");
+        }
+        const QString earlierFailure = recordedDirectMlFailure();
+        if (effective == ExecutionProvider::DirectMl && !earlierFailure.isEmpty()) {
+            effective = ExecutionProvider::Cpu;
+            reason = QObject::tr("DirectML failed on this PC before (%1). To try it again, for "
+                                 "example after updating the graphics driver, switch to the CPU "
+                                 "and back to DirectML").arg(earlierFailure);
+        }
+        ExecutionProvider active = ExecutionProvider::Cpu;
+        QString readError;
+        d->session = createSession(modelPath, effective, d->intraOpThreads, &active, &readError);
+        if (!d->session) {
+            if (error)
+                *error = readError;
+            return false;
+        }
+
+        Ort::AllocatorWithDefaultOptions allocator;
+
+        const size_t inputCount = d->session->GetInputCount();
+        d->inputNameStore.reserve(inputCount);
+        for (size_t i = 0; i < inputCount; ++i) {
+            Ort::AllocatedStringPtr name = d->session->GetInputNameAllocated(i, allocator);
+            d->inputNameStore.emplace_back(name.get());
+            d->inputNames.append(QString::fromUtf8(name.get()));
+            d->inputShapes.append(toShapeVector(
+                d->session->GetInputTypeInfo(i).GetTensorTypeAndShapeInfo().GetShape()));
+        }
+
+        const size_t outputCount = d->session->GetOutputCount();
+        d->outputNameStore.reserve(outputCount);
+        for (size_t i = 0; i < outputCount; ++i) {
+            Ort::AllocatedStringPtr name = d->session->GetOutputNameAllocated(i, allocator);
+            d->outputNameStore.emplace_back(name.get());
+            d->outputNames.append(QString::fromUtf8(name.get()));
+            d->outputShapes.append(toShapeVector(
+                d->session->GetOutputTypeInfo(i).GetTensorTypeAndShapeInfo().GetShape()));
+        }
+
+        d->path = modelPath;
+        d->requested = requested;
+        d->active = active;
+        d->fallbackReason = reason;
+        d->gpuChecked = false;
+        d->loaded = true;
+        return true;
+    } catch (const Ort::Exception &e) {
+        unload();
+        if (error) {
+            *error = QObject::tr("Could not load %1:\n%2")
+                         .arg(QFileInfo(modelPath).fileName(), QString::fromUtf8(e.what()));
+        }
+        return false;
+    } catch (const std::exception &e) {
+        unload();
+        if (error) {
+            *error = QObject::tr("Could not load %1:\n%2")
+                         .arg(QFileInfo(modelPath).fileName(), QString::fromUtf8(e.what()));
+        }
+        return false;
+    }
+#endif
+}
+
+bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wantedOutputs,
+                      QVector<Tensor> *outputs, QString *error)
+{
+#ifndef HAVE_ONNXRUNTIME
+    Q_UNUSED(inputs);
+    Q_UNUSED(wantedOutputs);
+    Q_UNUSED(outputs);
+    if (error)
+        *error = QObject::tr("This build has no ONNX Runtime.");
+    return false;
+#else
+    if (!d->loaded || !d->session) {
+        if (error)
+            *error = QObject::tr("No model is loaded.");
+        return false;
+    }
+    if (!outputs) {
+        if (error)
+            *error = QObject::tr("No output buffer was supplied.");
+        return false;
+    }
+    if (d->active != ExecutionProvider::DirectMl || d->gpuChecked)
+        return runSession(*d->session, d->outputNames, inputs, wantedOutputs, outputs, error);
+
+    // The first run on the GPU is checked against the CPU, once. Some GPU
+    // drivers fail these graphs outright, and some return wrong numbers with
+    // no error at all (MobileSAM's decoder on an Intel Iris Xe with a 2022
+    // driver). Either way the session moves to the CPU for good.
+    d->gpuChecked = true;
+    QVector<Tensor> gpu;
+    QString gpuError;
+    const bool gpuOk = runSession(*d->session, d->outputNames, inputs, wantedOutputs, &gpu,
+                                  &gpuError);
+
+    std::unique_ptr<Ort::Session> cpu;
+    QVector<Tensor> reference;
+    QString cpuError;
+    try {
+        ExecutionProvider cpuActive = ExecutionProvider::Cpu;
+        cpu = createSession(d->path, ExecutionProvider::Cpu, d->intraOpThreads, &cpuActive,
+                            &cpuError);
+    } catch (const std::exception &e) {
+        cpuError = QString::fromUtf8(e.what());
+    }
+    if (!cpu || !runSession(*cpu, d->outputNames, inputs, wantedOutputs, &reference, &cpuError)) {
+        // Nothing to compare with (the inputs are wrong for the graph, say):
+        // report what the GPU did.
+        if (gpuOk) {
+            *outputs = std::move(gpu);
+            return true;
+        }
+        if (error)
+            *error = gpuError;
+        return false;
+    }
+    if (gpuOk && sameResults(gpu, reference)) {
+        *outputs = std::move(gpu);
+        return true;
+    }
+
+    d->session = std::move(cpu);
+    d->active = ExecutionProvider::Cpu;
+    d->fallbackReason =
+        gpuOk ? QObject::tr("DirectML gave different results from the CPU on this GPU")
+              : QObject::tr("DirectML failed on this GPU: %1").arg(gpuError.left(300));
+    recordDirectMlFailure(d->fallbackReason);
+    qWarning("%s runs on the CPU: %s", qPrintable(QFileInfo(d->path).fileName()),
+             qPrintable(d->fallbackReason));
+    *outputs = std::move(reference);
+    return true;
 #endif
 }

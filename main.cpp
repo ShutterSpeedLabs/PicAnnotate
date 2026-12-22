@@ -1,10 +1,18 @@
+#include "mcp/mcphost.h"
+#include "mcp/mcpstdio.h"
 #include "picannotate.h"
+#include "ui/branding.h"
 #include "ui/theme.h"
 
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QLocale>
+#include <QSplashScreen>
+#include <QTimer>
 #include <QTranslator>
 #include <QtGlobal>
+
+#include <algorithm>
 
 #include <opencv2/core/utils/logger.hpp>
 
@@ -28,11 +36,40 @@ int main(int argc, char *argv[])
     if (qEnvironmentVariableIsEmpty("OPENCV_LOG_LEVEL"))
         cv::utils::logging::setLogLevel(cv::utils::logging::LOG_LEVEL_WARNING);
 
+    // How agents start PicAnnotate (see docs/AGENTS_MCP.md):
+    //   --mcp-stdio     passes messages between the agent and the open window
+    //   --mcp-headless  serves the agent from this process, with no window
+    bool bridge = false;
+    bool headless = false;
+    for (int i = 1; i < argc; ++i) {
+        bridge = bridge || qstrcmp(argv[i], "--mcp-stdio") == 0;
+        headless = headless || qstrcmp(argv[i], "--mcp-headless") == 0;
+    }
+    if (bridge) {
+        QCoreApplication app(argc, argv);
+        QCoreApplication::setOrganizationName("ShutterSpeedLabs");
+        QCoreApplication::setApplicationName("PicAnnotate");
+        McpBridge link;
+        link.start();
+        return QCoreApplication::exec();
+    }
+    if (headless) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+#ifdef Q_OS_WIN
+        // The offscreen platform has no fonts of its own; labels need some.
+        if (qEnvironmentVariableIsEmpty("QT_QPA_FONTDIR"))
+            qputenv("QT_QPA_FONTDIR", qgetenv("SystemRoot") + "\\Fonts");
+#endif
+    }
+
     QApplication a(argc, argv);
 
     // QSettings keys off these, and the main window stores its panel layout there.
     QApplication::setOrganizationName("ShutterSpeedLabs");
     QApplication::setApplicationName("PicAnnotate");
+    QApplication::setApplicationVersion(Branding::version());
+    // Every window and dialog, and the taskbar button, take this icon.
+    QApplication::setWindowIcon(Branding::appIcon());
 
     // Before any widget exists, so nothing is created with the default palette.
     Theme::apply(a);
@@ -46,7 +83,31 @@ int main(int argc, char *argv[])
             break;
         }
     }
+    if (headless) {
+        PicAnnotate w;
+        w.resize(1600, 1000);
+        w.show();   // onto nothing, but everything is laid out and can be drawn
+        McpHost host(&w, true);
+        McpStdio stdio;
+        serveStdio(host.server(), &stdio);
+        return QApplication::exec();
+    }
+
+    // The splash stays up while the main window is built, and at least long
+    // enough to be seen; a click dismisses it early.
+    QSplashScreen splash(Branding::splash(a.devicePixelRatio()));
+    splash.setAttribute(Qt::WA_TranslucentBackground);
+    splash.show();
+    QApplication::processEvents();
+    QElapsedTimer splashShown;
+    splashShown.start();
+
     PicAnnotate w;
+    McpHost agents(&w, false);
+    w.setMcpHost(&agents);
     w.show();
+    agents.apply();
+    const int remaining = std::max(0, 900 - int(splashShown.elapsed()));
+    QTimer::singleShot(remaining, &splash, [&splash, &w] { splash.finish(&w); });
     return a.exec();
 }

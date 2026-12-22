@@ -349,6 +349,15 @@ FrameListPanel::FrameListPanel(const Project *project, const PredictionStore *pr
             emit contextMenuRequested(frame, m_list->viewport()->mapToGlobal(pos));
     });
 
+    // A filter that hides the current frame drops its highlight; put it back
+    // when the frame is listed again.
+    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, [this] {
+        const QModelIndex current =
+            m_proxy->mapFromSource(m_model->index(m_model->currentFrame()));
+        if (current.isValid() && m_list->currentIndex() != current)
+            m_list->setCurrentIndex(current);
+    });
+
     refreshClasses();
 }
 

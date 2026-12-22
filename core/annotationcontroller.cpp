@@ -100,6 +100,36 @@ void AnnotationController::clearFrame(int frameIndex)
     m_undoStack->endMacro();
 }
 
+int AnnotationController::convertBoxPolygonsToRects()
+{
+    // Gather first, so a project with nothing to convert gets no empty undo step.
+    int converted = 0;
+    QList<QPair<int, FrameAnnotations>> changes;
+    const QList<int> frames = m_project->storedFrames().keys();
+    for (int frame : frames) {
+        FrameAnnotations updated = std::as_const(*m_project).annotationsAt(frame);
+        int here = 0;
+        for (int i = 0; i < updated.shapes().size(); ++i) {
+            if (const std::optional<AnnoShape> box = updated.shapes().at(i).asBoxIfRectangular()) {
+                updated.replaceShapeAt(i, *box);
+                ++here;
+            }
+        }
+        if (here > 0) {
+            changes.append({frame, updated});
+            converted += here;
+        }
+    }
+    if (changes.isEmpty())
+        return 0;
+
+    m_undoStack->beginMacro(QStringLiteral("Convert box-shaped polygons to boxes"));
+    for (const QPair<int, FrameAnnotations> &change : changes)
+        setFrameAnnotations(change.first, change.second, QStringLiteral("Convert polygons to boxes"));
+    m_undoStack->endMacro();
+    return converted;
+}
+
 void AnnotationController::clearAll()
 {
     const QList<int> indices = m_project->annotatedFrameIndices();

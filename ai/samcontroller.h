@@ -33,7 +33,7 @@ public slots:
 signals:
     // `provider` is where the encoder actually runs.
     void configured(bool ok, const QString &error, int provider);
-    void encoded(quint64 encodeId, bool ok, const QString &error);
+    void encoded(quint64 encodeId, bool ok, const QString &error, int provider);
     void decoded(quint64 requestId, bool ok, const QVector<QPointF> &polygon, const QRectF &box,
                  float score, const QString &error);
 
@@ -106,7 +106,7 @@ signals:
 
 private slots:
     void onConfigured(bool ok, const QString &error, int provider);
-    void onEncoded(quint64 encodeId, bool ok, const QString &error);
+    void onEncoded(quint64 encodeId, bool ok, const QString &error, int provider);
     void onDecoded(quint64 requestId, bool ok, const QVector<QPointF> &polygon, const QRectF &box,
                    float score, const QString &error);
 

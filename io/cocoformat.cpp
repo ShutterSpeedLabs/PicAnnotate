@@ -861,6 +861,7 @@ IoReport CocoFormat::importDataset(const ImportOptions &options, ImportedDataset
     QSet<QString> acceptedNames;
     int multiPartAnnotations = 0;
     int rleAnnotations = 0;
+    int boxPolygons = 0;
     const QJsonArray annotationsArray = root["annotations"].toArray();
     for (const QJsonValue &value : annotationsArray) {
         const QJsonObject obj = value.toObject();
@@ -919,8 +920,16 @@ IoReport CocoFormat::importDataset(const ImportOptions &options, ImportedDataset
             if (isPolygonSegmentation(segmentation)) {
                 for (const QJsonValue &ringValue : segmentation.toArray()) {
                     const QVector<QPointF> points = ringToPoints(ringValue.toArray());
-                    if (points.size() >= 3)
-                        parts.append(AnnoShape::makePolygon(points, category.labelId));
+                    if (points.size() < 3)
+                        continue;
+                    // A box stored as its four corners (detection datasets do
+                    // this, sometimes in crossed order) is a box, not a polygon.
+                    if (const std::optional<QRectF> box = AnnoShape::rectFromCorners(points)) {
+                        parts.append(AnnoShape::makeRect(*box, category.labelId));
+                        ++boxPolygons;
+                        continue;
+                    }
+                    parts.append(AnnoShape::makePolygon(points, category.labelId));
                 }
             } else if (segmentation.isObject()) {
                 // A run-length mask, as crowd regions and mask-first datasets
@@ -1054,6 +1063,11 @@ IoReport CocoFormat::importDataset(const ImportOptions &options, ImportedDataset
     if (rleAnnotations > 0) {
         report.warn(QStringLiteral("%1 RLE mask(s) were traced into polygons (holes are filled).")
                         .arg(rleAnnotations));
+    }
+    if (boxPolygons > 0) {
+        report.warn(QStringLiteral("%1 segmentation(s) were just a box's four corners and were "
+                                   "imported as boxes.")
+                        .arg(boxPolygons));
     }
 
     // Frames listed by the dataset but carrying no annotations are still part of

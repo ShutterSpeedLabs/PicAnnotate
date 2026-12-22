@@ -24,6 +24,7 @@ struct CodeActions
     QAction *duplicate = nullptr;
     QAction *repeatPrevious = nullptr;
     QAction *deleteSelected = nullptr;
+    QAction *convertBoxPolygons = nullptr;
     QList<QAction *> classKeys;   // "Use class 1".."Use class 9"
     QAction *nextUnannotated = nullptr;
     QAction *previousUnannotated = nullptr;

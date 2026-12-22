@@ -9,9 +9,9 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
-#include <thread>
 
 class FrameSource;
+class QThread;
 
 // Decoded frames of the open source, shared by everything that reads frames
 // (canvas, tracker, SAM, model runs, exporters), so a frame stepped to by the
@@ -83,7 +83,10 @@ private:
     bool m_stop = false;
     std::condition_variable m_wake;
     std::condition_variable m_idle;
-    std::thread m_worker;
+    // A QThread, not a std::thread: decoding uses Qt (QImageReader, QFile), which
+    // ties data to the thread. With MinGW that data is already freed when a
+    // std::thread ends, and Qt's own cleanup then reads a null pointer.
+    std::unique_ptr<QThread> m_worker;
 };
 
 #endif // FRAMECACHE_H

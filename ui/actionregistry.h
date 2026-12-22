@@ -24,6 +24,7 @@ public:
     struct Entry
     {
         QAction *action = nullptr;
+        QString name;   // as registered; Undo's own text goes on to name the edit
         QString category;
         QList<QKeySequence> defaults;
         bool shortcutInToolTip = true;

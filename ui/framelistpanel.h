@@ -29,6 +29,7 @@ public:
     void frameChanged(int frame);
     void allChanged();
     void setCurrentFrame(int frame);
+    int currentFrame() const { return m_currentFrame; }
 
     Status statusOf(int frame) const;
     int shapeCount(int frame) const;
@@ -41,7 +42,7 @@ public:
 private:
     const Project *m_project;
     const PredictionStore *m_predictions;
-    int m_currentFrame = -1;
+    int m_currentFrame = -1;   // see currentFrame()
 };
 
 // Name, status and class filters over FrameListModel.

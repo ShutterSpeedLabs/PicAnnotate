@@ -11,6 +11,12 @@ CONFIG += c++17
 VERSION = 0.1.0
 DEFINES += APP_VERSION=\\\"$$VERSION\\\"
 
+# The .exe's own icon (Explorer, shortcuts, the taskbar before the window
+# exists) and its file properties. qmake generates the .rc from these.
+RC_ICONS = resources/brand/picannotate.ico
+QMAKE_TARGET_PRODUCT = PicAnnotate
+QMAKE_TARGET_DESCRIPTION = PicAnnotate image and video annotation
+
 # You can make your code fail to compile if it uses deprecated APIs.
 # In order to do so, uncomment the following line.
 #DEFINES += QT_DISABLE_DEPRECATED_BEFORE=0x060000    # disables all the APIs deprecated before Qt 6.0.0
@@ -19,6 +25,7 @@ SOURCES += \
     main.cpp \
     picannotate.cpp \
     ai/autoannotator.cpp \
+    ai/bundledmodels.cpp \
     ai/clipclassifier.cpp \
     ai/clipcontroller.cpp \
     ai/cliptokenizer.cpp \
@@ -69,7 +76,20 @@ SOURCES += \
     trackers/cvimageconvert.cpp \
     trackers/objecttracker.cpp \
     trackers/trackcontroller.cpp \
+    mcp/mcpaccess.cpp \
+    mcp/mcphost.cpp \
+    mcp/mcphttp.cpp \
+    mcp/mcpserver.cpp \
+    mcp/mcpstdio.cpp \
+    mcp/mcptools.cpp \
+    mcp/mcptools_models.cpp \
+    mcp/mcptools_project.cpp \
+    mcp/mcptools_shapes.cpp \
+    ui/aboutdialog.cpp \
+    ui/agentsdialog.cpp \
     ui/annotationgraphicsview.cpp \
+    ui/branding.cpp \
+    ui/welcomeoverlay.cpp \
     ui/theme.cpp \
     ui/datasetwizard.cpp \
     ui/exportdatasetdialog.cpp \
@@ -99,6 +119,7 @@ SOURCES += \
 HEADERS += \
     picannotate.h \
     ai/autoannotator.h \
+    ai/bundledmodels.h \
     ai/clipclassifier.h \
     ai/clipcontroller.h \
     ai/cliptokenizer.h \
@@ -151,7 +172,18 @@ HEADERS += \
     trackers/cvimageconvert.h \
     trackers/objecttracker.h \
     trackers/trackcontroller.h \
+    mcp/mcpaccess.h \
+    mcp/mcphost.h \
+    mcp/mcphttp.h \
+    mcp/mcpserver.h \
+    mcp/mcpstdio.h \
+    mcp/mcptools.h \
+    mcp/mcptools_p.h \
+    ui/aboutdialog.h \
+    ui/agentsdialog.h \
     ui/annotationgraphicsview.h \
+    ui/branding.h \
+    ui/welcomeoverlay.h \
     ui/theme.h \
     ui/datasetwizard.h \
     ui/exportdatasetdialog.h \
@@ -181,6 +213,18 @@ HEADERS += \
 
 RESOURCES += \
     resources.qrc
+
+# Models compiled into the executable. tools/bundle_models.py fills
+# bundled-models/ (git-ignored) and writes this resource file; without it the
+# app builds as before and finds models on disk only. resources_big makes rcc
+# put the data straight into an object file instead of a giant C++ array.
+exists($$PWD/bundled-models/bundled_models.qrc) {
+    message("Bundled models found — compiling them into the executable.")
+    RESOURCES += bundled-models/bundled_models.qrc
+    CONFIG += resources_big
+} else {
+    message("No bundled-models/bundled_models.qrc — models are not compiled in.")
+}
 
 win32: LIBS += -ldwmapi
 

@@ -1,3 +1,5 @@
+<img src="../resources/brand/picannotate.svg" width="48" alt="PicAnnotate logo">
+
 # PicAnnotate — Code Review & Feature Roadmap (2026-12-17)
 
 Scope: full review of `picannotate.*`, `ui/`, `core/`, `io/`, `ai/`, `trackers/` (~22k lines, branch `dev_windows` @ 6641baf),

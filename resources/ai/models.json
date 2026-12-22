@@ -150,7 +150,7 @@
       "companion": "mobile-sam-decoder",
       "license": "Apache-2.0",
       "licenseUrl": "https://github.com/ChaoningZhang/MobileSAM/blob/master/LICENSE",
-      "sourceHint": "pip install samexporter\npython -m samexporter.export_encoder --checkpoint mobile_sam.pt --output mobile-sam-encoder.onnx --model-type vit_t\n\nSee docs/AI_SETUP.md § SAM for the full walkthrough."
+      "sourceHint": "python tools/bundle_models.py --only sam\n(exports both MobileSAM halves; samexporter 0.3.0 cannot export the decoder)\n\nSee docs/AI_SETUP.md § SAM for the full walkthrough."
     },
     {
       "id": "mobile-sam-decoder",
@@ -162,7 +162,7 @@
       "companion": "mobile-sam-encoder",
       "license": "Apache-2.0",
       "licenseUrl": "https://github.com/ChaoningZhang/MobileSAM/blob/master/LICENSE",
-      "sourceHint": "pip install samexporter\npython -m samexporter.export_decoder --checkpoint mobile_sam.pt --output mobile-sam-decoder.onnx --model-type vit_t --return-single-mask\n\nSee docs/AI_SETUP.md § SAM for the full walkthrough."
+      "sourceHint": "python tools/bundle_models.py --only sam\n(exports both MobileSAM halves; samexporter 0.3.0 cannot export the decoder)\n\nSee docs/AI_SETUP.md § SAM for the full walkthrough."
     },
     {
       "id": "sam-vit-b-encoder",

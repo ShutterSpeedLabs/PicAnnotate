@@ -1,9 +1,15 @@
+<img src="../resources/brand/picannotate.svg" width="48" alt="PicAnnotate logo">
+
 # AI setup
 
 PicAnnotate's model-assisted features — YOLO detection and segmentation, SAM
 click-to-segment, and CLIP zero-shot classification — need two things that are
 not in the repository: **ONNX Runtime** (a build dependency) and the **model
 files** themselves (a runtime dependency).
+
+A build made after running `tools/bundle_models.py` has every catalogue model
+it uses compiled into `PicAnnotate.exe` (see `docs/BUILDING_MINGW.md`, sections
+4 and 5), so nothing below is needed for it.
 
 Neither is required to build or use the rest of the app. Without ONNX Runtime
 the project still compiles; SAM and CLIP report that they are unavailable, and
@@ -83,6 +89,9 @@ In this order:
 2. `<application folder>\models\` — where the build drops bundled models.
 3. `%LOCALAPPDATA%\ShutterSpeedLabs\PicAnnotate\models\` — where downloads land.
    Model Manager → *Open models folder* opens this one.
+4. Inside the executable (`:/models`), when the build bundled the models. The
+   Model Manager says *Built into PicAnnotate* for these. A file with the same
+   name in either folder above replaces the built-in copy.
 
 The file name matters: each catalogue entry expects a specific name (shown in
 the Model Manager's details pane). Either name your file to match or pin it with
@@ -133,15 +142,14 @@ Copy the resulting `.onnx` into the models folder.
 pip install samexporter
 ```
 
-**MobileSAM** (about 40 MB total, the practical choice on CPU) — get
-`mobile_sam.pt` from <https://github.com/ChaoningZhang/MobileSAM>:
-
-```bash
-python -m samexporter.export_encoder --checkpoint mobile_sam.pt \
-    --output mobile-sam-encoder.onnx --model-type vit_t
-python -m samexporter.export_decoder --checkpoint mobile_sam.pt \
-    --output mobile-sam-decoder.onnx --model-type vit_t --return-single-mask
-```
+**MobileSAM** (about 44 MB total, the practical choice on CPU): samexporter
+0.3.0 exports its encoder (as `--model-type mobile`) but not its decoder. Use
+`tools/bundle_models.py --only sam` instead, which downloads `mobile_sam.pt`
+from <https://github.com/ChaoningZhang/MobileSAM>, checks its SHA-256, and
+exports both halves with the MobileSAM package (see
+`docs/BUILDING_MINGW.md`, section 5, for the environment). Its output lands in
+`bundled-models\`; copy the two `.onnx` files to the models folder if you
+are not compiling them in.
 
 **SAM ViT-B** (sharper, several times slower) — get `sam_vit_b_01ec64.pth` from
 <https://github.com/facebookresearch/segment-anything>:

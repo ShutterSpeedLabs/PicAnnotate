@@ -59,7 +59,12 @@ private:
     // with neither template below this counts as lost.
     static constexpr double kAppearanceThreshold = 0.3;
     static constexpr double kTemplateUpdateSimilarity = 0.5;
-    static constexpr double kFlatTemplateStdDev = 4.0;
+    // Below this contrast (standard deviation, 0-255) a template is mostly
+    // sensor and JPEG noise, and correlating with it says nothing: a dark car
+    // at night (contrast about 5.5) that NanoTrack follows correctly scored
+    // 0.04 and was dropped on the first frame. Such templates are not judged,
+    // and NanoTrack's own score decides.
+    static constexpr double kFlatTemplateStdDev = 10.0;
     static constexpr int kTemplateUpdateInterval = 10;
     static constexpr double kReacquireMatchThreshold = 0.6;
     static constexpr int kSearchMargin = 60;

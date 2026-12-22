@@ -23,6 +23,7 @@ public:
     int fillOpacity() const;     // 0 .. 100 %
     bool colorByInstance() const;
 
+    void setImageAdjustment(double brightness, double contrast, double gamma);
     void setFillOpacity(int percent);
     void setColorByInstance(bool on);
 

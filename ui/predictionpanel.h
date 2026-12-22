@@ -66,6 +66,9 @@ public slots:
     void onRunProgress(int done, int total, int detectionsSoFar);
     void onRunFinished(int framesProcessed, int totalDetections, const QString &error);
 
+    // Another source has been opened: the last run's summary is about the old one.
+    void clearStatus();
+
 private slots:
     void onThresholdMoved(int value);
     void onSelectionChanged();

@@ -121,6 +121,64 @@ void AnnoShape::initIdentity()
         m_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
+std::optional<QRectF> AnnoShape::rectFromCorners(const QVector<QPointF> &points, double tolerance)
+{
+    QVector<QPointF> corners = points;
+    if (corners.size() == 5) {
+        const QPointF d = corners.first() - corners.last();
+        if (std::abs(d.x()) > tolerance || std::abs(d.y()) > tolerance)
+            return std::nullopt;
+        corners.removeLast();
+    }
+    if (corners.size() != 4)
+        return std::nullopt;
+
+    double left = corners.first().x(), right = left;
+    double top = corners.first().y(), bottom = top;
+    for (const QPointF &p : corners) {
+        left = std::min(left, p.x());
+        right = std::max(right, p.x());
+        top = std::min(top, p.y());
+        bottom = std::max(bottom, p.y());
+    }
+    if (right - left <= tolerance || bottom - top <= tolerance)
+        return std::nullopt;
+
+    // Each corner of the box exactly once.
+    const QPointF wanted[4] = {{left, top}, {right, top}, {right, bottom}, {left, bottom}};
+    bool used[4] = {false, false, false, false};
+    for (const QPointF &p : corners) {
+        bool matched = false;
+        for (int i = 0; i < 4 && !matched; ++i) {
+            if (!used[i] && std::abs(p.x() - wanted[i].x()) <= tolerance
+                && std::abs(p.y() - wanted[i].y()) <= tolerance) {
+                used[i] = true;
+                matched = true;
+            }
+        }
+        if (!matched)
+            return std::nullopt;
+    }
+    return QRectF(QPointF(left, top), QPointF(right, bottom));
+}
+
+std::optional<AnnoShape> AnnoShape::asBoxIfRectangular(double tolerance) const
+{
+    if (m_type != ShapeType::Polygon)
+        return std::nullopt;
+    const std::optional<QRectF> rect = rectFromCorners(m_points, tolerance);
+    if (!rect)
+        return std::nullopt;
+    AnnoShape box = makeRect(*rect, m_labelId);
+    box.m_id = m_id;
+    box.m_trackId = m_trackId;
+    box.m_source = m_source;
+    box.m_attributes = m_attributes;
+    box.m_locked = m_locked;
+    box.m_text = m_text;
+    return box;
+}
+
 AnnoShape AnnoShape::makeRect(const QRectF &rect, int labelId)
 {
     AnnoShape shape;

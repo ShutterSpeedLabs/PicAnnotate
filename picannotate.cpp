@@ -17,6 +17,10 @@
 #include "io/formatregistry.h"
 #include "trackers/trackcontroller.h"
 #include "mainwindowactions.h"
+#include "ai/bundledmodels.h"
+#include "mcp/mcphost.h"
+#include "ui/aboutdialog.h"
+#include "ui/agentsdialog.h"
 #include "ui/actionregistry.h"
 #include "ui/annotationgraphicsview.h"
 #include "ui/classpicker.h"
@@ -38,6 +42,7 @@
 #include "ui/textpanel.h"
 #include "ui/theme.h"
 #include "ui/trackpanel.h"
+#include "ui/welcomeoverlay.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -51,6 +56,7 @@
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QLabel>
 #include <QInputDialog>
 #include <QKeySequence>
 #include <QMenu>
@@ -72,6 +78,9 @@
 
 #include <opencv2/core/version.hpp>
 
+#include <QScrollArea>
+#include <QScrollBar>
+
 #include <utility>
 
 namespace {
@@ -79,6 +88,38 @@ namespace {
 #ifndef APP_VERSION
 #define APP_VERSION "0.0.0-dev"
 #endif
+
+// A dock's minimum height is its content's, and the window cannot be shorter
+// than its docks' minimums added up; on a screen shorter than that, Qt squeezes
+// the docks below their minimums and they draw over each other. Tall panels
+// therefore sit in this scroll area, which needs only a few lines of height.
+// It scrolls vertically only: its minimum width is the panel's plus the
+// scroll bar's, so the dock stays wide enough instead of growing a second bar.
+class DockScrollArea : public QScrollArea
+{
+public:
+    using QScrollArea::QScrollArea;
+
+    QSize minimumSizeHint() const override
+    {
+        QSize hint = QScrollArea::minimumSizeHint();
+        if (widget()) {
+            hint.setWidth(widget()->minimumSizeHint().width()
+                          + verticalScrollBar()->sizeHint().width() + 2 * frameWidth());
+        }
+        return hint;
+    }
+};
+
+QScrollArea *scrollableDockContent(QWidget *panel, QWidget *parent)
+{
+    auto *area = new DockScrollArea(parent);
+    area->setWidget(panel);
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    return area;
+}
 
 QString shapeTypeName(ShapeType type)
 {
@@ -234,6 +275,10 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     QAction *duplicateAction = makeAction(tr("Duplicate Shapes"), "actionDuplicate_Shapes");
     QAction *repeatAction = makeAction(tr("Repeat Previous Frame's Shapes"), "actionRepeat_Previous");
     QAction *deleteAction = makeAction(tr("Delete Selected"), "actionDelete_Selected");
+    QAction *boxPolygonsAction = makeAction(tr("Convert Box-Shaped Polygons to Boxes"),
+                                            "actionConvert_Box_Polygons");
+    boxPolygonsAction->setToolTip(tr("On every frame, turn polygons that are just a box's four "
+                                     "corners (as some datasets store boxes) into boxes"));
     repeatAction->setToolTip(tr("Copy the previous frame's own shapes (not tracks) onto this frame"));
     connect(selectAllAction, &QAction::triggered, ui->graphicsView, &AnnotationGraphicsView::selectAllShapes);
     connect(copyAction, &QAction::triggered, this, &PicAnnotate::copySelection);
@@ -243,12 +288,15 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     connect(duplicateAction, &QAction::triggered, this, &PicAnnotate::duplicateSelection);
     connect(repeatAction, &QAction::triggered, this, &PicAnnotate::repeatPreviousFrame);
     connect(deleteAction, &QAction::triggered, ui->graphicsView, &AnnotationGraphicsView::deleteSelection);
+    connect(boxPolygonsAction, &QAction::triggered, this, &PicAnnotate::convertBoxPolygons);
 
     QAction *editLabelAnchor = ui->actionClear_Frame_Annotations;
     for (QAction *action : {selectAllAction, copyAction, pasteAction, duplicateAction,
                             repeatAction, deleteAction}) {
         ui->menuEdit->insertAction(editLabelAnchor, action);
     }
+    ui->menuEdit->insertSeparator(editLabelAnchor);
+    ui->menuEdit->insertAction(editLabelAnchor, boxPolygonsAction);
     ui->menuEdit->insertSeparator(editLabelAnchor);
 
     QList<QAction *> classKeyActions;
@@ -507,6 +555,7 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     codeActions.duplicate = findChild<QAction *>(QStringLiteral("actionDuplicate_Shapes"));
     codeActions.repeatPrevious = findChild<QAction *>(QStringLiteral("actionRepeat_Previous"));
     codeActions.deleteSelected = findChild<QAction *>(QStringLiteral("actionDelete_Selected"));
+    codeActions.convertBoxPolygons = findChild<QAction *>(QStringLiteral("actionConvert_Box_Polygons"));
     for (int n = 1; n <= 9; ++n)
         codeActions.classKeys.append(findChild<QAction *>(QStringLiteral("actionUse_Class_%1").arg(n)));
     codeActions.nextUnannotated = findChild<QAction *>(QStringLiteral("actionNext_Unannotated"));
@@ -516,6 +565,12 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     codeActions.crosshair = findChild<QAction *>(QStringLiteral("actionCrosshair"));
     codeActions.imageAdjust = findChild<QAction *>(QStringLiteral("actionImage_Adjustments"));
     registerMainWindowActions(actionRegistry, ui, codeActions);
+
+    // The empty canvas offers the ways to start, until something is open.
+    welcomeOverlay = new WelcomeOverlay(ui->graphicsView,
+                                        {ui->actionOpen_Folder, ui->actionOpen_Video,
+                                         ui->actionOpen_Project, ui->actionImport_Dataset});
+    updateWelcomeOverlay();
 
     // ---- unsaved-changes tracking ------------------------------------------
     //
@@ -555,6 +610,40 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     Theme::applyWindowChrome(this);
 }
 
+void PicAnnotate::setMcpHost(McpHost *host)
+{
+    mcpHost = host;
+
+    auto *action = new QAction(tr("Agents (MCP)..."), this);
+    action->setObjectName(QStringLiteral("actionAgents"));
+    action->setToolTip(tr("Let AI agents such as Claude use PicAnnotate"));
+    ui->menuAI->addAction(action);
+    connect(action, &QAction::triggered, this, [this] {
+        AgentsDialog dialog(mcpHost, this);
+        dialog.exec();
+    });
+
+    // Someone at the window should always see that an agent is at work.
+    agentStatus = new QLabel(this);
+    agentStatus->setStyleSheet(QStringLiteral("color: #12A594; padding: 0 8px;"));
+    statusBar()->addPermanentWidget(agentStatus);
+    auto *quiet = new QTimer(this);
+    quiet->setSingleShot(true);
+    quiet->setInterval(6000);
+    const auto showIdle = [this] {
+        agentStatus->setVisible(mcpHost->isOn());
+        agentStatus->setText(tr("Agents: on"));
+    };
+    connect(quiet, &QTimer::timeout, this, showIdle);
+    connect(host, &McpHost::changed, this, showIdle);
+    connect(host, &McpHost::activity, this, [this, quiet](const QString &client, const QString &what) {
+        agentStatus->setVisible(true);
+        agentStatus->setText(QStringLiteral("%1: %2").arg(client, what));
+        quiet->start();
+    });
+    showIdle();
+}
+
 PicAnnotate::~PicAnnotate()
 {
     // An autosave still writing must finish before the window goes away.
@@ -591,11 +680,11 @@ void PicAnnotate::setupDocks()
 
     textDock = new QDockWidget(QStringLiteral("Text"), this);
     textDock->setObjectName(QStringLiteral("dockText"));
-    textDock->setWidget(textPanel);
+    textDock->setWidget(scrollableDockContent(textPanel, textDock));
 
     predictionDock = new QDockWidget(QStringLiteral("Predictions"), this);
     predictionDock->setObjectName(QStringLiteral("dockPredictions"));
-    predictionDock->setWidget(predictionPanel);
+    predictionDock->setWidget(scrollableDockContent(predictionPanel, predictionDock));
 
     navigatorDock = new QDockWidget(QStringLiteral("Navigator"), this);
     navigatorDock->setObjectName(QStringLiteral("dockNavigator"));
@@ -702,6 +791,7 @@ bool PicAnnotate::hasUnsavedChanges() const
 
 bool PicAnnotate::saveProjectTo(const QString &filePath)
 {
+    textPanel->commitPending();
     // An autosave finishing after this save would put the recovery copy back.
     autoSavePool->waitForDone();
 
@@ -760,6 +850,7 @@ bool PicAnnotate::saveProjectOrPromptForPath()
 
 bool PicAnnotate::confirmDiscardChanges()
 {
+    textPanel->commitPending();   // text still being typed is unsaved work too
     if (!hasUnsavedChanges())
         return true;
 
@@ -1036,25 +1127,25 @@ void PicAnnotate::refreshTextPanel()
 {
     textPanel->setEnabled(project.hasSource());
     if (!project.hasSource()) {
-        textPanel->setImageTexts({});
-        textPanel->setShapeText(false, ShapeText());
+        textPanel->clear();
         return;
     }
     const int frameIndex = project.currentIndex();
-    textPanel->setImageTexts(std::as_const(project).annotationsAt(frameIndex).texts());
+    textPanel->setImageTexts(frameIndex, std::as_const(project).annotationsAt(frameIndex).texts());
 
     const QVector<int> selected = ui->graphicsView->selectedShapeIndices();
     const QVector<AnnoShape> shapes = project.resolvedShapes(frameIndex);
     if (selected.size() == 1 && selected.first() < shapes.size())
-        textPanel->setShapeText(true, shapes.at(selected.first()).text());
+        textPanel->setShapeText(true, shapes.at(selected.first()).text(), frameIndex,
+                                shapes.at(selected.first()).id());
     else
         textPanel->setShapeText(false, ShapeText());
 }
 
-void PicAnnotate::onImageTextsEdited(const QVector<ImageText> &texts)
+void PicAnnotate::onImageTextsEdited(int frameIndex, const QVector<ImageText> &texts)
 {
-    const int frameIndex = project.currentIndex();
-    if (!project.hasSource() || frameIndex < 0)
+    // The frame the text was typed on, which need not be the current one.
+    if (!project.hasSource() || frameIndex < 0 || frameIndex >= project.frameCount())
         return;
     FrameAnnotations updated = std::as_const(project).annotationsAt(frameIndex);
     if (updated.texts() == texts)
@@ -1065,19 +1156,25 @@ void PicAnnotate::onImageTextsEdited(const QVector<ImageText> &texts)
     annotations->setFrameAnnotations(frameIndex, updated, tr("Edit image text"));
 }
 
-void PicAnnotate::onShapeTextEdited(const ShapeText &text)
+void PicAnnotate::onShapeTextEdited(int frameIndex, const QString &shapeId, const ShapeText &text)
 {
-    const int frameIndex = project.currentIndex();
-    const QVector<int> selected = ui->graphicsView->selectedShapeIndices();
+    if (!project.hasSource() || frameIndex < 0 || frameIndex >= project.frameCount())
+        return;
+    // Found by id: the selection may already be on another shape or frame.
     const QVector<AnnoShape> shapes = project.resolvedShapes(frameIndex);
-    if (selected.size() != 1 || selected.first() >= shapes.size())
+    int index = -1;
+    for (int i = 0; i < shapes.size() && index < 0; ++i) {
+        if (shapes.at(i).id() == shapeId)
+            index = i;
+    }
+    if (index < 0 || shapes.at(index).text() == text)
         return;
-    AnnoShape updated = shapes.at(selected.first());
-    if (updated.text() == text)
-        return;
+    AnnoShape updated = shapes.at(index);
     updated.setText(text);
-    annotations->editShape(frameIndex, selected.first(), updated, tr("Edit shape text"));
-    ui->graphicsView->selectShapes(selected);
+    const QVector<int> selected = ui->graphicsView->selectedShapeIndices();
+    annotations->editShape(frameIndex, index, updated, tr("Edit shape text"));
+    if (frameIndex == project.currentIndex())
+        ui->graphicsView->selectShapes(selected);
 }
 
 void PicAnnotate::onShapeLockToggled(int shapeIndex)
@@ -1147,6 +1244,10 @@ void PicAnnotate::onSourceOpened()
     samController->onSourceChanged();
 
     hiddenShapeKeys.clear();
+    // What these panels show belongs to the previous source.
+    textPanel->clear();
+    predictionPanel->clearStatus();
+    trackPanel->setStatusText(tr("Idle"));
     framePanel->resetSource();
     frameNavigator->setFrameCount(project.frameCount());
     scheduleTimelineMarkers();
@@ -1165,8 +1266,15 @@ void PicAnnotate::onSourceOpened()
     // until the user changes something.
     unsavedOutsideUndo = false;
     updateWindowModifiedState();
+    updateWelcomeOverlay();
 
     displayCurrentFrame();
+}
+
+void PicAnnotate::updateWelcomeOverlay()
+{
+    if (welcomeOverlay)
+        welcomeOverlay->setVisible(!project.hasSource());
 }
 
 void PicAnnotate::onCurrentLabelChanged(int labelId)
@@ -1824,6 +1932,16 @@ void PicAnnotate::on_actionImport_Dataset_triggered()
     if (opensNewSource && !confirmDiscardChanges())
         return;
 
+    showIoReport(QStringLiteral("Import %1").arg(format->displayName()),
+                 applyImportedDataset(dataset, options, format->displayName(), report));
+}
+
+IoReport PicAnnotate::applyImportedDataset(const ImportedDataset &dataset,
+                                           const ImportOptions &options, const QString &formatName,
+                                           const IoReport &read)
+{
+    const bool opensNewSource = DatasetImporter::opensNewSource(project, dataset);
+    IoReport report = read;
     const QString sourceBefore = project.sourcePath();
     const ProjectAnnotationState stateBefore = project.annotationState();
 
@@ -1847,12 +1965,22 @@ void PicAnnotate::on_actionImport_Dataset_triggered()
         // Merged into the open source: one undo step takes the whole import back.
         annotations->recordProjectStateChange(stateBefore, project.annotationState(),
                                               QStringLiteral("Import %1")
-                                                  .arg(format->displayName()));
+                                                  .arg(formatName));
         labelPanel->refresh();
         refreshShapes();
     }
 
-    showIoReport(QStringLiteral("Import %1").arg(format->displayName()), report);
+    return report;
+}
+
+std::shared_ptr<PaliGemmaMaskEncoder> PicAnnotate::loadMaskEncoder(QString *error) const
+{
+    const ModelSpec *spec = ModelManager::instance().selectedModel(ModelTask::MaskEncoder);
+    const QString path = spec ? ModelManager::instance().localPath(spec->id) : QString();
+    if (path.isEmpty())
+        return nullptr;
+    auto encoder = std::make_shared<PaliGemmaMaskEncoder>();
+    return encoder->load(path, error) ? encoder : nullptr;
 }
 
 void PicAnnotate::on_actionExport_Dataset_triggered()
@@ -1861,6 +1989,7 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
         QMessageBox::information(this, "Export", "Open a source first.");
         return;
     }
+    textPanel->commitPending();
     // Text alone is enough for a caption or Q&A dataset.
     if (project.totalShapeCount() == 0 && project.annotatedFrameIndices().isEmpty()) {
         QMessageBox::information(this, "Export", "There are no annotations to export.");
@@ -1869,18 +1998,10 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
 
     // PaliGemma "segment" samples need the mask encoder; load it up front so
     // the dialog can say whether segmentation will be written.
-    std::shared_ptr<PaliGemmaMaskEncoder> maskEncoder;
-    if (const ModelSpec *spec = ModelManager::instance().selectedModel(ModelTask::MaskEncoder)) {
-        const QString path = ModelManager::instance().localPath(spec->id);
-        if (!path.isEmpty()) {
-            auto encoder = std::make_shared<PaliGemmaMaskEncoder>();
-            QString error;
-            if (encoder->load(path, &error))
-                maskEncoder = encoder;
-            else
-                statusBar()->showMessage(tr("PaliGemma mask encoder not loaded: %1").arg(error), 6000);
-        }
-    }
+    QString encoderError;
+    const std::shared_ptr<PaliGemmaMaskEncoder> maskEncoder = loadMaskEncoder(&encoderError);
+    if (!encoderError.isEmpty())
+        statusBar()->showMessage(tr("PaliGemma mask encoder not loaded: %1").arg(encoderError), 6000);
 
     ExportDatasetDialog dialog(project.isVideoSource(), this);
     dialog.setMaskEncoderAvailable(maskEncoder != nullptr);
@@ -2200,19 +2321,16 @@ void PicAnnotate::on_actionAbout_triggered()
                                  ? tr("available")
                                  : tr("not built in (SAM and CLIP are unavailable)");
 
-    QMessageBox::about(
-        this, tr("About PicAnnotate"),
-        tr("<h3>PicAnnotate %1</h3>"
-           "<p>Image and video annotation for detection, segmentation, "
-           "keypoints and tracking.</p>"
-           "<p><b>Qt</b> %2<br>"
-           "<b>OpenCV</b> %3<br>"
-           "<b>ONNX Runtime</b> %4</p>"
+    const QString details =
+        tr("<p><b>Qt</b> %1<br>"
+           "<b>OpenCV</b> %2<br>"
+           "<b>ONNX Runtime</b> %3</p>"
            "<p>Object tracking uses NanoTrack via OpenCV. Model-assisted "
            "annotation uses YOLO through OpenCV DNN, and SAM and CLIP through "
            "ONNX Runtime.</p>")
-            .arg(QLatin1String(APP_VERSION), QLatin1String(QT_VERSION_STR),
-                 QLatin1String(CV_VERSION), ortState));
+            .arg(QLatin1String(QT_VERSION_STR), QLatin1String(CV_VERSION), ortState);
+    AboutDialog dialog(details, this);
+    dialog.exec();
 }
 
 void PicAnnotate::on_actionAuto_Save_toggled(bool checked)
@@ -2771,6 +2889,19 @@ void PicAnnotate::duplicateSelection()
     clipboardFrame = savedFrame;
 }
 
+void PicAnnotate::convertBoxPolygons()
+{
+    const int converted = annotations->convertBoxPolygonsToRects();
+    if (converted == 0) {
+        statusBar()->showMessage(tr("No polygon in this project is just a box's four corners."),
+                                 5000);
+        return;
+    }
+    statusBar()->showMessage(tr("Converted %n polygon(s) to boxes. Undo reverts all of them.", "",
+                                converted),
+                             8000);
+}
+
 void PicAnnotate::repeatPreviousFrame()
 {
     const int frameIndex = project.currentIndex();
@@ -2799,25 +2930,48 @@ void PicAnnotate::onStartTrackingRequested()
         return;
     }
 
+    QString error;
+    if (!startTrackingShape(shapeIndex, &error) && !error.isEmpty())
+        QMessageBox::warning(this, "Track", error);
+}
+
+bool PicAnnotate::startTrackingShape(int shapeIndex, QString *errorOut)
+{
     // Stop playback up front rather than relying on trackingStarted to do it, so
     // the playback timer cannot fire once more between here and the run starting.
     frameNavigator->setInteractionEnabled(false);
 
-    const QString modelDir = QCoreApplication::applicationDirPath() + "/models/";
+    // NanoTrack beside the executable, else the copy built into it. OpenCV's
+    // tracker only opens files, so a built-in model is unpacked to the cache once.
     QString error;
-    if (!trackController->setModelPaths(modelDir + "nanotrack_backbone_sim.onnx",
-                                         modelDir + "nanotrack_head_sim.onnx", &error)) {
+    const auto nanoTrackModel = [&error](const QString &fileName) {
+        const QString beside = QCoreApplication::applicationDirPath() + "/models/" + fileName;
+        if (QFileInfo::exists(beside))
+            return beside;
+        const QString builtIn = BundledModels::directory() + QLatin1Char('/') + fileName;
+        if (!QFileInfo::exists(builtIn))
+            return beside;   // so the error names where it was expected
+        return BundledModels::onDisk(builtIn, &error);
+    };
+    const QString backbone = nanoTrackModel(QStringLiteral("nanotrack_backbone_sim.onnx"));
+    const QString neckhead = nanoTrackModel(QStringLiteral("nanotrack_head_sim.onnx"));
+    if (backbone.isEmpty() || neckhead.isEmpty()
+        || !trackController->setModelPaths(backbone, neckhead, &error)) {
         setTrackingUiActive(false);
-        QMessageBox::warning(this, "Track", error);
-        return;
+        if (errorOut)
+            *errorOut = error;
+        return false;
     }
 
     trackController->startTracking(shapeIndex);
 
     // startTracking() rejects unsuitable shapes and failed tracker init without
     // ever emitting trackingStarted, so the lock has to be released here.
-    if (!trackController->isTracking())
+    if (!trackController->isTracking()) {
         setTrackingUiActive(false);
+        return false;
+    }
+    return true;
 }
 
 void PicAnnotate::onTrackSelected(int trackId)

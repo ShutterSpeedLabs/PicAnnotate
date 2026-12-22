@@ -142,8 +142,8 @@ void TrackPanel::refresh(const TrackTimeline *timeline, const LabelSchema *schem
                     .arg(trackId)
                     .arg(label ? label->name : QStringLiteral("Unlabeled"))
                     .arg(shapeTypeToString(track->type()))
-                    .arg(track->firstFrame())
-                    .arg(track->lastFrame())
+                    .arg(track->firstFrame() + 1)   // counted from 1, as everywhere in the UI
+                    .arg(track->lastFrame() + 1)
                     .arg(track->keyframeCount())
                     .arg(state),
                 m_trackList);
@@ -152,7 +152,7 @@ void TrackPanel::refresh(const TrackTimeline *timeline, const LabelSchema *schem
             if (label && label->color.isValid())
                 item->setForeground(label->color);
             if (!liveHere)
-                item->setToolTip(QStringLiteral("Not present on frame %1").arg(currentFrame));
+                item->setToolTip(QStringLiteral("Not present on frame %1").arg(currentFrame + 1));
 
             if (trackId == previousSelection)
                 m_trackList->setCurrentItem(item);

@@ -1,5 +1,6 @@
 #include "modelmanagerdialog.h"
 
+#include "../ai/bundledmodels.h"
 #include "../ai/modeldownload.h"
 #include "../ai/modelmanager.h"
 #include "recentpaths.h"
@@ -441,7 +442,11 @@ void ModelManagerDialog::refreshDetails()
                 .arg(spec->fileName, manager.searchPaths().join(QStringLiteral("\n  "))));
     } else {
         m_detailPath->setText(pinned ? QStringLiteral("Pinned to: %1").arg(path)
-                                     : QStringLiteral("Found at: %1").arg(path));
+                              : BundledModels::isEmbedded(path)
+                                  ? QStringLiteral("Built into PicAnnotate. A file named \"%1\" in "
+                                                   "the models folder or the download folder "
+                                                   "replaces it.").arg(spec->fileName)
+                                  : QStringLiteral("Found at: %1").arg(path));
     }
 
     if (path.isEmpty() && !spec->sourceHint.isEmpty())

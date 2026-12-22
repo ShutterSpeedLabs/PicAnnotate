@@ -71,7 +71,13 @@ public:
 
     // Where the encoder actually runs, which is the CPU when the provider asked
     // for is not in this ONNX Runtime build.
-    ExecutionProvider activeProvider() const { return m_encoder.activeProvider(); }
+    // The CPU when either half runs there (each may leave DirectML on its own,
+    // see OnnxSession::run()).
+    ExecutionProvider activeProvider() const
+    {
+        return m_decoder.activeProvider() == ExecutionProvider::Cpu ? ExecutionProvider::Cpu
+                                                                     : m_encoder.activeProvider();
+    }
     bool isReady() const;
 
     QString encoderId() const { return m_encoderId; }

@@ -2,6 +2,8 @@
 
 #include "framesource.h"
 
+#include <QThread>
+
 #include <algorithm>
 
 FrameCache::FrameCache() = default;
@@ -14,8 +16,8 @@ FrameCache::~FrameCache()
         m_pending.clear();
     }
     m_wake.notify_all();
-    if (m_worker.joinable())
-        m_worker.join();
+    if (m_worker)
+        m_worker->wait();
 }
 
 void FrameCache::setSource(std::shared_ptr<FrameSource> source)
@@ -113,8 +115,11 @@ void FrameCache::prefetch(const QVector<int> &indices)
             return;
         // Started on first use, so a project that never prefetches (an import,
         // a test) never has a thread.
-        if (!m_worker.joinable())
-            m_worker = std::thread([this] { workerLoop(); });
+        if (!m_worker) {
+            m_worker.reset(QThread::create([this] { workerLoop(); }));
+            m_worker->setObjectName(QStringLiteral("FramePrefetch"));
+            m_worker->start();
+        }
     }
     m_wake.notify_one();
 }

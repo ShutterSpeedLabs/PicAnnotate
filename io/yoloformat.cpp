@@ -961,6 +961,7 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
     std::sort(labelFiles.begin(), labelFiles.end());
 
     QHash<QString, int> directoryVotes;
+    int boxPolygons = 0;
     struct PendingFrame
     {
         QString imagePath;
@@ -1077,8 +1078,14 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
                     ++report.skipped;
                     continue;
                 }
-                frame.annotations.addShape(AnnoShape::makePolygon(
-                    IoGeometry::clampPointsToImage(points, imageSize), labelId));
+                const QVector<QPointF> clamped = IoGeometry::clampPointsToImage(points, imageSize);
+                // A box written as its four corners, in any order, is a box.
+                if (const std::optional<QRectF> box = AnnoShape::rectFromCorners(clamped)) {
+                    frame.annotations.addShape(AnnoShape::makeRect(*box, labelId));
+                    ++boxPolygons;
+                } else {
+                    frame.annotations.addShape(AnnoShape::makePolygon(clamped, labelId));
+                }
                 ++report.shapes;
 
             } else {
@@ -1108,6 +1115,11 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
             bestVotes = it.value();
             chosenDirectory = it.key();
         }
+    }
+    if (boxPolygons > 0) {
+        report.warn(QStringLiteral("%1 polygon row(s) were just a box's four corners and were "
+                                   "imported as boxes.")
+                        .arg(boxPolygons));
     }
     if (directoryVotes.size() > 1) {
         report.warn(QStringLiteral("Images span %1 directories (train/val). Importing the largest "
