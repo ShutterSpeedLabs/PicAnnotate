@@ -15,7 +15,8 @@ else: APPLIB_DIR = $$OUT_PWD/../applib
 LIBS = -L$$APPLIB_DIR -lapplib $$LIBS
 win32-g++|unix: PRE_TARGETDEPS += $$APPLIB_DIR/libapplib.a
 
-INCLUDEPATH += $$PWD $$APPLIB_DIR/..
+# applib/ also holds the window's generated header.
+INCLUDEPATH += $$PWD $$OUT_PWD/../applib
 DEPENDPATH += $$PWD/..
 
 # Where the project and the test data are; testpaths.h turns it into paths.
