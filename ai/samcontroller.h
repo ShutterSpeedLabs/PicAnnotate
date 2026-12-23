@@ -173,7 +173,7 @@ private:
     QVector<QPointF> m_previewPolygon;
     float m_previewScore = 0.0f;
 
-    double m_polygonEpsilon = 0.004;
+    double m_polygonEpsilon = SamSegmenter::kHandTolerance;
     bool m_lastBusy = false;
 };
 

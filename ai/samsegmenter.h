@@ -22,9 +22,22 @@
 // and every click is a decoder-only pass. Collapsing the two would make each
 // click cost a full encode, which is the difference between a usable tool and
 // an unusable one.
+//
+// SAM 2.1 works the same way with other tensors, which load() tells by the graphs:
+//
+//   encoder  in   pixel_values [1, 3, 1024, 1024], the image stretched, not padded
+//            out  image_embeddings.0, .1 and .2, three sizes of one picture
+//   decoder  in   those, input_points [1, 1, N, 2], input_labels [1, 1, N] (int64) and
+//                 input_boxes [1, 0, 4]: a box goes in as its two corners, as in SAM
+//            out  pred_masks [1, 1, 3, 256, 256], iou_scores [1, 1, 3]
 class SamSegmenter
 {
 public:
+    // How closely an outline follows the mask, as a part of its length: for one that is
+    // corrected by hand, and for many that are not.
+    static constexpr double kHandTolerance = 0.004;
+    static constexpr double kFineTolerance = 0.002;
+
     // Clicks and an optional box, all in source-image pixel coordinates.
     struct Prompt
     {
@@ -79,6 +92,7 @@ public:
                                                                      : m_encoder.activeProvider();
     }
     bool isReady() const;
+    bool isSam2() const { return m_sam2; }
 
     QString encoderId() const { return m_encoderId; }
     QString decoderId() const { return m_decoderId; }
@@ -92,6 +106,11 @@ public:
     // Decoder-only pass against the cached embedding.
     std::optional<Result> segment(const Prompt &prompt, double polygonEpsilon,
                                   QString *error);
+
+    // The outline of what is in `box`, for boxes nobody watches being traced. Nothing
+    // when the mask does not fill the box or runs out of it: then SAM took a part of the
+    // object, or its background, for the object.
+    std::optional<Result> outlineOf(const QRectF &box, QString *error);
 
 private:
     // Names vary between exports (samexporter, the official script, community
@@ -114,6 +133,8 @@ private:
 
     bool resolveDecoderInputs(QString *error);
 
+    std::optional<Result> segmentSam2(const Prompt &prompt, double polygonEpsilon, QString *error);
+
     // Builds the (N, 2) coordinate and (N,) label tensors SAM expects. Labels
     // follow SAM's convention: 1 foreground, 0 background, 2/3 the box corners,
     // -1 a padding point.
@@ -133,6 +154,9 @@ private:
     QString m_encoderId;
     QString m_decoderId;
     QString m_configKey;
+
+    bool m_sam2 = false;
+    QVector<NamedTensor> m_features;   // SAM 2.1's three embeddings
 
     // Cached embedding for the current image, plus the transform used to make
     // it — prompts have to be mapped into the same space.

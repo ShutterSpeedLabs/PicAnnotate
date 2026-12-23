@@ -1,12 +1,12 @@
 #ifndef YOLODETECTOR_H
 #define YOLODETECTOR_H
 
+#include "detector.h"
 #include "imageblob.h"
 #include "inferencetypes.h"
 #include "modelspec.h"
 #include "onnxsession.h"
 
-#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -41,32 +41,20 @@
 //
 // Not thread-safe — cv::dnn::Net::forward mutates the net. AutoAnnotator gives
 // its worker thread its own instance.
-class YoloDetector
+class YoloDetector : public Detector
 {
 public:
-    struct Options
-    {
-        float confidenceThreshold = 0.25f;
-        float nmsThreshold = 0.45f;
-        int maxDetections = 300;
+    using Options = DetectorOptions;
 
-        // Douglas-Peucker tolerance as a fraction of contour perimeter, for
-        // turning a mask into a polygon. Larger means fewer points.
-        double polygonEpsilon = 0.002;
-
-        // Only keep these model class indices. Empty keeps everything.
-        QSet<int> classFilter;
-    };
-
-    // Where the next load() puts the network.
-    // Where the card cannot be used it is the processor too, and note() says why.
+    // Where the card cannot be used it is the processor, and note() says why.
     // `openCvOnly` leaves ONNX Runtime out, to compare the two.
-    void setProvider(ExecutionProvider provider, bool openCvOnly = false);
-    ExecutionProvider activeProvider() const;
+    void setProvider(ExecutionProvider provider) override { setProvider(provider, false); }
+    void setProvider(ExecutionProvider provider, bool openCvOnly);
+    ExecutionProvider activeProvider() const override;
     QString note() const { return m_note; }
 
     bool load(const ModelSpec &spec, const QString &modelPath, const QStringList &classNames,
-              QString *error);
+              QString *error) override;
     void unload();
     bool isLoaded() const { return m_loaded; }
 
@@ -91,7 +79,7 @@ public:
     // coordinates. Returns an empty vector and sets `error` on failure; an empty
     // vector with no error simply means nothing was found.
     QVector<Detection> detect(const cv::Mat &bgrImage, const Options &options,
-                              QString *error = nullptr);
+                              QString *error = nullptr) override;
 
 private:
     bool loadOpenCv(const QString &modelPath, QString *error);

@@ -1,5 +1,7 @@
 #include "tensor.h"
 
+#include <algorithm>
+
 #include <utility>
 
 Tensor Tensor::fromFloats(const QVector<qint64> &shape, std::vector<float> data)
@@ -50,9 +52,10 @@ qint64 Tensor::dim(int index) const
 
 bool Tensor::isValid() const
 {
-    const qint64 expected = elementCount();
-    if (expected <= 0)
+    // Nothing in it is a fair answer too: "no boxes" is a tensor of 1x0x4.
+    if (shape.isEmpty() || *std::min_element(shape.cbegin(), shape.cend()) < 0)
         return false;
+    const qint64 expected = elementCount();
 
     switch (type) {
     case Type::Float32: return static_cast<qint64>(f32.size()) == expected;

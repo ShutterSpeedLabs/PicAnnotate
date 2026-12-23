@@ -345,6 +345,31 @@ void AnnotationController::setTrackLabel(int trackId, int labelId)
     pushTrackState(trackId, updated, QStringLiteral("Change track label"));
 }
 
+void AnnotationController::setTrackAttribute(int trackId, const QString &name, const QVariant &value)
+{
+    const AnnoTrack *existing = m_project->tracks().track(trackId);
+    if (!existing)
+        return;
+    AnnoTrack updated = *existing;
+    bool changed = false;
+    const QMap<int, TrackKeyframe> &keyframes = existing->keyframes();
+    for (auto it = keyframes.begin(); it != keyframes.end(); ++it) {
+        AnnoShape shape = it->shape;
+        QVariantMap attributes = shape.attributes();
+        if (value.isValid())
+            attributes.insert(name, value);
+        else
+            attributes.remove(name);
+        if (attributes == shape.attributes())
+            continue;
+        shape.setAttributes(attributes);
+        updated.setKeyframe(it.key(), shape, it->outside, it->occluded);
+        changed = true;
+    }
+    if (changed)
+        pushTrackState(trackId, updated, QStringLiteral("Set %1").arg(name));
+}
+
 void AnnotationController::setTrackLocked(int trackId, bool locked)
 {
     const AnnoTrack *existing = m_project->tracks().track(trackId);

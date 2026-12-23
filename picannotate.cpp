@@ -3,11 +3,13 @@
 
 #include "ai/draftwriter.h"
 #include "ai/autoannotator.h"
+#include "ai/autotrackrun.h"
 #include "ai/clipcontroller.h"
 #include "ai/modelmanager.h"
 #include "ai/paligemmamaskencoder.h"
 #include "ai/predictioncontroller.h"
 #include "ai/predictionstore.h"
+#include "ai/outlinerun.h"
 #include "ai/samcontroller.h"
 #include "core/annotationcontroller.h"
 #include "core/annoshape.h"
@@ -576,6 +578,8 @@ PicAnnotate::PicAnnotate(QWidget *parent)
 
     setupPanelsMenu();
     setupAiCommands();
+    setupFindCommands();
+    setupReviewCommands();
 
     // After every action exists: registers icons and default shortcuts, then
     // applies the user's saved overrides.
@@ -1149,6 +1153,7 @@ void PicAnnotate::refreshShapes()
     shapeTable->setSelectedRows(ui->graphicsView->selectedShapeIndices());
     refreshTextPanel();
     refreshImageClassPanel();
+    refreshFieldsPanel();
 
     refreshTrackPanel();
     refreshPredictions();
@@ -1352,13 +1357,14 @@ void PicAnnotate::updateFrameDoneAction()
     ui->actionMark_Frame_Done->setEnabled(project.hasSource() && frameIndex >= 0);
     ui->actionMark_Frame_Done->setChecked(
         frameIndex >= 0
-        && std::as_const(project).annotationsAt(frameIndex).status() == ReviewStatus::Completed);
+        && std::as_const(project).annotationsAt(frameIndex).isDone());
 
     const QSignalBlocker completeBlocker(ui->actionBoxes_Complete);
     ui->actionBoxes_Complete->setEnabled(project.hasSource() && frameIndex >= 0);
     ui->actionBoxes_Complete->setChecked(
         frameIndex >= 0 && std::as_const(project).annotationsAt(frameIndex).boxesComplete());
     ui->actionAll_Boxes_Complete->setEnabled(project.hasSource());
+    updateReviewBar();
 }
 
 void PicAnnotate::on_actionMark_Frame_Done_triggered(bool checked)
@@ -1436,6 +1442,8 @@ void PicAnnotate::onSourceOpened()
     // Work still running against the previous source would land on this one:
     // frame N of a new folder is a different image.
     autoAnnotator->abort();
+    outlineRun->abort();
+    autoTrackRun->abort();
     clipController->cancel();
     samController->onSourceChanged();
     if (checkDialog)
@@ -1600,11 +1608,22 @@ void PicAnnotate::onRunModelOnFrameRequested()
         return;
     }
 
-    autoAnnotator->setTask(predictionPanel->selectedTask());
+    runModelOn({project.currentIndex()});
+}
 
+void PicAnnotate::runModelOn(const QList<int> &frames)
+{
+    const ModelTask task = predictionPanel->selectedTask();
+    autoAnnotator->setTask(task);
+    autoAnnotator->setMakesOutlines(predictionPanel->wantsOutlines());
+    if (task == ModelTask::TextDetection)
+        autoAnnotator->detectorOptions().phrases = phrasesToFind();
     QString error;
-    if (!autoAnnotator->runOnFrame(project.currentIndex(), &error))
-        QMessageBox::warning(this, "Run Model", error);
+    if (!autoAnnotator->runOnFrames(frames, &error)) {
+        const ModelManager &manager = ModelManager::instance();
+        const bool detectorThere = manager.isUsable(manager.selectedModelId(task));
+        showModelProblem(tr("Run Model"), error, detectorThere && predictionPanel->wantsOutlines() ? ModelTask::SamEncoder : task);
+    }
 }
 
 void PicAnnotate::onRunModelOnAllFramesRequested()
@@ -1622,9 +1641,8 @@ void PicAnnotate::onRunModelOnAllFramesRequested()
         const auto reply = QMessageBox::question(
             this, "Run Model",
             QString("Run the model over all %1 frames?\n\n"
-                    "This runs on the CPU and can take a while. You can cancel it from "
-                    "the Predictions panel, and nothing is written to your annotations "
-                    "until you accept the results.")
+                    "This can take a while. You can cancel it from the Predictions panel, "
+                    "and nothing is written to your annotations until you accept the results.")
                 .arg(frameCount),
             QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
         if (reply != QMessageBox::Yes)
@@ -1636,11 +1654,7 @@ void PicAnnotate::onRunModelOnAllFramesRequested()
     for (int i = 0; i < frameCount; ++i)
         frames.append(i);
 
-    autoAnnotator->setTask(predictionPanel->selectedTask());
-
-    QString error;
-    if (!autoAnnotator->runOnFrames(frames, &error))
-        QMessageBox::warning(this, "Run Model", error);
+    runModelOn(frames);
 }
 
 void PicAnnotate::onPredictionRunFinished(int framesProcessed, int totalDetections,

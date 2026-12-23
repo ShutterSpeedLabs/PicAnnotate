@@ -21,7 +21,7 @@ int PredictionController::resolveLabelId(const QString &modelClassName)
 
     LabelSchema &schema = m_project->labelSchema();
 
-    if (const LabelClass *existing = schema.findClassByName(modelClassName))
+    if (const LabelClass *existing = schema.findClassByAnyName(modelClassName))
         return existing->id;
 
     if (!m_options.createMissingClasses)

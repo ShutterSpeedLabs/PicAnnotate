@@ -148,8 +148,19 @@ jobs:
           path: ~/kits
           key: ${{ steps.kits.outputs.cache-primary-key }}
 
+      # Those that the program downloads only when they are asked for.
+      - uses: actions/cache@v6
+        with:
+          path: test-models
+          key: test-models-1-${{ hashFiles('resources/ai/models.json') }}
+          enableCrossOsArchive: true
+      - name: Models that are not built in, for the tests
+        run: python tools/bundle_models.py --out test-models --fetch dfine-s sam2.1-tiny-encoder sam2.1-tiny-decoder grounding-dino-tiny-int8
+
       - name: Tests
         run: |
+          export PICANNOTATE_MODELS="$PWD/test-models"
+          [ "$RUNNER_OS" != Windows ] || export PICANNOTATE_MODELS="$(cygpath -m "$PWD/test-models")"
           export PATH="$QT_DIR/bin:$PATH" PKG_CONFIG_PATH="$OPENCV_DIR/lib/pkgconfig"
           if [ "$RUNNER_OS" = Windows ]; then
             export OPENCV_MINGW_DIR="$(cygpath -m "$OPENCV_DIR")" PATH="$OPENCV_DIR/x64/mingw/bin:$PATH"
@@ -207,6 +218,22 @@ jobs:
           # ONNX Runtime would keep what it wants to report in a file of this name.
           stored="$(find "$HOME" -name 'onnxruntime.db*' -newer "$RUNNER_TEMP/before" 2> /dev/null || true)"
           echo "usage data stored: ${stored:-none}"
+
+      # 1 GB from Microsoft and NVIDIA, as "Get CUDA" in Preferences fetches it. There is no
+      # card here, and the program has to find out just that: everything else is there.
+      - name: CUDA, fetched by the program
+        if: matrix.system != 'mac'
+        timeout-minutes: 15
+        run: |
+          program=build/package/release/PicAnnotate.exe
+          if [ "$RUNNER_OS" = Linux ]; then
+            program=build/package/AppDir/usr/bin/PicAnnotate
+            sudo apt-get install -y -q libnvidia-compute-580 > /dev/null || true   # the driver's own library
+          fi
+          "$program" --get-cuda
+          answer="$("$program" --try-gpu cuda | grep '"works"')"
+          echo "$answer"
+          grep -q 'no graphics card for it was found' <<< "$answer"
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

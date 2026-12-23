@@ -41,6 +41,10 @@ Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs cre
 ; Libraries of an earlier version would be found first.
 Type: filesandordirs; Name: "{app}\gpu"
 
+[UninstallDelete]
+; What "Get CUDA" fetched: 2 GB that nothing else uses.
+Type: filesandordirs; Name: "{localappdata}\ShutterSpeedLabs\PicAnnotate\gpu-????????"
+
 [Icons]
 Name: "{group}\PicAnnotate"; Filename: "{app}\PicAnnotate.exe"
 Name: "{autodesktop}\PicAnnotate"; Filename: "{app}\PicAnnotate.exe"; Tasks: desktopicon

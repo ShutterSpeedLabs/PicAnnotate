@@ -17,9 +17,9 @@ your card.
    Then restart the computer.
 2. **Room on the disk:** 40 GB for the program and its tools, and 5 to 60 GB for each
    model you train.
-3. **The project folder,** copied from the other computer as it is. The folder
-   `bundled-models` (0.5 GB) must be in it: it holds the built-in models and is not in
-   git. The folder `build` is not needed.
+3. **The project folder,** from GitHub or copied from the other computer. The built-in models
+   (folder `bundled-models`) are not in git; without them the script downloads the free ones,
+   200 MB. Copy that folder to have YOLO and MobileSAM too. The folder `build` is not needed.
 
 ## Set it up
 
@@ -42,6 +42,7 @@ program.
 | `qt`, `opencv`, `onnx` | Qt 6.11.0, OpenCV 4.14 (compiled there) and ONNX Runtime 1.32 with its parts for graphics cards |
 | `training` | Python with PyTorch for your card and the training packages |
 | `build`, `app` | PicAnnotate, and the folder that is ready to run |
+| `models` | the strong models for your card, 1.9 GB: D-FINE X, SAM 2.1 large, Grounding DINO |
 | `tests` | the program's own tests, on the processor and on the card |
 | `ollama` | the AI server for drafts and a model for it |
 | `try` | each training script for ten steps |
@@ -50,20 +51,20 @@ Everything is in `~/picannotate`. Start the program from the applications menu, 
 `~/picannotate/app/PicAnnotate`.
 
 **If something did not work,** send the file `~/picannotate/report.txt`. It holds the
-versions, what worked, and the last lines of what did not. The Linux version was
-written on a Windows computer without an NVIDIA card. Every source file was compiled for
-Linux there as a check, but nothing was linked or run, so the first run is also its first
-test.
+versions, what worked, and the last lines of what did not. GitHub runs the whole script on a
+new Ubuntu 24.04 after every change to it, as if there were an NVIDIA card. What only a real
+card can show is left: whether it calculates rightly, and how fast. The program compares
+every model's first run on the card with the processor's, and uses the processor if they differ.
 
 ## Other cards
 
 The script also knows AMD and Intel cards and computers without one. Models then run
-through Vulkan, and PyTorch is the one for ROCm, XPU or the processor. None of these has
+through Vulkan, and PyTorch is the one for ROCm, XPU or the processor. None of these cards has
 been tried yet. See [Systems and graphics cards](GRAPHICS_CARDS.md).
 
 ## What uses the card
 
-- **YOLO, MobileSAM and the text reader** run on it through CUDA. Preferences >
+- **Detectors, SAM, finding by text and the text reader** run on it through CUDA. Preferences >
   Run models on says where models run. CLIP's built-in models are made for the processor
   and stay there.
 - **Drafts** by an AI model, through Ollama: [Drafts](DRAFTS.md).

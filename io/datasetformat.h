@@ -76,6 +76,11 @@ struct ExportOptions
     // video are nearly the same, and teach nothing new.
     int everyNth = 1;
 
+    // What came of the review: leave out what needs fixing, or everything that nobody
+    // has checked yet.
+    bool leaveOutNeedsFix = true;
+    bool onlyChecked = false;
+
     // Delete what an earlier export left in the output folder before writing
     // (see IDatasetFormat::filesReplacedByExport). Without it, a frame dropped
     // since then keeps its old label file and trains as if it were current.

@@ -1,6 +1,8 @@
 #ifndef FRAMESEARCH_H
 #define FRAMESEARCH_H
 
+#include "frameannotations.h"
+
 #include <QVector>
 
 class Project;
@@ -21,6 +23,16 @@ QVector<int> framesWithOwnShapes(const Project &project);
 
 // Every track's keyframes, ascending, without duplicates.
 QVector<int> allKeyframes(const Project &project);
+
+// ---- checking what is done --------------------------------------------------------
+
+// Whether a frame waits to be checked: it is marked done. In a project where nobody marks
+// frames done, every frame with something on it waits.
+bool isWaitingForReview(const Project &project, int frame);
+QVector<int> waitingForReview(const Project &project);
+// The next one after `from`, and from the start again after the last; -1 when none waits.
+int nextToReview(const Project &project, int from);
+int nextWithStatus(const Project &project, int from, ReviewStatus status);
 
 } // namespace FrameSearch
 

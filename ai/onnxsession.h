@@ -8,6 +8,7 @@
 #include <QStringList>
 #include <QVector>
 
+#include <functional>
 #include <memory>
 
 // A loaded ONNX graph, ready to be run.
@@ -77,6 +78,17 @@ public:
     // exceptions, and a throw crossing a Qt slot boundary terminates the app.
     bool run(const QVector<NamedTensor> &inputs, const QStringList &wantedOutputs,
              QVector<Tensor> *outputs, QString *error);
+
+    // A change to make to the model in memory before it is loaded, see OnnxPatch. Set
+    // before load(); an empty one is none.
+    using Patch = std::function<QByteArray(const QByteArray &model, QString *error)>;
+    void setPatch(const Patch &patch);
+
+    // Whether two runs of one graph agree: same outputs and shapes, integers equal,
+    // floats within 2% of each output's own range. GPU kernels reorder sums and use
+    // faster maths, which moves results by far less than that; wrong results are
+    // off by about the whole range.
+    static bool sameResults(const QVector<Tensor> &a, const QVector<Tensor> &b);
 
     // Number of threads used for CPU inference. 0 lets ORT decide. Set before
     // load(); changing it afterwards has no effect until the next load.

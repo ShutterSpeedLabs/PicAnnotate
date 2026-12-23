@@ -2,6 +2,7 @@
 
     python tools/get_runtime.py --to ../PicAnnotate-deps            every system
     python tools/get_runtime.py --to ../PicAnnotate-deps --cuda     also NVIDIA's part (150 to 240 MB)
+    python tools/get_runtime.py --to ../PicAnnotate-deps --nvidia   and NVIDIA's own libraries (1.2 GB)
 
 Afterwards the folder holds
 
@@ -9,11 +10,13 @@ Afterwards the folder holds
     gpu/webgpu/      the part for every maker's cards (ONNXRUNTIME_WEBGPU_DIR)
     gpu/cuda/        the part for NVIDIA cards (ONNXRUNTIME_CUDA_DIR)
 
-Every file is compared with the checksum below. A new version means new names and new
-checksums here, and nowhere else.
+Every file is compared with a checksum: below, and for CUDA in resources/ai/cuda.json,
+which the program uses too. A new version means new names and new checksums there, and
+nowhere else.
 """
 import argparse
 import hashlib
+import json
 import platform
 import shutil
 import sys
@@ -24,7 +27,6 @@ import zipfile
 from pathlib import Path
 
 CORE = "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/"
-CUDA = "https://github.com/microsoft/onnxruntime/releases/download/plugin-ep-cuda%2Fv0.4.0/"
 PYPI = "https://files.pythonhosted.org/packages/"
 
 FILES = {
@@ -34,8 +36,6 @@ FILES = {
         "webgpu": (PYPI + "0e/12/25312b2220bdf969a6cdc937e0faad9d6456cadbd602e88bced36f1011af/"
                           "onnxruntime_ep_webgpu-0.6.0-py3-none-win_amd64.whl",
                    "00853e242f74f4b9072e1620bce9222547c2f988265eb674b5749680c8d62fb9"),
-        "cuda": (CUDA + "cuda_ep_cuda13_0.4.0_win-x64.zip",
-                 "d49409c04f271cbc3a5171edea8da2344794c16e17b31731d7eac222c4a5646a"),
     },
     "linux": {
         "onnxruntime": (CORE + "onnxruntime-linux-x64-1.32.0.tgz",
@@ -43,8 +43,6 @@ FILES = {
         "webgpu": (PYPI + "98/57/656e7b4071d754674fc9f749bcd9dc0229efc685b084ca71932a34d7cad4/"
                           "onnxruntime_ep_webgpu-0.6.0-py3-none-manylinux_2_28_x86_64.whl",
                    "791d991f2779ae23cdd273d4689413e798080cfa4b736012ec53da8cd14a7c79"),
-        "cuda": (CUDA + "cuda_ep_cuda13_0.4.0_linux-x64.tar.gz",
-                 "ca577e239b2070b189d40d649587e92c9e2420e3d3378e8ba1dcd5eb71b32c43"),
     },
     "mac": {
         "onnxruntime": (CORE + "onnxruntime-osx-arm64-1.32.0.tgz",
@@ -54,9 +52,11 @@ FILES = {
                    "a4cb7f57f74dcebf6b420413dbc6c7624fa8153ff546dbff2a21109935274cc5"),
     },
 }
+CUDA = json.loads((Path(__file__).parent.parent / "resources/ai/cuda.json").read_text(encoding="utf-8"))
+
 # What is taken out of each package: the libraries and the licences.
 LIBRARIES = (".dll", ".so", ".dylib")
-LICENCES = ("license", "thirdpartynotices.txt")
+LICENCES = ("license", "license.txt", "thirdpartynotices.txt")
 
 
 def this_system():
@@ -118,6 +118,7 @@ def main():
     parser.add_argument("--downloads", type=Path, help="where to keep the packages (default: downloads/ in --to)")
     parser.add_argument("--system", choices=sorted(FILES), help="for another system than this one")
     parser.add_argument("--cuda", action="store_true", help="also the part for NVIDIA cards")
+    parser.add_argument("--nvidia", action="store_true", help="that part and NVIDIA's own libraries, which it needs")
     parser.add_argument("--only-cuda", action="store_true", help="nothing but the part for NVIDIA cards")
     args = parser.parse_args()
 
@@ -125,29 +126,41 @@ def main():
     args.to.mkdir(parents=True, exist_ok=True)
     downloads = args.downloads or args.to / "downloads"
     downloads.mkdir(parents=True, exist_ok=True)
-    parts = ["cuda"] if args.only_cuda else ["onnxruntime", "webgpu"] + (["cuda"] if args.cuda else [])
-    if "cuda" in parts and "cuda" not in FILES[system]:
-        sys.exit("There is no CUDA for this system.")
+    parts = [] if args.only_cuda else ["onnxruntime", "webgpu"]
+    if args.cuda or args.nvidia or args.only_cuda:
+        if system not in CUDA:
+            sys.exit("There is no CUDA for this system.")
+        parts.append("cuda")
 
     for part in parts:
         print(f"{part} for {system}")
-        archive = fetch(*FILES[system][part], downloads)
+        if part == "cuda":
+            packages = CUDA[system] if args.nvidia else CUDA[system][:1]
+            archives = [fetch(p["url"], p["sha256"], downloads) for p in packages]
+        else:
+            archives = [fetch(*FILES[system][part], downloads)]
         with tempfile.TemporaryDirectory(dir=args.to) as scratch:
             inside = Path(scratch) / "inside"
-            unpack(archive, inside)
+            for archive in archives:
+                unpack(archive, inside / archive.name)
             if part == "onnxruntime":
                 # Its archive holds one folder, which is the kit.
-                replace(next(p for p in inside.iterdir() if (p / "include").is_dir()), args.to / "onnxruntime")
+                replace(next(p for p in inside.glob("*/*") if (p / "include").is_dir()), args.to / "onnxruntime")
                 continue
             taken = Path(scratch) / part
             taken.mkdir()
             for file in inside.rglob("*"):
                 # D3D12/ is for computers in developer mode only.
-                if file.is_file() and file.parent.name != "D3D12" \
-                        and (file.name.endswith(LIBRARIES) or file.name.lower() in LICENCES):
-                    shutil.copy2(file, taken / file.name)
+                if not file.is_file() or file.parent.name == "D3D12":
+                    continue
+                if file.name.endswith(LIBRARIES) or ".so." in file.name:
+                    shutil.move(file, taken / file.name)
+                elif file.name.lower() in LICENCES:
+                    # Of several packages, each has its own.
+                    package = file.relative_to(inside).parts[0].split("-")[0]
+                    shutil.move(file, taken / (file.name if len(archives) == 1 else f"{package}-{file.name}"))
             if not any(f"onnxruntime_providers_{part}" in p.name for p in taken.iterdir()):
-                sys.exit(f"{archive.name} holds no library for {part}.")
+                sys.exit(f"{archives[0].name} holds no library for {part}.")
             replace(taken, args.to / "gpu" / part)
     print(f"Done: {args.to.resolve()}")
 

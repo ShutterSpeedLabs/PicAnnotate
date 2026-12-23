@@ -35,6 +35,7 @@ const int kModelIdRole = Qt::UserRole + 1;
 const ModelTask kGroupedTasks[] = {
     ModelTask::Detection,
     ModelTask::Segmentation,
+    ModelTask::TextDetection,
     ModelTask::SamEncoder,
     ModelTask::SamDecoder,
     ModelTask::ClipImage,
@@ -465,14 +466,13 @@ void ModelManagerDialog::onUseClicked()
     if (!spec)
         return;
 
-    ModelManager::instance().setSelectedModelId(spec->task, spec->id);
+    ModelManager::instance().use(spec->id);
 
-    // The tick moves between siblings, so the whole group needs repainting.
-    if (QTreeWidgetItem *item = m_tree->currentItem()) {
-        if (QTreeWidgetItem *group = item->parent()) {
-            for (int i = 0; i < group->childCount(); ++i)
-                refreshItem(group->child(i));
-        }
+    // The tick moves between siblings, and with a model's other half in another group.
+    for (int g = 0; g < m_tree->topLevelItemCount(); ++g) {
+        QTreeWidgetItem *group = m_tree->topLevelItem(g);
+        for (int i = 0; i < group->childCount(); ++i)
+            refreshItem(group->child(i));
     }
     refreshDetails();
 }
@@ -509,10 +509,20 @@ void ModelManagerDialog::onDownloadClicked()
     // Downloading executes nothing, but it does put a multi-hundred-megabyte
     // file on disk from a third party, so the source and the licence are stated
     // before anything is fetched.
+    QStringList parts = ModelManager::instance().toDownload(spec->id);
+    if (!parts.contains(spec->id))
+        parts.prepend(spec->id);   // it is here, and wanted afresh
     QString message = QStringLiteral("Download %1 from:\n\n%2\n")
                           .arg(spec->displayName, spec->downloadUrl);
-    if (spec->downloadBytes > 0)
-        message += QStringLiteral("\nSize: about %1").arg(formatBytes(spec->downloadBytes));
+    qint64 bytes = 0;
+    for (const QString &id : std::as_const(parts)) {
+        const ModelSpec *part = ModelManager::instance().registry().model(id);
+        bytes += part->totalBytes();
+        if (id != spec->id)
+            message += QStringLiteral("\nIt works with %1 only, which is fetched too.").arg(part->displayName);
+    }
+    if (bytes > 0)
+        message += QStringLiteral("\nSize: about %1").arg(formatBytes(bytes));
     if (!spec->license.isEmpty())
         message += QStringLiteral("\nLicence: %1").arg(spec->license);
     message += spec->sha256.isEmpty()
@@ -529,19 +539,40 @@ void ModelManagerDialog::onDownloadClicked()
         return;
     }
 
+    m_wantedId = spec->id;
+    m_toDownload = parts;
+    startNextDownload();
+}
+
+void ModelManagerDialog::startNextDownload()
+{
+    ModelManager &manager = ModelManager::instance();
+    if (m_toDownload.isEmpty()) {
+        // Whoever has no model for this task yet fetched this one to use it.
+        const ModelSpec *wanted = manager.registry().model(m_wantedId);
+        if (wanted && !manager.isUsable(manager.selectedModelId(wanted->task)))
+            manager.use(m_wantedId);
+        for (int g = 0; g < m_tree->topLevelItemCount(); ++g) {
+            for (int i = 0; i < m_tree->topLevelItem(g)->childCount(); ++i)
+                refreshItem(m_tree->topLevelItem(g)->child(i));
+        }
+        refreshDetails();
+        return;
+    }
+    const QString modelId = m_toDownload.takeFirst();
     QString error;
-    ModelDownload *download = ModelManager::instance().startDownload(spec->id, &error);
+    ModelDownload *download = manager.startDownload(modelId, &error);
     if (!download) {
+        m_toDownload.clear();
         QMessageBox::warning(this, QStringLiteral("Download Model"), error);
         return;
     }
 
-    m_downloadingId = spec->id;
+    m_downloadingId = modelId;
     m_progress->setVisible(true);
     m_progress->setRange(0, 0);   // indeterminate until the first size is known
-    m_progress->setFormat(QStringLiteral("%1 — starting...").arg(spec->fileName));
+    m_progress->setFormat(QStringLiteral("%1 — starting...").arg(manager.registry().model(modelId)->displayName));
 
-    const QString modelId = spec->id;
     connect(download, &ModelDownload::progress, this,
             [this, modelId](qint64 received, qint64 total) {
                 if (m_downloadingId != modelId)
@@ -563,14 +594,32 @@ void ModelManagerDialog::onDownloadClicked()
                     m_progress->setVisible(false);
                 }
                 if (!ok) {
+                    m_toDownload.clear();
                     QMessageBox::warning(this, QStringLiteral("Download Model"), failure);
-                } else {
-                    onAvailabilityChanged(modelId);
+                    refreshDetails();
+                    return;
                 }
-                refreshDetails();
+                onAvailabilityChanged(modelId);
+                startNextDownload();
             });
 
     refreshDetails();
+}
+
+void ModelManagerDialog::showTask(ModelTask task)
+{
+    for (int g = 0; g < m_tree->topLevelItemCount(); ++g) {
+        QTreeWidgetItem *group = m_tree->topLevelItem(g);
+        for (int i = 0; i < group->childCount(); ++i) {
+            const ModelSpec *spec = ModelManager::instance().registry().model(group->child(i)->data(0, kModelIdRole).toString());
+            if (spec && spec->task == task) {
+                m_tree->setCurrentItem(group->child(i));
+                m_tree->scrollToItem(group->child(group->childCount() - 1));
+                m_tree->scrollToItem(group);
+                return;
+            }
+        }
+    }
 }
 
 void ModelManagerDialog::onAvailabilityChanged(const QString &modelId)

@@ -65,6 +65,15 @@ QHash<int, int> mergeSchema(Project &project, const ImportedDataset &dataset)
         const int mappedId = target.ensureClass(imported.name, imported.allowedTypes,
                                                 imported.keypointTemplateId);
         labelIdMap.insert(imported.id, mappedId);
+        // Fields that the project's class does not have yet.
+        QVector<ClassField> fields = target.findClass(mappedId)->fields;
+        const qsizetype had = fields.size();
+        for (const ClassField &field : imported.fields) {
+            if (!target.findClass(mappedId)->field(field.name))
+                fields.append(field);
+        }
+        if (fields.size() > had)
+            target.setClassFields(mappedId, fields);
     }
     return labelIdMap;
 }

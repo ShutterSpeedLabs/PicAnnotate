@@ -1,0 +1,69 @@
+{
+  "about": "What an NVIDIA card needs for CUDA: ONNX Runtime's part and NVIDIA's libraries, which fit together. The program and tools/get_runtime.py fetch them from here.",
+  "cuda": 13,
+  "least_driver": 580,
+  "windows": [
+    {
+      "name": "cuda_ep_cuda13_0.4.0_win-x64.zip",
+      "url": "https://github.com/microsoft/onnxruntime/releases/download/plugin-ep-cuda/v0.4.0/cuda_ep_cuda13_0.4.0_win-x64.zip",
+      "sha256": "d49409c04f271cbc3a5171edea8da2344794c16e17b31731d7eac222c4a5646a",
+      "bytes": 153590304
+    },
+    {
+      "name": "nvidia_cuda_runtime-13.5.76-py3-none-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/37/8c/a1a67a5279c74ee8c81645b7525f20fe9a7470015d5af6c6a0146a9b6977/nvidia_cuda_runtime-13.5.76-py3-none-win_amd64.whl",
+      "sha256": "424d690b162ede9cfca058fb9f48a195d34cd67a424040a75fceb467b5caf9c8",
+      "bytes": 2799982
+    },
+    {
+      "name": "nvidia_cuda_nvrtc-13.5.79-py3-none-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/9c/ee/fe8d7ad2c5b1622f468679ac61f2d45e046c93e9c53db5a22e8049ce1a02/nvidia_cuda_nvrtc-13.5.79-py3-none-win_amd64.whl",
+      "sha256": "2c0103d6359b7e4cc772545e61cc0e0c7eb2cc5c20065bd6439293f20eea969f",
+      "bytes": 50215425
+    },
+    {
+      "name": "nvidia_cublas-13.11.0.59-py3-none-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/a9/c8/1cffcc871945b15f841dc38b0667cc9c47581e355765f6a334e5718bdf5f/nvidia_cublas-13.11.0.59-py3-none-win_amd64.whl",
+      "sha256": "d588500dea1bbb55139862456cfb9d869c984ffd408a28f04351a47f19eec3b0",
+      "bytes": 382714188
+    },
+    {
+      "name": "nvidia_cudnn_cu13-9.29.0.40-py3-none-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/72/1f/be49a32a69014d8fb1d11542928deb9bb23c187c8164a3b4d091d33986a4/nvidia_cudnn_cu13-9.29.0.40-py3-none-win_amd64.whl",
+      "sha256": "62d58751d449331dd064c94935a8c89b39c8812b27c10b793e1c457f7a87b0c5",
+      "bytes": 408467699
+    }
+  ],
+  "linux": [
+    {
+      "name": "cuda_ep_cuda13_0.4.0_linux-x64.tar.gz",
+      "url": "https://github.com/microsoft/onnxruntime/releases/download/plugin-ep-cuda/v0.4.0/cuda_ep_cuda13_0.4.0_linux-x64.tar.gz",
+      "sha256": "ca577e239b2070b189d40d649587e92c9e2420e3d3378e8ba1dcd5eb71b32c43",
+      "bytes": 237019583
+    },
+    {
+      "name": "nvidia_cuda_runtime-13.5.76-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/88/50/3e587a53bc63b696945a9d40b61c30d4bf96d811883fd84f0b745a3981ce/nvidia_cuda_runtime-13.5.76-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "sha256": "9b23c3a1cfd00e47ab730c5f74c5ae75521feb803bf4e65b7870e8b6bbff5f13",
+      "bytes": 2510506
+    },
+    {
+      "name": "nvidia_cuda_nvrtc-13.5.79-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/8e/1d/dcba3aded6bd4a14f9dea04e701681969a2fdfe59e8e5eeb3c5559dcc294/nvidia_cuda_nvrtc-13.5.79-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl",
+      "sha256": "6aa9dc4ff34175ec50027965859672e10adeab03aecf8b1cf67ca37b2764b313",
+      "bytes": 58985366
+    },
+    {
+      "name": "nvidia_cublas-13.11.0.59-py3-none-manylinux1_x86_64.manylinux_2_5_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/04/00/2e4c5fea10635a4c722f5d6e6b854ab6846ece521c0f78c6fe873a84e937/nvidia_cublas-13.11.0.59-py3-none-manylinux1_x86_64.manylinux_2_5_x86_64.whl",
+      "sha256": "f174229685d908a1c98313d1ac6c9acb7e5072d6c8c3830c237deb8ea3789ad8",
+      "bytes": 401110711
+    },
+    {
+      "name": "nvidia_cudnn_cu13-9.29.0.40-py3-none-manylinux_2_27_x86_64.whl",
+      "url": "https://files.pythonhosted.org/packages/b7/93/026d80a7faa58a6df3e2fbefb68f8951362d62d91ef9a7f2cea3d586612f/nvidia_cudnn_cu13-9.29.0.40-py3-none-manylinux_2_27_x86_64.whl",
+      "sha256": "281e8733cf5fa4b43c062d39b4286a053567ac21f786de87a7c1794bd5e92c82",
+      "bytes": 498414755
+    }
+  ]
+}

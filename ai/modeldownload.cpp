@@ -125,7 +125,19 @@ void ModelDownload::onReadyRead()
 
 void ModelDownload::onDownloadProgress(qint64 received, qint64 total)
 {
-    // The bar follows the model file; the extras after it are small.
+    // Of all files together, where the catalogue knows every size.
+    qint64 before = 0, all = 0;
+    bool known = true;
+    for (int i = 0; i < m_items.size(); ++i) {
+        known = known && m_items.at(i).bytes > 0;
+        before += i < m_current ? m_items.at(i).bytes : 0;
+        all += m_items.at(i).bytes;
+    }
+    if (known) {
+        emit progress(before + received, all);
+        return;
+    }
+    // Else the bar follows the model file; the extras after it are small.
     if (m_current != 0)
         return;
     // Servers that omit Content-Length report -1; fall back to the size the

@@ -90,6 +90,21 @@ private:
                 } else if (tag == QLatin1String("type") && path.value(path.size() - 2) == QLatin1String("label")) {
                     m_labelType = xml->readElementText();
                     path.removeLast();
+                } else if (path.value(path.size() - 2) == QLatin1String("attribute")) {
+                    const QString text = xml->readElementText(QXmlStreamReader::SkipChildElements);
+                    path.removeLast();
+                    if (tag == QLatin1String("name")) {
+                        m_field.name = text.trimmed();
+                    } else if (tag == QLatin1String("mutable")) {
+                        m_field.mayChange = text.compare(QLatin1String("true"), Qt::CaseInsensitive) == 0;
+                    } else if (tag == QLatin1String("input_type")) {
+                        m_field.kind = text == QLatin1String("checkbox") ? ClassField::Kind::YesNo
+                                       : text == QLatin1String("number") ? ClassField::Kind::Number
+                                       : text == QLatin1String("text")   ? ClassField::Kind::Text
+                                                                         : ClassField::Kind::Choice;
+                    } else if (tag == QLatin1String("values")) {
+                        m_field.choices = text.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+                    }
                 } else if (tag == QLatin1String("original_size")) {
                     while (xml->readNextStartElement()) {
                         const bool width = xml->name() == QLatin1String("width");
@@ -101,11 +116,19 @@ private:
             } else if (xml->isEndElement()) {
                 if (path.isEmpty())
                     return;   // </meta>
-                if (path.takeLast() == QLatin1String("label") && !m_labelName.isEmpty()) {
+                const QString ended = path.takeLast();
+                if (ended == QLatin1String("attribute")) {
+                    if (m_field.kind != ClassField::Kind::Choice)
+                        m_field.choices.clear();   // a number's range, or a default
+                    if (ClassField::isGoodName(m_field.name))
+                        m_fields.append(m_field);
+                    m_field = ClassField();
+                } else if (ended == QLatin1String("label") && !m_labelName.isEmpty()) {
                     if (m_labelType == QLatin1String("tag"))
                         DatasetReading::imageClass(m_out, m_labelName);
                     else
-                        labelId(m_labelName);
+                        m_out->schema.setClassFields(labelId(m_labelName), m_fields);
+                    m_fields.clear();
                     m_labelName.clear();
                     m_labelType.clear();
                 }
@@ -198,6 +221,17 @@ private:
         if (shapes.isEmpty())
             ++m_skipped;
         for (AnnoShape &shape : shapes) {
+            // Everything is text in the file; a field knows what it means.
+            const LabelClass *known = attributes.isEmpty() ? nullptr : m_out->schema.findClassByName(label);
+            for (const ClassField &field : known ? known->fields : QVector<ClassField>()) {
+                if (!attributes.contains(field.name))
+                    continue;
+                const QVariant value = field.accepted(attributes.value(field.name));
+                if (value.isValid())
+                    attributes.insert(field.name, value);
+                else
+                    attributes.remove(field.name);
+            }
             if (!attributes.isEmpty())
                 shape.setAttributes(attributes);
         }
@@ -277,6 +311,8 @@ private:
     QString m_relative;
     QString m_labelName;
     QString m_labelType;
+    ClassField m_field;             // the attribute being read
+    QVector<ClassField> m_fields;   // those of the label being read
     QSize m_videoSize;
     QHash<QString, QStringList> m_joints;
     // Tracks are listed one after another, each over all of its frames; the

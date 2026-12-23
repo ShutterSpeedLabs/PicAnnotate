@@ -55,12 +55,19 @@ bool writeFrameImage(const Project &project, int index, const QString &destPath,
 QList<int> framesToExport(const Project &project, const ExportOptions &options)
 {
     const int step = std::max(1, options.everyNth);
+    const auto isKeptBack = [&](int frame) {
+        const ReviewStatus status = project.annotationsAt(frame).status();
+        return (options.leaveOutNeedsFix && status == ReviewStatus::NeedsFix)
+               || (options.onlyChecked && status != ReviewStatus::Checked);
+    };
     if (options.emptyFrames == ExportOptions::EmptyFrames::All) {
         QList<int> all;
         const int count = project.frameCount();
         all.reserve(count / step + 1);
-        for (int i = 0; i < count; i += step)
-            all.append(i);
+        for (int i = 0; i < count; i += step) {
+            if (!isKeptBack(i))
+                all.append(i);
+        }
         return all;
     }
 
@@ -78,7 +85,7 @@ QList<int> framesToExport(const Project &project, const ExportOptions &options)
             chosen.insert(frame);
     }
 
-    chosen.removeIf([step](int frame) { return frame % step != 0; });
+    chosen.removeIf([&](int frame) { return frame % step != 0 || isKeptBack(frame); });
     QList<int> frames(chosen.begin(), chosen.end());
     std::sort(frames.begin(), frames.end());
     return frames;

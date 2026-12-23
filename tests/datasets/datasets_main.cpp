@@ -150,4 +150,149 @@ static void testExports(const QString &r)
     o.replacePreviousExport = false; Project t2; t2.openFolder(src, &e); t2.setImageClasses(ic); FrameAnnotations w; w.setImageClasses({night}); t2.setAnnotations(0, w); const int c2 = t2.labelSchema().addClass("car", Qt::red); FrameAnnotations w1; w1.addShape(AnnoShape::makeRect(QRectF(1, 1, 9, 9), c2)); t2.setAnnotations(1, w1); o.outputDir = r + "/y"; o.task = DatasetTask::Detection; CHECK(FormatRegistry::formatById("yolo")->exportDataset(t2, o).ok && !QFile::exists(o.outputDir + "/labels/train/a.txt"));
 }
 
-int main(int c, char **v) { std::setvbuf(stdout, nullptr, _IONBF, 0); QCoreApplication app(c, v); QTemporaryDir t; const QString r = c > 1 ? QString::fromLocal8Bit(v[1]) : t.path(); testCoco(r + "/coco_"); testYolo(r + "/yolo_"); testVoc(r + "/voc_"); testJsonKinds(r + "/j"); testMasks(r + "/m"); testClasses(r + "/k"); testExports(r + "/x"); std::printf("%d checks, %d failures\n", checks, fails); return fails ? 1 : 0; }
+// Tracks as MOTChallenge has them, and turned boxes as DOTA has them.
+static void testMotAndDota(const QString &r)
+{
+    std::printf("-- MOT, DOTA, CVAT's attributes\n");
+    // Two sequences that both count their objects from 1; one has names, a gap and boxes that do not count.
+    for (int i = 1; i <= 8; ++i) {
+        img(r + QString("/mot/train/S-01/img1/%1.jpg").arg(i, 6, 10, QChar('0')));
+        img(r + QString("/mot/train/S-02/img1/%1.jpg").arg(i, 6, 10, QChar('0')));
+    }
+    put(r + "/mot/train/S-01/seqinfo.ini", "[Sequence]\nname=S-01\nimDir=img1\nframeRate=30\nseqLength=8\nimWidth=64\nimHeight=48\nimExt=.jpg\n");
+    put(r + "/mot/train/S-01/gt/labels.txt", "forklift\npallet\n");
+    put(r + "/mot/train/S-01/gt/gt.txt", "1,1,5,6,20,10,1,1,1\n2,1,6,6,20,10,1,1,0.4\n3,1,7,6,20,10,1,1,0\n6,1,10,6,20,10,1,1,1\n4,2,30,20,8,8,1,2,1\n4,3,1,1,5,5,0,1,1\nnonsense\n");
+    put(r + "/mot/train/S-02/gt/gt.txt", "1,1,5,6,20,10,1,1,1\n2,1,5,6,20,10,1,1,1\n2,2,5,6,20,10,1,3,1\n");
+    put(r + "/mot/train/S-02/det/det.txt", "1,-1,5,6,20,10,0.9,-1,-1,-1\n");
+    auto l = load(r + "/mot");
+    CHECK(l->format == "mot" && l->opened.ok && l->p.frameCount() == 16 && l->read.shapes == 8);
+    CHECK(l->p.tracks().trackCount() == 4 && l->read.toText().contains("not to be scored") && l->read.toText().contains("1 line(s)"));
+    {
+        QString on;
+        for (int f = 0; f < 8; ++f)
+            on += QString::number(l->p.resolvedShapes(frame(l->p, QString("S-01/img1/%1.jpg").arg(f + 1, 6, 10, QChar('0')))).size());
+        CHECK(on == "11121100" || on == "11110100");   // frame 5 has no row at all, so nothing is said about it
+        const auto s = l->p.resolvedShapes(frame(l->p, "S-01/img1/000002.jpg"));
+        CHECK(s.size() == 1 && cls(l->p, s.value(0)) == "forklift" && near(s.value(0).rect(), QRectF(6, 6, 20, 10)));
+        QStringList names;
+        for (const AnnoShape &one : l->p.resolvedShapes(frame(l->p, "S-02/img1/000002.jpg")))
+            names << cls(l->p, one);
+        names.sort();
+        CHECK(names == QStringList({"car", "pedestrian"}));
+    }
+
+    // A folder of frames with a track, written and read back; loose shapes stay out.
+    const QString src = r + "/clip one";
+    for (int i = 0; i < 6; ++i)
+        img(src + QString("/shot%1.png").arg(i));
+    Project p;
+    QString e;
+    p.openFolder(src, &e);
+    const int car = p.labelSchema().addClass("small car", Qt::red), dog = p.labelSchema().addClass("dog", Qt::blue);
+    ExportOptions o;
+    o.outputDir = r + "/out_mot";
+    const IDatasetFormat *mot = FormatRegistry::formatById("mot");
+    CHECK(!mot->exportDataset(p, o).ok);   // no tracks
+    const int id = p.tracks().createTrack(dog, ShapeType::Rect);
+    p.tracks().track(id)->setKeyframe(1, AnnoShape::makeRect(QRectF(4, 4, 10, 10), dog));
+    p.tracks().track(id)->setKeyframe(4, AnnoShape::makeRect(QRectF(34, 4, 10, 10), dog), false, true);
+    FrameAnnotations a;
+    a.addShape(AnnoShape::makeRect(QRectF(1, 1, 9, 9), car));
+    p.setAnnotations(0, a);
+    o.valSplit = 0.5;
+    const IoReport rep = mot->exportDataset(p, o);
+    CHECK(rep.ok && rep.tracks == 1 && rep.shapes == 4 && !rep.split && rep.toText().contains("no track") && rep.toText().contains("not divided"));
+    if (!rep.ok)
+        std::printf("   %s\n", qPrintable(rep.error));
+    const auto read = [](const QString &path) { QFile f(path); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); };
+    CHECK(read(o.outputDir + "/clip_one/gt/gt.txt").startsWith("2,1,4,4,10,10,1,2,1\n3,1,14,4,10,10,1,2,1\n"));
+    CHECK(read(o.outputDir + "/clip_one/gt/gt.txt").endsWith("5,1,34,4,10,10,1,2,0\n"));
+    CHECK(read(o.outputDir + "/clip_one/gt/labels.txt") == "small car\ndog\n");
+    CHECK(read(o.outputDir + "/clip_one/seqinfo.ini").contains("seqLength=6\nimWidth=64\nimHeight=48\nimExt=.png"));
+    CHECK(QDir(o.outputDir + "/clip_one/img1").entryList(QDir::Files) == QStringList({"000001.png", "000002.png", "000003.png", "000004.png", "000005.png", "000006.png"}));
+    l = load(o.outputDir);
+    CHECK(l->format == "mot" && l->p.frameCount() == 6 && l->p.tracks().trackCount() == 1 && l->read.shapes == 4);
+    CHECK(near(l->p.resolvedShapes(2).value(0).rect(), QRectF(14, 4, 10, 10)) && l->p.resolvedShapes(0).isEmpty() && l->p.resolvedShapes(5).isEmpty());
+    CHECK(!mot->filesReplacedByExport(p, o).isEmpty());
+    o.replacePreviousExport = true;
+    CHECK(mot->exportDataset(p, o).ok && QDir(o.outputDir + "/clip_one/img1").entryList(QDir::Files).size() == 6);
+    // Its own images under other names must never be touched.
+    CHECK(QDir(src).entryList(QDir::Files).size() == 6);
+
+    // DOTA: a header, a turned box, an upright one, a hard one, corners the other way round.
+    for (const char *s : {"train", "val"}) {
+        for (int i = 0; i < 3; ++i) {
+            img(r + QString("/dota/%1/images/P%2%3.png").arg(s).arg(s[0]).arg(i));
+            put(r + QString("/dota/%1/labelTxt/P%2%3.txt").arg(s).arg(s[0]).arg(i),
+                i == 2 ? "" : "imagesource:GoogleEarth\ngsd:0.146\n30 10 40 20 30 30 20 20 plane 0\n5 5 15 5 15 12 5 12 small-vehicle 1\nbroken line\n");
+        }
+    }
+    l = load(r + "/dota");
+    CHECK(l->format == "dota" && l->opened.ok && l->p.frameCount() == 6 && l->read.shapes == 8 && l->read.toText().contains("4 line(s)"));
+    CHECK(l->p.datasetSplit().count(DatasetPart::Val) == 3);
+    {
+        const auto s = l->p.resolvedShapes(frame(l->p, "Pt0.png"));
+        CHECK(s.size() == 2 && s[0].isRotated() && std::abs(s[0].rotation() - 45.0) < 0.5 && std::abs(s[0].rect().width() - 14.14) < 0.1);
+        CHECK(cls(l->p, s[1]) == "small-vehicle" && s[1].attributes().value("difficult").toInt() == 1 && near(s[1].rect(), QRectF(5, 5, 10, 7)));
+        // Out again: the same corners in the same order.
+        ExportOptions d;
+        d.outputDir = r + "/out_dota";
+        const IoReport out = FormatRegistry::formatById("dota")->exportDataset(l->p, d);
+        CHECK(out.ok && read(d.outputDir + "/labelTxt/Pt0.txt") == "30.0 10.0 40.0 20.0 30.0 30.0 20.0 20.0 plane 0\n5.0 5.0 15.0 5.0 15.0 12.0 5.0 12.0 small-vehicle 1\n");
+        std::printf("%s", read(d.outputDir + "/labelTxt/Pt0.txt").constData());
+    }
+    // Every angle comes back.
+    Project turned;
+    turned.openFolder(src, &e);
+    const int thing = turned.labelSchema().addClass("small car", Qt::red);
+    const QVector<double> angles{0, 10, 44, 46, 90, 135, 180, 200, 269, 300, 359, -30};
+    FrameAnnotations many;
+    for (double angle : angles) {
+        AnnoShape s = AnnoShape::makeRect(QRectF(22, 19, 20, 10), thing);
+        s.setRotation(angle);
+        many.addShape(s);
+    }
+    many.addShape(AnnoShape::makePolygon({{10, 10}, {30, 10}, {20, 30}}, thing));
+    turned.setAnnotations(0, many);
+    ExportOptions d;
+    d.outputDir = r + "/out_turned";
+    d.valSplit = 0.0;
+    const IoReport out = FormatRegistry::formatById("dota")->exportDataset(turned, d);
+    CHECK(out.ok && out.shapes == 13 && out.toText().contains("small-car") && out.toText().contains("smallest turned box"));
+    l = load(d.outputDir);
+    CHECK(l->format == "dota" && l->read.shapes == 13);
+    int same = 0;
+    const auto back = l->p.resolvedShapes(0);
+    for (int i = 0; i < angles.size(); ++i) {
+        const double off = std::remainder(back.value(i).rotation() - angles.at(i), 360.0);
+        const bool right = std::abs(off) < 0.5 && std::abs(back.value(i).rect().width() - 20.0) < 0.2 && std::abs(back.value(i).rect().height() - 10.0) < 0.2;
+        if (!right)
+            std::printf("   %.0f came back as %.1f, %.1f x %.1f\n", angles.at(i), back.value(i).rotation(), back.value(i).rect().width(), back.value(i).rect().height());
+        same += right ? 1 : 0;
+    }
+    CHECK(same == angles.size());
+
+    // What CVAT calls attributes are the fields of a class here.
+    img(r + "/cvat/c.jpg");
+    img(r + "/cvat/d.jpg");
+    put(r + "/cvat/annotations.xml", R"(<annotations><meta><task><labels><label><name>car</name><attributes>
+<attribute><name>colour</name><mutable>False</mutable><input_type>select</input_type><default_value>red</default_value><values>red
+blue</values></attribute>
+<attribute><name>braking</name><mutable>True</mutable><input_type>checkbox</input_type><values>false</values></attribute>
+<attribute><name>wheels</name><mutable>False</mutable><input_type>number</input_type><values>1
+10
+1</values></attribute></attributes></label><label><name>dog</name><attributes></attributes></label></labels></task></meta>
+<image id="0" name="c.jpg" width="64" height="48"><box label="car" xtl="1" ytl="2" xbr="11" ybr="12"><attribute name="colour">blue</attribute><attribute name="braking">true</attribute><attribute name="wheels">4</attribute></box></image></annotations>)");
+    l = load(r + "/cvat");
+    const LabelClass *label = l->p.labelSchema().findClassByName("car");
+    CHECK(l->format == "cvat" && label && label->fields.size() == 3 && l->p.labelSchema().findClassByName("dog")->fields.isEmpty());
+    if (label && label->fields.size() == 3) {
+        CHECK(label->fields[0] == (ClassField{"colour", ClassField::Kind::Choice, {"red", "blue"}, false}));
+        CHECK(label->fields[1] == (ClassField{"braking", ClassField::Kind::YesNo, {}, true}) && label->fields[2].kind == ClassField::Kind::Number);
+        const QVariantMap values = l->p.resolvedShapes(0).value(0).attributes();
+        CHECK(values.value("colour") == "blue" && values.value("braking") == true && values.value("wheels") == 4.0);
+        CHECK(label->emptyFields(l->p.resolvedShapes(0).value(0)).isEmpty());
+    }
+}
+
+int main(int c, char **v) { std::setvbuf(stdout, nullptr, _IONBF, 0); QCoreApplication app(c, v); QTemporaryDir t; const QString r = c > 1 ? QString::fromLocal8Bit(v[1]) : t.path(); testCoco(r + "/coco_"); testYolo(r + "/yolo_"); testVoc(r + "/voc_"); testJsonKinds(r + "/j"); testMasks(r + "/m"); testClasses(r + "/k"); testExports(r + "/x"); testMotAndDota(r + "/t"); std::printf("%d checks, %d failures\n", checks, fails); return fails ? 1 : 0; }

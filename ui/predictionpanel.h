@@ -11,6 +11,7 @@ class PredictionStore;
 class QCheckBox;
 class QComboBox;
 class QLabel;
+class QLineEdit;
 class QListWidget;
 class QProgressBar;
 class QPushButton;
@@ -39,6 +40,12 @@ public:
     void setBusy(bool busy);
 
     ModelTask selectedTask() const;
+    // For finding by text: what was written, as it was written.
+    QString phrases() const;
+    // Whether SAM is to trace what is found.
+    bool wantsOutlines() const;
+    // Switches to finding by text, with the cursor where to write.
+    void startFindByText();
     bool createMissingClasses() const;
     double scoreThreshold() const;
 
@@ -77,6 +84,7 @@ private slots:
 
 private:
     void updateButtons();
+    void updateTask();
     void updateSummary();
     QString currentPredictionId() const;
 
@@ -86,6 +94,8 @@ private:
     bool m_busy = false;
 
     QComboBox *m_taskCombo;
+    QLineEdit *m_phrases;
+    QCheckBox *m_outlines;
     QPushButton *m_runFrameButton;
     QPushButton *m_runAllButton;
     QPushButton *m_cancelButton;

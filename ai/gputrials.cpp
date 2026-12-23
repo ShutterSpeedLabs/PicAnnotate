@@ -274,8 +274,11 @@ int GpuTrials::run(ExecutionProvider provider)
     double processor = 0.0, card = 0.0;
     int tried = 0;
     // From small to large, so that a bad driver is found out early.
-    for (const char *id : {"ppocrv5-text-finder", "mobile-sam-decoder", "yolov8n", "mobile-sam-encoder"}) {
-        const QString path = ModelManager::instance().localPath(QLatin1String(id));
+    const ModelManager &manager = ModelManager::instance();
+    const QString detector = manager.isAvailable(QStringLiteral("yolov8n")) ? QStringLiteral("yolov8n") : QStringLiteral("dfine-s");
+    for (const QString &id : {QStringLiteral("ppocrv5-text-finder"), QStringLiteral("mobile-sam-decoder"), detector,
+                              QStringLiteral("mobile-sam-encoder")}) {
+        const QString path = manager.localPath(id);
         if (path.isEmpty())
             continue;
         QString error;

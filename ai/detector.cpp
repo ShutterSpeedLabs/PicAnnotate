@@ -1,0 +1,40 @@
+#include "detector.h"
+
+#include "detrdetector.h"
+#include "imageblob.h"
+#include "textdetector.h"
+#include "yolodetector.h"
+
+#include <opencv2/imgproc.hpp>
+
+#include <algorithm>
+
+std::unique_ptr<Detector> Detector::forModel(const ModelSpec &spec)
+{
+    if (spec.family == QLatin1String("grounding-dino"))
+        return std::make_unique<TextDetector>();
+    if (spec.family == QLatin1String("detr"))
+        return std::make_unique<DetrDetector>();
+    return std::make_unique<YoloDetector>();
+}
+
+Tensor Detector::stretched(const cv::Mat &bgrImage, const cv::Size &size, bool normalise)
+{
+    cv::Mat resized;
+    // Averaging when it gets smaller: a pole two pixels wide must not fall between.
+    const bool smaller = bgrImage.cols > size.width && bgrImage.rows > size.height;
+    cv::resize(bgrImage, resized, size, 0, 0, smaller ? cv::INTER_AREA : cv::INTER_LINEAR);
+    if (!normalise)
+        return ImageBlob::toNchwFloat(resized, /*swapRedBlue=*/true);
+    return ImageBlob::toNchwFloat(resized, /*swapRedBlue=*/true, 255.0, cv::Scalar(0.485, 0.456, 0.406),
+                                  cv::Scalar(0.229, 0.224, 0.225));
+}
+
+QRectF Detector::boxFrom(const float *box, const cv::Size &image)
+{
+    const double left = std::clamp((box[0] - box[2] / 2.0) * image.width, 0.0, double(image.width));
+    const double top = std::clamp((box[1] - box[3] / 2.0) * image.height, 0.0, double(image.height));
+    const double right = std::clamp((box[0] + box[2] / 2.0) * image.width, 0.0, double(image.width));
+    const double bottom = std::clamp((box[1] + box[3] / 2.0) * image.height, 0.0, double(image.height));
+    return QRectF(QPointF(left, top), QPointF(right, bottom));
+}

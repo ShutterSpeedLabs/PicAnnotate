@@ -16,8 +16,9 @@
 #   opencv     OpenCV 4.14, compiled here: about 5 minutes
 #   onnx       ONNX Runtime 1.32 with its parts for graphics cards, 20 MB; for NVIDIA 260 MB
 #   training   Python with PyTorch for your card, about 8 GB
-#   build      PicAnnotate
+#   build      PicAnnotate, with its small AI models built in (200 MB, unless they are here)
 #   app        the folder that is ready to run, with an entry in the applications menu
+#   models     the strong models for your card, 1.9 GB; without one the small ones, 360 MB
 #   tests      the program's own tests, on the processor and on the card
 #   ollama     the AI server for drafts, and a model for it
 #   try        each training script for a few steps; downloads the models it tries
@@ -43,14 +44,14 @@ JOBS="$(nproc)"
 QT_VERSION=6.11.0
 OPENCV_VERSION=4.14.0
 LEAST_DRIVER=580        # of NVIDIA, for CUDA 13
-ALL_STEPS="look packages qt opencv onnx training build app tests ollama try"
+ALL_STEPS="look packages qt opencv onnx training build app models tests ollama try"
 
 yes=0
 steps=()
 for argument in "$@"; do
     case "$argument" in
         --yes|-y) yes=1 ;;
-        -h|--help) sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) case " $ALL_STEPS " in
                *" $argument "*) steps+=("$argument") ;;
                *) echo "There is no step called $argument. The steps: $ALL_STEPS"; exit 2 ;;
@@ -253,8 +254,13 @@ step_build() {
     [ -x "$qmake" ] || qmake="$QT/bin/qmake"
     [ -x "$qmake" ] || { bad "Qt is missing: run the step qt"; return 1; }
     if ! ls "$PROJECT"/bundled-models/*.onnx > /dev/null 2>&1; then
-        note "bundled-models/ is empty, so no AI models are compiled in. Copy that folder from the other computer, or run"
-        note "  $ENV_DIR/bin/python tools/bundle_models.py --only clip,reader"
+        # Or that folder is copied from another computer before.
+        if ask "Download the small AI models that are built into the program (200 MB from Hugging Face)?"; then
+            log models python3 "$PROJECT/tools/bundle_models.py" --public --only clip,reader,detector,local \
+                && good "AI models: $(tail -1 "$LOGS/models.log")" || bad "the AI models could not be downloaded"
+        else
+            note "no AI models are built in"
+        fi
     fi
     mkdir -p "$BUILD/app"
     cd "$BUILD/app" || return 1
@@ -313,8 +319,20 @@ step_app() {
                                          -o -name 'libnvJitLink.so.*' -o -name 'libnvrtc*.so.*' \) \( -type f -o -type l \))
         fi
         lacking="$(LD_LIBRARY_PATH="$APP/gpu/cuda:$APP/lib" ldd "$APP/gpu/cuda/libonnxruntime_providers_cuda.so" | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')"
-        if [ -z "$lacking" ]; then good "$count CUDA libraries are beside the program"
-        else bad "the CUDA part lacks $lacking: models will use the card through Vulkan instead. Run the step training first"; fi
+        local driver=
+        case "$lacking" in *libcuda.so.1*) driver=missing; lacking="${lacking/libcuda.so.1 /}" ;; esac
+        if [ -n "$lacking" ]; then
+            # Without PyTorch they come from NVIDIA's own packages.
+            note "NVIDIA's CUDA libraries are not there yet; fetching them (1 GB) ..."
+            if log cuda python3 "$PROJECT/tools/get_runtime.py" --to "$DEPS" --only-cuda --nvidia; then
+                cp -l "$DEPS"/gpu/cuda/* "$APP/gpu/cuda/" 2> /dev/null || cp -n "$DEPS"/gpu/cuda/* "$APP/gpu/cuda/"
+                count="$(find "$APP/gpu/cuda" -name 'lib*.so*' | wc -l)"
+                lacking="$(LD_LIBRARY_PATH="$APP/gpu/cuda:$APP/lib" ldd "$APP/gpu/cuda/libonnxruntime_providers_cuda.so" | awk '/not found/{print $1}' | grep -v libcuda.so.1 | sort -u | tr '\n' ' ')"
+            fi
+        fi
+        if [ -n "$lacking" ]; then bad "the CUDA part lacks $lacking: models will use the card through Vulkan instead"
+        elif [ -n "$driver" ]; then bad "NVIDIA's driver is missing (libcuda.so.1). Install it with:  sudo ubuntu-drivers install  and restart"
+        else good "$count CUDA libraries are beside the program"; fi
     fi
     lacking="$(ldd "$APP/PicAnnotate" "$APP/plugins/platforms/libqxcb.so" | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')"
     [ -z "$lacking" ] || { bad "missing libraries: $lacking"; APP="$kept"; return 1; }
@@ -355,9 +373,26 @@ DESKTOP
     good "ready to run: $APP/PicAnnotate, also in the applications menu"
 }
 
+step_models() {
+    [ -x "$APP/PicAnnotate" ] || { bad "run the step app first"; return 1; }
+    local size=0.4 models=(dfine-s sam2.1-tiny-encoder grounding-dino-tiny-int8)
+    [ "$(maker)" = none ] || { size=1.9; models=(dfine-x sam2.1-large-encoder grounding-dino-tiny); }
+    ask "Download $size GB of models: a detector (D-FINE), outlines (SAM 2.1) and finding by text (Grounding DINO)?" \
+        || { note "the strong models were not downloaded; AI > Model Manager has them too"; return 0; }
+    echo "  downloading $size GB from Hugging Face ..."
+    if log get-models env QT_QPA_PLATFORM=offscreen "$APP/PicAnnotate" --get-model "${models[@]}"; then
+        good "ready and in use: ${models[*]}"
+    else
+        bad "not all models could be downloaded"
+    fi
+}
+
 step_tests() {
     export QT_DIR="$QT" ONNXRUNTIME_DIR="$ORT" PYTHON="$ENV_DIR/bin/python" PKG_CONFIG_PATH="$OPENCV/lib/pkgconfig"
     export PICANNOTATE_TEST_BUILD="$BUILD/tests" JOBS
+    export PICANNOTATE_MODELS="${XDG_DATA_HOME:-$HOME/.local/share}/ShutterSpeedLabs/PicAnnotate/models"
+    # MobileSAM is exported with PyTorch on another computer; SAM 2.1 takes its place here.
+    [ -e "$PROJECT/bundled-models/mobile-sam-encoder.onnx" ] || export PICANNOTATE_TEST_FEW_MODELS=1
     export LD_LIBRARY_PATH="$APP/lib:$OPENCV/lib:$ORT/lib:$QT/lib"
     echo "  compiling and running the tests; about 10 minutes ..."
     if bash "$PROJECT/tests/run_all.sh" > "$LOGS/tests.log" 2>&1; then good "$(tail -1 "$LOGS/tests.log")"
@@ -366,7 +401,7 @@ step_tests() {
     export PICANNOTATE_GPU_DIR="$APP/gpu"
     for card in webgpu cuda; do
         { [ "$(maker)" != none ] && [ -d "$APP/gpu/$card" ]; } || continue
-        names="inference-$card drafts-$card"
+        names="inference-$card finders-$card drafts-$card"
         # shellcheck disable=SC2086
         if bash "$PROJECT/tests/run_all.sh" --no-build $names > "$LOGS/tests-$card.log" 2>&1; then
             good "on the card through $card: $(tail -1 "$LOGS/tests-$card.log")"

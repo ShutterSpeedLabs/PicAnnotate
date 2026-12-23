@@ -21,6 +21,7 @@ enum class ModelTask {
     ClipText,       // token ids -> embedding
     Classification, // crop -> class scores over a fixed label set
     MaskEncoder,    // object mask -> PaliGemma <seg> codes, for dataset export
+    TextDetection,  // image + words -> boxes around what the words name
     TextFinder,     // image -> where its lines of text are
     TextReader,     // line of text -> its letters
     Unknown
@@ -70,6 +71,11 @@ struct ModelSpec
     QString description;
 
     ModelTask task = ModelTask::Unknown;
+
+    // How the model wants to be asked, where a task has several kinds: "detr" (D-FINE),
+    // "grounding-dino" and "sam2". Empty for the first kind there was: YOLO, SAM.
+    QString family;
+
     ModelRuntime runtime = ModelRuntime::OnnxRuntime;
 
     QString fileName;         // expected on-disk name, e.g. "yolov8n-seg.onnx"
@@ -119,6 +125,14 @@ struct ModelSpec
 
     bool isValid() const { return !id.isEmpty() && !fileName.isEmpty(); }
     bool isDownloadable() const { return !downloadUrl.isEmpty(); }
+    // Of the model and its extra files.
+    qint64 totalBytes() const
+    {
+        qint64 sum = downloadBytes;
+        for (const ExtraFile &extra : extraFiles)
+            sum += extra.bytes;
+        return sum;
+    }
 
     QJsonObject toJson() const;
     static ModelSpec fromJson(const QJsonObject &obj);

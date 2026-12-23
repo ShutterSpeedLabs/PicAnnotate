@@ -16,6 +16,10 @@ QString statusToString(ReviewStatus status)
         return "completed";
     case ReviewStatus::Skipped:
         return "skipped";
+    case ReviewStatus::NeedsFix:
+        return "needs_fix";
+    case ReviewStatus::Checked:
+        return "checked";
     case ReviewStatus::Unlabeled:
     default:
         return "unlabeled";
@@ -30,6 +34,10 @@ ReviewStatus statusFromString(const QString &s)
         return ReviewStatus::Completed;
     if (s == "skipped")
         return ReviewStatus::Skipped;
+    if (s == "needs_fix")
+        return ReviewStatus::NeedsFix;
+    if (s == "checked")
+        return ReviewStatus::Checked;
     return ReviewStatus::Unlabeled;
 }
 
@@ -109,8 +117,10 @@ QJsonObject FrameAnnotations::toJson() const
     obj["status"] = statusToString(m_status);
     // Written for a done frame either way, so that its absence marks a file
     // from before this was recorded.
-    if (m_boxesComplete || m_status == ReviewStatus::Completed)
+    if (m_boxesComplete || isDone())
         obj["boxesComplete"] = m_boxesComplete;
+    if (!m_reviewNote.isEmpty())
+        obj["reviewNote"] = m_reviewNote;
     obj["shapes"] = shapesArray;
     if (hasImageSize()) {
         obj["imageWidth"] = m_imageSize.width();
@@ -135,6 +145,7 @@ FrameAnnotations FrameAnnotations::fromJson(const QJsonObject &obj)
 {
     FrameAnnotations frame;
     frame.m_status = statusFromString(obj["status"].toString());
+    frame.m_reviewNote = obj["reviewNote"].toString();
 
     const int width = obj["imageWidth"].toInt(0);
     const int height = obj["imageHeight"].toInt(0);
@@ -156,7 +167,7 @@ FrameAnnotations FrameAnnotations::fromJson(const QJsonObject &obj)
     // nothing about boxes. Project does the same for frames with tracks.
     if (obj.contains("boxesComplete"))
         frame.m_boxesComplete = obj["boxesComplete"].toBool();
-    else if (frame.m_status == ReviewStatus::Completed)
+    else if (frame.isDone())
         frame.m_boxesComplete = !frame.m_shapes.isEmpty() || frame.m_texts.isEmpty();
     return frame;
 }

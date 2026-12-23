@@ -1,5 +1,6 @@
 #include "modelmanager.h"
 #include "bundledmodels.h"
+#include "cudasetup.h"
 #include "gputrials.h"
 #include "modeldownload.h"
 #include "onnxsession.h"
@@ -33,6 +34,11 @@ ModelManager::ModelManager()
 {
     m_provider = preferredProvider();
     connect(&GpuTrials::instance(), &GpuTrials::finished, this, &ModelManager::providerMayHaveChanged);
+    // Fetched CUDA is tried at once, wherever the window that asked for it has gone.
+    connect(&CudaSetup::instance(), &CudaSetup::finished, this, [](bool ok) {
+        if (ok)
+            GpuTrials::instance().start(ExecutionProvider::Cuda);
+    });
 }
 
 QStringList ModelManager::searchPaths() const
@@ -42,7 +48,12 @@ QStringList ModelManager::searchPaths() const
     // state at all. Then the download folder. Last, the models compiled into the
     // executable (tools/bundle_models.py), so a file on disk with the same name
     // always overrides the built-in copy.
-    return {programDirectory(), downloadDirectory(), BundledModels::directory()};
+    QStringList paths{programDirectory(), downloadDirectory()};
+    // A folder that several people or programs share.
+    const QString shared = qEnvironmentVariable("PICANNOTATE_MODELS");
+    if (!shared.isEmpty())
+        paths.append(shared);
+    return paths << BundledModels::directory();
 }
 
 QString ModelManager::programDirectory()
@@ -161,6 +172,17 @@ bool ModelManager::isUsable(const QString &modelId, QString *reason) const
         return false;
     }
 
+    // Weights in a file of their own: without them the model cannot be loaded.
+    const QString path = localPath(modelId);
+    for (const ModelSpec::ExtraFile &extra : spec->extraFiles) {
+        if (extra.fileName.endsWith(QLatin1String("_data")) && !BundledModels::isEmbedded(path)
+            && !QFileInfo::exists(QFileInfo(path).dir().filePath(extra.fileName))) {
+            if (reason)
+                *reason = tr("%1 lacks its file %2. Download it again.").arg(spec->displayName, extra.fileName);
+            return false;
+        }
+    }
+
     if (reason)
         reason->clear();
     return true;
@@ -261,6 +283,30 @@ void ModelManager::setSelectedModelId(ModelTask task, const QString &modelId)
 bool ModelManager::isDownloading(const QString &modelId) const
 {
     return m_downloads.contains(modelId);
+}
+
+void ModelManager::use(const QString &modelId)
+{
+    const ModelSpec *spec = m_registry.model(modelId);
+    if (!spec)
+        return;
+    setSelectedModelId(spec->task, modelId);
+    const ModelSpec *other = m_registry.model(spec->companionId);
+    if (other && isUsable(other->id))
+        setSelectedModelId(other->task, other->id);
+}
+
+QStringList ModelManager::toDownload(const QString &modelId) const
+{
+    QStringList missing;
+    if (const ModelSpec *spec = m_registry.model(modelId)) {
+        for (const QString &id : {spec->id, spec->companionId}) {
+            const ModelSpec *one = m_registry.model(id);
+            if (one && one->isDownloadable() && !isUsable(id))
+                missing.append(id);
+        }
+    }
+    return missing;
 }
 
 ModelDownload *ModelManager::startDownload(const QString &modelId, QString *error)

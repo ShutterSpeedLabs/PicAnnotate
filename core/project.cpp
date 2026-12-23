@@ -548,6 +548,7 @@ void Project::migrateFrameShapesToTracks()
         rebuilt.setImageSize(it.value().imageSize());
         rebuilt.setStatus(it.value().status());
         rebuilt.setBoxesComplete(it.value().boxesComplete());
+        rebuilt.setReviewNote(it.value().reviewNote());
 
         for (const AnnoShape &shape : shapes) {
             if (shape.trackId() < 0) {

@@ -11,7 +11,7 @@
     "archives) or are AGPL-3.0 (Ultralytics), so they carry a 'sourceHint' with the",
     "command that produces the exact file instead.",
     "",
-    "Fields: id, displayName, description, task, runtime, fileName, url, sha256,",
+    "Fields: id, displayName, description, task, family, runtime, fileName, url, sha256,",
     "bytes, extraFiles, sourceHint, inputWidth, inputHeight, labelSet, companion,",
     "license, licenseUrl."
   ],
@@ -93,6 +93,58 @@
       "license": "AGPL-3.0",
       "licenseUrl": "https://github.com/ultralytics/ultralytics/blob/main/LICENSE",
       "sourceHint": "pip install ultralytics\nyolo export model=yolo11n.pt format=onnx opset=12 imgsz=640 simplify=True"
+    },
+
+    {
+      "id": "dfine-s",
+      "displayName": "D-FINE S — detection",
+      "description": "A detector under a free licence (Apache 2.0), also for products. Finds more than the nano YOLO models, in about half a second an image on a processor (42 MB).",
+      "task": "detection",
+      "family": "detr",
+      "runtime": "onnxruntime",
+      "fileName": "dfine-s.onnx",
+      "url": "https://huggingface.co/onnx-community/dfine_s_coco-ONNX/resolve/a3cf03147a9b86c78475139115c8ac142577352d/onnx/model.onnx",
+      "sha256": "cd8a49a945feda6d28c6304ae8ae85c2759ba1d78a5a83a22c5ce8db82ef7238",
+      "bytes": 41535197,
+      "inputWidth": 640,
+      "inputHeight": 640,
+      "labelSet": "coco80",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/Peterande/D-FINE/blob/master/LICENSE"
+    },
+    {
+      "id": "dfine-m",
+      "displayName": "D-FINE M — detection",
+      "description": "More accurate than D-FINE S at twice its work (79 MB).",
+      "task": "detection",
+      "family": "detr",
+      "runtime": "onnxruntime",
+      "fileName": "dfine-m.onnx",
+      "url": "https://huggingface.co/onnx-community/dfine_m_coco-ONNX/resolve/489756db2825cb068a588fe930af239a656d1fe1/onnx/model.onnx",
+      "sha256": "70aaa837978a06ba44ad17398c7079ae5a1a7b1a9032b5d7053981e1ada02d6b",
+      "bytes": 78624257,
+      "inputWidth": 640,
+      "inputHeight": 640,
+      "labelSet": "coco80",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/Peterande/D-FINE/blob/master/LICENSE"
+    },
+    {
+      "id": "dfine-x",
+      "displayName": "D-FINE X — detection",
+      "description": "The most accurate detector here, trained on 365 kinds of objects first (251 MB). For a computer with a graphics card.",
+      "task": "detection",
+      "family": "detr",
+      "runtime": "onnxruntime",
+      "fileName": "dfine-x.onnx",
+      "url": "https://huggingface.co/onnx-community/dfine_x_obj2coco-ONNX/resolve/4d3a85a6c29f55a5346fabaf9728f5f3751f947a/onnx/model.onnx",
+      "sha256": "486ee1cba40b25f3ea8d6783f664eca88b7c12d01078984834d36834d9b2c802",
+      "bytes": 251138448,
+      "inputWidth": 640,
+      "inputHeight": 640,
+      "labelSet": "coco80",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/Peterande/D-FINE/blob/master/LICENSE"
     },
 
     {
@@ -192,6 +244,151 @@
     },
 
     {
+      "id": "sam2.1-tiny-encoder",
+      "displayName": "SAM 2.1 tiny — image encoder",
+      "description": "Closer outlines than MobileSAM, about 3 seconds an image on a processor (134 MB).",
+      "task": "sam-encoder",
+      "family": "sam2",
+      "runtime": "onnxruntime",
+      "fileName": "sam2.1-tiny/vision_encoder.onnx",
+      "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/vision_encoder.onnx",
+      "sha256": "4f30aacd3aaefbca81a0b7fe4c1fc96345570ea0a6f80ced599493d1b3be2e8c",
+      "bytes": 354238,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/vision_encoder.onnx_data",
+          "fileName": "vision_encoder.onnx_data",
+          "sha256": "e83df9866a5afe68ea7f0f721f18f65137fc3acbf0da1c74e946d363e09c69cc",
+          "bytes": 134084864
+        }
+      ],
+      "inputWidth": 1024,
+      "inputHeight": 1024,
+      "companion": "sam2.1-tiny-decoder",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/facebookresearch/sam2/blob/main/LICENSE"
+    },
+    {
+      "id": "sam2.1-tiny-decoder",
+      "displayName": "SAM 2.1 tiny — mask decoder",
+      "description": "Goes with the image encoder of the same name (21 MB). The part that runs on every click.",
+      "task": "sam-decoder",
+      "family": "sam2",
+      "runtime": "onnxruntime",
+      "fileName": "sam2.1-tiny/prompt_encoder_mask_decoder.onnx",
+      "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/prompt_encoder_mask_decoder.onnx",
+      "sha256": "874414704c5d686db7d206a35f6e15d26563d50c8c4468fccc6739bd7e491dcf",
+      "bytes": 213114,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/resolve/b9034919d2d898944252ac8984061e0efa48ed21/onnx/prompt_encoder_mask_decoder.onnx_data",
+          "fileName": "prompt_encoder_mask_decoder.onnx_data",
+          "sha256": "e9874d900dd4134ed60eab1e97910327c2419e0b2954485d8fd6e7f1a1470f47",
+          "bytes": 20958208
+        }
+      ],
+      "companion": "sam2.1-tiny-encoder",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/facebookresearch/sam2/blob/main/LICENSE"
+    },
+    {
+      "id": "sam2.1-base-plus-encoder",
+      "displayName": "SAM 2.1 base+ — image encoder",
+      "description": "Closer outlines still. For a graphics card, or patience on a processor (306 MB).",
+      "task": "sam-encoder",
+      "family": "sam2",
+      "runtime": "onnxruntime",
+      "fileName": "sam2.1-base-plus/vision_encoder.onnx",
+      "url": "https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/d5b7de42af8e81934c516f391925cc7aad95f507/onnx/vision_encoder.onnx",
+      "sha256": "6fd992cf796e6ad5a29f3b92a127f2ce33f7f320d63c8b3f02bf3775f5f692f4",
+      "bytes": 702836,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/d5b7de42af8e81934c516f391925cc7aad95f507/onnx/vision_encoder.onnx_data",
+          "fileName": "vision_encoder.onnx_data",
+          "sha256": "f8a5f1b14d02eb7ed3b3576ad6774b8ebcfef6cc20674d5f316d6144c60a08a5",
+          "bytes": 305746496
+        }
+      ],
+      "inputWidth": 1024,
+      "inputHeight": 1024,
+      "companion": "sam2.1-base-plus-decoder",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/facebookresearch/sam2/blob/main/LICENSE"
+    },
+    {
+      "id": "sam2.1-base-plus-decoder",
+      "displayName": "SAM 2.1 base+ — mask decoder",
+      "description": "Goes with the image encoder of the same name (21 MB). The part that runs on every click.",
+      "task": "sam-decoder",
+      "family": "sam2",
+      "runtime": "onnxruntime",
+      "fileName": "sam2.1-base-plus/prompt_encoder_mask_decoder.onnx",
+      "url": "https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/d5b7de42af8e81934c516f391925cc7aad95f507/onnx/prompt_encoder_mask_decoder.onnx",
+      "sha256": "f39eeec20243ed1c8f2cd013812e77813d937ddbc800fa4bc703761adc7e63cd",
+      "bytes": 213114,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/onnx-community/sam2.1-hiera-base-plus-ONNX/resolve/d5b7de42af8e81934c516f391925cc7aad95f507/onnx/prompt_encoder_mask_decoder.onnx_data",
+          "fileName": "prompt_encoder_mask_decoder.onnx_data",
+          "sha256": "445cd3f72a218815db10e336f4f1c46a6eb2713a0160a85af5365134607f32a7",
+          "bytes": 20958208
+        }
+      ],
+      "companion": "sam2.1-base-plus-encoder",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/facebookresearch/sam2/blob/main/LICENSE"
+    },
+    {
+      "id": "sam2.1-large-encoder",
+      "displayName": "SAM 2.1 large — image encoder",
+      "description": "The closest outlines of the family, for a strong graphics card (889 MB).",
+      "task": "sam-encoder",
+      "family": "sam2",
+      "runtime": "onnxruntime",
+      "fileName": "sam2.1-large/vision_encoder.onnx",
+      "url": "https://huggingface.co/onnx-community/sam2.1-hiera-large-ONNX/resolve/f77aa0cb60f91ab60413af243026a393424ab069/onnx/vision_encoder.onnx",
+      "sha256": "ad3a8161c6bd6d8beea811300c60e20d626035feaa3c19622ace27b22e25bec8",
+      "bytes": 1350487,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/onnx-community/sam2.1-hiera-large-ONNX/resolve/f77aa0cb60f91ab60413af243026a393424ab069/onnx/vision_encoder.onnx_data",
+          "fileName": "vision_encoder.onnx_data",
+          "sha256": "88c501a65b6aaeac99b65a275f3f559727404283930d107d499fda8714ba7e5a",
+          "bytes": 888587456
+        }
+      ],
+      "inputWidth": 1024,
+      "inputHeight": 1024,
+      "companion": "sam2.1-large-decoder",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/facebookresearch/sam2/blob/main/LICENSE"
+    },
+    {
+      "id": "sam2.1-large-decoder",
+      "displayName": "SAM 2.1 large — mask decoder",
+      "description": "Goes with the image encoder of the same name (21 MB). The part that runs on every click.",
+      "task": "sam-decoder",
+      "family": "sam2",
+      "runtime": "onnxruntime",
+      "fileName": "sam2.1-large/prompt_encoder_mask_decoder.onnx",
+      "url": "https://huggingface.co/onnx-community/sam2.1-hiera-large-ONNX/resolve/f77aa0cb60f91ab60413af243026a393424ab069/onnx/prompt_encoder_mask_decoder.onnx",
+      "sha256": "a21b3b09f6e5f5838d630d92a150914ca58f8f58b603b8f53fc32b03da982203",
+      "bytes": 213114,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/onnx-community/sam2.1-hiera-large-ONNX/resolve/f77aa0cb60f91ab60413af243026a393424ab069/onnx/prompt_encoder_mask_decoder.onnx_data",
+          "fileName": "prompt_encoder_mask_decoder.onnx_data",
+          "sha256": "bfdcd4f7ee04298a82fe1aaf1bd7b8edf544d36901e1a886f01892fb915bd63c",
+          "bytes": 20958208
+        }
+      ],
+      "companion": "sam2.1-large-encoder",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/facebookresearch/sam2/blob/main/LICENSE"
+    },
+
+    {
       "id": "paligemma-mask-encoder",
       "displayName": "PaliGemma mask encoder (VQ-VAE)",
       "description": "Turns object outlines into PaliGemma's 16 <seg> tokens when exporting a PaliGemma segmentation dataset. A few megabytes; runs on the CPU, no ONNX Runtime needed.",
@@ -201,6 +398,55 @@
       "license": "Gemma Terms of Use",
       "licenseUrl": "https://ai.google.dev/gemma/terms",
       "sourceHint": "1. Download Google's checkpoint:\n   https://storage.googleapis.com/big_vision/paligemma/vae-oid.npz\n2. Convert it (needs Python with numpy):\n   python tools/paligemma_mask_encoder.py convert vae-oid.npz paligemma-mask-encoder.pgvq\n3. Use \"Locate file\" here on paligemma-mask-encoder.pgvq."
+    },
+
+    {
+      "id": "grounding-dino-tiny-int8",
+      "displayName": "Grounding DINO tiny (light) — finds by text",
+      "description": "Finds what you write, such as \"forklift, yellow helmet\", without training. Some seconds an image on a processor (204 MB). Runs on the processor only.",
+      "task": "text-detection",
+      "family": "grounding-dino",
+      "runtime": "onnxruntime",
+      "fileName": "grounding-dino-tiny/model_uint8.onnx",
+      "url": "https://huggingface.co/onnx-community/grounding-dino-tiny-ONNX/resolve/ff690b0a8050566c290287545bd059350f3e9096/onnx/model_uint8.onnx",
+      "sha256": "70bf2d3310d1ae73769c96a71e00cbf2861eb33a1f4d97d84a108a7bf02c03c9",
+      "bytes": 203824675,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/onnx-community/grounding-dino-tiny-ONNX/resolve/ff690b0a8050566c290287545bd059350f3e9096/vocab.txt",
+          "fileName": "vocab.txt",
+          "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+          "bytes": 231508
+        }
+      ],
+      "inputWidth": 800,
+      "inputHeight": 800,
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/IDEA-Research/GroundingDINO/blob/main/LICENSE"
+    },
+    {
+      "id": "grounding-dino-tiny",
+      "displayName": "Grounding DINO tiny (full precision) — finds by text",
+      "description": "The same model at full precision (719 MB). The one for a graphics card, where it takes a fraction of a second.",
+      "task": "text-detection",
+      "family": "grounding-dino",
+      "runtime": "onnxruntime",
+      "fileName": "grounding-dino-tiny/model.onnx",
+      "url": "https://huggingface.co/onnx-community/grounding-dino-tiny-ONNX/resolve/ff690b0a8050566c290287545bd059350f3e9096/onnx/model.onnx",
+      "sha256": "267c8b00d269dc2dda0d8592812d3027abd5fb59f1cabf8e3d56f8fdf07f68ec",
+      "bytes": 718761381,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/onnx-community/grounding-dino-tiny-ONNX/resolve/ff690b0a8050566c290287545bd059350f3e9096/vocab.txt",
+          "fileName": "vocab.txt",
+          "sha256": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+          "bytes": 231508
+        }
+      ],
+      "inputWidth": 800,
+      "inputHeight": 800,
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/IDEA-Research/GroundingDINO/blob/main/LICENSE"
     },
 
     {

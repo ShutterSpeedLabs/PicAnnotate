@@ -24,6 +24,7 @@ const TaskName kTaskNames[] = {
     {ModelTask::ClipText,       "clip-text"},
     {ModelTask::Classification, "classification"},
     {ModelTask::MaskEncoder,    "mask-encoder"},
+    {ModelTask::TextDetection,  "text-detection"},
     {ModelTask::TextFinder,     "text-finder"},
     {ModelTask::TextReader,     "text-reader"},
 };
@@ -50,6 +51,7 @@ QString modelTaskDisplayName(ModelTask task)
     case ModelTask::ClipText:       return QObject::tr("CLIP text encoder");
     case ModelTask::Classification: return QObject::tr("Classification");
     case ModelTask::MaskEncoder:    return QObject::tr("PaliGemma mask encoder");
+    case ModelTask::TextDetection:  return QObject::tr("Finding by text");
     case ModelTask::TextFinder:     return QObject::tr("Text reader: finds lines");
     case ModelTask::TextReader:     return QObject::tr("Text reader: reads lines");
     case ModelTask::Unknown:        break;
@@ -124,6 +126,8 @@ QJsonObject ModelSpec::toJson() const
     if (!description.isEmpty())
         obj.insert(QStringLiteral("description"), description);
     obj.insert(QStringLiteral("task"), modelTaskToString(task));
+    if (!family.isEmpty())
+        obj.insert(QStringLiteral("family"), family);
     obj.insert(QStringLiteral("runtime"), modelRuntimeToString(runtime));
     obj.insert(QStringLiteral("fileName"), fileName);
     if (!downloadUrl.isEmpty())
@@ -174,6 +178,7 @@ ModelSpec ModelSpec::fromJson(const QJsonObject &obj)
     spec.displayName = obj.value(QStringLiteral("displayName")).toString(spec.id);
     spec.description = obj.value(QStringLiteral("description")).toString();
     spec.task = modelTaskFromString(obj.value(QStringLiteral("task")).toString());
+    spec.family = obj.value(QStringLiteral("family")).toString();
     spec.runtime = modelRuntimeFromString(obj.value(QStringLiteral("runtime")).toString());
     spec.fileName = obj.value(QStringLiteral("fileName")).toString();
     spec.downloadUrl = obj.value(QStringLiteral("url")).toString();

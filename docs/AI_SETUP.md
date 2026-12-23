@@ -70,7 +70,9 @@ In this order:
 2. `<application folder>\models\` — where the build drops bundled models.
 3. `%LOCALAPPDATA%\ShutterSpeedLabs\PicAnnotate\models\` — where downloads land.
    Model Manager → *Open models folder* opens this one.
-4. Inside the executable (`:/models`), when the build bundled the models. The
+4. The folder that the environment variable `PICANNOTATE_MODELS` names, for models that
+   several people or programs share.
+5. Inside the executable (`:/models`), when the build bundled the models. The
    Model Manager says *Built into PicAnnotate* for these. A file with the same
    name in either folder above replaces the built-in copy.
 
@@ -78,16 +80,17 @@ The file name matters: each catalogue entry expects a specific name (shown in
 the Model Manager's details pane). Either name your file to match or pin it with
 *Locate file...*.
 
-### Why most entries have no download button
+### What can be downloaded, and what cannot
 
-The catalogue in `resources/ai/models.json` ships **no download URLs**. These
-models are published as PyTorch checkpoints, and there is no canonical,
-permanent ONNX build of any of them to link to — a URL baked into the app would
-rot, and a wrong checksum would be worse than none. Each entry instead carries
+D-FINE, SAM 2.1, Grounding DINO, CLIP and the text reader have a *Download* button. They come
+from fixed versions on Hugging Face and are compared with the checksums in
+`resources/ai/models.json`. `PicAnnotate --get-model dfine-x sam2.1-large-encoder` does the
+same from a command line, with the other half where a model has one, and selects them.
+
+YOLO, MobileSAM and SAM ViT-B are published as PyTorch checkpoints only. Their entries carry
 the exact command that produces the file.
 
-The download machinery is fully implemented and used the moment a URL exists.
-To use it: Model Manager → *Add model...*, give an id matching a built-in entry
+Models of your own can be downloaded too: Model Manager → *Add model...*, give an id matching a built-in entry
 (this replaces it), and paste a URL and SHA-256 you trust. Downloads are
 streamed to disk, hashed as they arrive, and discarded on a checksum mismatch.
 

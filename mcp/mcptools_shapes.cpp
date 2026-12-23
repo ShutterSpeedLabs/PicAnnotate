@@ -31,7 +31,8 @@ QList<Prop> shapeProps(bool isNew)
                                 "or a person, for words the user gave you.", {"model", "person"})},
         {"text_model", str("Name of the model that wrote text (default: your client's name).")},
         {"text_reviewed", yes("The user has checked text. Drafts are left out of training sets.")},
-        {"attributes", QJsonObject{{"type", "object"}, {"description", "Extra named values, such as {\"occluded\": true}."}}}};
+        {"attributes", QJsonObject{{"type", "object"}, {"description", "Extra named values, such as {\"occluded\": true}, and the fields of the class, such as "
+                                                                             "{\"colour\": \"red\"}. null takes a value away."}}}};
     if (isNew)
         props.append({"type", str("Default: box when box is given, else polygon.",
                                   {"box", "polygon", "polyline", "keypoint", "skeleton"})});
@@ -150,10 +151,20 @@ void McpTools::addShapeTools()
                     if (c.after.labelId() != c.before.labelId())
                         w->annotations->setTrackLabel(track, c.after.labelId());
                     AnnoShape shape = c.after;
+                    // Fields that do not change on an object are said once for the whole track.
+                    const LabelClass *label = std::as_const(w->project).labelSchema().findClass(c.after.labelId());
+                    QVariantMap was = c.before.attributes();
+                    for (const ClassField &field : label ? label->fields : QVector<ClassField>()) {
+                        const QVariant value = shape.attributes().value(field.name);
+                        if (field.mayChange || value == was.value(field.name))
+                            continue;
+                        w->annotations->setTrackAttribute(track, field.name, value);
+                        value.isValid() ? void(was.insert(field.name, value)) : void(was.remove(field.name));
+                    }
                     shape.setLabelId(c.before.labelId());
                     if (shape.points() == c.before.points() && shape.rotation() == c.before.rotation()
                         && shape.visibilityFlags() == c.before.visibilityFlags() && shape.text() == c.before.text()
-                        && shape.attributes() == c.before.attributes())
+                        && shape.attributes() == was)
                         continue;   // no keyframe for a change of class alone
                     shape.setLabelId(c.after.labelId());
                     w->annotations->editShape(f, findShape(f, c.ref), shape, tr("Edit shape"));

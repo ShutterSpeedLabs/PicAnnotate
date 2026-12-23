@@ -25,6 +25,9 @@ class ModelManagerDialog : public QDialog
 public:
     explicit ModelManagerDialog(QWidget *parent = nullptr);
 
+    // Goes to the models for a task, for someone who lacks one.
+    void showTask(ModelTask task);
+
 private slots:
     void onSelectionChanged();
     void onUseClicked();
@@ -37,6 +40,7 @@ private slots:
     void onAvailabilityChanged(const QString &modelId);
 
 private:
+    void startNextDownload();
     void buildTree();
     void refreshItem(QTreeWidgetItem *item);
     void refreshDetails();
@@ -67,6 +71,8 @@ private:
     // The download currently attached to the progress bar, so Cancel knows what
     // to stop and a second row's selection does not orphan the bar.
     QString m_downloadingId;
+    QStringList m_toDownload;   // after that one
+    QString m_wantedId;         // what the user asked for
 };
 
 #endif // MODELMANAGERDIALOG_H

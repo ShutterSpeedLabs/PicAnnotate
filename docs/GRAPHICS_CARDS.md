@@ -15,7 +15,8 @@ macOS 14 or later. Intel Macs are left out: ONNX Runtime no longer supports them
 
 ## What runs on the card
 
-- **YOLO, MobileSAM and the text reader.** CLIP's built-in models are made for the
+- **The detectors (YOLO, D-FINE), MobileSAM and SAM 2.1, Grounding DINO at full precision, and
+  the text reader.** CLIP's built-in models and the light Grounding DINO are made for the
   processor and stay there.
 - **Drafts** by an AI model: Ollama uses the card itself, whoever made it.
 - **Training:** see below.
@@ -51,14 +52,19 @@ NVIDIA's driver brings its own part.
 
 ## NVIDIA and CUDA
 
-NVIDIA cards work without anything else. CUDA is faster on them, but its part is large
-(150 to 240 MB, and 2 GB of NVIDIA's libraries), so it is not in the installers. The
-[Ubuntu setup](WORKSTATION_UBUNTU.md) puts it in. By hand:
+NVIDIA cards work without anything else. CUDA is faster on them, but it is large (1 to
+1.2 GB to fetch, 2 GB on the disk), so it is not in the installers.
 
-1. `python tools/get_runtime.py --to deps --only-cuda` fetches it.
-2. Put the folder `deps/gpu/cuda` into the folder `gpu` beside the program.
-3. Put NVIDIA's libraries for CUDA 13 and cuDNN 9 into the same folder, or install them.
-4. Preferences > *Try the Card*.
+**Preferences > Run models on > Get CUDA** fetches it: ONNX Runtime's part from Microsoft
+(GitHub) and NVIDIA's own libraries (PyPI), each compared with a fixed checksum. It needs no
+administrator and no installed CUDA, only NVIDIA's driver 580 or later. Afterwards the card is
+tried by itself. The button is there only where it is of use. On a computer without a screen,
+`PicAnnotate --get-cuda` does the same.
+
+The files go into the program's data folder (Windows: `%LOCALAPPDATA%\ShutterSpeedLabs\PicAnnotate`,
+Linux: `~/.local/share/ShutterSpeedLabs/PicAnnotate`), folder `gpu-...`. The [Ubuntu
+setup](WORKSTATION_UBUNTU.md) puts CUDA beside the program instead. NVIDIA's libraries are
+under [NVIDIA's terms](https://docs.nvidia.com/cuda/eula/).
 
 ## Training
 
@@ -97,7 +103,9 @@ qmake PicAnnotate.pro ONNXRUNTIME_DIR=../PicAnnotate-deps/onnxruntime ONNXRUNTIM
 - `ai/gputrials.*` tries them and keeps the results.
 - `ai/onnxsession.*` loads the parts, and compares each model's first run on a card with
   the processor's.
-- `tests/run_all.sh inference-webgpu drafts-webgpu` tests on a real card.
+- `ai/cudasetup.*` fetches CUDA. What it fetches is in `resources/ai/cuda.json`, and
+  `tools/get_runtime.py --nvidia` takes it from there too.
+- `tests/run_all.sh inference-webgpu finders-webgpu drafts-webgpu` tests on a real card.
 - `tools/package/` builds OpenCV and the installers; `.github/workflows/build.yml` does it
   for all three systems.
 
@@ -125,5 +133,10 @@ qmake PicAnnotate.pro ONNXRUNTIME_DIR=../PicAnnotate-deps/onnxruntime ONNXRUNTIM
 - Vulkan on Linux, on GitHub without a card, where the processor plays the card: the right
   results. That is very slow and says nothing about speed.
 
-**Not yet:** real NVIDIA, AMD, Intel Arc and Apple graphics, CUDA, and Linux and Mac outside
+- CUDA without a card, on GitHub: the Ubuntu setup runs from beginning to end, the program
+  fetches CUDA by itself on Windows and Linux, all libraries load, and it then says rightly
+  that there is no card. The names of the options were compared with the sources of ONNX
+  Runtime's part.
+
+**Not yet:** calculating on a real NVIDIA, AMD, Intel Arc or Apple card, and Linux and Mac outside
 GitHub's computers. Nobody has installed the program from its installers yet.

@@ -94,3 +94,4 @@ cmake_install.cmake
 # Notes from research, with quotes from other sites: not part of the program.
 /research_notes/
 /reports/
+/test-models/

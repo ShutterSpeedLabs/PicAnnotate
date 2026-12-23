@@ -23,8 +23,10 @@ you save.
 | LabelMe | yes | yes | A JSON file beside each image, as LabelMe and X-AnyLabeling write |
 | Mask images | yes | yes | A PNG per image with a value or colour per class: Cityscapes, BDD100K, Pascal VOC, CamVid |
 | Classification folders | yes | yes | A folder per class |
+| MOT | yes | yes | The tracks of a video with all of its frames: `img1`, `gt/gt.txt`, `seqinfo.ini`, as MOTChallenge has them |
+| DOTA | yes | yes | A `.txt` per image with the four corners of turned boxes |
 | BDD100K | yes | no | Boxes, polygons, lanes and masks; weather, scene and time of day become image classes |
-| CVAT | yes | no | *CVAT for images* and *CVAT for video* |
+| CVAT | yes | no | *CVAT for images* and *CVAT for video*. Its attributes become [fields](FINDING_AND_REVIEW.md#fields) |
 | Label Studio | yes | no | The JSON and JSON-MIN exports |
 | PaliGemma, Gemma 4, Qwen3-VL and newer, InternVL, Florence-2 | no | yes | Fine-tuning samples with a training script ([more](TRAINING_DATA.md)) |
 
@@ -57,6 +59,11 @@ it off for tags such as weather and time of day.
 - *Mask images* need outlines. An object with only a box is marked 255 in the
   mask, which training code skips. Value 0 is the background; `classes.txt` lists
   the rest in order.
+- *MOT* holds tracks only; shapes without a track are left out. All frames are written, also
+  those without objects, and named by their number. Class names go into `gt/labels.txt`, as
+  CVAT does it. Boxes that a dataset marks as not to be scored are left out when it is opened.
+- *DOTA* has no spaces in class names, so they are written with hyphens. Outlines become the
+  smallest turned box around them.
 - *Pascal VOC* holds upright boxes only, so outlines and rotated boxes are written
   as the box around them.
 - Masks that number the objects instead of the classes (Cityscapes instance ids,

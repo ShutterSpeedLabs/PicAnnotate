@@ -7,6 +7,8 @@
 #include <QMap>
 #include <QString>
 #include <QStringList>
+#include <QVariant>
+#include <QVector>
 
 class QJsonObject;
 
@@ -36,6 +38,35 @@ struct ClassWords
     static ClassWords fromJson(const QJsonObject &obj);
 };
 
+// Something that is said about every object of a class: its colour, whether it is
+// damaged, how many wheels it has. The value lies in the shape's attributes, under the
+// field's name: true or false, one of the choices, a number or a text.
+struct ClassField
+{
+    enum class Kind { YesNo, Choice, Number, Text };
+
+    QString name;
+    Kind kind = Kind::Choice;
+    QStringList choices;       // for Choice
+    bool mayChange = false;    // on a track, from keyframe to keyframe, such as "braking"
+
+    bool operator==(const ClassField &other) const
+    {
+        return name == other.name && kind == other.kind && choices == other.choices && mayChange == other.mayChange;
+    }
+
+    // `value` as this field keeps it, from a text, a number or a truth value; invalid
+    // when it is none that the field can have.
+    QVariant accepted(const QVariant &value) const;
+    // A name that a field may have: not empty, and none that shapes use for other things.
+    static bool isGoodName(const QString &name);
+
+    static QString kindToString(Kind kind);
+    static Kind kindFromString(const QString &s);
+    QJsonObject toJson() const;
+    static ClassField fromJson(const QJsonObject &obj);
+};
+
 struct LabelClass
 {
     int id = -1;
@@ -57,6 +88,11 @@ struct LabelClass
     int exportIndex = -1;
 
     ClassWords words;
+
+    QVector<ClassField> fields;
+    const ClassField *field(const QString &fieldName) const;
+    // Fields of this class that `shape` has no value for.
+    QStringList emptyFields(const AnnoShape &shape) const;
 
     // The class's name in a training set, in a language or, without one, in the
     // language of the class names. Empty when it has none in that language.

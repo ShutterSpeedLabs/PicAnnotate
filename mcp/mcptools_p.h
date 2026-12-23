@@ -84,7 +84,7 @@ inline double waitSeconds(const QJsonObject &args) { return args.value("wait_sec
 
 inline const QStringList &frameStatusNames()
 {
-    static const QStringList names{"unlabeled", "in_progress", "done", "skipped"};
+    static const QStringList names{"unlabeled", "in_progress", "done", "skipped", "needs_fix", "checked"};
     return names;
 }
 

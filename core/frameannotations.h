@@ -13,7 +13,10 @@ enum class ReviewStatus {
     Unlabeled,
     InProgress,
     Completed,
-    Skipped
+    Skipped,
+    // What somebody said who looked at a frame that was done.
+    NeedsFix,
+    Checked
 };
 
 class FrameAnnotations
@@ -72,6 +75,12 @@ public:
 
     ReviewStatus status() const { return m_status; }
     void setStatus(ReviewStatus status) { m_status = status; }
+    // Done, whether somebody has checked it or not.
+    bool isDone() const { return m_status == ReviewStatus::Completed || m_status == ReviewStatus::Checked; }
+
+    // What there is to fix, for whoever does it.
+    const QString &reviewNote() const { return m_reviewNote; }
+    void setReviewNote(const QString &note) { m_reviewNote = note; }
 
     QJsonObject toJson() const;
     static FrameAnnotations fromJson(const QJsonObject &obj);
@@ -82,6 +91,7 @@ private:
     QVector<int> m_imageClasses;
     QSize m_imageSize;
     ReviewStatus m_status = ReviewStatus::Unlabeled;
+    QString m_reviewNote;
     bool m_boxesComplete = false;
 };
 

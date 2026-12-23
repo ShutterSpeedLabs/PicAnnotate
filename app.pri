@@ -15,12 +15,18 @@ SOURCES += \
     $$PWD/picannotate.cpp \
     $$PWD/mainwindowactions.cpp \
     $$PWD/picannotate_ai.cpp \
+    $$PWD/picannotate_find.cpp \
+    $$PWD/picannotate_review.cpp \
     $$PWD/ai/autoannotator.cpp \
+    $$PWD/ai/autotrackrun.cpp \
     $$PWD/ai/bundledmodels.cpp \
     $$PWD/ai/chatserver.cpp \
     $$PWD/ai/clipclassifier.cpp \
     $$PWD/ai/clipcontroller.cpp \
     $$PWD/ai/cliptokenizer.cpp \
+    $$PWD/ai/cudasetup.cpp \
+    $$PWD/ai/detector.cpp \
+    $$PWD/ai/detrdetector.cpp \
     $$PWD/ai/draftprompts.cpp \
     $$PWD/ai/draftwriter.cpp \
     $$PWD/ai/gputrials.cpp \
@@ -32,15 +38,19 @@ SOURCES += \
     $$PWD/ai/modelregistry.cpp \
     $$PWD/ai/modelspec.cpp \
     $$PWD/ai/onnxmetadata.cpp \
+    $$PWD/ai/onnxpatch.cpp \
     $$PWD/ai/onnxsession.cpp \
+    $$PWD/ai/outlinerun.cpp \
     $$PWD/ai/paligemmamaskencoder.cpp \
     $$PWD/ai/predictioncontroller.cpp \
     $$PWD/ai/predictionstore.cpp \
     $$PWD/ai/samcontroller.cpp \
     $$PWD/ai/samsegmenter.cpp \
     $$PWD/ai/tensor.cpp \
+    $$PWD/ai/textdetector.cpp \
     $$PWD/ai/textreader.cpp \
     $$PWD/ai/trainrun.cpp \
+    $$PWD/ai/wordpieces.cpp \
     $$PWD/ai/yolodetector.cpp \
     $$PWD/core/annoshape.cpp \
     $$PWD/core/annotationcommands.cpp \
@@ -71,6 +81,7 @@ SOURCES += \
     $$PWD/io/datasetdetector.cpp \
     $$PWD/io/datasetformat.cpp \
     $$PWD/io/datasetimporter.cpp \
+    $$PWD/io/dotaformat.cpp \
     $$PWD/io/exportloop.cpp \
     $$PWD/io/folderscan.cpp \
     $$PWD/io/formatregistry.cpp \
@@ -84,6 +95,7 @@ SOURCES += \
     $$PWD/io/maskformat.cpp \
     $$PWD/io/maskpolygons.cpp \
     $$PWD/io/modelanswers.cpp \
+    $$PWD/io/motformat.cpp \
     $$PWD/io/scalabelformat.cpp \
     $$PWD/io/splitplanner.cpp \
     $$PWD/io/vlmdataset.cpp \
@@ -107,6 +119,7 @@ SOURCES += \
     $$PWD/mcp/mcptools_project.cpp \
     $$PWD/mcp/mcptools_shapes.cpp \
     $$PWD/trackers/cvimageconvert.cpp \
+    $$PWD/trackers/detectionlinker.cpp \
     $$PWD/trackers/objecttracker.cpp \
     $$PWD/trackers/trackcontroller.cpp \
     $$PWD/ui/aboutdialog.cpp \
@@ -122,6 +135,8 @@ SOURCES += \
     $$PWD/ui/datasetwizard.cpp \
     $$PWD/ui/draftsdialog.cpp \
     $$PWD/ui/exportdatasetdialog.cpp \
+    $$PWD/ui/fieldspanel.cpp \
+    $$PWD/ui/findtracksdialog.cpp \
     $$PWD/ui/framelistpanel.cpp \
     $$PWD/ui/framenavigator.cpp \
     $$PWD/ui/imageadjustpanel.cpp \
@@ -131,11 +146,13 @@ SOURCES += \
     $$PWD/ui/mediapanel.cpp \
     $$PWD/ui/modelmanagerdialog.cpp \
     $$PWD/ui/multipointshapeitem.cpp \
+    $$PWD/ui/outlinedialog.cpp \
     $$PWD/ui/predictionpanel.cpp \
     $$PWD/ui/preferencesdialog.cpp \
     $$PWD/ui/progressrunner.cpp \
     $$PWD/ui/recentpaths.cpp \
     $$PWD/ui/rectshapeitem.cpp \
+    $$PWD/ui/reviewbar.cpp \
     $$PWD/ui/runonwidget.cpp \
     $$PWD/ui/shapetablepanel.cpp \
     $$PWD/ui/shortcutsdialog.cpp \
@@ -152,11 +169,15 @@ HEADERS += \
     $$PWD/picannotate.h \
     $$PWD/mainwindowactions.h \
     $$PWD/ai/autoannotator.h \
+    $$PWD/ai/autotrackrun.h \
     $$PWD/ai/bundledmodels.h \
     $$PWD/ai/chatserver.h \
     $$PWD/ai/clipclassifier.h \
     $$PWD/ai/clipcontroller.h \
     $$PWD/ai/cliptokenizer.h \
+    $$PWD/ai/cudasetup.h \
+    $$PWD/ai/detector.h \
+    $$PWD/ai/detrdetector.h \
     $$PWD/ai/draftprompts.h \
     $$PWD/ai/draftwriter.h \
     $$PWD/ai/gputrials.h \
@@ -168,7 +189,9 @@ HEADERS += \
     $$PWD/ai/modelregistry.h \
     $$PWD/ai/modelspec.h \
     $$PWD/ai/onnxmetadata.h \
+    $$PWD/ai/onnxpatch.h \
     $$PWD/ai/onnxsession.h \
+    $$PWD/ai/outlinerun.h \
     $$PWD/ai/paligemmamaskencoder.h \
     $$PWD/ai/prediction.h \
     $$PWD/ai/predictioncontroller.h \
@@ -176,8 +199,10 @@ HEADERS += \
     $$PWD/ai/samcontroller.h \
     $$PWD/ai/samsegmenter.h \
     $$PWD/ai/tensor.h \
+    $$PWD/ai/textdetector.h \
     $$PWD/ai/textreader.h \
     $$PWD/ai/trainrun.h \
+    $$PWD/ai/wordpieces.h \
     $$PWD/ai/yolodetector.h \
     $$PWD/core/annoshape.h \
     $$PWD/core/annotationcommands.h \
@@ -211,6 +236,7 @@ HEADERS += \
     $$PWD/io/datasetdetector.h \
     $$PWD/io/datasetformat.h \
     $$PWD/io/datasetimporter.h \
+    $$PWD/io/dotaformat.h \
     $$PWD/io/exportloop.h \
     $$PWD/io/folderscan.h \
     $$PWD/io/formatregistry.h \
@@ -224,6 +250,7 @@ HEADERS += \
     $$PWD/io/maskformat.h \
     $$PWD/io/maskpolygons.h \
     $$PWD/io/modelanswers.h \
+    $$PWD/io/motformat.h \
     $$PWD/io/parallelfor.h \
     $$PWD/io/scalabelformat.h \
     $$PWD/io/splitplanner.h \
@@ -244,6 +271,7 @@ HEADERS += \
     $$PWD/mcp/mcptools.h \
     $$PWD/mcp/mcptools_p.h \
     $$PWD/trackers/cvimageconvert.h \
+    $$PWD/trackers/detectionlinker.h \
     $$PWD/trackers/objecttracker.h \
     $$PWD/trackers/trackcontroller.h \
     $$PWD/ui/aboutdialog.h \
@@ -260,6 +288,8 @@ HEADERS += \
     $$PWD/ui/datasetwizard.h \
     $$PWD/ui/draftsdialog.h \
     $$PWD/ui/exportdatasetdialog.h \
+    $$PWD/ui/fieldspanel.h \
+    $$PWD/ui/findtracksdialog.h \
     $$PWD/ui/framelistpanel.h \
     $$PWD/ui/framenavigator.h \
     $$PWD/ui/imageadjustpanel.h \
@@ -269,11 +299,13 @@ HEADERS += \
     $$PWD/ui/mediapanel.h \
     $$PWD/ui/modelmanagerdialog.h \
     $$PWD/ui/multipointshapeitem.h \
+    $$PWD/ui/outlinedialog.h \
     $$PWD/ui/predictionpanel.h \
     $$PWD/ui/preferencesdialog.h \
     $$PWD/ui/progressrunner.h \
     $$PWD/ui/recentpaths.h \
     $$PWD/ui/rectshapeitem.h \
+    $$PWD/ui/reviewbar.h \
     $$PWD/ui/runonwidget.h \
     $$PWD/ui/shapetablepanel.h \
     $$PWD/ui/shortcutsdialog.h \

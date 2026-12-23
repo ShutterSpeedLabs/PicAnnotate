@@ -437,6 +437,8 @@ void McpTools::addProjectTools()
                                        "(default true).")},
                 {"every_nth", whole("Use one in so many frames (default 1, all). For videos, whose neighbouring frames are "
                                     "nearly the same.", 1, 1000)},
+                {"only_checked", yes("Only frames that were checked in a review.")},
+                {"include_needs_fix", yes("Also frames that need fixing; they are left out otherwise.")},
                 {"image_size", whole("For vision-language models: the size you will train with, as for check_dataset. Only "
                                      "matters with parts.", 1, 4096)}, partsProp,
                 {"clip_frames_per_second", num("How many frames of a video clip the model gets (default 2).", 0.1, 30)},
@@ -492,6 +494,8 @@ void McpTools::addProjectTools()
             options->vlm.writeTrainingScript = args.value("training_script").toBool(true);
             options->vlm.otherTrainers = args.value("other_trainers").toBool(true);
             options->everyNth = args.value("every_nth").toInt(1);
+            options->onlyChecked = args.value("only_checked").toBool();
+            options->leaveOutNeedsFix = !args.value("include_needs_fix").toBool();
             if (const auto *writer = dynamic_cast<const VlmFormat *>(format)) {
                 options->vlm.parts = args.value("parts").toInt();
                 options->vlm.imageSize = args.value("image_size").toInt(VlmModels::defaultImageSize(writer->model()));
@@ -892,10 +896,12 @@ void McpTools::addFrameTools()
         }));
 
     add("set_frame_status", "Mark frames done",
-        "Marks frames as done, in progress, skipped or unlabeled. Done also marks the boxes complete, unless "
-        "the frame holds only text; the other states clear that mark. One undo step.",
+        "Marks frames as done, in progress, skipped or unlabeled, or what a review of done frames found: checked "
+        "(right) or needs_fix. Done and checked also mark the boxes complete, unless the frame holds only text; the other "
+        "states clear that mark. One undo step.",
         object({frames("The frames (default: the current one)."),
-                {"status", str("New status.", frameStatusNames())}}, {"status"}),
+                {"status", str("New status.", frameStatusNames())},
+                {"note", str("With needs_fix: what is wrong, for whoever fixes it.")}}, {"status"}),
         NeedBoth, false, false, Simple([this](const QJsonObject &args) {
             const auto status = ReviewStatus(frameStatusNames().indexOf(args.value("status").toString()));
             QList<int> list;
@@ -907,8 +913,10 @@ void McpTools::addFrameTools()
             w->annotations->beginCompound(tr("Mark %1 frame(s) %2").arg(list.size()).arg(args.value("status").toString()));
             for (int f : std::as_const(list)) {
                 FrameAnnotations updated = std::as_const(w->project).annotationsAt(f);
-                if (status == ReviewStatus::Completed) {
+                updated.setReviewNote(status == ReviewStatus::NeedsFix ? args.value("note").toString().trimmed() : QString());
+                if (status == ReviewStatus::Completed || status == ReviewStatus::Checked) {
                     updated.markDone(true, !std::as_const(w->project).tracks().tracksOnFrame(f).isEmpty());
+                    updated.setStatus(status);
                 } else {
                     updated.setStatus(status);
                     updated.setBoxesComplete(false);
@@ -1092,6 +1100,14 @@ void McpTools::addClassTools()
     const Prop hindiPlural{"hindi_plural", str("The Hindi form that goes before \"की संख्या\", such as कारों for कार. Empty to "
                                                "work it out.")};
 
+    const Prop fieldsProp{"fields", list("What is said about every object of the class; replaces the fields it had. Shapes "
+                                         "keep their values in attributes, under the field's name.",
+                                         object({{"name", str("Such as colour or damaged.")},
+                                                 {"kind", str("Default choice.", {"choice", "yes_no", "number", "text"})},
+                                                 {"choices", list("For choice: at least two.", str("Value"))},
+                                                 {"may_change", yes("On a track it may change from keyframe to keyframe.")}},
+                                                {"name"}))};
+
     // The project's own layouts, and the person one every project starts with.
     const auto skeletons = [this] {
         QVector<KeypointTemplate> all = std::as_const(w->project).labelSchema().keypointTemplates();
@@ -1131,6 +1147,28 @@ void McpTools::addClassTools()
                 return false;
             }
         }
+        QVector<ClassField> fields;
+        for (const QJsonValue &v : args.value("fields").toArray()) {
+            ClassField field;
+            field.name = v["name"].toString().simplified();
+            field.kind = ClassField::kindFromString(v["kind"].toString("choice"));
+            for (const QJsonValue &choice : v["choices"].toArray())
+                field.choices.append(choice.toString().simplified());
+            field.choices.removeAll(QString());
+            field.mayChange = v["may_change"].toBool();
+            const bool twice = std::any_of(fields.cbegin(), fields.cend(), [&](const ClassField &other) {
+                return other.name.compare(field.name, Qt::CaseInsensitive) == 0;
+            });
+            if (!ClassField::isGoodName(field.name) || twice) {
+                *error = QString("A field cannot be called \"%1\": the name is empty, used twice or taken.").arg(field.name);
+                return false;
+            }
+            if (field.kind == ClassField::Kind::Choice && field.choices.size() < 2) {
+                *error = QString("The field \"%1\" needs at least two choices.").arg(field.name);
+                return false;
+            }
+            fields.append(field);
+        }
         if (args.contains("color"))
             schema.setClassColor(id, chosen);
         if (args.contains("can_be"))
@@ -1162,12 +1200,14 @@ void McpTools::addClassTools()
                 words.translatedPlurals.insert("hi", args.value("hindi_plural").toString().simplified());
         }
         schema.setClassWords(id, words);
+        if (args.contains("fields"))
+            schema.setClassFields(id, fields);
         return true;
     };
 
     add("add_class", "Add a class", "Adds a label class.",
         object({{"name", str("Class name.")}, color, canBe, skeleton, trainingName, trainingPlural, otherWords, hindiName,
-                hindiPlural},
+                hindiPlural, fieldsProp},
                {"name"}), NeedBoth, false, false,
         Simple([this, apply](const QJsonObject &args) {
             const QString name = args.value("name").toString().trimmed();
@@ -1186,10 +1226,10 @@ void McpTools::addClassTools()
             return McpResult::ok(classesJson());
         }));
 
-    add("edit_class", "Change a class", "Renames or recolours a class, changes how it may be drawn, or sets what training "
-        "data calls it.",
+    add("edit_class", "Change a class", "Renames or recolours a class, changes how it may be drawn, sets what training "
+        "data calls it, or which fields its objects have.",
         object({{"name", str("The class.")}, {"new_name", str("New name.")}, color, canBe, skeleton, trainingName,
-                trainingPlural, otherWords, hindiName, hindiPlural}, {"name"}),
+                trainingPlural, otherWords, hindiName, hindiPlural, fieldsProp}, {"name"}),
         NeedBoth, false, false, Simple([this, apply](const QJsonObject &args) {
             LabelSchema &schema = w->project.labelSchema();
             const LabelClass *label = schema.findClassByName(args.value("name").toString());

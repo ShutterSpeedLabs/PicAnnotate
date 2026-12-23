@@ -35,6 +35,8 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     , m_browseButton(new QPushButton(QStringLiteral("Browse..."), this))
     , m_copyImagesCheck(new QCheckBox(QStringLiteral("Copy image files into the dataset"), this))
     , m_emptyFramesCombo(new QComboBox(this))
+    , m_onlyChecked(new QCheckBox(this))
+    , m_leaveOutNeedsFix(new QCheckBox(this))
     , m_valSplitSpin(new QDoubleSpinBox(this))
     , m_testSplitSpin(new QDoubleSpinBox(this))
     , m_newSplitCheck(new QCheckBox(this))
@@ -159,6 +161,13 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     form->addRow(m_seesLabel, m_seesRow);
     m_emptyFramesLabel = new QLabel(QStringLiteral("Frames with no shapes:"), this);
     form->addRow(m_emptyFramesLabel, m_emptyFramesCombo);
+    m_leaveOutNeedsFix->setObjectName(QStringLiteral("leaveOutNeedsFix"));
+    m_onlyChecked->setObjectName(QStringLiteral("onlyChecked"));
+    m_leaveOutNeedsFix->setChecked(true);
+    form->addRow(QString(), m_leaveOutNeedsFix);
+    form->addRow(QString(), m_onlyChecked);
+    m_leaveOutNeedsFix->hide();
+    m_onlyChecked->hide();
 
     // ---- sample choices for vision-language models -------------------------------
     m_vlmAbsent->setRange(0, 5);
@@ -402,6 +411,12 @@ void ExportDatasetDialog::setMaskEncoderAvailable(bool available)
 void ExportDatasetDialog::setProject(const Project &project)
 {
     m_framesWithShapes = m_framesComplete = m_draftTexts = 0;
+    const int needsFix = int(project.framesWithStatus(ReviewStatus::NeedsFix).size());
+    const int checked = int(project.framesWithStatus(ReviewStatus::Checked).size());
+    m_leaveOutNeedsFix->setText(QStringLiteral("Leave out %1 image(s) that need fixing").arg(needsFix));
+    m_leaveOutNeedsFix->setVisible(needsFix > 0);
+    m_onlyChecked->setText(QStringLiteral("Only the %1 image(s) that were checked in a review").arg(checked));
+    m_onlyChecked->setVisible(checked > 0);
     for (int frame : project.annotatedFrameIndices()) {
         const FrameAnnotations &stored = project.annotationsAt(frame);
         const QVector<AnnoShape> shapes = project.resolvedShapes(frame);
@@ -632,6 +647,8 @@ ExportOptions ExportDatasetDialog::options() const
     options.testSplit = m_testSplitSpin->value();
     options.newSplit = m_newSplitCheck->isChecked();
     options.splitSeed = m_splitSeed;
+    options.leaveOutNeedsFix = m_leaveOutNeedsFix->isChecked();
+    options.onlyChecked = m_onlyChecked->isChecked();
 
     options.vlm.records.detectAll = m_vlmDetectAll->isChecked();
     options.vlm.records.detectPerClass = m_vlmDetectClass->isChecked();

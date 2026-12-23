@@ -26,7 +26,7 @@ public:
     // they are numbered apart from those of shapes.
     static constexpr int kImageClasses = 1 << 24;
 
-    enum class Status { NotStarted, InProgress, Done, DoneEmpty };
+    enum class Status { NotStarted, InProgress, Done, DoneEmpty, NeedsFix, Checked };
 
     FrameListModel(const Project *project, const PredictionStore *predictions, QObject *parent);
 
@@ -59,7 +59,7 @@ class FrameFilterProxy : public QSortFilterProxyModel
     Q_OBJECT
 public:
     enum class StatusFilter {
-        All, NotStarted, InProgress, Done, HasPredictions, BoxesNotComplete, TextToReview
+        All, NotStarted, InProgress, Done, HasPredictions, BoxesNotComplete, TextToReview, NotChecked, NeedsFix, Checked
     };
 
     explicit FrameFilterProxy(QObject *parent = nullptr);

@@ -62,10 +62,10 @@ let PicAnnotate through its firewall.
 | Frames | `get_image`, `list_frames`, `go_to_frame`, `set_frame_status`, `set_boxes_complete`, `set_image_texts`, `set_image_classes` |
 | Classes | `edit_image_classes`, `add_class`, `edit_class`, `remove_class`, `list_question_wordings`, `set_question_wordings`, `list_skeletons`, `add_skeleton` |
 | Shapes | `get_annotations`, `add_shapes`, `edit_shapes`, `delete_shapes`, `copy_shapes`, `convert_box_polygons` |
-| Video | `list_tracks`, `track_object`, `edit_track` |
+| Video | `list_tracks`, `find_tracks`, `track_object`, `edit_track` |
 | Clips and chats | `list_chats_and_events`, `set_chat`, `set_events`, `remove_chats_and_events` |
 | Texts by a local AI model | `list_ai_models`, `write_drafts`, `discard_drafts` |
-| Models | `run_detection`, `get_predictions`, `resolve_predictions`, `segment_object`, `classify_shapes`, `list_models`, `manage_model`, `training_status`, `compare_model_answers` |
+| Models | `run_detection`, `get_predictions`, `resolve_predictions`, `segment_object`, `boxes_to_outlines`, `classify_shapes`, `list_models`, `manage_model`, `training_status`, `compare_model_answers` |
 | Window and settings | `control_window`, `see_window`, `get_settings`, `change_settings`, `list_commands`, `run_command`, `set_shortcut` |
 | Long work | `job_status`, `cancel_job` |
 
@@ -80,6 +80,15 @@ folder keeps the classes, as it does in the window.
 **Dataset folders.** `open_source` on a folder that holds a dataset opens it with
 its labels; `inspect_folder` says beforehand which datasets are in it.
 [Datasets](DATASETS.md) lists the types.
+
+**Finding.** `run_detection` with `find: ["forklift", "yellow helmet"]` looks for anything that
+can be named, and with `task: outlines` SAM traces it. `boxes_to_outlines` does that for boxes
+that are there, and `find_tracks` finds and links the objects of a video.
+[More](FINDING_AND_REVIEW.md).
+
+**Fields and review.** `edit_class` gives a class `fields`; `edit_shapes` sets their values in
+`attributes` and refuses a value that a field cannot have. `set_frame_status` with `checked` or
+`needs_fix` and a `note` is what a review says.
 
 **Text an agent writes is a draft.** Captions, questions, image text and text on
 shapes are stored with the agent's name and left out of exports for

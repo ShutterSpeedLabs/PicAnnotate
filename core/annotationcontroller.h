@@ -66,6 +66,8 @@ public:
     void setTrackOccluded(int trackId, int frameIndex, bool occluded);
     void setTrackLabel(int trackId, int labelId);
     void setTrackLocked(int trackId, bool locked);
+    // On every keyframe; an invalid value takes the attribute away.
+    void setTrackAttribute(int trackId, const QString &name, const QVariant &value);
     void deleteTrack(int trackId);
 
     // Converts a frame shape into a one-keyframe track, so an object first drawn

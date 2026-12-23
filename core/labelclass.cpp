@@ -114,6 +114,108 @@ ClassWords ClassWords::fromJson(const QJsonObject &obj)
     return words;
 }
 
+QVariant ClassField::accepted(const QVariant &value) const
+{
+    if (!value.isValid() || value.isNull())
+        return QVariant();
+    const QString text = value.toString().trimmed();
+    switch (kind) {
+    case Kind::YesNo:
+        for (const char *yes : {"true", "yes", "1"}) {
+            if (text.compare(QLatin1String(yes), Qt::CaseInsensitive) == 0)
+                return true;
+        }
+        for (const char *no : {"false", "no", "0"}) {
+            if (text.compare(QLatin1String(no), Qt::CaseInsensitive) == 0)
+                return false;
+        }
+        return QVariant();
+    case Kind::Choice:
+        for (const QString &choice : choices) {
+            if (choice.compare(text, Qt::CaseInsensitive) == 0)
+                return choice;
+        }
+        return QVariant();
+    case Kind::Number: {
+        bool ok = false;
+        const double number = text.toDouble(&ok);
+        return ok && qIsFinite(number) ? QVariant(number) : QVariant();
+    }
+    case Kind::Text:
+        return text.isEmpty() ? QVariant() : QVariant(text);
+    }
+    return QVariant();
+}
+
+bool ClassField::isGoodName(const QString &name)
+{
+    static const QStringList kTaken{QLatin1String(ShapeAttribute::kObjectGroup), QLatin1String(ShapeAttribute::kCrowd),
+                                    QLatin1String(kConfidenceAttribute), QLatin1String(kOccludedAttribute),
+                                    QLatin1String(kModelAttribute), QLatin1String(kShapeTypeAttribute)};
+    return !name.trimmed().isEmpty() && !kTaken.contains(name.trimmed(), Qt::CaseInsensitive);
+}
+
+QString ClassField::kindToString(Kind kind)
+{
+    switch (kind) {
+    case Kind::YesNo:  return QStringLiteral("yes_no");
+    case Kind::Choice: return QStringLiteral("choice");
+    case Kind::Number: return QStringLiteral("number");
+    case Kind::Text:   return QStringLiteral("text");
+    }
+    return QStringLiteral("text");
+}
+
+ClassField::Kind ClassField::kindFromString(const QString &s)
+{
+    for (Kind kind : {Kind::YesNo, Kind::Choice, Kind::Number}) {
+        if (s == kindToString(kind))
+            return kind;
+    }
+    return Kind::Text;
+}
+
+QJsonObject ClassField::toJson() const
+{
+    QJsonObject obj{{"name", name}, {"kind", kindToString(kind)}};
+    if (kind == Kind::Choice)
+        obj["choices"] = QJsonArray::fromStringList(choices);
+    if (mayChange)
+        obj["mayChange"] = true;
+    return obj;
+}
+
+ClassField ClassField::fromJson(const QJsonObject &obj)
+{
+    ClassField field;
+    field.name = obj["name"].toString();
+    field.kind = kindFromString(obj["kind"].toString());
+    for (const QJsonValue &choice : obj["choices"].toArray())
+        field.choices.append(choice.toString());
+    field.mayChange = obj["mayChange"].toBool();
+    return field;
+}
+
+const ClassField *LabelClass::field(const QString &fieldName) const
+{
+    for (const ClassField &one : fields) {
+        if (one.name.compare(fieldName, Qt::CaseInsensitive) == 0)
+            return &one;
+    }
+    return nullptr;
+}
+
+QStringList LabelClass::emptyFields(const AnnoShape &shape) const
+{
+    QStringList empty;
+    const QVariantMap values = fields.isEmpty() ? QVariantMap() : shape.attributes();
+    for (const ClassField &one : fields) {
+        if (!one.accepted(values.value(one.name)).isValid())
+            empty.append(one.name);
+    }
+    return empty;
+}
+
 QString LabelClass::trainingName(const QString &language) const
 {
     if (!language.isEmpty() && language != QLatin1String("en"))
@@ -168,6 +270,12 @@ QJsonObject LabelClass::toJson() const
         obj["exportIndex"] = exportIndex;
     if (!words.isEmpty())
         obj["words"] = words.toJson();
+    if (!fields.isEmpty()) {
+        QJsonArray list;
+        for (const ClassField &one : fields)
+            list.append(one.toJson());
+        obj["fields"] = list;
+    }
     return obj;
 }
 
@@ -185,5 +293,10 @@ LabelClass LabelClass::fromJson(const QJsonObject &obj)
     // is what exports used then.
     label.exportIndex = obj["exportIndex"].toInt(-1);
     label.words = ClassWords::fromJson(obj["words"].toObject());
+    for (const QJsonValue &v : obj["fields"].toArray()) {
+        const ClassField one = ClassField::fromJson(v.toObject());
+        if (ClassField::isGoodName(one.name) && !label.field(one.name))
+            label.fields.append(one);
+    }
     return label;
 }

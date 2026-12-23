@@ -8,16 +8,20 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPixmap>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSettings>
 #include <QSlider>
 #include <QVBoxLayout>
 
 namespace {
 
 const int kPredictionIdRole = Qt::UserRole + 1;
+const char *kPhrases = "ai/findText";
+const char *kOutlines = "ai/findOutlines";
 
 // A filled swatch in the class colour, so a prediction reads the same way an
 // annotation does in the label panel.
@@ -33,6 +37,8 @@ QIcon colorSwatch(const QColor &color)
 PredictionPanel::PredictionPanel(QWidget *parent)
     : QWidget(parent)
     , m_taskCombo(new QComboBox(this))
+    , m_phrases(new QLineEdit(this))
+    , m_outlines(new QCheckBox(QStringLiteral("Outlines, traced by SAM"), this))
     , m_runFrameButton(new QPushButton(QStringLiteral("Run on frame"), this))
     , m_runAllButton(new QPushButton(QStringLiteral("Run on all frames"), this))
     , m_cancelButton(new QPushButton(QStringLiteral("Cancel"), this))
@@ -53,8 +59,19 @@ PredictionPanel::PredictionPanel(QWidget *parent)
     m_taskCombo->addItem(QStringLiteral("Detect (boxes)"), static_cast<int>(ModelTask::Detection));
     m_taskCombo->addItem(QStringLiteral("Segment (masks)"),
                          static_cast<int>(ModelTask::Segmentation));
+    m_taskCombo->addItem(QStringLiteral("Find by text"), static_cast<int>(ModelTask::TextDetection));
     m_taskCombo->setToolTip(
-        QStringLiteral("Which model runs. Segmentation produces polygons; detection is faster."));
+        QStringLiteral("Which model runs. Segmentation produces polygons; detection is faster. "
+                       "Finding by text looks for whatever you write."));
+    m_taskCombo->setObjectName(QStringLiteral("predictionTask"));
+    m_phrases->setObjectName(QStringLiteral("findPhrases"));
+    m_phrases->setPlaceholderText(QStringLiteral("forklift, yellow helmet (empty: your classes)"));
+    m_phrases->setToolTip(QStringLiteral("What to look for, in English, with commas between. Plain words for things work best."));
+    m_phrases->setClearButtonEnabled(true);
+    m_phrases->setText(QSettings().value(QLatin1String(kPhrases)).toString());
+    m_outlines->setObjectName(QStringLiteral("findOutlines"));
+    m_outlines->setToolTip(QStringLiteral("SAM traces every object that is found. Takes longer; where no outline fits, the box stays."));
+    m_outlines->setChecked(QSettings().value(QLatin1String(kOutlines)).toBool());
 
     m_thresholdSlider->setRange(1, 99);
     m_thresholdSlider->setValue(25);
@@ -105,6 +122,8 @@ PredictionPanel::PredictionPanel(QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(4, 4, 4, 4);
     layout->addLayout(runRow);
+    layout->addWidget(m_phrases);
+    layout->addWidget(m_outlines);
     layout->addLayout(thresholdRow);
     layout->addWidget(m_list, 1);
     layout->addWidget(m_summary);
@@ -135,15 +154,48 @@ PredictionPanel::PredictionPanel(QWidget *parent)
     connect(m_rejectAllButton, &QPushButton::clicked, this, &PredictionPanel::rejectAllRequested);
 
     connect(m_taskCombo, &QComboBox::currentIndexChanged, this, [this](int index) {
+        updateTask();
         if (index >= 0)
             emit taskChanged(static_cast<ModelTask>(m_taskCombo->itemData(index).toInt()));
     });
+    connect(m_phrases, &QLineEdit::editingFinished, this,
+            [this] { QSettings().setValue(QLatin1String(kPhrases), m_phrases->text()); });
+    connect(m_phrases, &QLineEdit::returnPressed, this, [this] {
+        if (m_runFrameButton->isEnabled())
+            emit runOnFrameRequested();
+    });
+    connect(m_outlines, &QCheckBox::toggled, this,
+            [](bool on) { QSettings().setValue(QLatin1String(kOutlines), on); });
     connect(m_createClassesCheck, &QCheckBox::toggled, this,
             &PredictionPanel::createMissingClassesChanged);
 
     onThresholdMoved(m_thresholdSlider->value());
+    updateTask();
     updateButtons();
     updateSummary();
+}
+
+void PredictionPanel::updateTask()
+{
+    m_phrases->setVisible(selectedTask() == ModelTask::TextDetection);
+    m_outlines->setVisible(selectedTask() != ModelTask::Segmentation);   // it makes its own
+}
+
+QString PredictionPanel::phrases() const
+{
+    return m_phrases->text();
+}
+
+bool PredictionPanel::wantsOutlines() const
+{
+    return m_outlines->isChecked() && selectedTask() != ModelTask::Segmentation;
+}
+
+void PredictionPanel::startFindByText()
+{
+    m_taskCombo->setCurrentIndex(m_taskCombo->findData(static_cast<int>(ModelTask::TextDetection)));
+    m_phrases->setFocus();
+    m_phrases->selectAll();
 }
 
 void PredictionPanel::setStore(PredictionStore *store)
@@ -245,7 +297,7 @@ void PredictionPanel::refresh()
             // Colour it by the class it *would* become, so the user can see at a
             // glance which predictions map onto classes they already have.
             const LabelClass *existing =
-                m_schema ? m_schema->findClassByName(prediction.modelClassName) : nullptr;
+                m_schema ? m_schema->findClassByAnyName(prediction.modelClassName) : nullptr;
             item->setIcon(colorSwatch(existing ? existing->color : QColor()));
             item->setToolTip(existing
                                  ? QStringLiteral("Maps to existing class \"%1\".")
@@ -323,6 +375,8 @@ void PredictionPanel::updateButtons()
     m_runFrameButton->setEnabled(!m_busy);
     m_runAllButton->setEnabled(!m_busy);
     m_taskCombo->setEnabled(!m_busy);
+    m_phrases->setEnabled(!m_busy);
+    m_outlines->setEnabled(!m_busy);
 
     m_acceptButton->setEnabled(!m_busy && hasSelection);
     m_rejectButton->setEnabled(!m_busy && hasSelection);

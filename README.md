@@ -19,19 +19,22 @@ keyframes; and let models propose annotations for you to accept or correct.
   skeletons with templates, each with a class, attributes and optional text.
 - **Video:** tracks with keyframes and interpolation, occlusion and
   outside-of-frame states, and NanoTrack object tracking.
-- **Model assistance:** YOLO detection and segmentation, MobileSAM click-to-segment,
+- **Model assistance:** detection (D-FINE, YOLO), finding whatever you write, outlines by
+  clicking or for all boxes at once (MobileSAM, SAM 2.1), whole tracks found in a video,
   CLIP classification and a text reader for Hindi and English, on the processor or on the
   graphics card of any maker: NVIDIA, Intel, AMD or Apple
-  ([how](docs/GRAPHICS_CARDS.md)). The models can be compiled
+  ([how](docs/GRAPHICS_CARDS.md)). [Finding objects](docs/FINDING_AND_REVIEW.md). The models can be compiled
   into the executable ([building](docs/BUILDING_MINGW.md)); others are added
   from AI > Model Manager.
+- **Fields and review:** say more about each object, such as its colour or whether it is
+  damaged, and check what is done before it is exported ([how](docs/FINDING_AND_REVIEW.md#fields)).
 - **AI agents:** a built-in Model Context Protocol server lets Claude and other
   agents do everything the window does, inside the folders you allow
   ([how to connect](docs/AGENTS_MCP.md)).
 - **Text for vision-language models:** captions, questions and answers, text in
   the image, and text per shape, in several languages.
 - **Datasets:** open a dataset folder and its type is found out by itself: COCO,
-  YOLO, Pascal VOC, LabelMe, CVAT, Label Studio, BDD100K, mask images and
+  YOLO, Pascal VOC, LabelMe, MOT, DOTA, CVAT, Label Studio, BDD100K, mask images and
   classification folders ([which and how](docs/DATASETS.md)). Most can be exported
   too, as can fine-tuning sets for PaliGemma, Gemma 4, Qwen3-VL and newer, InternVL
   and Florence-2, with training scripts. Only
@@ -66,8 +69,8 @@ bottom of the page (you must be signed in to GitHub).
 They are not signed, so Windows and Mac warn the first time. Windows: *More info > Run
 anyway*. Mac: try to open it once, then *System Settings > Privacy & Security > Open Anyway*.
 
-The YOLO models are not included, because of their licence; add them in *AI > Model
-Manager* ([how](docs/AI_SETUP.md#3-exporting-the-models)).
+The detector D-FINE S is included. The YOLO models are not, because of their licence; add them
+in *AI > Model Manager* ([how](docs/AI_SETUP.md#3-exporting-the-models)).
 
 ## Building
 
@@ -76,6 +79,7 @@ Manager* ([how](docs/AI_SETUP.md#3-exporting-the-models)).
 - [Systems and graphics cards](docs/GRAPHICS_CARDS.md): what runs where
 - [Tests](tests/run_all.sh): `bash tests/run_all.sh`
 - [Datasets](docs/DATASETS.md): the types that open and export
+- [Finding objects, fields and review](docs/FINDING_AND_REVIEW.md)
 - [Training data](docs/TRAINING_DATA.md): questions from boxes, names, and the check
 - [Drafts](docs/DRAFTS.md): texts by your own AI model, and the text reader
 - [AI setup](docs/AI_SETUP.md): models, ONNX Runtime and the PaliGemma mask encoder

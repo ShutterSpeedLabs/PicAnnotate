@@ -305,9 +305,36 @@ private:
             const QList<int> chosen = FrameExporter::framesToExport(m_project, m_options.exporting);
             passedOver = QSet<int>(could.begin(), could.end()) - QSet<int>(chosen.begin(), chosen.end());
         }
+        // What the review keeps out is labelled too.
+        QList<int> toFix, unchecked;
+        {
+            ExportOptions all = m_options.exporting;
+            all.leaveOutNeedsFix = all.onlyChecked = false;
+            for (int frame : FrameExporter::framesToExport(m_project, all)) {
+                const ReviewStatus status = m_project.annotationsAt(frame).status();
+                if (status == ReviewStatus::NeedsFix)
+                    toFix.append(frame);
+                else if (status != ReviewStatus::Checked && m_options.exporting.onlyChecked)
+                    unchecked.append(frame);
+            }
+        }
+        if (!toFix.isEmpty()) {
+            add(QStringLiteral("needs_fixing"), Level::Problem,
+                counted(toFix.size(), "1 image needs fixing", "%1 images need fixing"),
+                m_options.exporting.leaveOutNeedsFix
+                    ? QStringLiteral("The review found something wrong on it, so it is left out. The note above the image says what.")
+                    : QStringLiteral("The review found something wrong on it, and it is exported as it is."), toFix);
+        }
+        if (!unchecked.isEmpty()) {
+            add(QStringLiteral("not_checked"), Level::Note,
+                counted(unchecked.size(), "1 image is left out because nobody has checked it",
+                        "%1 images are left out because nobody has checked them"),
+                QStringLiteral("You chose to export only what was checked. Annotate \u203a Review goes through the others."), unchecked);
+        }
+        const QSet<int> keptBack = QSet<int>(toFix.begin(), toFix.end()) + QSet<int>(unchecked.begin(), unchecked.end());
         QList<int> untouched;
         for (int frame = 0; frame < m_project.frameCount(); ++frame) {
-            if (!m_data.content.contains(frame) && !passedOver.contains(frame))
+            if (!m_data.content.contains(frame) && !passedOver.contains(frame) && !keptBack.contains(frame))
                 untouched.append(frame);
         }
         if (!passedOver.isEmpty()) {

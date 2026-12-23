@@ -80,7 +80,15 @@ public:
     const ModelSpec *selectedModel(ModelTask task) const;
     void setSelectedModelId(ModelTask task, const QString &modelId);
 
+    // Selects a model for its task, and the other half of it where it has one: an image
+    // encoder of SAM or CLIP works with its own partner only.
+    void use(const QString &modelId);
+
     // ---- downloading --------------------------------------------------------
+
+    // What has to be fetched to use a model: it and its other half, where they are not
+    // here yet and can be downloaded.
+    QStringList toDownload(const QString &modelId) const;
 
     // Starts fetching a model into downloadDirectory(). The returned object is
     // owned by the manager and deletes itself once finished; nothing if the

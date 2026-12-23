@@ -34,6 +34,11 @@
 #include "ui/mediapanel.h"
 #include "ui/trainwindow.h"
 #include "ui/comparedialog.h"
+#include "ui/classeditdialog.h"
+#include "ui/fieldspanel.h"
+#include "ui/findtracksdialog.h"
+#include "ui/outlinedialog.h"
+#include "ui/reviewbar.h"
 #include "core/project.h"
 #undef private
 #undef protected
@@ -70,6 +75,7 @@
 #include <QStatusBar>
 #include <QDir>
 #include <QImage>
+#include <QInputDialog>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
@@ -999,6 +1005,7 @@ static void testClickThroughFindings(PicAnnotate &w, const QString &tempDir)
 #include "training_data.inc"
 #include "datasets.inc"
 #include "ai.inc"
+#include "review.inc"
 
 int main(int argc, char **argv)
 {
@@ -1043,6 +1050,9 @@ int main(int argc, char **argv)
     testClipsPanel(w, data.path());
     testTrainAndCompare(w, data.path());
     testAiTools(w, data.path());
+    testFields(w, data.path());
+    testReview(w, data.path());
+    testFindingWindows(w, data.path());
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -13,7 +13,7 @@ int nextUnannotated(const Project &project, int from, int step)
     const int count = project.frameCount();
     for (int frame = from + step; frame >= 0 && frame < count; frame += step) {
         const FrameAnnotations &annotations = project.annotationsAt(frame);
-        if (annotations.status() == ReviewStatus::Completed || annotations.boxesComplete()
+        if (annotations.isDone() || annotations.boxesComplete()
             || annotations.hasContent())
             continue;
         if (project.tracks().tracksOnFrame(frame).isEmpty())
@@ -57,6 +57,65 @@ QVector<int> framesWithOwnShapes(const Project &project)
             frames.append(it.key());
     }
     return frames;   // QMap iterates in key order
+}
+
+namespace {
+
+bool usesDone(const Project &project)
+{
+    for (const FrameAnnotations &frame : project.storedFrames()) {
+        if (frame.isDone())
+            return true;
+    }
+    return false;
+}
+
+bool waits(const Project &project, int frame, const FrameAnnotations &annotations, bool withDone)
+{
+    if (withDone)
+        return annotations.status() == ReviewStatus::Completed;
+    return annotations.status() != ReviewStatus::NeedsFix && annotations.status() != ReviewStatus::Skipped
+           && (annotations.hasContent() || !project.tracks().tracksOnFrame(frame).isEmpty());
+}
+
+// The first of these after `from`, or the first of all.
+int after(const QVector<int> &frames, int from)
+{
+    for (int frame : frames) {
+        if (frame > from)
+            return frame;
+    }
+    return frames.isEmpty() ? -1 : frames.first();
+}
+
+} // namespace
+
+bool isWaitingForReview(const Project &project, int frame)
+{
+    return frame >= 0 && waits(project, frame, project.annotationsAt(frame), usesDone(project));
+}
+
+QVector<int> waitingForReview(const Project &project)
+{
+    QVector<int> waiting;
+    const bool withDone = usesDone(project);
+    const QMap<int, FrameAnnotations> &stored = project.storedFrames();
+    for (auto it = stored.begin(); it != stored.end(); ++it) {
+        if (waits(project, it.key(), it.value(), withDone))
+            waiting.append(it.key());
+    }
+    return waiting;
+}
+
+int nextToReview(const Project &project, int from)
+{
+    return after(waitingForReview(project), from);
+}
+
+int nextWithStatus(const Project &project, int from, ReviewStatus status)
+{
+    const QList<int> frames = project.framesWithStatus(status);
+    return after(QVector<int>(frames.begin(), frames.end()), from);
 }
 
 } // namespace FrameSearch

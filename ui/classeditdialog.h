@@ -4,7 +4,7 @@
 #include <QColor>
 #include <QDialog>
 
-#include "../core/annoshape.h"
+#include "../core/labelclass.h"
 
 class LabelSchema;
 
@@ -12,6 +12,7 @@ class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QPushButton;
+class QTableWidget;
 
 // Creates or edits one LabelClass.
 //
@@ -40,11 +41,16 @@ public:
     ShapeTypeFlags allowedTypes() const;
     QString keypointTemplateId() const;
 
+    // What is said about every object of the class.
+    void setFields(const QVector<ClassField> &fields);
+    QVector<ClassField> fields() const;
+
 private slots:
     void onPickColor();
     void onAllowedTypesChanged();
 
 private:
+    void addFieldRow(const ClassField &field, bool existing);
     void updateColorButton();
     void updateOkEnabled();
 
@@ -55,6 +61,7 @@ private:
     QPushButton *m_colorButton;
     QComboBox *m_templateCombo;
     QPushButton *m_okButton = nullptr;
+    QTableWidget *m_fields;
 
     // Index order matches ShapeType, so the checkbox list and the flag list stay
     // in step without a second mapping to keep correct.

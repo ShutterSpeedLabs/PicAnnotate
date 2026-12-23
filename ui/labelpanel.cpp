@@ -120,6 +120,7 @@ void LabelPanel::onAddClicked()
 
     const int id = m_schema->addClass(dialog.className(), dialog.color(),
                                       dialog.allowedTypes(), dialog.keypointTemplateId());
+    m_schema->setClassFields(id, dialog.fields());
     refresh();
     emit labelsChanged();
     selectClass(id);
@@ -138,6 +139,7 @@ void LabelPanel::onEditClicked()
     ClassEditDialog dialog(m_schema, ClassEditDialog::Mode::Edit, this);
     dialog.setClass(existing->id, existing->name, existing->color,
                     existing->allowedTypes, existing->keypointTemplateId);
+    dialog.setFields(existing->fields);
     if (dialog.exec() != QDialog::Accepted)
         return;
 
@@ -149,6 +151,7 @@ void LabelPanel::onEditClicked()
     m_schema->setClassColor(id, dialog.color());
     m_schema->setClassAllowedTypes(id, dialog.allowedTypes());
     m_schema->setClassKeypointTemplate(id, dialog.keypointTemplateId());
+    m_schema->setClassFields(id, dialog.fields());
 
     refresh();
     emit labelsChanged();

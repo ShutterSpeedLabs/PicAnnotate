@@ -26,10 +26,13 @@ signals:
 private:
     void showState();
     void tryCard();
+    void getCuda();
 
     QComboBox *m_choice;
     QPushButton *m_try;
+    QPushButton *m_cuda;      // only where it is of use
     QLabel *m_note;
+    QString m_cudaState;      // what is being done, or why it failed
 };
 
 #endif // RUNONWIDGET_H

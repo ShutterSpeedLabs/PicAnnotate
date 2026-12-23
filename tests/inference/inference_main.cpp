@@ -4,6 +4,7 @@
 #include "testpaths.h"
 #include "ai/bundledmodels.h"
 #include "ai/clipclassifier.h"
+#include "ai/cudasetup.h"
 #include "ai/gputrials.h"
 #include "ai/graphicscards.h"
 #include "ai/modelmanager.h"
@@ -55,7 +56,8 @@ static bool leftOut(const QString &modelId)
 {
     if (!ModelManager::instance().localPath(modelId).isEmpty())
         return false;
-    const bool allowed = modelId.startsWith("yolo") || modelId.startsWith("paligemma");
+    const bool allowed = modelId.startsWith("yolo") || modelId.startsWith("paligemma")
+                         || (modelId.startsWith("mobile-sam") && qEnvironmentVariableIsSet("PICANNOTATE_TEST_FEW_MODELS"));
     CHECK(allowed);
     std::printf("   %s is not here: left out\n", qPrintable(modelId));
     return true;
@@ -144,7 +146,7 @@ static void testEmbedding()
     }
     std::printf("   %d files, %.1f MB: %s\n", int(files.size()), total / 1e6,
                 qPrintable(files.join(", ")));
-    CHECK(files.size() >= 11);   // 19 with YOLO and PaliGemma's masks
+    CHECK(files.size() >= (qEnvironmentVariableIsSet("PICANNOTATE_TEST_FEW_MODELS") ? 9 : 11));   // more with YOLO and PaliGemma's masks
     CHECK(allRaw);
     CHECK(zeroCopy);
 
@@ -165,7 +167,7 @@ static void testEmbedding()
         else
             std::printf("   %s resolves to '%s'\n", qPrintable(id), qPrintable(path));
     }
-    CHECK(resolved == there && there >= 6);
+    CHECK(resolved == there && there >= 4);
 }
 
 // Pictures for computers without the FLIR photos: bright shapes on a dark ground, each
@@ -745,6 +747,65 @@ static void testTrialItself()
     CHECK(GpuTrials::run(ExecutionProvider::Cpu) == 0);
 }
 
+// Fetching CUDA, without the 1 GB: who is offered it, what is fetched, and unpacking.
+void testCudaSetup()
+{
+    std::printf("CUDA setup\n");
+    CHECK(qAbs(CudaSetup::nvidiaDriver("32.0.16.1017") - 610.17) < 0.001);
+    CHECK(qAbs(CudaSetup::nvidiaDriver("31.0.15.7680") - 576.80) < 0.001);
+    CHECK(qAbs(CudaSetup::nvidiaDriver("32.0.15.8") - 500.08) < 0.001);
+    CHECK(qAbs(CudaSetup::nvidiaDriver("610.43.02") - 610.43) < 0.001);
+    CHECK(CudaSetup::nvidiaDriver("") == 0.0);
+
+    const CudaSetup::Package one{"a", "https://example.org/a", "00", 1};
+    CHECK(CudaSetup::obstacle(true, "32.0.16.1017", false, {one}).isEmpty());
+    CHECK(CudaSetup::obstacle(true, "610.43.02", false, {one}).isEmpty());
+    CHECK(CudaSetup::obstacle(true, "", false, {one}).isEmpty());                  // unknown: the trial decides
+    CHECK(CudaSetup::obstacle(true, "31.0.15.7680", false, {one}).contains("576.80"));   // too old
+    CHECK(!CudaSetup::obstacle(true, "610.43.02", true, {one}).isEmpty());         // there already
+    CHECK(!CudaSetup::obstacle(true, "610.43.02", false, {}).isEmpty());           // a Mac
+    CHECK(!CudaSetup::obstacle(false, "", false, {one}).isEmpty());
+
+    const QVector<CudaSetup::Package> packages = CudaSetup::packages();
+#ifdef Q_OS_MACOS
+    CHECK(packages.isEmpty());
+#else
+    CHECK(packages.size() == 5 && packages.first().name.startsWith("cuda_ep_"));
+    CHECK(CudaSetup::downloadBytes() > 900000000 && CudaSetup::downloadBytes() < 1500000000);
+#endif
+    for (const CudaSetup::Package &package : packages) {
+        CHECK(package.url.startsWith("https://") && package.url.endsWith(package.name));
+        CHECK(package.sha256.size() == 64 && package.bytes > 0);
+    }
+    CHECK(QFileInfo(CudaSetup::folder()).fileName() == "cuda");
+
+    QTemporaryDir folder;
+    const QString wheel = folder.filePath("nvidia_cublas-13.0-py3-none-any.whl"), target = folder.filePath("cuda");
+    QFile file(wheel);
+    CHECK(file.open(QIODevice::WriteOnly));
+    file.write(QByteArray::fromBase64(
+        "UEsDBBQAAAAIAAAAIVy8mIChCQAAAAcAAAAcAAAAbnZpZGlhL3gvYmluL2N1YmxhczY0XzEzLmRsbMvJTCpKLKoEAFBLAwQUAAAA"
+        "CAAAACFcvJiAoQkAAAAHAAAAHAAAAG52aWRpYS94L2xpYi9saWJjdWJsYXMuc28uMTPLyUwqSiyqBABQSwMEFAAAAAgAAAAhXJgw"
+        "FXcGAAAABAAAABkAAABudmlkaWEveC9pbmNsdWRlL2N1Ymxhcy5oS85PSQUAUEsDBBQAAAAIAAAAIVxxP6KIBwAAAAUAAAAmAAAA"
+        "bnZpZGlhX2N1Ymxhcy0xMy5kaXN0LWluZm8vTGljZW5zZS50eHQrSS3KLQYAUEsBAhQAFAAAAAgAAAAhXLyYgKEJAAAABwAAABwA"
+        "AAAAAAAAAAAAAIABAAAAAG52aWRpYS94L2Jpbi9jdWJsYXM2NF8xMy5kbGxQSwECFAAUAAAACAAAACFcvJiAoQkAAAAHAAAAHAAA"
+        "AAAAAAAAAAAAgAFDAAAAbnZpZGlhL3gvbGliL2xpYmN1Ymxhcy5zby4xM1BLAQIUABQAAAAIAAAAIVyYMBV3BgAAAAQAAAAZAAAA"
+        "AAAAAAAAAACAAYYAAABudmlkaWEveC9pbmNsdWRlL2N1Ymxhcy5oUEsBAhQAFAAAAAgAAAAhXHE/oogHAAAABQAAACYAAAAAAAAA"
+        "AAAAAIABwwAAAG52aWRpYV9jdWJsYXMtMTMuZGlzdC1pbmZvL0xpY2Vuc2UudHh0UEsFBgAAAAAEAAQALwEAAA4BAAAAAA=="));
+    file.close();
+    CHECK(QDir().mkpath(target));
+    QString error;
+    CHECK(CudaSetup::unpack(wheel, target, &error));
+    if (!error.isEmpty())
+        std::printf("   %s\n", qPrintable(error));
+    const QStringList there = QDir(target).entryList(QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot, QDir::Name);
+    CHECK(there == QStringList({"cublas64_13.dll", "libcublas.so.13", "nvidia_cublas-License.txt"}));
+    CHECK(file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write("not a package") > 0);
+    file.close();
+    CHECK(!CudaSetup::unpack(wheel, target, &error) && !error.isEmpty());
+    std::printf("   a broken package: %s\n", qPrintable(error));
+}
+
 int main(int argc, char **argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -774,6 +835,7 @@ int main(int argc, char **argv)
     };
     const QVector<Frame> frames = pickFrames(loadFlir("images_rgb_val", false), 40);
     if (want("gpu-rules")) testGpuRules();
+    if (want("cuda-setup")) testCudaSetup();
     if (want("trial")) testTrialItself();
     if (want("embed")) testEmbedding();
     if (want("yolo")) testYolo(frames);

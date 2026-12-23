@@ -108,7 +108,20 @@ bool SamSegmenter::load(const Config &config, QString *error)
         return false;
     }
 
-    if (!resolveDecoderInputs(error)) {
+    const QStringList decoderInputs = m_decoder.inputNames();
+    const bool encodesForSam2 = m_encoder.outputNames().contains(QLatin1String("image_embeddings.2"));
+    m_sam2 = decoderInputs.contains(QLatin1String("image_embeddings.2"));
+    if (encodesForSam2 != m_sam2) {
+        // Here a wrong pair is certain, so it is said and not tried.
+        unload();
+        if (error) {
+            *error = QObject::tr("The two selected models do not belong together: one is of SAM 2.1 and the other of the "
+                                 "first SAM. Open the Model Manager and select both of the same kind.");
+        }
+        return false;
+    }
+
+    if (!m_sam2 && !resolveDecoderInputs(error)) {
         unload();
         return false;
     }
@@ -154,6 +167,7 @@ void SamSegmenter::unload()
     m_encoder.unload();
     m_decoder.unload();
     m_decoderInputs = DecoderInputs();
+    m_sam2 = false;
     m_encoderId.clear();
     m_decoderId.clear();
     m_configKey.clear();
@@ -168,6 +182,7 @@ bool SamSegmenter::isReady() const
 void SamSegmenter::clearImage()
 {
     m_embedding.clear();
+    m_features.clear();
     m_hasEmbedding = false;
     m_sourceSize = QSize();
 }
@@ -185,6 +200,24 @@ bool SamSegmenter::setImage(const cv::Mat &bgrImage, QString *error)
         if (error)
             *error = QObject::tr("The frame could not be decoded.");
         return false;
+    }
+
+    if (m_sam2) {
+        cv::Mat stretched;
+        cv::resize(bgrImage, stretched, cv::Size(kEncoderSize, kEncoderSize), 0, 0,
+                   bgrImage.cols > kEncoderSize && bgrImage.rows > kEncoderSize ? cv::INTER_AREA : cv::INTER_LINEAR);
+        const Tensor pixels = ImageBlob::toNchwFloat(stretched, /*swapRedBlue=*/true, /*scaleDivisor=*/1.0,
+                                                     cv::Scalar(kMeanR, kMeanG, kMeanB), cv::Scalar(kStdR, kStdG, kStdB));
+        QVector<Tensor> outputs;
+        const QStringList names{QStringLiteral("image_embeddings.0"), QStringLiteral("image_embeddings.1"),
+                                QStringLiteral("image_embeddings.2")};
+        if (!m_encoder.run({{QStringLiteral("pixel_values"), pixels}}, names, &outputs, error))
+            return false;
+        for (int i = 0; i < names.size(); ++i)
+            m_features.append({names.at(i), outputs.at(i)});
+        m_sourceSize = QSize(bgrImage.cols, bgrImage.rows);
+        m_hasEmbedding = true;
+        return true;
     }
 
     // SAM scales the long side to 1024 and pads bottom/right — not centred, the
@@ -272,6 +305,8 @@ std::optional<SamSegmenter::Result> SamSegmenter::segment(const Prompt &prompt,
     }
     if (prompt.isEmpty())
         return std::nullopt;
+    if (m_sam2)
+        return segmentSam2(prompt, polygonEpsilon, error);
 
     std::vector<float> coords;
     std::vector<float> labels;
@@ -335,6 +370,67 @@ std::optional<SamSegmenter::Result> SamSegmenter::segment(const Prompt &prompt,
     return maskToResult(masks, scores, polygonEpsilon);
 }
 
+std::optional<SamSegmenter::Result> SamSegmenter::outlineOf(const QRectF &box, QString *error)
+{
+    const QRectF inside = box.normalized() & QRectF(QPointF(0, 0), QSizeF(m_sourceSize));
+    if (inside.width() < 2.0 || inside.height() < 2.0)
+        return std::nullopt;
+    Prompt prompt;
+    prompt.box = inside;
+    std::optional<Result> found = segment(prompt, kFineTolerance, error);
+    if (!found)
+        return std::nullopt;
+    const QRectF both = found->box & inside;
+    const double shared = both.isValid() ? both.width() * both.height() : 0.0;
+    const double all = found->box.width() * found->box.height() + inside.width() * inside.height() - shared;
+    constexpr double kLeastAgreement = 0.6;
+    if (shared < kLeastAgreement * all)
+        return std::nullopt;
+    return found;
+}
+
+std::optional<SamSegmenter::Result> SamSegmenter::segmentSam2(const Prompt &prompt, double polygonEpsilon,
+                                                              QString *error)
+{
+    std::vector<float> coords;
+    std::vector<qint64> labels;
+    const auto append = [&](const QPointF &point, qint64 label) {
+        coords.push_back(float(point.x() * kEncoderSize / m_sourceSize.width()));
+        coords.push_back(float(point.y() * kEncoderSize / m_sourceSize.height()));
+        labels.push_back(label);
+    };
+    // The order it was trained with: the box first, and an empty point where there is none.
+    if (prompt.box.isValid()) {
+        append(prompt.box.topLeft(), 2);
+        append(prompt.box.bottomRight(), 3);
+    }
+    for (const QPointF &point : prompt.positivePoints)
+        append(point, 1);
+    for (const QPointF &point : prompt.negativePoints)
+        append(point, 0);
+    if (!prompt.box.isValid())
+        append(QPointF(0, 0), -1);
+
+    const qint64 count = qint64(labels.size());
+    QVector<NamedTensor> inputs = m_features;
+    inputs.append({QStringLiteral("input_points"), Tensor::fromFloats({1, 1, count, 2}, std::move(coords))});
+    inputs.append({QStringLiteral("input_labels"), Tensor::fromInt64s({1, 1, count}, std::move(labels))});
+    inputs.append({QStringLiteral("input_boxes"), Tensor::fromFloats({1, 0, 4}, {})});
+    QVector<Tensor> outputs;
+    if (!m_decoder.run(inputs, {QStringLiteral("pred_masks"), QStringLiteral("iou_scores")}, &outputs, error))
+        return std::nullopt;
+
+    // Without the dimension that counts the objects, of which there is one.
+    Tensor masks = outputs.at(0);
+    if (masks.rank() != 5) {
+        if (error)
+            *error = QObject::tr("The SAM decoder produced no mask tensor.");
+        return std::nullopt;
+    }
+    masks.shape.removeFirst();
+    return maskToResult(masks, outputs.at(1), polygonEpsilon);
+}
+
 std::optional<SamSegmenter::Result> SamSegmenter::maskToResult(const Tensor &masks,
                                                                const Tensor &scores,
                                                                double polygonEpsilon) const
@@ -379,6 +475,11 @@ std::optional<SamSegmenter::Result> SamSegmenter::maskToResult(const Tensor &mas
     if (maskWidth == m_sourceSize.width() && maskHeight == m_sourceSize.height()) {
         // The export took orig_im_size, so the mask is already in source space.
         atSourceScale = toBinary(logits);
+    } else if (m_sam2) {
+        // The image was stretched, so its mask is stretched back as a whole.
+        cv::Mat upsampled;
+        cv::resize(logits, upsampled, cv::Size(m_sourceSize.width(), m_sourceSize.height()), 0, 0, cv::INTER_LINEAR);
+        atSourceScale = toBinary(upsampled);
     } else {
         // The export returns a 256x256 mask covering the *padded* 1024 square.
         // Crop away the padding before rescaling, or the mask ends up squashed

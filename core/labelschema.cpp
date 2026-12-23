@@ -86,6 +86,17 @@ bool LabelSchema::setClassWords(int id, const ClassWords &words)
     return false;
 }
 
+bool LabelSchema::setClassFields(int id, const QVector<ClassField> &fields)
+{
+    for (LabelClass &label : m_classes) {
+        if (label.id == id) {
+            label.fields = fields;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool LabelSchema::setClassColor(int id, const QColor &color)
 {
     for (LabelClass &label : m_classes) {
@@ -132,6 +143,17 @@ const LabelClass *LabelSchema::findClassByName(const QString &name) const
 {
     for (const LabelClass &label : m_classes) {
         if (label.name.compare(name, Qt::CaseInsensitive) == 0)
+            return &label;
+    }
+    return nullptr;
+}
+
+const LabelClass *LabelSchema::findClassByAnyName(const QString &name) const
+{
+    if (const LabelClass *label = findClassByName(name))
+        return label;
+    for (const LabelClass &label : m_classes) {
+        if (label.words.name.compare(name, Qt::CaseInsensitive) == 0 || label.words.synonyms.contains(name, Qt::CaseInsensitive))
             return &label;
     }
     return nullptr;

@@ -2,10 +2,12 @@
 #include "classificationformat.h"
 #include "cocoformat.h"
 #include "cvatformat.h"
+#include "dotaformat.h"
 #include "imagesonlyformat.h"
 #include "labelmeformat.h"
 #include "labelstudioformat.h"
 #include "maskformat.h"
+#include "motformat.h"
 #include "scalabelformat.h"
 #include "vlmformat.h"
 #include "vocformat.h"
@@ -24,6 +26,8 @@ const QVector<std::shared_ptr<IDatasetFormat>> &registeredFormats()
         std::make_shared<LabelMeFormat>(),
         std::make_shared<MaskFormat>(),
         std::make_shared<ClassificationFormat>(),
+        std::make_shared<MotFormat>(),
+        std::make_shared<DotaFormat>(),
         std::make_shared<ScalabelFormat>(),
         std::make_shared<CvatFormat>(),
         std::make_shared<LabelStudioFormat>(),

@@ -1,6 +1,7 @@
 #include "onnxsession.h"
 
 #include "bundledmodels.h"
+#include "cudasetup.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -99,18 +100,19 @@ std::vector<Ort::ConstEpDevice> devicesOf(ExecutionProvider provider, QString *w
     const QMutexLocker locker(&mutex);
     if (!registered.contains(int(provider))) {
         const QString part = OnnxSession::partPath(provider);
-        QString failure;
         if (part.isEmpty()) {
-            failure = QObject::tr("this copy of PicAnnotate has no part for it");
-        } else {
-            if (provider == ExecutionProvider::Cuda)
-                loadLibrariesBeside(part);
-            try {
-                ortEnv().RegisterExecutionProviderLibrary(executionProviderToString(provider).toUtf8().constData(),
-                                                          toOrtPath(QDir::toNativeSeparators(part)));
-            } catch (const Ort::Exception &e) {
-                failure = QString::fromUtf8(e.what()).section(QLatin1Char('\n'), 0, 0);
-            }
+            // Not for ever: CudaSetup may fetch it.
+            *why = QObject::tr("this copy of PicAnnotate has no part for it");
+            return {};
+        }
+        QString failure;
+        if (provider == ExecutionProvider::Cuda)
+            loadLibrariesBeside(part);
+        try {
+            ortEnv().RegisterExecutionProviderLibrary(executionProviderToString(provider).toUtf8().constData(),
+                                                      toOrtPath(QDir::toNativeSeparators(part)));
+        } catch (const Ort::Exception &e) {
+            failure = QString::fromUtf8(e.what()).section(QLatin1Char('\n'), 0, 0);
         }
         registered.insert(int(provider), failure);
     }
@@ -130,8 +132,9 @@ std::vector<Ort::ConstEpDevice> devicesOf(ExecutionProvider provider, QString *w
 // Adds the requested provider to `options`, returning what was actually
 // registered. A missing provider is not an error: the model still runs, just on
 // the CPU, and the caller reports that rather than refusing to work.
-// `why` says what kept a requested card from being used.
-ExecutionProvider applyProvider(Ort::SessionOptions &options, ExecutionProvider requested, QString *why)
+// `why` says what kept a requested card from being used. `plain` leaves out the wishes
+// for how it works: a version that does not know one of them refuses to start.
+ExecutionProvider applyProvider(Ort::SessionOptions &options, ExecutionProvider requested, bool plain, QString *why)
 {
     if (requested == ExecutionProvider::Cpu)
         return ExecutionProvider::Cpu;
@@ -140,13 +143,14 @@ ExecutionProvider applyProvider(Ort::SessionOptions &options, ExecutionProvider 
         if (devices.empty())
             return ExecutionProvider::Cpu;
         Ort::KeyValuePairs settings;
-        if (requested == ExecutionProvider::Cuda) {
+        if (plain) {
+        } else if (requested == ExecutionProvider::Cuda) {
             // Take memory as it is needed and not in doubling blocks: drafts and
             // training want the same card.
-            settings.Add("arena_extend_strategy", "kSameAsRequested");
+            options.AddConfigEntry("ep.cuda.arena.extend_strategy", "1");   // same as requested
             // The default tries every way to compute each new image size, which
             // takes seconds: too slow for the text reader, whose sizes vary.
-            settings.Add("cudnn_conv_algo_search", "HEURISTIC");
+            options.AddConfigEntry("ep.cuda.cudnn_conv_algo_search", "HEURISTIC");
         } else {
             // In a laptop with two, not the one that saves power.
             settings.Add("powerPreference", "high-performance");
@@ -165,13 +169,14 @@ ExecutionProvider applyProvider(Ort::SessionOptions &options, ExecutionProvider 
 // null result with `error` set means the model bytes could not be read.
 std::unique_ptr<Ort::Session> createSession(const QString &modelPath, ExecutionProvider requested,
                                             int intraOpThreads, ExecutionProvider *active,
-                                            QString *why, QString *error)
+                                            QString *why, QString *error, const OnnxSession::Patch &patch,
+                                            bool plain = false)
 {
     Ort::SessionOptions options;
     options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
     if (intraOpThreads > 0)
         options.SetIntraOpNumThreads(intraOpThreads);
-    *active = applyProvider(options, requested, why);
+    *active = applyProvider(options, requested, plain, why);
 
     if (BundledModels::isEmbedded(modelPath)) {
         // Built into the executable: ONNX Runtime parses it from memory.
@@ -180,6 +185,19 @@ std::unique_ptr<Ort::Session> createSession(const QString &modelPath, ExecutionP
             return nullptr;
         return std::make_unique<Ort::Session>(ortEnv(), bytes.constData(), size_t(bytes.size()),
                                               options);
+    }
+    if (patch) {
+        QFile file(modelPath);
+        const uchar *content = file.open(QIODevice::ReadOnly) ? file.map(0, file.size()) : nullptr;
+        if (!content) {
+            *error = QObject::tr("%1 could not be read.").arg(modelPath);
+            return nullptr;
+        }
+        const QByteArray changed =
+            patch(QByteArray::fromRawData(reinterpret_cast<const char *>(content), qsizetype(file.size())), error);
+        if (changed.isEmpty())
+            return nullptr;
+        return std::make_unique<Ort::Session>(ortEnv(), changed.constData(), size_t(changed.size()), options);
     }
     const OrtPathString nativePath = toOrtPath(modelPath);
     return std::make_unique<Ort::Session>(ortEnv(), nativePath.c_str(), options);
@@ -210,33 +228,6 @@ bool usesIntegerQuantisation(const QString &modelPath)
             return true;
     }
     return false;
-}
-
-// Whether two runs of one graph agree: same outputs and shapes, integers equal,
-// floats within 2% of each output's own range. GPU kernels reorder sums and use
-// faster maths, which moves results by far less than that; wrong results are
-// off by about the whole range.
-bool sameResults(const QVector<Tensor> &a, const QVector<Tensor> &b)
-{
-    if (a.size() != b.size())
-        return false;
-    for (int i = 0; i < a.size(); ++i) {
-        const Tensor &x = a.at(i);
-        const Tensor &y = b.at(i);
-        if (x.type != y.type || x.shape != y.shape || x.f32.size() != y.f32.size())
-            return false;
-        if (x.i64 != y.i64 || x.i32 != y.i32)
-            return false;
-        double range = 0.0;
-        double worst = 0.0;
-        for (size_t k = 0; k < y.f32.size(); ++k) {
-            range = std::max(range, double(std::fabs(y.f32[k])));
-            worst = std::max(worst, double(std::fabs(x.f32[k] - y.f32[k])));
-        }
-        if (std::isnan(worst) || worst > 0.02 * range + 1e-4)
-            return false;
-    }
-    return true;
 }
 
 // One Run() of `session`, outputs copied out as Tensors. An empty wanted-list
@@ -387,6 +378,7 @@ struct OnnxSession::Private
     ExecutionProvider requested = ExecutionProvider::Cpu;
     ExecutionProvider active = ExecutionProvider::Cpu;
     int intraOpThreads = 0;
+    Patch patch;
     bool loaded = false;
     // The card's first run has been compared with the CPU's (see run()).
     bool gpuChecked = false;
@@ -408,6 +400,36 @@ struct OnnxSession::Private
     std::vector<std::string> outputNameStore;
 #endif
 };
+
+bool OnnxSession::sameResults(const QVector<Tensor> &a, const QVector<Tensor> &b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (int i = 0; i < a.size(); ++i) {
+        const Tensor &x = a.at(i);
+        const Tensor &y = b.at(i);
+        if (x.type != y.type || x.shape != y.shape || x.f32.size() != y.f32.size())
+            return false;
+        if (x.i64 != y.i64 || x.i32 != y.i32)
+            return false;
+        double range = 0.0;
+        double worst = 0.0;
+        for (size_t k = 0; k < y.f32.size(); ++k) {
+            // Some graphs fill what they do not use with minus infinity (Grounding DINO).
+            // Counted into the range it would let every result pass.
+            if (!std::isfinite(x.f32[k]) || !std::isfinite(y.f32[k])) {
+                if (x.f32[k] == y.f32[k] || (std::isnan(x.f32[k]) && std::isnan(y.f32[k])))
+                    continue;
+                return false;
+            }
+            range = std::max(range, double(std::fabs(y.f32[k])));
+            worst = std::max(worst, double(std::fabs(x.f32[k] - y.f32[k])));
+        }
+        if (std::isnan(worst) || worst > 0.02 * range + 1e-4)
+            return false;
+    }
+    return true;
+}
 
 OnnxSession::OnnxSession()
     : d(std::make_unique<Private>())
@@ -439,9 +461,11 @@ QString OnnxSession::partPath(ExecutionProvider provider)
     const QString file = QStringLiteral("libonnxruntime_providers_%1.so").arg(name);
 #endif
     const QString program = QCoreApplication::applicationDirPath();
-    // Beside the program; in a Mac's bundle; or where a developer has it.
+    // Where a developer has it; beside the program; in a Mac's bundle; or what CudaSetup
+    // fetched.
     for (const QString &folder : {qEnvironmentVariable("PICANNOTATE_GPU_DIR"), program + QStringLiteral("/gpu"),
-                                  program + QStringLiteral("/../Frameworks/gpu")}) {
+                                  program + QStringLiteral("/../Frameworks/gpu"),
+                                  QFileInfo(CudaSetup::folder()).path()}) {
         const QString path = folder + QLatin1Char('/') + name + QLatin1Char('/') + file;
         if (!folder.isEmpty() && QFileInfo::exists(path))
             return QFileInfo(path).absoluteFilePath();
@@ -507,6 +531,11 @@ void OnnxSession::setIntraOpThreads(int threads)
     d->intraOpThreads = threads > 0 ? threads : 0;
 }
 
+void OnnxSession::setPatch(const Patch &patch)
+{
+    d->patch = patch;
+}
+
 int OnnxSession::intraOpThreads() const
 {
     return d->intraOpThreads;
@@ -561,16 +590,25 @@ bool OnnxSession::load(const QString &modelPath, ExecutionProvider requested, QS
         ExecutionProvider active = ExecutionProvider::Cpu;
         QString readError;
         try {
-            d->session = createSession(modelPath, effective, d->intraOpThreads, &active, &reason, &readError);
+            d->session = createSession(modelPath, effective, d->intraOpThreads, &active, &reason, &readError, d->patch);
         } catch (const Ort::Exception &e) {
             if (effective == ExecutionProvider::Cpu)
                 throw;
-            // Most likely the card's memory is taken, by a training run or a chat model.
-            reason = QObject::tr("the graphics card could not take the model: %1")
-                         .arg(QString::fromUtf8(e.what()).section(QLatin1Char('\n'), 0, 0));
-            qWarning("%s", qPrintable(reason));
-            d->session = createSession(modelPath, ExecutionProvider::Cpu, d->intraOpThreads, &active, &reason,
-                                       &readError);
+            // Without the wishes, in case one of them was the reason.
+            try {
+                d->session = createSession(modelPath, effective, d->intraOpThreads, &active, &reason, &readError, d->patch, true);
+                qWarning("%s was started without options: %s", qPrintable(executionProviderDisplayName(effective)), e.what());
+            } catch (const Ort::Exception &) {
+                d->session.reset();
+            }
+            // Else, most likely, the card's memory is taken, by a training run or a chat model.
+            if (!d->session) {
+                reason = QObject::tr("the graphics card could not take the model: %1")
+                             .arg(QString::fromUtf8(e.what()).section(QLatin1Char('\n'), 0, 0));
+                qWarning("%s", qPrintable(reason));
+                d->session = createSession(modelPath, ExecutionProvider::Cpu, d->intraOpThreads, &active, &reason,
+                                           &readError, d->patch);
+            }
         }
         if (!d->session) {
             if (error)
@@ -666,7 +704,7 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
         ExecutionProvider cpuActive = ExecutionProvider::Cpu;
         QString why;
         cpu = createSession(d->path, ExecutionProvider::Cpu, d->intraOpThreads, &cpuActive, &why,
-                            &cpuError);
+                            &cpuError, d->patch);
     } catch (const std::exception &e) {
         cpuError = QString::fromUtf8(e.what());
     }

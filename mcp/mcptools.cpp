@@ -404,6 +404,8 @@ QJsonObject McpTools::frameJson(int frame, bool withShapes) const
                     {QStringLiteral("status"), frameStatusNames().value(int(stored.status()))},
                     {QStringLiteral("boxes_complete"), stored.boxesComplete()},
                     {QStringLiteral("shape_count"), int(shapes.size())}};
+    if (!stored.reviewNote().isEmpty())
+        out.insert(QStringLiteral("review_note"), stored.reviewNote());
     if (!withShapes) {
         if (!stored.texts().isEmpty())
             out.insert(QStringLiteral("text_count"), int(stored.texts().size()));
@@ -477,6 +479,18 @@ QJsonObject McpTools::classesJson() const
             one.insert(QStringLiteral("hindi_name"), label.trainingName(QStringLiteral("hi")));
         if (label.words.translatedPlurals.contains(QStringLiteral("hi")))
             one.insert(QStringLiteral("hindi_plural"), label.words.translatedPlurals.value(QStringLiteral("hi")));
+        if (!label.fields.isEmpty()) {
+            QJsonArray fields;
+            for (const ClassField &field : label.fields) {
+                QJsonObject about{{QStringLiteral("name"), field.name}, {QStringLiteral("kind"), ClassField::kindToString(field.kind)}};
+                if (field.kind == ClassField::Kind::Choice)
+                    about.insert(QStringLiteral("choices"), QJsonArray::fromStringList(field.choices));
+                if (field.mayChange)
+                    about.insert(QStringLiteral("may_change"), true);
+                fields.append(about);
+            }
+            one.insert(QStringLiteral("fields"), fields);
+        }
         classes.append(one);
     }
     return {{QStringLiteral("classes"), classes}};
@@ -516,7 +530,7 @@ QJsonObject McpTools::stateJson() const
     out.insert(QStringLiteral("total_shapes"), project.totalShapeCount());
     out.insert(QStringLiteral("tracks"), project.tracks().trackCount());
     out.insert(QStringLiteral("frames_done"),
-               int(project.framesWithStatus(ReviewStatus::Completed).size()));
+               int(project.framesWithStatus(ReviewStatus::Completed).size() + project.framesWithStatus(ReviewStatus::Checked).size()));
     out.insert(QStringLiteral("frames_with_boxes_complete"),
                int(project.framesWithBoxesComplete().size()));
     const DatasetSplit &split = project.datasetSplit();
@@ -721,8 +735,25 @@ bool McpTools::readShape(const QJsonObject &from, AnnoShape *shape, bool isNew, 
         shape->setText(text);
     }
     const QJsonObject attributes = from.value(QStringLiteral("attributes")).toObject();
-    for (auto it = attributes.begin(); it != attributes.end(); ++it)
-        shape->setAttribute(it.key(), it.value().toVariant());
+    const LabelClass *itsClass = std::as_const(w->project).labelSchema().findClass(shape->labelId());
+    for (auto it = attributes.begin(); it != attributes.end(); ++it) {
+        QVariantMap values = shape->attributes();
+        const ClassField *field = itsClass ? itsClass->field(it.key()) : nullptr;
+        if (it.value().isNull()) {
+            values.remove(field ? field->name : it.key());
+        } else if (field) {
+            const QVariant value = field->accepted(it.value().toVariant());
+            if (!value.isValid()) {
+                return fail(field->kind == ClassField::Kind::Choice
+                                ? QStringLiteral("%1 can be: %2.").arg(field->name, field->choices.join(QStringLiteral(", ")))
+                                : QStringLiteral("%1 needs a value of the kind %2.").arg(field->name, ClassField::kindToString(field->kind)));
+            }
+            values.insert(field->name, value);
+        } else {
+            values.insert(it.key(), it.value().toVariant());
+        }
+        shape->setAttributes(values);
+    }
     return true;
 }
 

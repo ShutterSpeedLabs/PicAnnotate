@@ -62,6 +62,8 @@ private:
     QDoubleSpinBox *m_valSplitSpin;
     QDoubleSpinBox *m_testSplitSpin;
     QCheckBox *m_newSplitCheck;
+    QCheckBox *m_onlyChecked;    // both only where images were reviewed
+    QCheckBox *m_leaveOutNeedsFix;
     bool m_splitChosen = false;   // by the user, or by an earlier export
     quint32 m_splitSeed = 0;      // for a new split: one not used before
     QPushButton *m_exportButton = nullptr;

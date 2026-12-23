@@ -4,15 +4,19 @@
 #include "mcpaccess.h"
 
 #include "../ai/autoannotator.h"
+#include "../ai/autotrackrun.h"
 #include "../ai/bundledmodels.h"
 #include "../ai/clipcontroller.h"
+#include "../ai/cudasetup.h"
 #include "../ai/gputrials.h"
 #include "../ai/graphicscards.h"
 #include "../ai/modeldownload.h"
 #include "../ai/modelmanager.h"
 #include "../ai/onnxsession.h"
+#include "../ai/outlinerun.h"
 #include "../ai/predictioncontroller.h"
 #include "../ai/predictionstore.h"
+#include "../ai/textdetector.h"
 #include "../core/annotationcontroller.h"
 #include "../core/appsettings.h"
 #include "../picannotate.h"
@@ -43,6 +47,8 @@ QJsonObject graphicsCardsJson()
             tried.append(GpuTrials::describe(provider, GpuTrials::result(provider)));
     }
     QJsonObject out{{"cards", cards}, {"tried", tried}, {"being_tried", GpuTrials::instance().isRunning()}};
+    if (CudaSetup::obstacle().isEmpty())
+        out.insert("cuda", "This NVIDIA card would be faster with CUDA, which the user can fetch in Preferences (Get CUDA).");
     if (!GraphicsCards::risk().isEmpty())
         out.insert("warning", GraphicsCards::risk());
     return out;
@@ -66,10 +72,14 @@ void McpTools::addModelTools()
     };
 
     add("run_detection", "Find objects with a model",
-        "Runs the selected YOLO model on frames. Results are predictions, drawn dashed, until accept_predictions; "
-        "accept: true takes them at once. Finds the 80 everyday COCO classes unless a custom model is selected.",
+        "Runs the selected detector on frames, or with find looks for anything you name. Results are predictions, drawn "
+        "dashed, until resolve_predictions; accept: true takes them at once. Without find it knows the 80 everyday COCO "
+        "classes unless a custom model is selected.",
         object({frames("The frames (default: the current one)."), {"all_frames", yes("Every frame.")},
                 {"task", str("Boxes (default) or outlines.", {"boxes", "outlines"})},
+                {"find", list("What to look for, in plain English words, such as forklift or yellow helmet. Needs a model of "
+                              "the task text-detection, see list_models. A few seconds a frame without a graphics card.",
+                              str("Words"), 1, 100)},
                 {"min_score", num("Leave out results below this confidence (default: the app's setting).", 0.01, 1)},
                 {"accept", yes("Turn the results into shapes straight away.")}, wait()}),
         NeedBoth, false, false, Handler([this, predictionsJson](const QJsonObject &args, const McpDone &done) {
@@ -88,7 +98,20 @@ void McpTools::addModelTools()
             }
             const ModelTask before = w->autoAnnotator->task();
             const float threshold = w->autoAnnotator->detectorOptions().confidenceThreshold;
-            w->autoAnnotator->setTask(args.value("task").toString() == "outlines" ? ModelTask::Segmentation : ModelTask::Detection);
+            const bool outlines = args.value("task").toString() == "outlines", byText = args.contains("find");
+            const bool outlinesBefore = w->autoAnnotator->makesOutlines();
+            w->autoAnnotator->setTask(byText ? ModelTask::TextDetection : outlines ? ModelTask::Segmentation : ModelTask::Detection);
+            // A model that finds boxes gets its outlines from SAM.
+            w->autoAnnotator->setMakesOutlines(outlines && (byText || !ModelManager::instance().isUsable(
+                                                                          ModelManager::instance().selectedModelId(ModelTask::Segmentation))));
+            if (w->autoAnnotator->makesOutlines() && !byText)
+                w->autoAnnotator->setTask(ModelTask::Detection);
+            if (byText) {
+                QStringList phrases;
+                for (const QJsonValue &v : args.value("find").toArray())
+                    phrases += TextDetector::phrasesFrom(v.toString());
+                w->autoAnnotator->detectorOptions().phrases = phrases;
+            }
             if (args.contains("min_score")) {
                 w->autoAnnotator->detectorOptions().confidenceThreshold = float(args.value("min_score").toDouble());
                 w->predictionStore->setScoreThreshold(args.value("min_score").toDouble());
@@ -123,10 +146,11 @@ void McpTools::addModelTools()
                 }
                 finishJob(job, out, job->cancelled ? QString() : error);
             }, Qt::QueuedConnection);   // after the window has taken the run in
-            job->cleanup = [this, links, before, threshold] {
+            job->cleanup = [this, links, before, threshold, outlinesBefore] {
                 for (const auto &link : std::as_const(*links))
                     disconnect(link);
                 w->autoAnnotator->setTask(before);
+                w->autoAnnotator->setMakesOutlines(outlinesBefore);
                 w->autoAnnotator->detectorOptions().confidenceThreshold = threshold;
             };
             job->cancel = [this] { w->autoAnnotator->cancel(); };
@@ -253,7 +277,7 @@ void McpTools::addModelTools()
                     state->imageKey = ready ? imageKey : QString();
                 }
                 if (ready)
-                    result = state->segmenter.segment(prompt, 1.5, &problem);
+                    result = state->segmenter.segment(prompt, SamSegmenter::kFineTolerance, &problem);
                 QMetaObject::invokeMethod(qApp, [self, job, result, problem, args, f] {
                     if (!self)
                         return;
@@ -298,6 +322,105 @@ void McpTools::addModelTools()
                     t->finishJob(job, out);
                 });
             });
+        }));
+
+    add("boxes_to_outlines", "Turn boxes into outlines",
+        "SAM traces what is in boxes that are there already, and the boxes become polygons with the same class, id and "
+        "attributes. Boxes that no outline fits stay, and so do locked ones and those of tracks. One undo step.",
+        object({frames("The frames (default: the current one)."), {"all_frames", yes("Every frame.")},
+                {"class", str("Only boxes of this class.")}, {"ids", list("Only these boxes.", str("Id"), 1)}, wait()}),
+        NeedBoth, false, false, Handler([this](const QJsonObject &args, const McpDone &done) {
+            OutlineRun::Selection selection;
+            if (args.value("all_frames").toBool()) {
+                selection.frames = std::as_const(w->project).storedFrames().keys();
+            } else {
+                for (const QJsonValue &v : args.value("frames").toArray({w->project.currentIndex() + 1})) {
+                    if (v.toInt() > w->project.frameCount()) {
+                        done(McpResult::fail(QString("There is no frame %1.").arg(v.toInt())));
+                        return;
+                    }
+                    selection.frames << v.toInt() - 1;
+                }
+            }
+            if (args.contains("class")) {
+                const LabelClass *label = std::as_const(w->project).labelSchema().findClassByName(args.value("class").toString());
+                if (!label) {
+                    done(McpResult::fail("There is no such class."));
+                    return;
+                }
+                selection.classes = {label->id};
+            }
+            for (const QJsonValue &v : args.value("ids").toArray())
+                selection.ids << v.toString();
+            const auto job = startJob("outlines", int(selection.frames.size()));
+            auto links = std::make_shared<QList<QMetaObject::Connection>>();
+            *links << connect(w->outlineRun, &OutlineRun::progress, this, [job](int n, int total, int outlined) {
+                job->done = n;
+                job->total = total;
+                job->message = QString("%1 outline(s) so far").arg(outlined);
+            });
+            *links << connect(w->outlineRun, &OutlineRun::finished, this, [this, job](int outlined, int left, const QString &problem) {
+                finishJob(job, {{"boxes_outlined", outlined}, {"boxes_left", left}}, job->cancelled ? QString() : problem);
+            }, Qt::QueuedConnection);
+            w->runsForAgent = true;
+            job->cleanup = [this, links] {
+                w->runsForAgent = false;
+                for (const auto &link : std::as_const(*links))
+                    disconnect(link);
+            };
+            job->cancel = [this] { w->outlineRun->cancel(); };
+            QString error;
+            if (!w->outlineRun->start(selection, &error))
+                finishJob(job, {}, error);
+            answerWhenDone(job, waitSeconds(args), done);
+        }));
+
+    add("find_tracks", "Find the tracks of a video",
+        "A model looks at every frame, and what it finds is linked into tracks with few keyframes. Objects that have a "
+        "track already are left out. One undo step. Use track_object to follow one box instead.",
+        object({{"find", list("What to look for, in plain words; without it the detector's classes.", str("Words"), 1, 100)},
+                {"classes", list("Only these classes of the detector.", str("Name"), 1)},
+                {"first_frame", whole("From this frame (default: the first).", 1)},
+                {"last_frame", whole("To this frame (default: the last).", 1)},
+                {"min_score", num("Score of a box that counts as sure (default 0.5, with find 0.35).", 0.05, 0.95)},
+                {"min_seconds", num("Leave out what is seen for less (default 0.3).", 0, 60)}, wait()}),
+        NeedBoth, false, false, Handler([this](const QJsonObject &args, const McpDone &done) {
+            AutoTrackRun::Settings settings;
+            for (const QJsonValue &v : args.value("find").toArray())
+                settings.phrases += TextDetector::phrasesFrom(v.toString());
+            if (!settings.phrases.isEmpty())
+                settings.task = ModelTask::TextDetection;
+            for (const QJsonValue &v : args.value("classes").toArray())
+                settings.onlyClasses << v.toString();
+            settings.from = args.value("first_frame").toInt(1) - 1;
+            settings.to = std::min(args.value("last_frame").toInt(w->project.frameCount()), w->project.frameCount()) - 1;
+            settings.score = float(args.value("min_score").toDouble(settings.phrases.isEmpty() ? 0.5 : 0.35));
+            settings.leastSeconds = args.value("min_seconds").toDouble(settings.leastSeconds);
+            const auto job = startJob("tracks", settings.to - settings.from + 1);
+            auto links = std::make_shared<QList<QMetaObject::Connection>>();
+            *links << connect(w->autoTrackRun, &AutoTrackRun::progress, this, [job](int n, int total, int boxes) {
+                job->done = n;
+                job->total = total;
+                job->message = QString("%1 box(es) so far").arg(boxes);
+            });
+            *links << connect(w->autoTrackRun, &AutoTrackRun::finished, this, [this, job](int tracks, int known, const QString &problem) {
+                finishJob(job, {{"tracks_added", tracks}, {"had_a_track_already", known},
+                                {"tracks", std::as_const(w->project).tracks().trackCount()}},
+                          job->cancelled ? QString() : problem);
+            }, Qt::QueuedConnection);
+            w->runsForAgent = true;
+            job->cleanup = [this, links] {
+                w->runsForAgent = false;
+                for (const auto &link : std::as_const(*links))
+                    disconnect(link);
+            };
+            job->cancel = [this] { w->autoTrackRun->cancel(); };
+            QString error;
+            if (!w->autoTrackRun->start(settings, &error)) {
+                w->setModelRunUiActive(false);
+                finishJob(job, {}, error);
+            }
+            answerWhenDone(job, waitSeconds(args), done);
         }));
 
     add("classify_shapes", "Name shapes with CLIP",
@@ -372,7 +495,7 @@ void McpTools::addModelTools()
         }));
 
     add("manage_model", "Choose, add or download a model",
-        "select uses a model for its task; download fetches a catalogue model; locate points a model at a file; "
+        "select uses a model for its task, with its other half where it has one; download fetches a catalogue model; locate points a model at a file; "
         "add registers your own ONNX model; remove takes an added one out of the list (its file stays).",
         object({{"action", str("What to do.", {"select", "download", "locate", "add", "remove"})},
                 {"model_id", str("The model, from list_models. For add: a new id such as my-detector.")},
@@ -410,7 +533,7 @@ void McpTools::addModelTools()
                     done(McpResult::fail(error));
                     return;
                 }
-                manager.setSelectedModelId(spec->task, id);
+                manager.use(id);
             } else if (action == "locate") {
                 manager.setUserPath(id, path);
             } else if (action == "remove") {
@@ -448,7 +571,12 @@ void McpTools::addModelTools()
                     job->done = total > 0 ? int(got * 100 / total) : 0;
                 });
                 connect(download, &ModelDownload::finished, this, [this, job, id](bool ok, const QString &problem) {
-                    finishJob(job, {{"model_id", id}}, ok || job->cancelled ? QString() : problem);
+                    QJsonObject out{{"model_id", id}};
+                    // The other half of an image encoder, without which it is of no use.
+                    const QStringList more = ModelManager::instance().toDownload(id);
+                    if (ok && !more.isEmpty())
+                        out.insert("also_download", more.first());
+                    finishJob(job, out, ok || job->cancelled ? QString() : problem);
                 });
                 job->cancel = [download = QPointer<ModelDownload>(download)] {
                     if (download)

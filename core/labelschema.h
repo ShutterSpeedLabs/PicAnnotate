@@ -33,9 +33,13 @@ public:
     bool setClassAllowedTypes(int id, ShapeTypeFlags allowedTypes);
     bool setClassKeypointTemplate(int id, const QString &templateId);
     bool setClassWords(int id, const ClassWords &words);
+    bool setClassFields(int id, const QVector<ClassField> &fields);
 
     const LabelClass *findClass(int id) const;
     const LabelClass *findClassByName(const QString &name) const;
+    // Also by what it is called in training sets, and by its synonyms: what a model
+    // found as "pedestrian" belongs to the class "ped_01" that is called so.
+    const LabelClass *findClassByAnyName(const QString &name) const;
 
     // Returns the existing class with this name, or creates one. Used by every
     // importer so a dataset's category list merges instead of duplicating.

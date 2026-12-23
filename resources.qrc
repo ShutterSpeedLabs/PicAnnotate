@@ -9,6 +9,7 @@
     </qresource>
     <qresource prefix="/ai">
         <file alias="models.json">resources/ai/models.json</file>
+        <file alias="cuda.json">resources/ai/cuda.json</file>
     </qresource>
     <qresource prefix="/icons">
         <file alias="chevron-left.svg">resources/icons/chevron-left.svg</file>

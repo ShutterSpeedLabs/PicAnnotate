@@ -9,8 +9,10 @@
 #include <QStringListModel>
 #include <QVector>
 
+#include <functional>
 #include <memory>
 
+#include "ai/modelspec.h"
 #include "core/annoshape.h"
 #include "core/project.h"
 #include "io/datasetcheck.h"
@@ -26,6 +28,7 @@ QT_END_NAMESPACE
 class ActionRegistry;
 class AnnotationController;
 class AutoAnnotator;
+class AutoTrackRun;
 class ClipController;
 class LabelPanel;
 class FrameListPanel;
@@ -37,6 +40,10 @@ class ShapeTablePanel;
 class PredictionController;
 class PredictionPanel;
 class PredictionStore;
+class FieldsPanel;
+class OutlineRun;
+class QProgressDialog;
+class ReviewBar;
 class SamController;
 class StatusInfo;
 class TextPanel;
@@ -152,6 +159,8 @@ private slots:
     // ---- model-assisted annotation -----------------------------------------
     void onRunModelOnFrameRequested();
     void onRunModelOnAllFramesRequested();
+    // With what the Predictions panel says.
+    void runModelOn(const QList<int> &frames);
     void onPredictionRunFinished(int framesProcessed, int totalDetections, const QString &error);
     void onPredictionsChangedForFrame(int frameIndex);
     void onAcceptPredictionRequested(int frameIndex, const QString &predictionId);
@@ -296,6 +305,40 @@ private:
     void discardAllDrafts();
     DraftWriter *draftWriter = nullptr;
     QPointer<DraftsDialog> draftsDialog;
+
+    // ---- finding by text, outlines and tracks (picannotate_find.cpp) ----------
+    void setupFindCommands();
+    void showFindByText();
+    // What to look for: what is written in the panel, else the project's classes.
+    QStringList phrasesToFind() const;
+    void makeOutlines();
+    void findTracks();
+    // A run that failed, with the way to the Model Manager when its model is missing.
+    void showModelProblem(const QString &title, const QString &problem, ModelTask task);
+    // The progress window of a run that may not be disturbed.
+    void showRunProgress(const QString &title, const QString &text, int steps, const std::function<void()> &cancel);
+    void moveRunProgress(int done, const QString &text);
+    void closeRunProgress();
+    OutlineRun *outlineRun = nullptr;
+    AutoTrackRun *autoTrackRun = nullptr;
+    QPointer<QProgressDialog> runProgress;
+    bool runsForAgent = false;   // an agent started it: no windows over it
+
+    // ---- checking what is done, and fields of shapes (picannotate_review.cpp) --
+    void setupReviewCommands();
+    bool isWaitingForReview(int frame) const;
+    void updateReviewBar();
+    void setReviewStatus(int frame, ReviewStatus status, const QString &note = QString());
+    // False when the question was cancelled.
+    bool askWhatToFix();
+    void goToNextToReview();
+    void refreshFieldsPanel();
+    void onFieldChanged(const QString &field, const QVariant &value);
+    // On a track it goes for the whole track, unless the field may change on it.
+    void setShapeField(int frame, const QVector<int> &indices, const QString &field, const QVariant &value);
+    ReviewBar *reviewBar = nullptr;
+    QAction *reviewAction = nullptr;
+    FieldsPanel *fieldsPanel = nullptr;
 
     // ---- training, and what came of it (picannotate_ai.cpp) ------------------
     void refreshMediaPanel();

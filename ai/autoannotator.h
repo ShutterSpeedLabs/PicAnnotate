@@ -1,9 +1,8 @@
 #ifndef AUTOANNOTATOR_H
 #define AUTOANNOTATOR_H
 
-#include "inferencetypes.h"
-#include "modelspec.h"
-#include "yolodetector.h"
+#include "detector.h"
+#include "samsegmenter.h"
 
 #include <QList>
 #include <QMetaType>
@@ -13,6 +12,8 @@
 #include <QVector>
 
 #include <opencv2/core.hpp>
+
+#include <memory>
 
 class PredictionStore;
 class Project;
@@ -24,19 +25,19 @@ class QThread;
 Q_DECLARE_METATYPE(cv::Mat)
 Q_DECLARE_METATYPE(Detection)
 Q_DECLARE_METATYPE(QVector<Detection>)
-Q_DECLARE_METATYPE(YoloDetector::Options)
+Q_DECLARE_METATYPE(DetectorOptions)
 Q_DECLARE_METATYPE(ModelSpec)
 
-// Lives on the inference thread and owns the only YoloDetector instance.
+// Lives on the inference thread and owns the detector, and the SAM that traces what it
+// finds when outlines are asked for.
 class DetectionWorker : public QObject
 {
     Q_OBJECT
 public slots:
     // `provider` is an ExecutionProvider.
     void configure(const ModelSpec &spec, const QString &modelPath, const QStringList &classNames,
-                   int provider);
-    void detect(quint64 requestId, int frameIndex, const cv::Mat &image,
-                YoloDetector::Options options);
+                   int provider, const SamSegmenter::Config &outlines);
+    void detect(quint64 requestId, int frameIndex, const cv::Mat &image, const DetectorOptions &options);
     void release();
 
 signals:
@@ -45,17 +46,16 @@ signals:
                   const QString &error);
 
 private:
-    YoloDetector m_detector;
+    std::unique_ptr<Detector> m_detector;
+    SamSegmenter m_outliner;
 };
 
-// Runs the selected detection or segmentation model over one frame or many,
-// writing the results into the PredictionStore.
+// Runs the selected detection, segmentation or find-by-text model over one frame or
+// many, writing the results into the PredictionStore.
 //
-// Frames are decoded on the *main* thread and handed to the worker one at a
-// time. The obvious alternative — let the worker pull frames itself — races on
-// VideoFrameSource, which keeps a single cv::VideoCapture and a seek position
-// that the UI is also using. Decoding is cheap next to inference, so serialising
-// it costs almost nothing and removes the whole class of bug.
+// Frames come from the project's cache, which decodes the next ones in the background,
+// and two are with the worker at a time: with a fast graphics card reading an image
+// takes longer than looking at it, and the card would wait.
 class AutoAnnotator : public QObject
 {
     Q_OBJECT
@@ -65,10 +65,14 @@ public:
 
     bool isRunning() const { return m_running; }
 
-    YoloDetector::Options &detectorOptions() { return m_options; }
-    const YoloDetector::Options &detectorOptions() const { return m_options; }
+    DetectorOptions &detectorOptions() { return m_options; }
+    const DetectorOptions &detectorOptions() const { return m_options; }
 
-    // Detection or Segmentation. Picks which of the two selected models runs.
+    // Whether SAM traces the outline of everything that is found as a box.
+    bool makesOutlines() const { return m_outlines; }
+    void setMakesOutlines(bool outlines) { m_outlines = outlines; }
+
+    // Detection, Segmentation or TextDetection. Picks which of the selected models runs.
     ModelTask task() const { return m_task; }
     void setTask(ModelTask task);
 
@@ -97,7 +101,7 @@ private slots:
 
 private:
     void ensureWorker();
-    void pumpNextFrame();
+    void sendFrames();
     void stop(const QString &error);
 
     // Resolves the model selected for the current task and the class names its
@@ -112,7 +116,8 @@ private:
     DetectionWorker *m_worker = nullptr;
 
     ModelTask m_task = ModelTask::Detection;
-    YoloDetector::Options m_options;
+    DetectorOptions m_options;
+    bool m_outlines = false;
     QString m_activeModelId;
     // Model id, file and class list the worker has loaded. A run reuses the
     // loaded graph only when this matches exactly, so replacing the file or
@@ -120,14 +125,15 @@ private:
     QString m_activeModelKey;
 
     QList<int> m_queue;
-    int m_cursor = 0;
+    int m_sent = 0;     // how many of them went to the worker, or could not be read
+    int m_done = 0;     // how many are finished
     int m_detectionCount = 0;
     bool m_running = false;
     bool m_cancelled = false;
 
-    // Identifies the frame request in flight. A result carrying any other id is
-    // from an aborted run and is dropped.
-    quint64 m_requestId = 0;
+    // The requests in flight, in order. A result that is not the first of them is from
+    // an aborted run and is dropped.
+    QList<quint64> m_inFlight;
     quint64 m_nextRequestId = 1;
 
     // Set while waiting for configure() to come back, so the first frame is not

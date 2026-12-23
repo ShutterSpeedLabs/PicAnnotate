@@ -8,12 +8,13 @@
 # They run on the processor. A graphics card is tested by name only, as old drivers
 # freeze the screen; PICANNOTATE_GPU_DIR is the folder with webgpu/ and cuda/ in it:
 #
-#   tests/run_all.sh inference-webgpu drafts-webgpu       any card
-#   tests/run_all.sh inference-cuda drafts-cuda           NVIDIA
+#   tests/run_all.sh inference-webgpu finders-webgpu drafts-webgpu       any card
+#   tests/run_all.sh inference-cuda finders-cuda drafts-cuda             NVIDIA
 #
 # Where things are, if not in the usual places:
 #   QT_DIR           Qt for this compiler, e.g. ~/Qt/6.11.0/gcc_64
 #   ONNXRUNTIME_DIR  the unpacked ONNX Runtime
+#   PICANNOTATE_MODELS  a folder with models that are not built in: D-FINE, SAM 2.1, ...
 #   PICANNOTATE_FLIR the FLIR ADAS v2 dataset, for the checks on real images
 #   PYTHON           a Python with numpy, pillow, torch and jinja2, for the training scripts
 set -u
@@ -22,7 +23,7 @@ PROJECT="$(dirname "$HERE")"
 BUILD="${PICANNOTATE_TEST_BUILD:-$PROJECT/build/tests}"
 LOGS="$BUILD/logs"
 OUT="$BUILD/out"
-ALL="core roundtrip export questions models datasets canvas window readahead drafts training inference scripts"
+ALL="core roundtrip export questions models datasets canvas window readahead drafts training inference finders scripts"
 
 build=1
 if [ "${1:-}" = "--no-build" ]; then build=0; shift; fi
@@ -83,7 +84,7 @@ start() {
     local name="$1"; shift
     local program="$BUILD/$name/${SUB}test_$name$EXE"
     if [ ! -x "$program" ]; then echo "not built: $program" > "$LOGS/$name.log"; return; fi
-    if [ "$windows" = 1 ] && { [ "$name" = inference ] || [ "$name" = drafts ] || [ "$name" = window ]; }; then
+    if [ "$windows" = 1 ] && { [ "$name" = inference ] || [ "$name" = drafts ] || [ "$name" = window ] || [ "$name" = finders ]; }; then
         # System32 has an onnxruntime.dll of its own, which would be found first. Not
         # cp -u: one of another version may be there, and newer by its date.
         cp "$ONNXRUNTIME_DIR"/lib/*.dll "$(dirname "$program")/"
@@ -117,10 +118,13 @@ done
 wait
 for name in $wanted; do
     case "$name" in
-        window|drafts|training|inference) start "$name" ;;
+        window|drafts|training|inference|finders) start "$name" ;;
         inference-webgpu|inference-cuda)
             card="${name#inference-}"
             start inference "yolo-$card" "sam-$card"; mv "$LOGS/inference.log" "$LOGS/$name.log" ;;
+        finders-webgpu|finders-cuda)
+            card="${name#finders-}"
+            start finders "sam2-$card" "dfine-$card" "text-$card"; mv "$LOGS/finders.log" "$LOGS/$name.log" ;;
         drafts-webgpu|drafts-cuda)
             start drafts "reader-${name#drafts-}"; mv "$LOGS/drafts.log" "$LOGS/$name.log" ;;
         scripts) scripts ;;

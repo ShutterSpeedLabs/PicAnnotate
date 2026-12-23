@@ -9,6 +9,7 @@ The installers contain these works of others, each under its own licence.
 | FFmpeg | LGPL-2.1 or later | <https://ffmpeg.org>; on Linux 7.1.6, built by `tools/package/opencv.sh`; on Windows OpenCV's plug-in, <https://github.com/opencv/opencv_3rdparty> |
 | ONNX Runtime and its WebGPU part | MIT | <https://github.com/microsoft/onnxruntime>; the licences of what it contains are in the folder `licences` |
 | Lucide, the icons | ISC | <https://lucide.dev> |
+| D-FINE S | Apache-2.0 | <https://github.com/Peterande/D-FINE>, converted by <https://huggingface.co/onnx-community/dfine_s_coco-ONNX> |
 | MobileSAM | Apache-2.0 | <https://github.com/ChaoningZhang/MobileSAM> |
 | CLIP ViT-B/32 | MIT | <https://github.com/openai/CLIP>, converted by <https://huggingface.co/Xenova/clip-vit-base-patch32> |
 | PP-OCRv5, the text reader | Apache-2.0 | <https://github.com/PaddlePaddle/PaddleOCR> |

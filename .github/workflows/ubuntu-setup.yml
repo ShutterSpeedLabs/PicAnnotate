@@ -45,11 +45,18 @@ jobs:
           df -h / /mnt
       - name: The setup script, step by step
         run: |
-          for step in packages qt opencv onnx training build app tests; do
+          # The library of NVIDIA's driver, without a card behind it.
+          sudo apt-get install -y -q libnvidia-compute-580 > /dev/null || true
+          for step in packages qt opencv onnx training build app models tests; do
             bash tools/ubuntu/setup.sh --yes "$step" || true
             cat "$PICANNOTATE_HOME/report.txt" >> all-reports.txt
           done
           echo "=========================="; cat all-reports.txt
+          # Only a card can do what is left: anything else that failed is a mistake.
+          unexpected="$(grep -E 'FAILED' all-reports.txt | grep -vE 'PyTorch cannot use the card|do not run on the card|on the card through|(inference|finders|drafts)-(cuda|webgpu)' || true)"
+          if [ -n "$unexpected" ]; then echo "== not expected:"; echo "$unexpected"; exit 1; fi
+          grep -q 'through cuda.*no graphics card for it was found' all-reports.txt || { echo "CUDA did not load as it should."; exit 1; }
+          echo "Everything went as it can without a card."
       - name: Details
         if: always()
         run: |

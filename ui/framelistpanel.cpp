@@ -149,7 +149,12 @@ bool FrameListModel::hasDraftText(int frame) const
 
 FrameListModel::Status FrameListModel::statusOf(int frame) const
 {
-    const bool done = m_project->annotationsAt(frame).status() == ReviewStatus::Completed;
+    const ReviewStatus status = m_project->annotationsAt(frame).status();
+    if (status == ReviewStatus::NeedsFix)
+        return Status::NeedsFix;
+    if (status == ReviewStatus::Checked)
+        return Status::Checked;
+    const bool done = status == ReviewStatus::Completed;
     // Text about the image and its classes count as work on it, as shapes do.
     const bool hasShapes = shapeCount(frame) > 0 || m_project->annotationsAt(frame).hasContent();
     if (done)
@@ -199,9 +204,11 @@ QVariant FrameListModel::data(const QModelIndex &index, int role) const
         static const QIcon inProgress = ActionRegistry::tintedIcon(QStringLiteral("circle-dot"), QColor(0xf0, 0xb9, 0x5a));
         static const QIcon done = ActionRegistry::tintedIcon(QStringLiteral("circle-check"), QColor(0x4c, 0xc2, 0x7a));
         static const QIcon doneEmpty = ActionRegistry::tintedIcon(QStringLiteral("circle-check"), QColor(0x7a, 0x8a, 0x9a));
+        static const QIcon needsFix = ActionRegistry::tintedIcon(QStringLiteral("circle-dot"), QColor(0xf0, 0x5a, 0x5a));
+        static const QIcon checked = ActionRegistry::tintedIcon(QStringLiteral("circle-check"), QColor(0x4f, 0x8c, 0xff));
         static const QIcon predicted = ActionRegistry::tintedIcon(QStringLiteral("sparkles"), QColor(0x4f, 0x8c, 0xff));
         const Status status = statusOf(frame);
-        if (hasPredictions(frame) && status != Status::Done && status != Status::DoneEmpty)
+        if (hasPredictions(frame) && (status == Status::NotStarted || status == Status::InProgress))
             return predicted;
         switch (status) {
         case Status::NotStarted:
@@ -212,6 +219,10 @@ QVariant FrameListModel::data(const QModelIndex &index, int role) const
             return done;
         case Status::DoneEmpty:
             return doneEmpty;
+        case Status::NeedsFix:
+            return needsFix;
+        case Status::Checked:
+            return checked;
         }
         return QVariant();
     }
@@ -229,6 +240,14 @@ QVariant FrameListModel::data(const QModelIndex &index, int role) const
             break;
         case Status::DoneEmpty:
             text = tr("Done: nothing to annotate");
+            break;
+        case Status::NeedsFix:
+            text = tr("Needs fixing");
+            if (!m_project->annotationsAt(frame).reviewNote().isEmpty())
+                text += QStringLiteral(": ") + m_project->annotationsAt(frame).reviewNote();
+            break;
+        case Status::Checked:
+            text = tr("Checked");
             break;
         }
         const int count = shapeCount(frame);
@@ -332,10 +351,24 @@ bool FrameFilterProxy::filterAcceptsRow(int sourceRow, const QModelIndex &) cons
         break;
     case StatusFilter::Done: {
         const S status = model->statusOf(sourceRow);
+        if (status != S::Done && status != S::DoneEmpty && status != S::Checked)
+            return false;
+        break;
+    }
+    case StatusFilter::NotChecked: {
+        const S status = model->statusOf(sourceRow);
         if (status != S::Done && status != S::DoneEmpty)
             return false;
         break;
     }
+    case StatusFilter::NeedsFix:
+        if (model->statusOf(sourceRow) != S::NeedsFix)
+            return false;
+        break;
+    case StatusFilter::Checked:
+        if (model->statusOf(sourceRow) != S::Checked)
+            return false;
+        break;
     case StatusFilter::HasPredictions:
         if (!model->hasPredictions(sourceRow))
             return false;
@@ -381,6 +414,9 @@ FrameListPanel::FrameListPanel(const Project *project, const PredictionStore *pr
     m_statusFilter->addItem(tr("Not started"), static_cast<int>(FrameFilterProxy::StatusFilter::NotStarted));
     m_statusFilter->addItem(tr("In progress"), static_cast<int>(FrameFilterProxy::StatusFilter::InProgress));
     m_statusFilter->addItem(tr("Done"), static_cast<int>(FrameFilterProxy::StatusFilter::Done));
+    m_statusFilter->addItem(tr("Done, not checked"), static_cast<int>(FrameFilterProxy::StatusFilter::NotChecked));
+    m_statusFilter->addItem(tr("Needs fixing"), static_cast<int>(FrameFilterProxy::StatusFilter::NeedsFix));
+    m_statusFilter->addItem(tr("Checked"), static_cast<int>(FrameFilterProxy::StatusFilter::Checked));
     m_statusFilter->addItem(tr("With predictions"),
                             static_cast<int>(FrameFilterProxy::StatusFilter::HasPredictions));
     m_statusFilter->addItem(tr("Boxes not complete"),

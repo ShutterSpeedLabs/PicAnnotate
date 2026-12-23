@@ -1,5 +1,7 @@
+#include "ai/cudasetup.h"
 #include "ai/gputrials.h"
 #include "ai/graphicscards.h"
+#include "ai/modeldownload.h"
 #include "ai/modelmanager.h"
 #include "ai/onnxsession.h"
 #include "mcp/mcphost.h"
@@ -10,6 +12,7 @@
 
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QLocale>
 #include <QSplashScreen>
 #include <QTimer>
@@ -37,6 +40,79 @@ int tellVersion()
     }
     std::printf("models run on: %s\n",
                 executionProviderDisplayName(ModelManager::instance().preferredProvider()).toUtf8().constData());
+    return 0;
+}
+
+// --get-cuda: what "Get CUDA" in Preferences does, for a computer without a screen.
+int getCuda()
+{
+    if (CudaSetup::packages().isEmpty()) {
+        std::printf("%s\n", qPrintable(CudaSetup::obstacle()));
+        return 1;
+    }
+    // Only a word of warning: the card may be put in later.
+    if (const QString why = CudaSetup::obstacle(); !why.isEmpty())
+        std::printf("Note: %s\n", qPrintable(why));
+    CudaSetup &cuda = CudaSetup::instance();
+    qint64 told = -1;
+    QObject::connect(&cuda, &CudaSetup::progress, [&told](qint64 received, qint64 total) {
+        if (total > 0 && received * 20 / total != told) {
+            told = received * 20 / total;
+            std::printf("%lld of %lld MB\n", received / 1000000, total / 1000000);
+            std::fflush(stdout);
+        }
+    });
+    QObject::connect(&cuda, &CudaSetup::finished, [](bool ok, const QString &error) {
+        std::printf("%s\n", ok ? qPrintable(QStringLiteral("CUDA is in ") + CudaSetup::folder()) : qPrintable(error));
+        QCoreApplication::exit(ok ? 0 : 1);
+    });
+    QTimer::singleShot(0, &cuda, &CudaSetup::start);
+    return QCoreApplication::exec();
+}
+
+// --get-model ID...: downloads models of the catalogue, with their other halves, and
+// selects them. For setting up a computer from a script.
+int getModels(const QStringList &wanted)
+{
+    ModelManager &manager = ModelManager::instance();
+    for (const QString &id : wanted) {
+        if (!manager.registry().model(id)) {
+            std::printf("There is no model called %s. The models:\n", qPrintable(id));
+            for (const ModelSpec &spec : manager.registry().allModels()) {
+                if (spec.isDownloadable())
+                    std::printf("  %-28s %5lld MB  %s\n", qPrintable(spec.id), (long long)(spec.totalBytes() / 1000000),
+                                spec.displayName.toUtf8().constData());
+            }
+            return 2;
+        }
+        for (const QString &missing : manager.toDownload(id)) {
+            QString error;
+            ModelDownload *download = manager.startDownload(missing, &error);
+            bool ok = false;
+            if (download) {
+                std::printf("%s: %lld MB\n", qPrintable(missing), (long long)(manager.registry().model(missing)->totalBytes() / 1000000));
+                std::fflush(stdout);
+                QEventLoop loop;
+                QObject::connect(download, &ModelDownload::finished, &loop, [&](bool worked, const QString &why) {
+                    ok = worked;
+                    error = why;
+                    loop.quit();
+                });
+                loop.exec();
+            }
+            if (!ok) {
+                std::printf("%s could not be downloaded: %s\n", qPrintable(missing), qPrintable(error));
+                return 1;
+            }
+        }
+        QString why;
+        if (!manager.isUsable(id, &why)) {
+            std::printf("%s\n", qPrintable(why));
+            return 1;
+        }
+        manager.use(id);
+        std::printf("%s is ready and in use.\n", qPrintable(id));
+    }
     return 0;
 }
 
@@ -70,6 +146,7 @@ int main(int argc, char *argv[])
     // How PicAnnotate starts itself, so that a bad graphics driver ends that process
     // and not this one (see GpuTrials):
     //   --try-gpu webgpu|cuda
+    // And --get-cuda, --get-model, --version: see above.
     bool bridge = false;
     bool headless = false;
     for (int i = 1; i < argc; ++i) {
@@ -80,6 +157,18 @@ int main(int argc, char *argv[])
             QCoreApplication::setOrganizationName("ShutterSpeedLabs");
             QCoreApplication::setApplicationName("PicAnnotate");
             return GpuTrials::run(executionProviderFromString(QString::fromLatin1(argv[i + 1])));
+        }
+        if (qstrcmp(argv[i], "--get-cuda") == 0) {
+            QCoreApplication app(argc, argv);
+            QCoreApplication::setOrganizationName("ShutterSpeedLabs");
+            QCoreApplication::setApplicationName("PicAnnotate");
+            return getCuda();
+        }
+        if (qstrcmp(argv[i], "--get-model") == 0) {
+            QCoreApplication app(argc, argv);
+            QCoreApplication::setOrganizationName("ShutterSpeedLabs");
+            QCoreApplication::setApplicationName("PicAnnotate");
+            return getModels(app.arguments().mid(i + 1));
         }
     }
     if (bridge) {

@@ -6,7 +6,7 @@ compiles that resource file into the executable when it exists; without it the
 app builds as before and looks for models on disk.
 
     python tools/bundle_models.py                 # everything
-    python tools/bundle_models.py --only clip     # one group: clip, reader, yolo, sam, local
+    python tools/bundle_models.py --only clip     # one group: clip, reader, detector, yolo, sam, local
 
 Groups:
   clip   CLIP ViT-B/32 int8 image and text encoders and the tokenizer files,
@@ -14,6 +14,8 @@ Groups:
          resources/ai/models.json.
   reader PP-OCRv5 mobile text finder and the Hindi and English reader with its
          letters, downloaded from Hugging Face and checked in the same way.
+  detector  D-FINE S, a detector under the Apache licence, downloaded from Hugging Face
+         and checked in the same way.
   yolo   Ultralytics YOLOv8 n/s/m, YOLOv8 n/s-seg and YOLO11 n/n-seg, exported
          to ONNX (opset 12, 640x640, simplified), which is what cv::dnn reads.
          Needs `pip install ultralytics`.
@@ -23,6 +25,11 @@ Groups:
          `pip install git+https://github.com/ChaoningZhang/MobileSAM.git`.
   local  NanoTrack (from models/) and the PaliGemma mask encoder (.pgvq, made
          by tools/paligemma_mask_encoder.py), when --pgvq points at it.
+
+    python tools/bundle_models.py --fetch sam2.1-tiny-encoder dfine-s --out FOLDER
+
+downloads models of the catalogue as the program does, into a folder that it and its tests
+look into when PICANNOTATE_MODELS names it.
 
 The yolo and sam groups run PyTorch; use a separate virtual environment.
 Model weights never go into git: only this script and the catalogue do.
@@ -41,6 +48,7 @@ CATALOGUE = ROOT / "resources" / "ai" / "models.json"
 YOLO_MODELS = ["yolov8n", "yolov8s", "yolov8m", "yolo11n",
                "yolov8n-seg", "yolov8s-seg", "yolo11n-seg"]
 CLIP_MODELS = ["clip-vit-b32-image-int8", "clip-vit-b32-text-int8"]
+DETECTOR_MODELS = ["dfine-s"]
 READER_MODELS = ["ppocrv5-text-finder", "ppocrv5-text-reader-devanagari"]
 
 MOBILE_SAM_URL = "https://github.com/ChaoningZhang/MobileSAM/raw/master/weights/mobile_sam.pt"
@@ -89,9 +97,12 @@ def gather_downloads(out, title, model_ids):
     models = catalogue()
     for model_id in model_ids:
         spec = models[model_id]
-        download(spec["url"], out / spec["fileName"], sha256=spec["sha256"])
+        target = out / spec["fileName"]
+        target.parent.mkdir(parents=True, exist_ok=True)
+        download(spec["url"], target, sha256=spec["sha256"])
         for extra in spec.get("extraFiles", []):
-            download(extra["url"], out / extra["fileName"], blob_sha1=extra.get("gitBlobSha1"))
+            download(extra["url"], target.parent / extra["fileName"], sha256=extra.get("sha256"),
+                     blob_sha1=extra.get("gitBlobSha1"))
 
 
 def gather_yolo(out, work):
@@ -213,12 +224,16 @@ def main():
     parser.add_argument("--out", default=str(ROOT / "bundled-models"))
     parser.add_argument("--work", default=None,
                         help="scratch folder for checkpoints (default: <out>/../bundled-models-work)")
-    parser.add_argument("--only", default="clip,reader,yolo,sam,local")
+    parser.add_argument("--only", default="clip,reader,detector,yolo,sam,local")
     parser.add_argument("--pgvq", default=None, help="path to paligemma-mask-encoder.pgvq")
     parser.add_argument("--public", action="store_true",
                         help="leave out models whose licences a program for everyone cannot keep (YOLO, PaliGemma's masks)")
+    parser.add_argument("--fetch", nargs="+", metavar="ID", help="only download these models of the catalogue")
     args = parser.parse_args()
 
+    if args.fetch:
+        gather_downloads(Path(args.out), "Models", args.fetch)
+        return
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     work = Path(args.work) if args.work else out.parent / "bundled-models-work"
@@ -227,6 +242,8 @@ def main():
         gather_downloads(out, "CLIP", CLIP_MODELS)
     if "reader" in groups:
         gather_downloads(out, "Text reader", READER_MODELS)
+    if "detector" in groups:
+        gather_downloads(out, "Detector", DETECTOR_MODELS)
     if "yolo" in groups:
         gather_yolo(out, work)
     if "sam" in groups:
