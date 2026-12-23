@@ -295,7 +295,11 @@ win32: LIBS += -ldwmapi
 
 # Qt 6.11.0 uses an instruction of Apple's chips whose header it does not include, which
 # compilers since Xcode 26 no longer forgive.
-macx: QMAKE_CXXFLAGS += -include arm_acle.h
+macx {
+    # Qt could also build for Intel Macs, but ONNX Runtime no longer does.
+    QMAKE_APPLE_DEVICE_ARCHS = arm64
+    QMAKE_CXXFLAGS += -include arm_acle.h
+}
 
 win32-g++ {
     # MinGW cannot link the MSVC OpenCV below (different C++ ABI); it needs an
