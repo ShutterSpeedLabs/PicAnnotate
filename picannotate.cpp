@@ -697,6 +697,12 @@ void PicAnnotate::setMcpHost(McpHost *host)
 
 PicAnnotate::~PicAnnotate()
 {
+    // The project and the other members go before the panels and the canvas, which still
+    // report as they go: a selection that ends, for one. Nothing may call back into a
+    // window that is half gone.
+    const QList<QObject *> children = findChildren<QObject *>();
+    for (QObject *child : children)
+        child->disconnect(this);
     // An autosave still writing must finish before the window goes away.
     if (autoSavePool)
         autoSavePool->waitForDone();

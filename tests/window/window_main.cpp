@@ -1025,6 +1025,15 @@ int main(int argc, char **argv)
     PicAnnotate w;
     w.show();
     QTest::qWaitForWindowExposed(&w);
+    // The newest part alone, for when it is being worked on.
+    if (app.arguments().contains(QStringLiteral("finds"))) {
+        testFields(w, data.path());
+        testReview(w, data.path());
+        testFindingWindows(w, data.path());
+        testAgentFinds(w, data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
     testWelcomeAndBranding(w);
     CHECK(openFolder(w, data.path() + "/frames"));
     testWelcomeHidesOnOpen(w);
