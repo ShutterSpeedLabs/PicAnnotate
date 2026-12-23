@@ -135,6 +135,12 @@ qmake PicAnnotate.pro ONNXRUNTIME_DIR=../PicAnnotate-deps/onnxruntime ONNXRUNTIM
 - Vulkan on Linux, on GitHub without a card, where the processor plays the card: the right
   results. That is very slow and says nothing about speed.
 
+- The strong models on that simulated Vulkan card: D-FINE X and Grounding DINO at full
+  precision give the processor's results. **SAM 2.1 large does not**: one of its outputs is
+  wrong by far. The program notices that at the first image and uses the processor for it.
+  Whether real cards do the same through Vulkan or Direct3D is not known, and neither is how
+  it is with CUDA. Preferences and the status line say where SAM runs. SAM 2.1 tiny was right
+  on a real card; base+ has not been tried.
 - CUDA without a card, on GitHub: the Ubuntu setup runs from beginning to end, the program
   fetches CUDA by itself on Windows and Linux, all libraries load, and it then says rightly
   that there is no card. The names of the options were compared with the sources of ONNX

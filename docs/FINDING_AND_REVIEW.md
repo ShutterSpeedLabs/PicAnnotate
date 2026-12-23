@@ -41,6 +41,9 @@ closer outlines; its two halves are fetched together:
 | SAM 2.1 base+ | 327 MB | a graphics card |
 | SAM 2.1 large | 910 MB | a strong graphics card |
 
+Outlines by SAM 2.1 large were wrong through Vulkan on a simulated card; the program notices
+that and calculates them on the processor ([details](GRAPHICS_CARDS.md#decided-on-23-december-2026)).
+
 ## Find tracks
 
 **AI > Find Tracks** looks at every frame of a video, or of a folder with the frames of one,
