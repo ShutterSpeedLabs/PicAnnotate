@@ -126,7 +126,7 @@ Market direction in 2026: **SAM 3 concept prompts ("find all <text>" / "find all
 | F4 | **Detector + ByteTrack auto-tracks**: run a detector over a frame range and link into tracks with sparse keyframes + interpolation; tracker runs backward too. | X-AnyLabeling, Supervisely, CVAT | M | **DONE** 2026-12-23 |
 | F5 | **Attributes & tags**: per-class attribute schema (enum/bool/number/text) edited in a side panel; per-track and per-frame attributes; image-level tags/classification. Data model already has a `QVariantMap`. | CVAT, Label Studio, X-AnyLabeling | M | **DONE** 2026-12-23 |
 | F6 | **Review / QA mode**: use the existing (unused) `ReviewStatus` — mark frame done/needs-fix/skip, filter by status, "next unreviewed"; validation rules (min box size, required attributes, keypoint count, no unlabeled shapes) as warnings before export. | Encord, CVAT, Roboflow | M | **DONE** 2026-12-23 |
-| F7 | *(mostly done 2026-12-22, see [Datasets](DATASETS.md); MOT and DOTA are left)* **Formats**: Pascal VOC (stub exists), LabelMe JSON, CVAT XML (images + video tracks), MOT, semantic-mask PNG, DOTA / YOLO-OBB import, COCO RLE; merge-import with label remapping. | most tools | S each | **DO** (VOC, LabelMe, CVAT XML, MOT, YOLO-OBB import) |
+| F7 | **Formats**: Pascal VOC (stub exists), LabelMe JSON, CVAT XML (images + video tracks), MOT, semantic-mask PNG, DOTA / YOLO-OBB import, COCO RLE; merge-import with label remapping. | most tools | S each | **DONE** 2026-12-23 ([Datasets](DATASETS.md)) |
 | F8 | **Dataset stats & health check**: per-class counts, box-size histogram, empty/unvisited frames, tiny/duplicate/out-of-bounds boxes, class imbalance, per-split counts. | CVAT, Roboflow | S | **DONE** (Check Dataset) |
 
 ### Tier 2 — high value, after Tier 1
@@ -167,7 +167,7 @@ Market direction in 2026: **SAM 3 concept prompts ("find all <text>" / "find all
 
 ## 6. Decisions (2026-12-17)
 
-- **Licensing:** non-commercial, may be open-sourced. Licence choice is left open: all code is original (no GPL code copied), and **every model is a separate download**. Nothing is bundled.
+- **Licensing:** non-commercial, may be open-sourced. Licence choice is left open: all code is original (no GPL code copied), and every model was a separate download. Changed since: light models are built in ([which, and their licences](THIRD_PARTY.md)); heavy ones are fetched by the Model Manager.
 - **Hardware:** laptops and workstations equally, on Windows, Linux and Mac, with any maker's graphics card or none ([how](GRAPHICS_CARDS.md)). Light models are the defaults; heavy ones (SAM 3, SAM 2.1-large) are optional, picked by the detected hardware.
 - **Workloads:** detection, segmentation, keypoints/pose and video tracking all matter.
 - **Scope:** all four phases, in order.
