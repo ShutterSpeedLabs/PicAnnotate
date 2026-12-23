@@ -293,15 +293,18 @@ static void testRun()
         CHECK(path == "/v1/chat/completions" && body["model"].toString() == "seer");
         const QString prompt = promptOf(body);
         CHECK(prompt.contains("dashcam"));
-        facts += prompt.contains("2 cars") ? 1 : 0;
+        // What goes wrong on purpose must not hit image 3, whose answers are counted: which
+        // of three requests at once comes first is not the same every time.
+        const bool counted = prompt.contains("2 cars");
+        facts += counted ? 1 : 0;
         if (prompt.contains("Numbered boxes"))
             return {200, FakeServer::chat(R"({"phrases": [{"number": 1, "phrase": "the car on the left"}, {"number": 2, "phrase": "the car on the right"}]})"), 20};
         if (prompt.contains("Hindi")) {
-            if (++broken == 3)
+            if (!counted && ++broken == 3)
                 return {500, R"({"error": {"message": "out of memory"}})", 20};
             return {200, FakeServer::chat(QStringLiteral("{\"caption\": \"एक सड़क\", \"questions\": [{\"question\": \"सड़क कैसी है?\", \"answer\": \"सूखी\"}]}")), 20};
         }
-        if (body["max_tokens"].toInt() < 8000 && ++cut == 1)
+        if (!counted && body["max_tokens"].toInt() < 8000 && ++cut == 1)
             return {200, FakeServer::chat("{\"caption\": \"a very", "length"), 20};
         const bool caption = prompt.contains("\"caption\"");
         return {200, FakeServer::chat(caption ? "{\"caption\": \"A road\", \"questions\": [{\"question\": \"Is it day?\", \"answer\": \"Yes\"}]}"
