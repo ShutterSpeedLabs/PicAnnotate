@@ -114,6 +114,26 @@ CONTROL
     dpkg-deb --root-owner-group --build "$deb" "$OUT/picannotate_${VERSION}_amd64.deb" > deb.log
 }
 
+# Copies into the Mac's bundle what the program, and what was copied before, ask for by
+# "@rpath": OpenCV and ONNX Runtime. macdeployqt sees to Qt only.
+collect_mac() {   # collect_mac PROGRAM FRAMEWORKS
+    local more=1 name from
+    while [ "$more" = 1 ]; do
+        more=0
+        for name in $(otool -L "$1" "$2"/*.dylib 2> /dev/null | sed -n 's#^[[:space:]]*@rpath/\([^/ ]*\.dylib\) .*#\1#p' | sort -u); do
+            [ -e "$2/$name" ] && continue
+            for from in "$OPENCV_DIR/lib" "$DEPS_DIR/onnxruntime/lib"; do
+                if [ -e "$from/$name" ]; then
+                    cp -L "$from/$name" "$2/"
+                    chmod u+w "$2/$name"
+                    more=1
+                    break
+                fi
+            done
+        done
+    done
+}
+
 mac() {
     PROJECT_NATIVE="$PROJECT"
     export PATH="$QT_DIR/bin:$PATH" PKG_CONFIG_PATH="$OPENCV_DIR/lib/pkgconfig"
@@ -121,6 +141,9 @@ mac() {
         QMAKE_MACOSX_DEPLOYMENT_TARGET=14.0 QMAKE_APPLE_DEVICE_ARCHS=arm64
     local app="$BUILD/PicAnnotate.app" library
     licences "$app/Contents/Resources/licences"
+    mkdir -p "$app/Contents/Frameworks"
+    collect_mac "$app/Contents/MacOS/PicAnnotate" "$app/Contents/Frameworks"
+    ls "$app/Contents/Frameworks"
     macdeployqt "$app" "-libpath=$OPENCV_DIR/lib" "-libpath=$DEPS_DIR/onnxruntime/lib" -verbose=1 > deploy.log 2>&1 \
         || { cat deploy.log; exit 1; }
     # Signed by nobody in particular: enough for the chip to run it, not for Apple to
