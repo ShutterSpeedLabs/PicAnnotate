@@ -718,7 +718,11 @@ static void testGpuRules()
     CHECK(hung.state == State::Failed && hung.reason.contains("answer") && !trials.isRunning());
     trials.setCommand(folder.filePath("missing"), {}, 1000);
     trials.start(WebGpu);
-    QCoreApplication::processEvents();
+    // Some systems say at once that there is no such program, others a moment later.
+    QElapsedTimer waited;
+    waited.start();
+    while (trials.isRunning() && waited.elapsed() < 10000)
+        QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents, 100);
     CHECK(!trials.isRunning() && GpuTrials::result(WebGpu).state == State::Failed);
     trials.setCommand(QString(), {}, 1000);
     trials.start(WebGpu);

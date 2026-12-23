@@ -535,6 +535,8 @@ static void testNavigation(PicAnnotate &w)
         for (int v = 0; v < frames; ++v)
             slider->setValue(v);
         CHECK(requested.isEmpty());
+        // However late a busy computer's timer is; and then there must be no second one.
+        CHECK(QTest::qWaitFor([&requested] { return !requested.isEmpty(); }, 5000));
         QTest::qWait(80);
         CHECK(requested.size() == 1 && requested.last().at(0).toInt() == frames - 1);
         slider->setValue(1);
