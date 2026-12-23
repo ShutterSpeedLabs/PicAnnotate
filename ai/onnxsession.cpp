@@ -401,7 +401,7 @@ struct OnnxSession::Private
 #endif
 };
 
-bool OnnxSession::sameResults(const QVector<Tensor> &a, const QVector<Tensor> &b)
+bool OnnxSession::sameResults(const QVector<Tensor> &a, const QVector<Tensor> &b, QString *difference)
 {
     if (a.size() != b.size())
         return false;
@@ -414,6 +414,7 @@ bool OnnxSession::sameResults(const QVector<Tensor> &a, const QVector<Tensor> &b
             return false;
         double range = 0.0;
         double worst = 0.0;
+        double squares = 0.0, offSquares = 0.0;
         for (size_t k = 0; k < y.f32.size(); ++k) {
             // Some graphs fill what they do not use with minus infinity (Grounding DINO).
             // Counted into the range it would let every result pass.
@@ -424,9 +425,17 @@ bool OnnxSession::sameResults(const QVector<Tensor> &a, const QVector<Tensor> &b
             }
             range = std::max(range, double(std::fabs(y.f32[k])));
             worst = std::max(worst, double(std::fabs(x.f32[k] - y.f32[k])));
+            squares += double(y.f32[k]) * y.f32[k];
+            offSquares += std::pow(double(x.f32[k]) - y.f32[k], 2);
         }
-        if (std::isnan(worst) || worst > 0.02 * range + 1e-4)
+        if (std::isnan(worst) || worst > 0.02 * range + 1e-4) {
+            if (difference) {
+                *difference = QStringLiteral("output %1 by up to %2% of its range, by %3% on the whole")
+                                  .arg(i + 1).arg(100.0 * worst / std::max(range, 1e-9), 0, 'g', 3)
+                                  .arg(100.0 * std::sqrt(offSquares / std::max(squares, 1e-18)), 0, 'g', 3);
+            }
             return false;
+        }
     }
     return true;
 }
@@ -784,9 +793,10 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
     }
     const QStringList names = wantedOutputs.isEmpty() ? d->outputNames : wantedOutputs;
     const int logits = int(names.indexOf(QLatin1String("logits"))), boxes = int(names.indexOf(QLatin1String("pred_boxes")));
+    QString difference;
     const bool findsObjects = names.size() == 2 && logits >= 0 && boxes >= 0 && gpu.size() == 2 && reference.size() == 2;
     if (gpuOk && (findsObjects ? sameObjects(gpu.at(logits), gpu.at(boxes), reference.at(logits), reference.at(boxes))
-                               : sameResults(gpu, reference))) {
+                               : sameResults(gpu, reference, &difference))) {
         *outputs = std::move(gpu);
         return true;
     }
@@ -795,6 +805,7 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
     d->active = ExecutionProvider::Cpu;
     d->fallbackReason =
         gpuOk ? QObject::tr("the graphics card gave other results than the processor")
+                    + (difference.isEmpty() ? QString() : QStringLiteral(" (%1)").arg(difference))
               : QObject::tr("the graphics card failed: %1").arg(gpuError.left(300));
     qWarning("%s runs on the CPU: %s", qPrintable(QFileInfo(d->path).fileName()),
              qPrintable(d->fallbackReason));

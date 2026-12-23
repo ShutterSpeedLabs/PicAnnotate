@@ -88,7 +88,8 @@ public:
     // floats within 2% of each output's own range. GPU kernels reorder sums and use
     // faster maths, which moves results by far less than that; wrong results are
     // off by about the whole range.
-    static bool sameResults(const QVector<Tensor> &a, const QVector<Tensor> &b);
+    // `difference` says how far off they are when they do not agree.
+    static bool sameResults(const QVector<Tensor> &a, const QVector<Tensor> &b, QString *difference = nullptr);
     // The same for detectors that give a list of candidates, `logits` [1, N, classes] and
     // `boxes` [1, N, 4]: their order hangs on the last digits of scores that are nearly
     // equal, so it is what they found that has to agree and not the order.

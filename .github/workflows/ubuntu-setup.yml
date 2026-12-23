@@ -6,7 +6,7 @@ name: Ubuntu setup
 on:
   push:
     branches: [master, "feat/**"]
-    paths: ["tools/ubuntu/**", "tools/get_runtime.py", ".github/workflows/ubuntu-setup.yml"]
+    paths: ["tools/ubuntu/**", "tools/get_runtime.py", "ai/onnxsession.*", ".github/workflows/ubuntu-setup.yml"]
   workflow_dispatch:
 
 permissions:

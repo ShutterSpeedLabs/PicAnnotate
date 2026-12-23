@@ -409,7 +409,7 @@ step_tests() {
             bad "the tests on the card through $card"
             tail -30 "$LOGS/tests-$card.log" | sed 's/^/    /' | tee -a "$REPORT"
         fi
-        grep -hE 'ms with|ms/frame|encode|running on' "$BUILD"/tests/logs/*-"$card".log 2> /dev/null | sed 's/^/  /' | tee -a "$REPORT"
+        grep -hE 'ms with|ms/frame|encode|running on|runs on the CPU' "$BUILD"/tests/logs/*-"$card".log 2> /dev/null | sed 's/^/  /' | tee -a "$REPORT"
     done
     unset PICANNOTATE_GPU_DIR
     unset LD_LIBRARY_PATH
