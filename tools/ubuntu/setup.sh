@@ -98,7 +98,10 @@ fetch() {   # fetch URL FILE [SHA256]
 }
 driver_major() { nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 | cut -d. -f1; }
 # Whose card the computer has: nvidia, amd, intel or none. The strongest counts.
+# PICANNOTATE_PRETEND_CARD=nvidia goes through all of its steps on a computer without
+# one, as GitHub does to test this script.
 maker() {
+    if [ -n "${PICANNOTATE_PRETEND_CARD:-}" ]; then echo "$PICANNOTATE_PRETEND_CARD"; return; fi
     if [ -n "$(driver_major)" ]; then echo nvidia; return; fi
     local vendors
     vendors="$(cat /sys/class/drm/card*/device/vendor 2> /dev/null)"
