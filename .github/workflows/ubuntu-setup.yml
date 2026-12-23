@@ -26,6 +26,7 @@ jobs:
           echo "== Linux"; objdump -p linux/gpu/cuda/*.so | grep -E 'NEEDED|RUNPATH|RPATH'
           echo "== Windows"; x86_64-w64-mingw32-objdump -p windows/gpu/cuda/*.dll | grep 'DLL Name'
           echo "== options and names"
+          strings -n 5 linux/gpu/cuda/*.so | grep -E '^[A-Za-z_.]*(arena|gpu_mem|mem_limit|tunable|use_ep_level|device_id|do_copy)[A-Za-z_.]*$' | sort -u | head -40
           strings -n 6 linux/gpu/cuda/*.so | grep -E '^(arena_extend_strategy|cudnn_conv_algo_search|ep\\.cuda|CUDA.*ExecutionProvider|CudaPlugin|kSameAsRequested|HEURISTIC|ORT_DISABLE_TELEMETRY)' | sort -u | head -40
           strings -n 8 linux/gpu/cuda/*.so | grep -E 'lib(cudnn|cublas|cudart|cufft|nvrtc|nvJitLink)[^ ]*\\.so' | sort -u | head -20
 

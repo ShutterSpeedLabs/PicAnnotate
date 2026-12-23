@@ -37,6 +37,38 @@ licences() {   # what belongs to the libraries that go along
     cp "$PROJECT/docs/THIRD_PARTY.md" "$1/"
 }
 
+# ONNX Runtime was built with Microsoft's compiler and needs its C++ runtime, which not
+# every computer has. Microsoft allows to put it beside a program. Visual Studio brings it.
+microsoft_runtime() {   # microsoft_runtime FOLDER
+    local where from
+    where="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath | tr -d '\r')"
+    from="$(find "$(cygpath -u "$where")/VC/Redist/MSVC" -type d -path '*x64/Microsoft.VC*.CRT' ! -path '*onecore*' ! -path '*debug*' | sort | tail -1)"
+    [ -n "$from" ] || { echo "Microsoft's C++ runtime was not found in $where"; exit 1; }
+    echo "Microsoft's C++ runtime from $from"
+    cp "$from"/msvcp140.dll "$from"/msvcp140_1.dll "$from"/msvcp140_atomic_wait.dll "$from"/vcruntime140.dll "$from"/vcruntime140_1.dll "$1/"
+    # The graphics part is looked after from its own folder.
+    cp "$from"/msvcp140_atomic_wait.dll "$1/gpu/webgpu/"
+}
+
+# Every library that is not Windows' own must be in the package: on the computer that makes
+# it, it may just happen to be installed.
+all_there() {   # all_there FOLDER
+    local file name lacking=0
+    while IFS= read -r file; do
+        for name in $(objdump -p "$file" | sed -n 's/.*DLL Name: //p' | tr -d '\r'); do
+            case "$(printf '%s' "$name" | tr 'A-Z' 'a-z')" in
+                msvcp*|vcruntime*|concrt*|vcomp*|lib*|qt6*|onnxruntime*|opencv*)
+                    if [ -z "$(find "$1" "$(dirname "$file")" -maxdepth 1 -iname "$name" | head -1)" ]; then
+                        echo "$(basename "$file") needs $name, which is not in the package"
+                        lacking=1
+                    fi ;;
+            esac
+        done
+    done < <(find "$1" -type f \( -name '*.dll' -o -name '*.exe' \))
+    [ "$lacking" = 0 ] || exit 1
+    echo "Every library that is needed is in the package."
+}
+
 windows() {
     PROJECT_NATIVE="$(cygpath -m "$PROJECT")"
     export PATH="$QT_DIR/bin:$PATH"
@@ -44,6 +76,8 @@ windows() {
         "ONNXRUNTIME_WEBGPU_DIR=$(cygpath -m "$DEPS_DIR/gpu/webgpu")" "OPENCV_MINGW_DIR=$(cygpath -m "$OPENCV_DIR")"
     windeployqt --release --compiler-runtime --no-translations --no-system-d3d-compiler release/PicAnnotate.exe > deploy.log
     licences release/licences
+    microsoft_runtime release
+    all_there release
     # Object files lie in the same folder.
     rm -f release/*.o release/*.h release/*.cpp release/*.a
     ./release/PicAnnotate.exe --version

@@ -17,6 +17,9 @@ The installers contain these works of others, each under its own licence.
 Qt, and FFmpeg on Windows and in the AppImage, are separate library files. You may replace
 them with versions of your own.
 
+The Windows installer also contains Microsoft's Visual C++ runtime, which ONNX Runtime
+needs, under the terms for distributable code of Visual Studio.
+
 The GCC runtime libraries in the Windows installer are under the GPL-3.0 with the GCC
 Runtime Library Exception.
 
