@@ -28,6 +28,7 @@ class OutlineWorker : public QObject
 public slots:
     void configure(const SamSegmenter::Config &config);
     void trace(quint64 requestId, const cv::Mat &image, const QVector<QRectF> &boxes);
+    void release();
 
 signals:
     void configured(bool ok, const QString &error);

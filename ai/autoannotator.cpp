@@ -309,6 +309,14 @@ void AutoAnnotator::cancel()
     // and stops there rather than trying to interrupt an inference mid-call.
 }
 
+void AutoAnnotator::release()
+{
+    if (m_running || !m_worker)
+        return;
+    m_activeModelKey.clear();
+    QMetaObject::invokeMethod(m_worker, "release", Qt::QueuedConnection);
+}
+
 void AutoAnnotator::abort()
 {
     if (!m_running)

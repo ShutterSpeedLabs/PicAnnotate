@@ -2,6 +2,7 @@
 #include "picannotate.h"
 #include "ui_picannotate.h"
 
+#include "ai/autoannotator.h"
 #include "ai/chatserver.h"
 #include "ai/draftwriter.h"
 #include "ai/gputrials.h"
@@ -235,6 +236,7 @@ void PicAnnotate::openTrainWindow()
             // Drafts and a training do not fit on one card: what is being written ends,
             // and the chat model leaves its memory.
             draftWriter->stop();
+            autoAnnotator->release();
             const ChatServer::Settings settings = ChatServer::Settings::saved();
             const QString host = QUrl(settings.url).host();
             if (settings.model.isEmpty() || (host != QLatin1String("localhost") && !host.startsWith(QLatin1String("127.")))) {

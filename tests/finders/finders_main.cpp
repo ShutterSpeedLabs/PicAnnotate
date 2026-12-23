@@ -68,6 +68,19 @@ static bool isHere(const QString &id)
     return false;
 }
 
+// The first of these that is here, from small to large: a workstation has the large ones.
+static QString firstHere(const QStringList &ids)
+{
+    for (const QString &id : ids) {
+        if (ModelManager::instance().isUsable(id))
+            return id;
+    }
+    return isHere(ids.first()) ? ids.first() : QString();
+}
+
+static QString detectorHere() { return firstHere({"dfine-s", "dfine-m", "dfine-x"}); }
+static QString samHere() { return firstHere({"sam2.1-tiny-encoder", "sam2.1-base-plus-encoder", "sam2.1-large-encoder"}); }
+
 // A table with a red ball and a green book-like box, and where they are.
 static cv::Mat table(QRectF *ball, QRectF *box)
 {
@@ -186,12 +199,14 @@ static void testSameResults()
 
 static void testSam2(ExecutionProvider provider = ExecutionProvider::Cpu)
 {
-    std::printf("-- SAM 2.1 tiny (%s)\n", qPrintable(executionProviderDisplayName(provider)));
-    if (!isHere("sam2.1-tiny-encoder") || !isHere("sam2.1-tiny-decoder"))
+    const QString encoder = samHere();
+    std::printf("-- %s (%s)\n", qPrintable(encoder), qPrintable(executionProviderDisplayName(provider)));
+    if (encoder.isEmpty())
         return;
     ModelManager &manager = ModelManager::instance();
-    SamSegmenter::Config config{"sam2.1-tiny-encoder", manager.localPath("sam2.1-tiny-encoder"), "sam2.1-tiny-decoder",
-                                manager.localPath("sam2.1-tiny-decoder"), provider};
+    const QString decoder = manager.registry().model(encoder)->companionId;
+    CHECK(manager.isUsable(decoder));
+    SamSegmenter::Config config{encoder, manager.localPath(encoder), decoder, manager.localPath(decoder), provider};
     SamSegmenter sam;
     QString error;
     CHECK(sam.load(config, &error));
@@ -231,11 +246,12 @@ static void testSam2(ExecutionProvider provider = ExecutionProvider::Cpu)
 
 static void testDfine(ExecutionProvider provider = ExecutionProvider::Cpu)
 {
-    std::printf("-- D-FINE S (%s)\n", qPrintable(executionProviderDisplayName(provider)));
-    if (!isHere("dfine-s"))
+    const QString id = detectorHere();
+    std::printf("-- %s (%s)\n", qPrintable(id), qPrintable(executionProviderDisplayName(provider)));
+    if (id.isEmpty())
         return;
     const ModelManager &manager = ModelManager::instance();
-    const ModelSpec spec = *manager.registry().model("dfine-s");
+    const ModelSpec spec = *manager.registry().model(id);
     CHECK(spec.family == "detr");
     const std::unique_ptr<Detector> detector = Detector::forModel(spec);
     CHECK(dynamic_cast<DetrDetector *>(detector.get()));
@@ -348,12 +364,12 @@ static bool waitFor(Sender *sender, Signal signal)
 static void testRuns()
 {
     std::printf("-- runs over a folder\n");
-    if (!isHere("dfine-s") || !isHere("sam2.1-tiny-encoder"))
+    if (detectorHere().isEmpty() || samHere().isEmpty())
         return;
     ModelManager &manager = ModelManager::instance();
-    manager.setSelectedModelId(ModelTask::Detection, "dfine-s");
-    manager.setSelectedModelId(ModelTask::SamEncoder, "sam2.1-tiny-encoder");
-    manager.setSelectedModelId(ModelTask::SamDecoder, "sam2.1-tiny-decoder");
+    manager.use(detectorHere());
+    manager.use(samHere());   // both halves
+    CHECK(manager.selectedModelId(ModelTask::SamDecoder) == manager.registry().model(samHere())->companionId);
     QTemporaryDir folder;
     QRectF ball, box;
     const cv::Mat image = table(&ball, &box);
@@ -568,9 +584,9 @@ static void testLinking()
 static void testAutoTracks()
 {
     std::printf("-- tracks from a folder of frames\n");
-    if (!isHere("dfine-s"))
+    if (detectorHere().isEmpty())
         return;
-    ModelManager::instance().setSelectedModelId(ModelTask::Detection, "dfine-s");
+    ModelManager::instance().use(detectorHere());
     QTemporaryDir folder;
     QRectF ball, box;
     const cv::Mat image = table(&ball, &box);
@@ -628,13 +644,13 @@ static void testFlirTracks()
     std::printf("-- tracks of FLIR's videos\n");
     const QString root = TestPaths::flir() + "/video_rgb_test";
     QFile file(root + "/coco.json");
-    if (!isHere("dfine-s") || !file.open(QIODevice::ReadOnly))
+    if (detectorHere().isEmpty() || !file.open(QIODevice::ReadOnly))
         return;
     const QJsonObject coco = QJsonDocument::fromJson(file.readAll()).object();
     QMap<int, QString> names;
     for (const QJsonValue &c : coco["categories"].toArray())
         names.insert(c["id"].toInt(), c["name"].toString());
-    ModelManager::instance().setSelectedModelId(ModelTask::Detection, "dfine-s");
+    ModelManager::instance().use(detectorHere());
     for (const char *video : {"FkqCGijjAKpABetZZ", "dvZBYnphN2BwdMKBc"}) {
         QMap<QString, int> images;   // sorted by name, which is by time
         for (const QJsonValue &i : coco["images"].toArray()) {

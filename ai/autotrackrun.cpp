@@ -96,6 +96,7 @@ void AutoTrackRun::onDetected(int, int, const QString &error)
     const int tracks = error.isEmpty() ? addTracks(&known) : 0;
     m_found.clearAll();
     m_running = false;
+    m_detector->release();   // found once and not again soon
     emit finished(tracks, known, error);
 }
 

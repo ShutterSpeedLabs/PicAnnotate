@@ -56,7 +56,8 @@ jobs:
       - name: The setup script, step by step
         run: |
           # The library of NVIDIA's driver, without a card behind it.
-          sudo apt-get install -y -q libnvidia-compute-580 > /dev/null || true
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q libnvidia-compute-580 > /dev/null
           for step in packages qt opencv onnx training build app models tests; do
             bash tools/ubuntu/setup.sh --yes "$step" || true
             cat "$PICANNOTATE_HOME/report.txt" >> all-reports.txt

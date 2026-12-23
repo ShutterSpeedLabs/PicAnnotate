@@ -327,6 +327,8 @@ static void testYolo(const QVector<Frame> &frames)
 
 static void testSam(const QVector<Frame> &frames, ExecutionProvider provider)
 {
+    if (leftOut("mobile-sam-encoder") || leftOut("mobile-sam-decoder"))
+        return;
     std::printf("-- MobileSAM, box prompts from ground truth (%s)\n",
                 qPrintable(executionProviderDisplayName(provider)));
     SamSegmenter sam;
@@ -665,7 +667,7 @@ static void testGpuRules()
     ModelManager &manager = ModelManager::instance();
     OnnxSession session;
     QString error;
-    CHECK(session.load(manager.localPath("mobile-sam-decoder"), ExecutionProvider::WebGpu, &error));
+    CHECK(session.load(manager.localPath("ppocrv5-text-finder"), ExecutionProvider::WebGpu, &error));
     CHECK(session.activeProvider() == ExecutionProvider::Cpu && !session.fallbackReason().isEmpty());
     std::printf("   a broken part: %s\n", qPrintable(session.fallbackReason()));
     place("cuda");

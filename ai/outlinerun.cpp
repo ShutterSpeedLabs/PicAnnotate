@@ -27,6 +27,11 @@ void OutlineWorker::trace(quint64 requestId, const cv::Mat &image, const QVector
     emit traced(requestId, outlines, error);
 }
 
+void OutlineWorker::release()
+{
+    m_segmenter.unload();
+}
+
 OutlineRun::OutlineRun(Project *project, AnnotationController *annotations, QObject *parent)
     : QObject(parent)
     , m_project(project)
@@ -234,5 +239,8 @@ void OutlineRun::stop(const QString &error)
     m_requestId = 0;
     const int changed = apply();
     m_results.clear();
+    // The memory is wanted by others: a training, or the SAM tool with a model of its own.
+    m_loadedKey.clear();
+    QMetaObject::invokeMethod(m_worker, "release", Qt::QueuedConnection);
     emit finished(changed, m_total - changed, error);
 }

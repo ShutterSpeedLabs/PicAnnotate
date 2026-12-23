@@ -228,7 +228,8 @@ jobs:
           program=build/package/release/PicAnnotate.exe
           if [ "$RUNNER_OS" = Linux ]; then
             program=build/package/AppDir/usr/bin/PicAnnotate
-            sudo apt-get install -y -q libnvidia-compute-580 > /dev/null || true   # the driver's own library
+            sudo apt-get update -q > /dev/null
+            sudo apt-get install -y -q libnvidia-compute-580 > /dev/null   # the driver's own library
           fi
           "$program" --get-cuda
           answer="$("$program" --try-gpu cuda | grep '"works"')"

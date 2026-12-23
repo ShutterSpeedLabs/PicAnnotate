@@ -83,6 +83,9 @@ public:
 
     void cancel();
 
+    // Takes the models out of the memory; the next run loads them again.
+    void release();
+
     // Stops now and ignores the frame still being inferred. For when the source
     // changes under a run: that frame's results belong to another image.
     void abort();
