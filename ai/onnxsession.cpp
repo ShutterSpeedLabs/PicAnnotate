@@ -2,26 +2,18 @@
 
 #include "bundledmodels.h"
 
+#include <QCoreApplication>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QLibrary>
+#include <QMutex>
 #include <QObject>
-#include <QSettings>
 
 #ifdef HAVE_ONNXRUNTIME
 
 #include <onnxruntime_cxx_api.h>
-
-#ifdef HAVE_ORT_DIRECTML
-#if defined(__MINGW32__)
-// dml_provider_factory.h includes DirectML.h, whose MSVC-only SAL annotations
-// (_Maybenull_ and others) MinGW cannot parse. The one function used here is a
-// plain C export of onnxruntime.dll, so declare it directly.
-extern "C" OrtStatus *ORT_API_CALL
-OrtSessionOptionsAppendExecutionProvider_DML(OrtSessionOptions *options, int device_id);
-#else
-#include <dml_provider_factory.h>
-#endif
-#endif
 
 #include <algorithm>
 #include <cmath>
@@ -56,56 +48,103 @@ QVector<qint64> toShapeVector(const std::vector<int64_t> &shape)
     return result;
 }
 
+// What ONNX Runtime calls the part for `provider`. The name of its own is given when
+// the library is registered.
+bool isPartFor(ExecutionProvider provider, const char *epName)
+{
+    const QString name = QString::fromUtf8(epName);
+    return name.contains(provider == ExecutionProvider::Cuda ? QLatin1String("cuda") : QLatin1String("webgpu"),
+                         Qt::CaseInsensitive);
+}
+
+// CUDA's part needs NVIDIA's libraries, which may lie beside it. Loading them first
+// spares the user a search path. In any order: whatever still lacks another one is
+// tried again.
+void loadLibrariesBeside(const QString &part)
+{
+    const QFileInfo info(part);
+    QStringList waiting;
+    const QFileInfoList files = info.dir().entryInfoList(QDir::Files);
+    for (const QFileInfo &file : files) {
+        if (file != info && QLibrary::isLibrary(file.fileName()))
+            waiting.append(file.absoluteFilePath());
+    }
+    for (bool more = true; more && !waiting.isEmpty();) {
+        more = waiting.removeIf([](const QString &path) {
+            QLibrary library(path);
+            library.setLoadHints(QLibrary::ExportExternalSymbolsHint);
+            return library.load();   // stays loaded for as long as the program runs
+        }) > 0;
+    }
+}
+
+// The devices of `provider`, after loading its part of ONNX Runtime once. Empty with
+// `why` set when there is none.
+std::vector<Ort::ConstEpDevice> devicesOf(ExecutionProvider provider, QString *why)
+{
+    static QMutex mutex;
+    static QHash<int, QString> registered;   // why not; empty where it went well
+    const QMutexLocker locker(&mutex);
+    if (!registered.contains(int(provider))) {
+        const QString part = OnnxSession::partPath(provider);
+        QString failure;
+        if (part.isEmpty()) {
+            failure = QObject::tr("this copy of PicAnnotate has no part for it");
+        } else {
+            if (provider == ExecutionProvider::Cuda)
+                loadLibrariesBeside(part);
+            try {
+                ortEnv().RegisterExecutionProviderLibrary(executionProviderToString(provider).toUtf8().constData(),
+                                                          toOrtPath(QDir::toNativeSeparators(part)));
+            } catch (const Ort::Exception &e) {
+                failure = QString::fromUtf8(e.what()).section(QLatin1Char('\n'), 0, 0);
+            }
+        }
+        registered.insert(int(provider), failure);
+    }
+    *why = registered.value(int(provider));
+    std::vector<Ort::ConstEpDevice> found;
+    if (!why->isEmpty())
+        return found;
+    for (const Ort::ConstEpDevice &device : ortEnv().GetEpDevices()) {
+        if (isPartFor(provider, device.EpName()) && device.Device().Type() == OrtHardwareDeviceType_GPU)
+            found.push_back(device);
+    }
+    if (found.empty())
+        *why = QObject::tr("no graphics card for it was found, or its driver is missing");
+    return found;
+}
+
 // Adds the requested provider to `options`, returning what was actually
 // registered. A missing provider is not an error: the model still runs, just on
 // the CPU, and the caller reports that rather than refusing to work.
 // `why` says what kept a requested card from being used.
 ExecutionProvider applyProvider(Ort::SessionOptions &options, ExecutionProvider requested, QString *why)
 {
-    Q_UNUSED(why);
-    switch (requested) {
-    case ExecutionProvider::DirectMl:
-#ifdef HAVE_ORT_DIRECTML
-        // DirectML cannot use ORT's memory-pattern planner and needs the
-        // sequential executor; both are hard requirements, not tuning.
-        options.DisableMemPattern();
-        options.SetExecutionMode(ORT_SEQUENTIAL);
-        if (OrtStatus *status = OrtSessionOptionsAppendExecutionProvider_DML(options, 0)) {
-            // Say why: a silent CPU fallback is indistinguishable from a slow GPU.
-            qWarning("DirectML could not be added, using the CPU: %s",
-                     Ort::GetApi().GetErrorMessage(status));
-            // The status is ours to free; dropping it leaked one per load.
-            Ort::GetApi().ReleaseStatus(status);
-        } else {
-            return ExecutionProvider::DirectMl;
-        }
-#endif
-        break;
-
-    case ExecutionProvider::Cuda:
-#ifdef HAVE_ORT_CUDA
-        try {
-            OrtCUDAProviderOptions cudaOptions;
+    if (requested == ExecutionProvider::Cpu)
+        return ExecutionProvider::Cpu;
+    try {
+        const std::vector<Ort::ConstEpDevice> devices = devicesOf(requested, why);
+        if (devices.empty())
+            return ExecutionProvider::Cpu;
+        Ort::KeyValuePairs settings;
+        if (requested == ExecutionProvider::Cuda) {
             // Take memory as it is needed and not in doubling blocks: drafts and
             // training want the same card.
-            cudaOptions.arena_extend_strategy = 1;
+            settings.Add("arena_extend_strategy", "kSameAsRequested");
             // The default tries every way to compute each new image size, which
             // takes seconds: too slow for the text reader, whose sizes vary.
-            cudaOptions.cudnn_conv_algo_search = OrtCudnnConvAlgoSearchHeuristic;
-            options.AppendExecutionProvider_CUDA(cudaOptions);
-            return ExecutionProvider::Cuda;
-        } catch (const Ort::Exception &e) {
-            // No NVIDIA card, or its driver or libraries do not match: the CPU.
-            qWarning("CUDA could not be used, using the CPU: %s", e.what());
-            *why = QObject::tr("CUDA could not be started: %1").arg(QString::fromUtf8(e.what()).section(QLatin1Char('\n'), 0, 0));
+            settings.Add("cudnn_conv_algo_search", "HEURISTIC");
+        } else {
+            // In a laptop with two, not the one that saves power.
+            settings.Add("powerPreference", "high-performance");
         }
-#endif
-        break;
-
-    case ExecutionProvider::Cpu:
-        break;
+        // One device: WebGPU takes no more, and CUDA's first is the fastest card.
+        options.AppendExecutionProvider_V2(ortEnv(), {devices.front()}, settings);
+        return requested;
+    } catch (const Ort::Exception &e) {
+        *why = QString::fromUtf8(e.what()).section(QLatin1Char('\n'), 0, 0);
     }
-
     return ExecutionProvider::Cpu;
 }
 
@@ -134,9 +173,8 @@ std::unique_ptr<Ort::Session> createSession(const QString &modelPath, ExecutionP
     return std::make_unique<Ort::Session>(ortEnv(), nativePath.c_str(), options);
 }
 
-// True when the graph uses ONNX's integer-quantised operators. DirectML runs
-// them badly or not at all on some GPUs (the int8 CLIP image encoder crashes
-// the process on an Intel Iris Xe), and they are made for the CPU anyway.
+// True when the graph uses ONNX's integer-quantised operators. They are made for the
+// CPU, and some graphics drivers end the process over them.
 bool usesIntegerQuantisation(const QString &modelPath)
 {
     QByteArray bytes;
@@ -338,7 +376,7 @@ struct OnnxSession::Private
     ExecutionProvider active = ExecutionProvider::Cpu;
     int intraOpThreads = 0;
     bool loaded = false;
-    // DirectML's first run has been compared with the CPU's (see run()).
+    // The card's first run has been compared with the CPU's (see run()).
     bool gpuChecked = false;
     // Why `active` differs from `requested`, when it does for a reason other
     // than the provider being missing from this runtime.
@@ -366,14 +404,38 @@ OnnxSession::OnnxSession()
 
 OnnxSession::~OnnxSession() = default;
 
-QList<ExecutionProvider> OnnxSession::builtInProviders()
+QString OnnxSession::partPath(ExecutionProvider provider)
+{
+    if (provider == ExecutionProvider::Cpu)
+        return QString();
+    const QString name = provider == ExecutionProvider::Cuda ? QStringLiteral("cuda") : QStringLiteral("webgpu");
+#if defined(Q_OS_WIN)
+    const QString file = QStringLiteral("onnxruntime_providers_%1.dll").arg(name);
+#elif defined(Q_OS_MACOS)
+    const QString file = QStringLiteral("libonnxruntime_providers_%1.dylib").arg(name);
+#else
+    const QString file = QStringLiteral("libonnxruntime_providers_%1.so").arg(name);
+#endif
+    const QString program = QCoreApplication::applicationDirPath();
+    // Beside the program; in a Mac's bundle; or where a developer has it.
+    for (const QString &folder : {qEnvironmentVariable("PICANNOTATE_GPU_DIR"), program + QStringLiteral("/gpu"),
+                                  program + QStringLiteral("/../Frameworks/gpu")}) {
+        const QString path = folder + QLatin1Char('/') + name + QLatin1Char('/') + file;
+        if (!folder.isEmpty() && QFileInfo::exists(path))
+            return QFileInfo(path).absoluteFilePath();
+    }
+    return QString();
+}
+
+QList<ExecutionProvider> OnnxSession::availableProviders()
 {
     QList<ExecutionProvider> providers{ExecutionProvider::Cpu};
-#ifdef HAVE_ORT_DIRECTML
-    providers << ExecutionProvider::DirectMl;
-#endif
-#ifdef HAVE_ORT_CUDA
-    providers << ExecutionProvider::Cuda;
+#ifdef HAVE_ONNXRUNTIME
+    // The faster one first.
+    for (ExecutionProvider provider : {ExecutionProvider::Cuda, ExecutionProvider::WebGpu}) {
+        if (!partPath(provider).isEmpty())
+            providers << provider;
+    }
 #endif
     return providers;
 }
@@ -381,20 +443,6 @@ QList<ExecutionProvider> OnnxSession::builtInProviders()
 bool OnnxSession::isLoaded() const
 {
     return d->loaded;
-}
-
-QString OnnxSession::recordedDirectMlFailure()
-{
-    return QSettings().value(QStringLiteral("ai/directMlFailure")).toString();
-}
-
-void OnnxSession::recordDirectMlFailure(const QString &reason)
-{
-    QSettings settings;
-    if (reason.isEmpty())
-        settings.remove(QStringLiteral("ai/directMlFailure"));
-    else
-        settings.setValue(QStringLiteral("ai/directMlFailure"), reason);
 }
 
 QString OnnxSession::fallbackReason() const
@@ -486,28 +534,17 @@ bool OnnxSession::load(const QString &modelPath, ExecutionProvider requested, QS
         QString reason;
         if (requested != ExecutionProvider::Cpu && usesIntegerQuantisation(modelPath)) {
             effective = ExecutionProvider::Cpu;
-            reason = requested == ExecutionProvider::DirectMl
-                         ? QObject::tr("integer-quantised models run on the CPU: DirectML does not "
-                                       "run them reliably")
-                         : QObject::tr("integer-quantised models are made for the CPU: CUDA would "
-                                       "copy every step back and forth");
-        }
-        const QString earlierFailure = recordedDirectMlFailure();
-        if (effective == ExecutionProvider::DirectMl && !earlierFailure.isEmpty()) {
-            effective = ExecutionProvider::Cpu;
-            reason = QObject::tr("DirectML failed on this PC before (%1). To try it again, for "
-                                 "example after updating the graphics driver, switch to the CPU "
-                                 "and back to DirectML").arg(earlierFailure);
+            reason = QObject::tr("integer-quantised models are made for the processor");
         }
         ExecutionProvider active = ExecutionProvider::Cpu;
         QString readError;
         try {
             d->session = createSession(modelPath, effective, d->intraOpThreads, &active, &reason, &readError);
         } catch (const Ort::Exception &e) {
-            if (effective != ExecutionProvider::Cuda)
+            if (effective == ExecutionProvider::Cpu)
                 throw;
             // Most likely the card's memory is taken, by a training run or a chat model.
-            reason = QObject::tr("the NVIDIA card could not take the model: %1")
+            reason = QObject::tr("the graphics card could not take the model: %1")
                          .arg(QString::fromUtf8(e.what()).section(QLatin1Char('\n'), 0, 0));
             qWarning("%s", qPrintable(reason));
             d->session = createSession(modelPath, ExecutionProvider::Cpu, d->intraOpThreads, &active, &reason,
@@ -587,11 +624,11 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
             *error = QObject::tr("No output buffer was supplied.");
         return false;
     }
-    if (d->active != ExecutionProvider::DirectMl || d->gpuChecked)
+    if (d->active == ExecutionProvider::Cpu || d->gpuChecked)
         return runSession(*d->session, d->outputNames, inputs, wantedOutputs, outputs, error);
 
-    // The first run on the GPU is checked against the CPU, once. Some GPU
-    // drivers fail these graphs outright, and some return wrong numbers with
+    // The first run on the card is checked against the CPU, once for each model.
+    // Some drivers fail these graphs outright, and some return wrong numbers with
     // no error at all (MobileSAM's decoder on an Intel Iris Xe with a 2022
     // driver). Either way the session moves to the CPU for good.
     d->gpuChecked = true;
@@ -630,9 +667,8 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
     d->session = std::move(cpu);
     d->active = ExecutionProvider::Cpu;
     d->fallbackReason =
-        gpuOk ? QObject::tr("DirectML gave different results from the CPU on this GPU")
-              : QObject::tr("DirectML failed on this GPU: %1").arg(gpuError.left(300));
-    recordDirectMlFailure(d->fallbackReason);
+        gpuOk ? QObject::tr("the graphics card gave other results than the processor")
+              : QObject::tr("the graphics card failed: %1").arg(gpuError.left(300));
     qWarning("%s runs on the CPU: %s", qPrintable(QFileInfo(d->path).fileName()),
              qPrintable(d->fallbackReason));
     *outputs = std::move(reference);

@@ -1,5 +1,5 @@
-"""What every training script shares about a run: progress, stopping, going on
-later, and keeping the model's answers so that PicAnnotate can compare them.
+"""What every training script shares about a run: the graphics card, progress, stopping,
+going on later, and keeping the model's answers so that PicAnnotate can compare them.
 
 With --progress a script also prints lines that start with @@ and hold JSON; the
 Train window in PicAnnotate reads them. A file named STOP in the output folder ends
@@ -20,8 +20,58 @@ def add_arguments(p):
     p.add_argument("--progress", action="store_true", help="also print progress for PicAnnotate's Train window")
 
 
+class Card:
+    """What to train on: an NVIDIA card (CUDA), an AMD one (ROCm, which PyTorch calls cuda
+    too), an Intel one (xpu), an Apple chip (mps), or else the processor."""
+
+    def __init__(self, four_bit=False):
+        import torch
+        self.torch = torch
+        xpu, mps = getattr(torch, "xpu", None), getattr(torch.backends, "mps", None)
+        if torch.cuda.is_available():
+            self.kind = "cuda"
+        elif xpu is not None and xpu.is_available():
+            self.kind = "xpu"
+        elif mps is not None and mps.is_available():
+            self.kind = "mps"
+        else:
+            self.kind = "cpu"
+            print("Warning: no graphics card that PyTorch can use was found; this will be very slow.")
+        if four_bit and self.kind == "mps":
+            raise SystemExit("4-bit training is not possible on Apple graphics. Leave out --qlora.")
+
+        module = {"cuda": torch.cuda, "xpu": xpu}.get(self.kind)
+        # Cards from before about 2020 know only the older kind of half precision.
+        self.bf16 = self.kind == "mps" or (module is not None and module.is_bf16_supported())
+        self.dtype = torch.bfloat16 if self.bf16 else torch.float16 if module else torch.float32
+        self.device = self.kind
+        self.device_map = {"cuda": {"": 0}, "xpu": {"": "xpu:0"}, "mps": {"": "mps"}}.get(self.kind)
+        self.name, self.memory = "", 0.0
+        if module is not None:
+            card = module.get_device_properties(0)
+            self.name, self.memory = card.name, round(card.total_memory / 2 ** 30, 1)
+        elif self.kind == "mps":
+            # The chip shares the computer's memory; this is what PyTorch may take of it.
+            self.name = "Apple graphics"
+            self.memory = round(torch.mps.recommended_max_memory() / 2 ** 30, 1)
+
+    def precision(self):
+        """Arguments for TrainingArguments: half precision, where the Trainer can do it."""
+        if self.kind in ("cuda", "xpu"):
+            return {"bf16": True} if self.bf16 else {"fp16": True}
+        return {}
+
+    def used(self):
+        """The most memory taken so far, in GB."""
+        if self.kind == "mps":
+            return self.torch.mps.driver_allocated_memory() / 2 ** 30
+        module = {"cuda": self.torch.cuda, "xpu": getattr(self.torch, "xpu", None)}.get(self.kind)
+        return module.max_memory_allocated() / 2 ** 30 if module else 0.0
+
+
 class Run:
-    def __init__(self, args):
+    def __init__(self, args, card):
+        self.card = card
         self.args = args
         self.output = args.output
         self.stopped = False
@@ -40,12 +90,8 @@ class Run:
 
     def begin(self, model, training, held_out):
         import torch
-        gpu, size = "", 0.0
-        if torch.cuda.is_available():
-            gpu = torch.cuda.get_device_name(0)
-            size = round(torch.cuda.get_device_properties(0).total_memory / 2 ** 30, 1)
-        self.say("begin", model=model, training=training, held_out=held_out, gpu=gpu, gpu_gb=size,
-                 torch=torch.__version__)
+        self.say("begin", model=model, training=training, held_out=held_out, gpu=self.card.name,
+                 gpu_gb=self.card.memory, torch=torch.__version__)
 
     def saving(self):
         """Arguments for TrainingArguments: when checkpoints are kept."""
@@ -82,8 +128,7 @@ class Run:
             def on_log(self, args, state, control, logs=None, **kwargs):
                 if not logs or "loss" not in logs:
                     return
-                import torch
-                used = torch.cuda.max_memory_allocated() / 2 ** 30 if torch.cuda.is_available() else 0.0
+                used = run.card.used()
                 run.say("step", step=state.global_step, steps=state.max_steps, loss=round(float(logs["loss"]), 5),
                         lr=logs.get("learning_rate"), epoch=round(state.epoch or 0.0, 3), gpu_gb=round(used, 2),
                         seconds=round(time.time() - run.started, 1))

@@ -5,10 +5,11 @@
 #   tests/run_all.sh core window     only these
 #   tests/run_all.sh --no-build ...  run what was built before
 #
-# They run on the processor. DirectML is not even compiled in, as it hangs some
-# laptops. The graphics card is tested by name, on a computer with an NVIDIA card:
+# They run on the processor. A graphics card is tested by name only, as old drivers
+# freeze the screen; PICANNOTATE_GPU_DIR is the folder with webgpu/ and cuda/ in it:
 #
-#   tests/run_all.sh inference-cuda drafts-cuda
+#   tests/run_all.sh inference-webgpu drafts-webgpu       any card
+#   tests/run_all.sh inference-cuda drafts-cuda           NVIDIA
 #
 # Where things are, if not in the usual places:
 #   QT_DIR           Qt for this compiler, e.g. ~/Qt/6.11.0/gcc_64
@@ -33,7 +34,7 @@ case "$(uname -s)" in
         windows=1
         QT_DIR="${QT_DIR:-/c/Qt/6.11.0/mingw_64}"
         export PATH="/c/Qt/Tools/mingw1310_64/bin:$QT_DIR/bin:/c/OpenCV/mingw64/x64/mingw/bin:$PATH"
-        ONNXRUNTIME_DIR="${ONNXRUNTIME_DIR:-$(dirname "$PROJECT")/PicAnnotate-deps/onnxruntime-directml-1.24.4}"
+        ONNXRUNTIME_DIR="${ONNXRUNTIME_DIR:-$(dirname "$PROJECT")/PicAnnotate-deps/onnxruntime}"
         MAKE=mingw32-make
         SUB=release/
         EXE=.exe
@@ -49,6 +50,8 @@ case "$(uname -s)" in
         EXE=
         native() { printf '%s' "$1"; }
         export LD_LIBRARY_PATH="$ONNXRUNTIME_DIR/lib:${LD_LIBRARY_PATH:-}"
+        # A Mac calls it so.
+        export DYLD_LIBRARY_PATH="$ONNXRUNTIME_DIR/lib:${OPENCV_DIR:+$OPENCV_DIR/lib:}${DYLD_LIBRARY_PATH:-}"
         ;;
 esac
 export QT_QPA_PLATFORM=offscreen
@@ -59,13 +62,13 @@ done
 [ -n "${PYTHON:-}" ] && export PYTHON="$(native "$PYTHON")"
 # qmake6 where a distribution calls it so.
 QMAKE="$(command -v qmake6 || command -v qmake || true)"
-jobs="${JOBS:-$(nproc 2>/dev/null || echo 4)}"
+jobs="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 
 if [ "$build" = 1 ]; then
     [ -n "$QMAKE" ] || { echo "qmake was not found: set QT_DIR to your Qt folder."; exit 2; }
     echo "Building the tests with $jobs jobs ..."
     cd "$BUILD" || exit 2
-    if ! "$QMAKE" "$(native "$HERE/tests.pro")" CONFIG+=release CONFIG+=no_directml \
+    if ! "$QMAKE" "$(native "$HERE/tests.pro")" CONFIG+=release \
             "ONNXRUNTIME_DIR=$(native "$ONNXRUNTIME_DIR")" > "$LOGS/build.log" 2>&1 \
        || ! "$MAKE" -j"$jobs" >> "$LOGS/build.log" 2>&1; then
         grep -E 'error|undefined|Error' "$LOGS/build.log" | head -30
@@ -81,8 +84,9 @@ start() {
     local program="$BUILD/$name/${SUB}test_$name$EXE"
     if [ ! -x "$program" ]; then echo "not built: $program" > "$LOGS/$name.log"; return; fi
     if [ "$windows" = 1 ] && { [ "$name" = inference ] || [ "$name" = drafts ] || [ "$name" = window ]; }; then
-        # System32 has an onnxruntime.dll of its own, which would be found first.
-        cp -u "$ONNXRUNTIME_DIR"/lib/*.dll "$(dirname "$program")/"
+        # System32 has an onnxruntime.dll of its own, which would be found first. Not
+        # cp -u: one of another version may be there, and newer by its date.
+        cp "$ONNXRUNTIME_DIR"/lib/*.dll "$(dirname "$program")/"
     fi
     # What it wrote the last time would be found and counted.
     [ -d "$OUT/$name" ] && rm -rf "${OUT:?}/$name"
@@ -114,8 +118,11 @@ wait
 for name in $wanted; do
     case "$name" in
         window|drafts|training|inference) start "$name" ;;
-        inference-cuda) start inference yolo-cuda sam-cuda; mv "$LOGS/inference.log" "$LOGS/inference-cuda.log" ;;
-        drafts-cuda) start drafts reader-cuda; mv "$LOGS/drafts.log" "$LOGS/drafts-cuda.log" ;;
+        inference-webgpu|inference-cuda)
+            card="${name#inference-}"
+            start inference "yolo-$card" "sam-$card"; mv "$LOGS/inference.log" "$LOGS/$name.log" ;;
+        drafts-webgpu|drafts-cuda)
+            start drafts "reader-${name#drafts-}"; mv "$LOGS/drafts.log" "$LOGS/$name.log" ;;
         scripts) scripts ;;
     esac
 done

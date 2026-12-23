@@ -4,6 +4,8 @@
 #include "testpaths.h"
 #include "ai/bundledmodels.h"
 #include "ai/clipclassifier.h"
+#include "ai/gputrials.h"
+#include "ai/graphicscards.h"
 #include "ai/modelmanager.h"
 #include "ai/modelregistry.h"
 #include "ai/onnxsession.h"
@@ -15,6 +17,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFile>
 #include <QHash>
 #include <QJsonArray>
@@ -22,12 +25,16 @@
 #include <QJsonObject>
 #include <QMap>
 #include <QResource>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QThread>
 
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/video/tracking.hpp>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 static int g_checks = 0, g_failures = 0;
@@ -41,6 +48,18 @@ static int g_checks = 0, g_failures = 0;
     } while (0)
 
 static const QString kFlir = TestPaths::flir();
+
+// Builds that are given to everyone leave out models whose licences do not allow it, and
+// so may the computer that tests them. Everything else must be there.
+static bool leftOut(const QString &modelId)
+{
+    if (!ModelManager::instance().localPath(modelId).isEmpty())
+        return false;
+    const bool allowed = modelId.startsWith("yolo") || modelId.startsWith("paligemma");
+    CHECK(allowed);
+    std::printf("   %s is not here: left out\n", qPrintable(modelId));
+    return true;
+}
 
 // FLIR category -> COCO class name the models use.
 static const QHash<QString, QString> kToCoco = {
@@ -125,25 +144,28 @@ static void testEmbedding()
     }
     std::printf("   %d files, %.1f MB: %s\n", int(files.size()), total / 1e6,
                 qPrintable(files.join(", ")));
-    CHECK(files.size() == 19);
+    CHECK(files.size() >= 11);   // 19 with YOLO and PaliGemma's masks
     CHECK(allRaw);
     CHECK(zeroCopy);
 
     // The catalogue resolves each bundled model to its built-in copy.
     ModelManager &manager = ModelManager::instance();
-    int resolved = 0;
+    int resolved = 0, there = 0;
     for (const QString &id : {"yolov8n", "yolov8s", "yolov8m", "yolo11n", "yolov8n-seg",
                               "yolov8s-seg", "yolo11n-seg", "mobile-sam-encoder",
                               "mobile-sam-decoder", "clip-vit-b32-image-int8",
                               "clip-vit-b32-text-int8", "paligemma-mask-encoder",
                               "ppocrv5-text-finder", "ppocrv5-text-reader-devanagari"}) {
+        if (leftOut(id))
+            continue;
+        ++there;
         const QString path = manager.localPath(id);
         if (BundledModels::isEmbedded(path) && manager.isAvailable(id))
             ++resolved;
         else
             std::printf("   %s resolves to '%s'\n", qPrintable(id), qPrintable(path));
     }
-    CHECK(resolved == 14);
+    CHECK(resolved == there && there >= 6);
 }
 
 // Pictures for computers without the FLIR photos: bright shapes on a dark ground, each
@@ -169,6 +191,8 @@ static void testYoloSame(const QVector<Frame> &frames, ExecutionProvider provide
                 qPrintable(executionProviderDisplayName(provider)));
     ModelManager &manager = ModelManager::instance();
     for (const QString &id : {"yolov8n", "yolo11n", "yolov8s-seg"}) {
+        if (leftOut(id))
+            continue;
         const ModelSpec *spec = manager.registry().model(id);
         YoloDetector plain, other;
         plain.setProvider(ExecutionProvider::Cpu, true);
@@ -231,6 +255,8 @@ static void testYolo(const QVector<Frame> &frames)
     QMap<QString, double> recallOf;
     for (const QString &id : {"yolov8n", "yolov8s", "yolov8m", "yolo11n", "yolov8n-seg",
                               "yolov8s-seg", "yolo11n-seg"}) {
+        if (leftOut(id))
+            continue;
         const ModelSpec *spec = manager.registry().model(id);
         YoloDetector detector;
         QString error;
@@ -316,8 +342,7 @@ static void testSam(const QVector<Frame> &frames, ExecutionProvider provider)
         return;
     }
     std::printf("   running on: %s\n", qPrintable(executionProviderDisplayName(sam.activeProvider())));
-    if (provider == ExecutionProvider::Cuda)
-        CHECK(sam.activeProvider() == ExecutionProvider::Cuda);
+    CHECK(sam.activeProvider() == provider);
     QVector<double> ious;
     qint64 encodeMs = 0, decodeMs = 0;
     int images = 0;
@@ -560,6 +585,8 @@ static void testNanoTrack()
 static void testPaliGemma()
 {
     std::printf("-- PaliGemma mask encoder from the executable\n");
+    if (leftOut("paligemma-mask-encoder"))
+        return;
     PaliGemmaMaskEncoder encoder;
     QString error;
     CHECK(encoder.load(":/models/paligemma-mask-encoder.pgvq", &error));
@@ -581,51 +608,130 @@ static void testPaliGemma()
     CHECK(wrong == 0);
 }
 
-static void testProviders()
+// Everything about graphics cards that needs none.
+static void testGpuRules()
 {
-    {
-        // Both SAM halves alive at once, as SamSegmenter holds them.
-        OnnxSession encoder, decoder;
-        QString error;
-        const bool e = encoder.load(ModelManager::instance().localPath("mobile-sam-encoder"), ExecutionProvider::DirectMl, &error);
-        std::printf("   together: encoder loaded %d on %s '%s'\n", e,
-                    qPrintable(executionProviderDisplayName(encoder.activeProvider())), qPrintable(error));
-        error.clear();
-        const bool dd = decoder.load(ModelManager::instance().localPath("mobile-sam-decoder"), ExecutionProvider::DirectMl, &error);
-        std::printf("   together: decoder loaded %d on %s '%s' reason '%s'\n", dd,
-                    qPrintable(executionProviderDisplayName(decoder.activeProvider())),
-                    qPrintable(error), qPrintable(decoder.fallbackReason()));
-    }
-    std::printf("-- which provider each ONNX Runtime model gets when DirectML is asked for\n");
-    for (const char *name : {"mobile-sam-encoder", "mobile-sam-decoder", "clip-vit-b32-image-int8",
-                             "clip-vit-b32-text-int8"}) {
-        OnnxSession session;
-        QString error;
-        const bool ok = session.load(ModelManager::instance().localPath(name), ExecutionProvider::DirectMl, &error);
-        std::printf("   %-26s loaded %d, on %s%s\n", name, ok,
-                    qPrintable(executionProviderDisplayName(session.activeProvider())),
-                    session.fallbackReason().isEmpty() ? ""
-                        : qPrintable(QStringLiteral(" (%1)").arg(session.fallbackReason())));
-    }
-}
+    std::printf("-- graphics cards: what is tried, kept and chosen (touches no card)\n");
+    using State = GpuTrial::State;
+    for (const GraphicsCard &card : GraphicsCards::list())
+        std::printf("   this computer has %s\n", qPrintable(card.describe()));
+    const QDate today(2026, 12, 23);
+    const GraphicsCard old{"Old", GraphicsCard::Maker::Intel, "30.0", QDate(2022, 5, 18)};
+    const GraphicsCard recent{"New", GraphicsCard::Maker::Nvidia, "610.1", QDate(2026, 11, 2)};
+    const GraphicsCard undated{"Linux", GraphicsCard::Maker::Amd, "Linux 6.14", QDate()};
+    CHECK(GraphicsCards::risk({old, recent}, today).contains("May 2022"));
+    CHECK(GraphicsCards::risk({recent, undated}, today).isEmpty() && GraphicsCards::risk({}, today).isEmpty());
+    GraphicsCard updated = old;
+    updated.driver = "32.0";
+    CHECK(GraphicsCards::fingerprint({old, recent}) == GraphicsCards::fingerprint({recent, old}));
+    CHECK(GraphicsCards::fingerprint({old}) != GraphicsCards::fingerprint({updated}));
+    CHECK(executionProviderFromString("directml") == ExecutionProvider::WebGpu);   // settings of earlier versions
 
-// A recorded DirectML failure keeps the GPU untouched. Never reaches the GPU:
-// the record is set before the first load.
-static void testDirectMlMemory()
-{
-    std::printf("-- a remembered DirectML failure keeps models on the CPU\n");
+    // What the other process says.
+    const auto read = [](const char *text, bool crashed = false) { return GpuTrials::fromOutput(text, crashed); };
+    CHECK(read("Dawn says hello\n{\"works\":true,\"processor_ms\":900,\"card_ms\":100}\n").state == State::Works);
+    CHECK(read("{\"works\":true,\"processor_ms\":100,\"card_ms\":95}").state == State::Slower);
+    CHECK(read("{\"works\":false,\"reason\":\"no card\"}").reason == "no card");
+    CHECK(read("", true).state == State::Failed && read("", true).reason.contains("driver"));
+    CHECK(read("half a line {", false).state == State::Failed);
+
+    // A folder with a library that is none: there is a part, but it cannot be used.
+    QTemporaryDir folder;
+    const auto place = [&folder](const QString &name) {
+#if defined(Q_OS_WIN)
+        const QString file = "onnxruntime_providers_" + name + ".dll";
+#elif defined(Q_OS_MACOS)
+        const QString file = "libonnxruntime_providers_" + name + ".dylib";
+#else
+        const QString file = "libonnxruntime_providers_" + name + ".so";
+#endif
+        QDir(folder.path()).mkpath(name);
+        QFile out(folder.filePath(name + "/" + file));
+        CHECK(out.open(QIODevice::WriteOnly) && out.write("nothing") > 0);
+    };
+    qputenv("PICANNOTATE_GPU_DIR", QFile::encodeName(folder.path()));
+    CHECK(OnnxSession::availableProviders() == QList<ExecutionProvider>{ExecutionProvider::Cpu});
+    place("webgpu");
+    CHECK(OnnxSession::availableProviders() == QList<ExecutionProvider>({ExecutionProvider::Cpu, ExecutionProvider::WebGpu}));
     ModelManager &manager = ModelManager::instance();
-    OnnxSession::recordDirectMlFailure("test");
     OnnxSession session;
     QString error;
-    CHECK(session.load(manager.localPath("mobile-sam-decoder"), ExecutionProvider::DirectMl, &error));
-    CHECK(session.activeProvider() == ExecutionProvider::Cpu);
-    CHECK(session.fallbackReason().contains("failed on this PC before"));
-    manager.setPreferredProvider(ExecutionProvider::Cpu);
-    CHECK(!OnnxSession::recordedDirectMlFailure().isEmpty());       // picking the CPU keeps it
-    manager.setPreferredProvider(ExecutionProvider::DirectMl);
-    CHECK(OnnxSession::recordedDirectMlFailure().isEmpty());        // picking DirectML clears it
-    manager.setPreferredProvider(ExecutionProvider::Cpu);
+    CHECK(session.load(manager.localPath("mobile-sam-decoder"), ExecutionProvider::WebGpu, &error));
+    CHECK(session.activeProvider() == ExecutionProvider::Cpu && !session.fallbackReason().isEmpty());
+    std::printf("   a broken part: %s\n", qPrintable(session.fallbackReason()));
+    place("cuda");
+
+    // Which one is used, by what is known about each.
+    const auto know = [](ExecutionProvider provider, State state) {
+        GpuTrial trial;
+        trial.state = state;
+        trial.processorMs = 100;
+        trial.cardMs = state == State::Works ? 20 : 120;
+        GpuTrials::record(provider, trial);
+    };
+    const auto Cpu = ExecutionProvider::Cpu, WebGpu = ExecutionProvider::WebGpu, Cuda = ExecutionProvider::Cuda;
+    manager.setProviderChoice("auto");
+    GpuTrials::forget(WebGpu);
+    GpuTrials::forget(Cuda);
+    CHECK(manager.preferredProvider() == Cpu);            // not tried: not touched
+    know(WebGpu, State::Works);
+    CHECK(manager.preferredProvider() == WebGpu);
+    know(Cuda, State::Works);
+    CHECK(manager.preferredProvider() == Cuda);           // the faster one
+    know(Cuda, State::Failed);
+    CHECK(manager.preferredProvider() == WebGpu);
+    know(WebGpu, State::Slower);
+    CHECK(manager.preferredProvider() == Cpu);
+    manager.setProviderChoice("webgpu");
+    CHECK(manager.preferredProvider() == WebGpu);         // asked for, though slower
+    know(WebGpu, State::Interrupted);
+    CHECK(manager.preferredProvider() == Cpu);            // it took the computer down
+    know(WebGpu, State::Works);
+    manager.setProviderChoice("cpu");
+    CHECK(manager.preferredProvider() == Cpu && manager.providerChoice() == "cpu");
+    QSettings().setValue("ai/executionProvider", "nonsense");
+    CHECK(manager.providerChoice() == "auto");
+    QSettings().setValue("ai/gpu/webgpu/cards", "another card");
+    CHECK(GpuTrials::result(WebGpu).state == State::NotTried);   // a new driver: tried again
+
+    // The trial beside the program: one that works, one that crashes, one that hangs.
+    GpuTrials &trials = GpuTrials::instance();
+    int changes = 0;
+    QObject::connect(&manager, &ModelManager::preferredProviderChanged, &manager, [&changes] { ++changes; });
+    const auto tryWith = [&trials](const char *behaviour, int limit) {
+        trials.setCommand(QCoreApplication::applicationFilePath(), {"--stand-in", behaviour}, limit);
+        QEventLoop loop;
+        QObject::connect(&trials, &GpuTrials::finished, &loop, &QEventLoop::quit);
+        trials.start(ExecutionProvider::WebGpu);
+        CHECK(trials.isRunning() && GpuTrials::result(ExecutionProvider::WebGpu).state == GpuTrial::State::Interrupted);
+        loop.exec();
+        const GpuTrial trial = GpuTrials::result(ExecutionProvider::WebGpu);
+        std::printf("   %s: %s\n", behaviour, qPrintable(GpuTrials::describe(ExecutionProvider::WebGpu, trial)));
+        return trial;
+    };
+    manager.setProviderChoice("auto");
+    CHECK(tryWith("works", 20000).state == State::Works && manager.preferredProvider() == WebGpu && changes == 1);
+    CHECK(tryWith("crashes", 20000).state == State::Failed && manager.preferredProvider() == Cpu && changes == 2);
+    const GpuTrial hung = tryWith("hangs", 1500);
+    CHECK(hung.state == State::Failed && hung.reason.contains("answer") && !trials.isRunning());
+    trials.setCommand(folder.filePath("missing"), {}, 1000);
+    trials.start(WebGpu);
+    QCoreApplication::processEvents();
+    CHECK(!trials.isRunning() && GpuTrials::result(WebGpu).state == State::Failed);
+    trials.setCommand(QString(), {}, 1000);
+    trials.start(WebGpu);
+    CHECK(!trials.isRunning());   // nothing to start it with
+
+    GpuTrials::forget(WebGpu);
+    GpuTrials::forget(Cuda);
+    qunsetenv("PICANNOTATE_GPU_DIR");
+}
+
+// The trial as the other process does it, with the processor in the card's place.
+static void testTrialItself()
+{
+    std::printf("-- the trial of a card, on the processor: ");
+    CHECK(GpuTrials::run(ExecutionProvider::Cpu) == 0);
 }
 
 int main(int argc, char **argv)
@@ -635,27 +741,39 @@ int main(int argc, char **argv)
     QCoreApplication::setOrganizationName("PicAnnotateTest");
     QCoreApplication::setApplicationName("mt");
 
+    // In place of the process that tries a card; see testGpuRules().
+    if (app.arguments().value(1) == "--stand-in") {
+        const QString behaviour = app.arguments().value(2);
+        if (behaviour == "works")
+            std::printf("a library's own line\n{\"works\":true,\"processor_ms\":300,\"card_ms\":50}\n");
+        else if (behaviour == "hangs")
+            QThread::sleep(60);
+        else
+            std::_Exit(3);
+        return 0;
+    }
+
     // Tests to run: all by default, or the names given on the command line.
     QStringList wanted = app.arguments().mid(1);
     const auto want = [&wanted](const char *name) {
-        // DirectML hangs the GPU on some PCs: those tests run only by name.
-        const bool usesGpu = QLatin1String(name).endsWith(QLatin1String("-dml"))
-                             || QLatin1String(name).endsWith(QLatin1String("-cuda"))
-                             || QLatin1String(name) == QLatin1String("providers");
+        // Old drivers freeze the screen: tests that use a card run only by name.
+        const bool usesGpu = QLatin1String(name).endsWith(QLatin1String("-webgpu"))
+                             || QLatin1String(name).endsWith(QLatin1String("-cuda"));
         return wanted.contains(QLatin1String(name)) || (wanted.isEmpty() && !usesGpu);
     };
     const QVector<Frame> frames = pickFrames(loadFlir("images_rgb_val", false), 40);
-    if (want("providers")) testProviders();
-    if (want("dml-memory")) testDirectMlMemory();
+    if (want("gpu-rules")) testGpuRules();
+    if (want("trial")) testTrialItself();
     if (want("embed")) testEmbedding();
     if (want("yolo")) testYolo(frames);
     if (want("yolo-ort")) testYoloSame(frames, ExecutionProvider::Cpu);
+    if (want("yolo-webgpu")) testYoloSame(frames, ExecutionProvider::WebGpu);
     if (want("yolo-cuda")) testYoloSame(frames, ExecutionProvider::Cuda);
     if (want("sam")) testSam(frames, ExecutionProvider::Cpu);
-    if (want("sam-dml")) testSam(frames, ExecutionProvider::DirectMl);
+    if (want("sam-webgpu")) testSam(frames, ExecutionProvider::WebGpu);
     if (want("sam-cuda")) testSam(frames, ExecutionProvider::Cuda);
     if (want("clip")) testClip(frames, ExecutionProvider::Cpu);
-    if (want("clip-dml")) testClip(frames, ExecutionProvider::DirectMl);
+    if (want("clip-webgpu")) testClip(frames, ExecutionProvider::WebGpu);
     if (want("clip-cuda")) testClip(frames, ExecutionProvider::Cuda);
     if (want("track")) testNanoTrack();
     if (want("paligemma")) testPaliGemma();

@@ -18,7 +18,7 @@ void SamWorker::encode(quint64 encodeId, const cv::Mat &image)
 {
     QString error;
     const bool ok = m_segmenter.setImage(image, &error);
-    // The encoder may have left DirectML for the CPU on its first run (see
+    // The encoder may have left the graphics card for the CPU on its first run (see
     // OnnxSession::run()), so say where it ran.
     emit encoded(encodeId, ok, error, static_cast<int>(m_segmenter.activeProvider()));
 }

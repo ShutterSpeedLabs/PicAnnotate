@@ -21,14 +21,14 @@ SIDE = os.path.dirname(ROOT)
 ZIG = os.environ.get("ZIG", SIDE + "/PicAnnotate-models/ziglang/ziglang/zig.exe")
 QT = os.environ.get("QT_DIR", "C:/Qt/6.11.0/mingw_64") + "/include"
 OPENCV = os.environ.get("OPENCV_MINGW_DIR", "C:/OpenCV/mingw64") + "/include"
-ORT = os.environ.get("ONNXRUNTIME_DIR", SIDE + "/PicAnnotate-deps/onnxruntime-directml-1.24.4") + "/include"
+ORT = os.environ.get("ONNXRUNTIME_DIR", SIDE + "/PicAnnotate-deps/onnxruntime") + "/include"
 
 
 def flags():
     # There may be several builds, and old ones lack what is new in the window.
     form = sorted(glob.glob(ROOT + "/build/**/ui_picannotate.h", recursive=True), key=os.path.getmtime, reverse=True)
     yield from ("c++", "-target", "x86_64-linux-gnu.2.39", "-std=c++17", "-fsyntax-only", "-w", "-fPIC")
-    for name in ("QT_CORE_LIB", "QT_GUI_LIB", "QT_WIDGETS_LIB", "QT_NO_DEBUG", "HAVE_ONNXRUNTIME", "HAVE_ORT_CUDA",
+    for name in ("QT_CORE_LIB", "QT_GUI_LIB", "QT_WIDGETS_LIB", "QT_NO_DEBUG", "HAVE_ONNXRUNTIME",
                  'APP_VERSION="0"', 'TEST_PROJECT_DIR="/x"'):
         yield "-D" + name
     for folder in [ROOT, ROOT + "/tests"] + [os.path.dirname(f) for f in form[:1]]:

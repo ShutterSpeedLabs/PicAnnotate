@@ -8,6 +8,7 @@ class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
 class QSpinBox;
+class RunOnWidget;
 
 // The settings that were previously either hardcoded or only reachable from
 // inside another dialog.
@@ -42,8 +43,7 @@ private:
     QDoubleSpinBox *m_confidence;
     QDoubleSpinBox *m_nms;
 
-    QComboBox *m_provider;
-    QLabel *m_providerNote;
+    RunOnWidget *m_runOn;
 };
 
 #endif // PREFERENCESDIALOG_H

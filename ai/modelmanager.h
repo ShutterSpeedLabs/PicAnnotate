@@ -43,6 +43,7 @@ public:
     // Where downloads land: a writable per-user location, so the app does not
     // need to be installed somewhere writable to fetch a model.
     static QString downloadDirectory();
+    static QString programDirectory();   // that came with the program
 
     // Pins a model to a file the user chose by hand. Takes priority over both
     // search directories, which is how a custom re-export shadows a stock model.
@@ -62,8 +63,14 @@ public:
     // build. Both halves are reported separately so the reason can be shown.
     bool isUsable(const QString &modelId, QString *reason = nullptr) const;
 
+    // Where the user wants models to run: "auto", or the name of a provider.
+    QString providerChoice() const;
+    // Asking for a card that has not been tried yet has it tried first.
+    void setProviderChoice(const QString &choice);
+    // Where they do run: a card only after it was found to work (see GpuTrials).
     ExecutionProvider preferredProvider() const;
-    void setPreferredProvider(ExecutionProvider provider);
+    // Tries the cards that automatic choice could use. Once the window is there.
+    void tryGraphicsCards();
 
     // ---- the model chosen for each job --------------------------------------
 
@@ -92,7 +99,9 @@ signals:
 
 private:
     ModelManager();
+    void providerMayHaveChanged();
 
+    ExecutionProvider m_provider = ExecutionProvider::Cpu;   // as last told to others
     QString settingsKeyForPath(const QString &modelId) const;
     QString settingsKeyForSelection(ModelTask task) const;
 

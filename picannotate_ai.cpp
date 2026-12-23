@@ -4,6 +4,8 @@
 
 #include "ai/chatserver.h"
 #include "ai/draftwriter.h"
+#include "ai/gputrials.h"
+#include "ai/modelmanager.h"
 #include "ai/predictionstore.h"
 #include "core/annotationcontroller.h"
 #include "ui/annotationgraphicsview.h"
@@ -26,6 +28,16 @@
 void PicAnnotate::setupAiCommands()
 {
     draftWriter = new DraftWriter(&project, annotations, this);
+
+    connect(&GpuTrials::instance(), &GpuTrials::finished, this, [this](ExecutionProvider provider) {
+        const GpuTrial trial = GpuTrials::result(provider);
+        // What does not work is said in Preferences; only good news is worth a line here.
+        if (trial.state == GpuTrial::State::Works)
+            statusBar()->showMessage(GpuTrials::describe(provider, trial), 8000);
+    });
+    connect(&ModelManager::instance(), &ModelManager::preferredProviderChanged, this, &PicAnnotate::updateModelStatus);
+    // After the window is there and quiet: a card is tried beside the program.
+    QTimer::singleShot(4000, this, [] { ModelManager::instance().tryGraphicsCards(); });
 
     const auto command = [this](const QString &text, const char *name, const QString &tip, auto handler) {
         auto *action = new QAction(text, this);

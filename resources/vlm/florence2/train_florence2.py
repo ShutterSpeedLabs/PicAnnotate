@@ -131,15 +131,12 @@ def main():
     args = parse_args()
     from transformers import AutoProcessor, Florence2ForConditionalGeneration, Trainer, TrainingArguments
 
-    cuda = torch.cuda.is_available()
-    device = "cuda" if cuda else "cpu"
-    if not cuda:
-        print("Warning: no CUDA GPU found; this will be slow.")
+    card = vlm_run.Card()
     source = args.output if args.eval_only else args.model
     processor = AutoProcessor.from_pretrained(source)
     # The weights are trained themselves, so they stay in full precision; only the
-    # arithmetic is done in bf16.
-    model = Florence2ForConditionalGeneration.from_pretrained(source, dtype=torch.float32).to(device)
+    # arithmetic is done in half precision.
+    model = Florence2ForConditionalGeneration.from_pretrained(source, dtype=torch.float32).to(card.device)
 
     train = read_jsonl(os.path.join(args.data, "train.jsonl"))
     held_out = read_jsonl(os.path.join(args.data, args.eval_split + ".jsonl"))
@@ -152,7 +149,7 @@ def main():
         print(f"{len(train) - len(kept)} samples left out: their answers are longer than {longest} tokens")
     train, held_out = kept, [s for s in held_out if fits(s)]
     print(f"{len(train)} training and {len(held_out)} {args.eval_split} samples")
-    run = vlm_run.Run(args)
+    run = vlm_run.Run(args, card)
     run.begin(args.model, len(train), len(held_out))
 
     if not args.eval_only:
@@ -173,7 +170,7 @@ def main():
                 output_dir=args.output, num_train_epochs=args.epochs, max_steps=args.steps,
                 per_device_train_batch_size=args.batch, gradient_accumulation_steps=args.grad_accum,
                 learning_rate=args.lr, warmup_steps=0.03, lr_scheduler_type="cosine", weight_decay=0.0,
-                bf16=cuda, logging_steps=min(10, max(1, args.steps // 5)) if args.steps > 0 else 10, **run.saving(),
+                **card.precision(), logging_steps=min(10, max(1, args.steps // 5)) if args.steps > 0 else 10, **run.saving(),
                 remove_unused_columns=False, dataloader_pin_memory=False, report_to="none"),
             callbacks=[run.callback()])
         trainer.train(resume_from_checkpoint=run.checkpoint())
@@ -190,7 +187,7 @@ def main():
         held_out = held_out[:args.eval_samples]
         print(f"Scoring {len(held_out)} {args.eval_split} samples ...")
         with run.answers(args.eval_split) as answers:
-            scores = evaluate(model, processor, args.data, held_out, device, answers)
+            scores = evaluate(model, processor, args.data, held_out, card.device, answers)
         run.end(scores)
     else:
         print(f"Nothing to score: the export has no {args.eval_split}.jsonl.")

@@ -1,3 +1,5 @@
+#include "ai/gputrials.h"
+#include "ai/graphicscards.h"
 #include "ai/modelmanager.h"
 #include "ai/onnxsession.h"
 #include "mcp/mcphost.h"
@@ -21,28 +23,20 @@
 
 namespace {
 
-// --version: what this build is and where models can really run. The workstation's
-// setup script asks, so it tries the card with the smallest model built in.
+// --version: what this build is, which graphics cards the computer has, and what came
+// of trying them. Touches no card.
 int tellVersion()
 {
     std::printf("PicAnnotate %s, Qt %s, OpenCV %s, ONNX Runtime %s\n", qPrintable(Branding::version()), qVersion(),
                 CV_VERSION, qPrintable(ModelManager::onnxRuntimeVersion()));
-    for (ExecutionProvider provider : OnnxSession::builtInProviders()) {
-        const QByteArray name = executionProviderDisplayName(provider).toUtf8();
-        if (provider != ExecutionProvider::Cuda) {
-            std::printf("%s: built in\n", name.constData());
-            continue;
-        }
-        const QString model = ModelManager::instance().localPath(QStringLiteral("ppocrv5-text-finder"));
-        OnnxSession session;
-        QString error;
-        if (model.isEmpty())
-            std::printf("%s: built in; not tried, as there is no model to try it with\n", name.constData());
-        else if (session.load(model, provider, &error) && session.activeProvider() == provider)
-            std::printf("%s: works\n", name.constData());
-        else
-            std::printf("%s: does not work: %s\n", name.constData(), qPrintable(error + session.fallbackReason()));
+    for (const GraphicsCard &card : GraphicsCards::list())
+        std::printf("card: %s\n", card.describe().toUtf8().constData());
+    for (ExecutionProvider provider : OnnxSession::availableProviders()) {
+        if (provider != ExecutionProvider::Cpu)
+            std::printf("%s\n", GpuTrials::describe(provider, GpuTrials::result(provider)).toUtf8().constData());
     }
+    std::printf("models run on: %s\n",
+                executionProviderDisplayName(ModelManager::instance().preferredProvider()).toUtf8().constData());
     return 0;
 }
 
@@ -71,11 +65,20 @@ int main(int argc, char *argv[])
     // How agents start PicAnnotate (see docs/AGENTS_MCP.md):
     //   --mcp-stdio     passes messages between the agent and the open window
     //   --mcp-headless  serves the agent from this process, with no window
+    // How PicAnnotate starts itself, so that a bad graphics driver ends that process
+    // and not this one (see GpuTrials):
+    //   --try-gpu webgpu|cuda
     bool bridge = false;
     bool headless = false;
     for (int i = 1; i < argc; ++i) {
         bridge = bridge || qstrcmp(argv[i], "--mcp-stdio") == 0;
         headless = headless || qstrcmp(argv[i], "--mcp-headless") == 0;
+        if (qstrcmp(argv[i], "--try-gpu") == 0 && i + 1 < argc) {
+            QCoreApplication app(argc, argv);
+            QCoreApplication::setOrganizationName("ShutterSpeedLabs");
+            QCoreApplication::setApplicationName("PicAnnotate");
+            return GpuTrials::run(executionProviderFromString(QString::fromLatin1(argv[i + 1])));
+        }
     }
     if (bridge) {
         QCoreApplication app(argc, argv);
@@ -106,6 +109,9 @@ int main(int argc, char *argv[])
     if (a.arguments().contains(QStringLiteral("--version")))
         return tellVersion();
 
+    // Only the program itself can try a card; a test would start its tests again.
+    GpuTrials::instance().setCommand(QCoreApplication::applicationFilePath(), {}, 120000);
+
     // Before any widget exists, so nothing is created with the default palette.
     Theme::apply(a);
 
@@ -122,6 +128,7 @@ int main(int argc, char *argv[])
         PicAnnotate w;
         w.resize(1600, 1000);
         w.show();   // onto nothing, but everything is laid out and can be drawn
+        ModelManager::instance().tryGraphicsCards();
         McpHost host(&w, true);
         McpStdio stdio;
         serveStdio(host.server(), &stdio);

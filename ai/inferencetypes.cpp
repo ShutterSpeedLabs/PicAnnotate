@@ -5,7 +5,7 @@
 QString executionProviderToString(ExecutionProvider provider)
 {
     switch (provider) {
-    case ExecutionProvider::DirectMl: return QStringLiteral("directml");
+    case ExecutionProvider::WebGpu:   return QStringLiteral("webgpu");
     case ExecutionProvider::Cuda:     return QStringLiteral("cuda");
     case ExecutionProvider::Cpu:      break;
     }
@@ -15,18 +15,19 @@ QString executionProviderToString(ExecutionProvider provider)
 QString executionProviderDisplayName(ExecutionProvider provider)
 {
     switch (provider) {
-    case ExecutionProvider::DirectMl: return QObject::tr("DirectML (GPU)");
-    case ExecutionProvider::Cuda:     return QObject::tr("CUDA (NVIDIA GPU)");
+    case ExecutionProvider::WebGpu:   return QObject::tr("Graphics card");
+    case ExecutionProvider::Cuda:     return QObject::tr("NVIDIA card (CUDA)");
     case ExecutionProvider::Cpu:      break;
     }
-    return QObject::tr("CPU");
+    return QObject::tr("Processor");
 }
 
 ExecutionProvider executionProviderFromString(const QString &s)
 {
     const QString key = s.trimmed().toLower();
-    if (key == QLatin1String("directml") || key == QLatin1String("dml"))
-        return ExecutionProvider::DirectMl;
+    // DirectML did this until ONNX Runtime 1.24.
+    if (key == QLatin1String("webgpu") || key == QLatin1String("directml"))
+        return ExecutionProvider::WebGpu;
     if (key == QLatin1String("cuda"))
         return ExecutionProvider::Cuda;
     return ExecutionProvider::Cpu;

@@ -23,6 +23,8 @@ SOURCES += \
     $$PWD/ai/cliptokenizer.cpp \
     $$PWD/ai/draftprompts.cpp \
     $$PWD/ai/draftwriter.cpp \
+    $$PWD/ai/gputrials.cpp \
+    $$PWD/ai/graphicscards.cpp \
     $$PWD/ai/imageblob.cpp \
     $$PWD/ai/inferencetypes.cpp \
     $$PWD/ai/modeldownload.cpp \
@@ -134,6 +136,7 @@ SOURCES += \
     $$PWD/ui/progressrunner.cpp \
     $$PWD/ui/recentpaths.cpp \
     $$PWD/ui/rectshapeitem.cpp \
+    $$PWD/ui/runonwidget.cpp \
     $$PWD/ui/shapetablepanel.cpp \
     $$PWD/ui/shortcutsdialog.cpp \
     $$PWD/ui/statusinfo.cpp \
@@ -156,6 +159,8 @@ HEADERS += \
     $$PWD/ai/cliptokenizer.h \
     $$PWD/ai/draftprompts.h \
     $$PWD/ai/draftwriter.h \
+    $$PWD/ai/gputrials.h \
+    $$PWD/ai/graphicscards.h \
     $$PWD/ai/imageblob.h \
     $$PWD/ai/inferencetypes.h \
     $$PWD/ai/modeldownload.h \
@@ -268,6 +273,7 @@ HEADERS += \
     $$PWD/ui/progressrunner.h \
     $$PWD/ui/recentpaths.h \
     $$PWD/ui/rectshapeitem.h \
+    $$PWD/ui/runonwidget.h \
     $$PWD/ui/shapetablepanel.h \
     $$PWD/ui/shortcutsdialog.h \
     $$PWD/ui/statusinfo.h \
@@ -296,7 +302,12 @@ win32-g++ {
     !exists($$OPENCV_MINGW_DIR/include/opencv2/core.hpp): \
         error("No MinGW OpenCV at $$OPENCV_MINGW_DIR. See docs/BUILDING_MINGW.md.")
     INCLUDEPATH += $$OPENCV_MINGW_DIR/include
-    LIBS += -L$$OPENCV_MINGW_DIR/x64/mingw/lib -lopencv_world490
+    # Its name ends in the version: opencv_world490, opencv_world4140.
+    OPENCV_WORLD = $$files($$OPENCV_MINGW_DIR/x64/mingw/lib/libopencv_world*.dll.a)
+    OPENCV_WORLD = $$basename(OPENCV_WORLD)
+    OPENCV_WORLD = $$replace(OPENCV_WORLD, "^lib", "")
+    OPENCV_WORLD = $$replace(OPENCV_WORLD, "\\.dll\\.a$", "")
+    LIBS += -L$$OPENCV_MINGW_DIR/x64/mingw/lib -l$$first(OPENCV_WORLD)
 } else: win32 {
     INCLUDEPATH += C:/OpenCV/build/include
     LIBS += -LC:/OpenCV/build/x64/vc16/lib
@@ -306,11 +317,11 @@ win32-g++ {
         LIBS += -lopencv_world490
     }
 } else {
-    # Linux: the distribution's OpenCV (libopencv-dev), or one of your own that
-    # PKG_CONFIG_PATH leads to. Only the parts the app uses are linked, as the
-    # package lists every module there is.
+    # Linux and Mac: the system's OpenCV (libopencv-dev, or Homebrew's opencv), or one
+    # that tools/package/opencv.sh made and PKG_CONFIG_PATH leads to. Only the parts the
+    # app uses are linked, as the package lists every module there is.
     !system(pkg-config --exists opencv4): \
-        error("OpenCV was not found. On Ubuntu: sudo apt install libopencv-dev pkg-config")
+        error("OpenCV was not found. On Ubuntu: sudo apt install libopencv-dev pkg-config. On a Mac: brew install opencv pkgconf")
     QMAKE_CXXFLAGS += $$system(pkg-config --cflags opencv4)
     OPENCV_LIB_DIR = $$system(pkg-config --variable=libdir opencv4)
     LIBS += -L$$OPENCV_LIB_DIR -lopencv_dnn -lopencv_videoio -lopencv_video \
@@ -329,11 +340,13 @@ win32-g++ {
 # every ORT-backed feature reports why it is unavailable instead of vanishing —
 # a fresh clone compiles before anyone has downloaded a 30MB SDK.
 #
-# Point it at an unpacked release (onnxruntime-win-x64-<version>, or on Linux
-# onnxruntime-linux-x64-gpu_cuda13-<version> for an NVIDIA card), either by
-# setting an ONNXRUNTIME_DIR environment variable or by passing it to qmake:
+# Point it at an unpacked release (onnxruntime-win-x64-<version>, -linux-x64-,
+# -osx-arm64-; 1.24.4 or later), either by setting an ONNXRUNTIME_DIR environment
+# variable or by passing it to qmake:
 #     qmake ONNXRUNTIME_DIR=C:/onnxruntime
-# See docs/AI_SETUP.md.
+#
+# Graphics cards need nothing here: their parts are libraries of their own, which
+# the program loads from its folder gpu/ (see PicAnnotate.pro and docs/GRAPHICS_CARDS.md).
 # ---------------------------------------------------------------------------
 isEmpty(ONNXRUNTIME_DIR): ONNXRUNTIME_DIR = $$(ONNXRUNTIME_DIR)
 isEmpty(ONNXRUNTIME_DIR) {
@@ -346,18 +359,6 @@ exists($$ONNXRUNTIME_DIR/include/onnxruntime_cxx_api.h) {
     DEFINES += HAVE_ONNXRUNTIME
     INCLUDEPATH += $$ONNXRUNTIME_DIR/include
     LIBS += -L$$ONNXRUNTIME_DIR/lib -lonnxruntime
-
-    # Both providers ship in separate ORT builds. Detect rather than assume:
-    # asking for DirectML against a CPU-only SDK is a link error, not a warning.
-    # CONFIG+=no_directml leaves it out: it hangs the graphics chip of some laptops.
-    !no_directml:exists($$ONNXRUNTIME_DIR/include/dml_provider_factory.h) {
-        message("  DirectML provider available.")
-        DEFINES += HAVE_ORT_DIRECTML
-    }
-    exists($$ONNXRUNTIME_DIR/lib/onnxruntime_providers_cuda.lib)|exists($$ONNXRUNTIME_DIR/lib/libonnxruntime_providers_cuda.so) {
-        message("  CUDA provider available.")
-        DEFINES += HAVE_ORT_CUDA
-    }
 } else {
     message("ONNX Runtime not found at $$ONNXRUNTIME_DIR — building without SAM/CLIP.")
     message("  See docs/AI_SETUP.md to enable them.")

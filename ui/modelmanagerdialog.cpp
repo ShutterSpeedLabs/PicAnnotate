@@ -1,4 +1,5 @@
 #include "modelmanagerdialog.h"
+#include "runonwidget.h"
 
 #include "../ai/bundledmodels.h"
 #include "../ai/modeldownload.h"
@@ -178,7 +179,7 @@ private:
 ModelManagerDialog::ModelManagerDialog(QWidget *parent)
     : QDialog(parent)
     , m_runtimeBanner(new QLabel(this))
-    , m_providerCombo(new QComboBox(this))
+    , m_runOn(new RunOnWidget(this))
     , m_tree(new QTreeWidget(this))
     , m_detailTitle(new QLabel(this))
     , m_detailBody(new QLabel(this))
@@ -197,12 +198,6 @@ ModelManagerDialog::ModelManagerDialog(QWidget *parent)
     resize(940, 600);
 
     m_runtimeBanner->setWordWrap(true);
-
-    for (ExecutionProvider provider : OnnxSession::builtInProviders())
-        m_providerCombo->addItem(executionProviderDisplayName(provider), static_cast<int>(provider));
-    m_providerCombo->setToolTip(
-        QStringLiteral("Where models run. If the graphics card cannot be used, they run on "
-                       "the processor and say so when they load."));
 
     m_tree->setColumnCount(4);
     m_tree->setHeaderLabels({QStringLiteral("Model"), QStringLiteral("Runtime"),
@@ -251,9 +246,8 @@ ModelManagerDialog::ModelManagerDialog(QWidget *parent)
     middle->addLayout(actionColumn);
 
     auto *providerRow = new QHBoxLayout;
-    providerRow->addWidget(new QLabel(QStringLiteral("Run models on:"), this));
-    providerRow->addWidget(m_providerCombo);
-    providerRow->addStretch();
+    providerRow->addWidget(new QLabel(QStringLiteral("Run models on:"), this), 0, Qt::AlignTop);
+    providerRow->addWidget(m_runOn, 1);
 
     auto *openFolder = new QPushButton(QStringLiteral("Open models folder"), this);
 
@@ -277,14 +271,12 @@ ModelManagerDialog::ModelManagerDialog(QWidget *parent)
     connect(m_removeButton, &QPushButton::clicked, this,
             &ModelManagerDialog::onRemoveCustomClicked);
     connect(openFolder, &QPushButton::clicked, this, &ModelManagerDialog::onOpenFolderClicked);
-    connect(m_providerCombo, &QComboBox::currentIndexChanged, this,
-            &ModelManagerDialog::onProviderChanged);
+    connect(m_runOn, &RunOnWidget::chosen, this, [this](const QString &choice) {
+        ModelManager::instance().setProviderChoice(choice);
+    });
     connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(&ModelManager::instance(), &ModelManager::availabilityChanged, this,
             &ModelManagerDialog::onAvailabilityChanged);
-
-    const ExecutionProvider provider = ModelManager::instance().preferredProvider();
-    m_providerCombo->setCurrentIndex(qMax(0, m_providerCombo->findData(static_cast<int>(provider))));
 
     refreshRuntimeBanner();
     buildTree();
@@ -651,12 +643,4 @@ void ModelManagerDialog::onRemoveCustomClicked()
 
     buildTree();
     refreshDetails();
-}
-
-void ModelManagerDialog::onProviderChanged(int index)
-{
-    if (index < 0)
-        return;
-    const auto provider = static_cast<ExecutionProvider>(m_providerCombo->itemData(index).toInt());
-    ModelManager::instance().setPreferredProvider(provider);
 }

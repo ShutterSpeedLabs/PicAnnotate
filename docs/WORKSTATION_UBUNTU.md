@@ -1,7 +1,7 @@
 # PicAnnotate on an Ubuntu workstation with an NVIDIA card
 
 For Ubuntu 24.04 or later and a card such as the RTX 5090. One script does everything:
-it builds the program with CUDA, puts it into a folder that is ready to run, makes the
+it builds the program, with CUDA for an NVIDIA card, puts it into a folder that is ready to run, makes the
 Python environment for training, installs Ollama for drafts, and checks each part on
 your card.
 
@@ -39,8 +39,8 @@ program.
 |---|---|
 | `look` | the system, the card and the driver |
 | `packages` | compilers, FFmpeg and what Qt needs, from Ubuntu |
-| `qt`, `opencv`, `onnx` | Qt 6.11.0, OpenCV 4.14 (compiled there) and ONNX Runtime 1.24.4 for CUDA 13 |
-| `training` | Python with PyTorch for CUDA 13 and the training packages |
+| `qt`, `opencv`, `onnx` | Qt 6.11.0, OpenCV 4.14 (compiled there) and ONNX Runtime 1.32 with its parts for graphics cards |
+| `training` | Python with PyTorch for your card and the training packages |
 | `build`, `app` | PicAnnotate, and the folder that is ready to run |
 | `tests` | the program's own tests, on the processor and on the card |
 | `ollama` | the AI server for drafts and a model for it |
@@ -55,10 +55,16 @@ written on a Windows computer without an NVIDIA card. Every source file was comp
 Linux there as a check, but nothing was linked or run, so the first run is also its first
 test.
 
+## Other cards
+
+The script also knows AMD and Intel cards and computers without one. Models then run
+through Vulkan, and PyTorch is the one for ROCm, XPU or the processor. None of these has
+been tried yet. See [Systems and graphics cards](GRAPHICS_CARDS.md).
+
 ## What uses the card
 
 - **YOLO, MobileSAM and the text reader** run on it through CUDA. Preferences >
-  Detection says where models run. CLIP's built-in models are made for the processor
+  Run models on says where models run. CLIP's built-in models are made for the processor
   and stay there.
 - **Drafts** by an AI model, through Ollama: [Drafts](DRAFTS.md).
 - **Training,** from *AI > Train a Model*: [Training data](TRAINING_DATA.md#train).

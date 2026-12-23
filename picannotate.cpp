@@ -2618,12 +2618,9 @@ void PicAnnotate::updateModelStatus()
                                  .arg(modelTaskDisplayName(task).toLower()));
         return;
     }
-    // YOLO runs through OpenCV's DNN module on the CPU whatever ONNX Runtime
-    // provider is preferred; that provider applies to SAM and CLIP.
     const bool available = ModelManager::instance().isAvailable(spec->id);
     statusInfo->setModel(available ? spec->displayName : tr("%1 (missing)").arg(spec->displayName),
-                         tr("Model used by Run Model. Detection runs on the CPU (OpenCV); SAM "
-                            "and CLIP use %1.")
+                         tr("Model used by Run Model. Models run on: %1.")
                              .arg(executionProviderDisplayName(
                                  ModelManager::instance().preferredProvider())));
 }
@@ -3416,7 +3413,7 @@ bool PicAnnotate::startTrackingShape(int shapeIndex, QString *errorOut)
     // tracker only opens files, so a built-in model is unpacked to the cache once.
     QString error;
     const auto nanoTrackModel = [&error](const QString &fileName) {
-        const QString beside = QCoreApplication::applicationDirPath() + "/models/" + fileName;
+        const QString beside = ModelManager::programDirectory() + QLatin1Char('/') + fileName;
         if (QFileInfo::exists(beside))
             return beside;
         const QString builtIn = BundledModels::directory() + QLatin1Char('/') + fileName;

@@ -7,7 +7,8 @@
 
 <p align="center">Image and video annotation for detection, segmentation, keypoints and tracking.</p>
 
-PicAnnotate is a desktop annotation tool built with Qt 6 and OpenCV. Open a folder
+PicAnnotate is a desktop annotation tool for Windows, Linux and Mac, built with Qt 6 and
+OpenCV. Open a folder
 of images or a video and label it with boxes, rotated boxes, polygons, polylines,
 keypoints and skeletons; follow objects through a video with tracks and
 keyframes; and let models propose annotations for you to accept or correct.
@@ -19,8 +20,9 @@ keyframes; and let models propose annotations for you to accept or correct.
 - **Video:** tracks with keyframes and interpolation, occlusion and
   outside-of-frame states, and NanoTrack object tracking.
 - **Model assistance:** YOLO detection and segmentation, MobileSAM click-to-segment,
-  CLIP classification and a text reader for Hindi and English, on the processor, an
-  NVIDIA card (Linux, CUDA) or a DirectX 12 card (Windows, DirectML). The models can be compiled
+  CLIP classification and a text reader for Hindi and English, on the processor or on the
+  graphics card of any maker: NVIDIA, Intel, AMD or Apple
+  ([how](docs/GRAPHICS_CARDS.md)). The models can be compiled
   into the executable ([building](docs/BUILDING_MINGW.md)); others are added
   from AI > Model Manager.
 - **AI agents:** a built-in Model Context Protocol server lets Claude and other
@@ -50,8 +52,9 @@ keyframes; and let models propose annotations for you to accept or correct.
 
 ## Building
 
-- [On an Ubuntu workstation with an NVIDIA card](docs/WORKSTATION_UBUNTU.md): one script
+- [On Ubuntu](docs/WORKSTATION_UBUNTU.md), with or without a graphics card: one script
 - [On Windows, with Qt's MinGW kit](docs/BUILDING_MINGW.md)
+- [Systems and graphics cards](docs/GRAPHICS_CARDS.md): what runs where
 - [Tests](tests/run_all.sh): `bash tests/run_all.sh`
 - [Datasets](docs/DATASETS.md): the types that open and export
 - [Training data](docs/TRAINING_DATA.md): questions from boxes, names, and the check
@@ -72,6 +75,8 @@ Its sources are in [`resources/brand`](resources/brand):
 | `wordmark-on-dark.svg`, `wordmark-on-light.svg` | Mark and name, for dark and light backgrounds |
 
 ## Third-party notices
+
+What the installers contain, and under which licences: [the list](docs/THIRD_PARTY.md).
 
 Toolbar icons are from [Lucide](https://lucide.dev), under the ISC licence
 ([`resources/icons/LICENSE-lucide.txt`](resources/icons/LICENSE-lucide.txt)).

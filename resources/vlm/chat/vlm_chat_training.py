@@ -287,11 +287,7 @@ def main(family, description, here):
     from peft import LoraConfig, PeftModel, get_peft_model
     from transformers import AutoModelForImageTextToText, AutoProcessor, Trainer, TrainingArguments
 
-    cuda = torch.cuda.is_available()
-    device = "cuda" if cuda else "cpu"
-    if not cuda:
-        print("Warning: no CUDA GPU found; this will be very slow.")
-    dtype = torch.bfloat16 if cuda else torch.float32
+    card = vlm_run.Card(four_bit=args.qlora)
     processor = AutoProcessor.from_pretrained(args.model)
     options = family.prepare(processor, args)
     if getattr(processor, "video_processor", None) is not None:
@@ -303,14 +299,14 @@ def main(family, description, here):
     if args.qlora:
         from transformers import BitsAndBytesConfig
         quant = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
-                                   bnb_4bit_compute_dtype=torch.bfloat16)
+                                   bnb_4bit_compute_dtype=card.dtype)
     model = AutoModelForImageTextToText.from_pretrained(
-        args.model, dtype=dtype, quantization_config=quant, device_map={"": 0} if cuda else None)
+        args.model, dtype=card.dtype, quantization_config=quant, device_map=card.device_map)
 
     train = turn_by_turn(read_jsonl(os.path.join(args.data, "train.jsonl")))
     held_out = turn_by_turn(read_jsonl(os.path.join(args.data, args.eval_split + ".jsonl")))
     print(f"{len(train)} training and {len(held_out)} {args.eval_split} samples")
-    run = vlm_run.Run(args)
+    run = vlm_run.Run(args, card)
     run.begin(args.model, len(train), len(held_out))
 
     if args.eval_only:
@@ -334,7 +330,7 @@ def main(family, description, here):
                 output_dir=args.output, num_train_epochs=args.epochs, max_steps=args.steps,
                 per_device_train_batch_size=args.batch, gradient_accumulation_steps=args.grad_accum,
                 learning_rate=args.lr, warmup_steps=0.03, lr_scheduler_type="cosine", weight_decay=0.0,
-                bf16=cuda, logging_steps=min(10, max(1, args.steps // 5)) if args.steps > 0 else 10, **run.saving(),
+                **card.precision(), logging_steps=min(10, max(1, args.steps // 5)) if args.steps > 0 else 10, **run.saving(),
                 gradient_checkpointing=True, gradient_checkpointing_kwargs={"use_reentrant": False},
                 remove_unused_columns=False, dataloader_pin_memory=False, report_to="none"),
             callbacks=[run.callback()])
@@ -352,7 +348,7 @@ def main(family, description, here):
         held_out = held_out[:args.eval_samples]
         print(f"Scoring {len(held_out)} {args.eval_split} samples ...")
         with run.answers(args.eval_split) as answers:
-            scores = evaluate(family, model, processor, args, held_out, options, device, answers)
+            scores = evaluate(family, model, processor, args, held_out, options, card.device, answers)
         run.end(scores)
         return scores
     print(f"Nothing to score: the export has no {args.eval_split}.jsonl.")

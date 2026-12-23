@@ -36,25 +36,25 @@ public:
     bool load(const QString &modelPath, ExecutionProvider requested, QString *error);
     void unload();
 
-    // What this build can run models on, the processor first. Whether the
-    // computer has the card for it shows only when a model is loaded.
-    static QList<ExecutionProvider> builtInProviders();
+    // What this copy of the program can run models on: the processor, and then the
+    // graphics parts of ONNX Runtime that lie in its folder gpu/, the faster one
+    // first. Whether the computer has the card for it shows only when a model is
+    // loaded.
+    static QList<ExecutionProvider> availableProviders();
+    // The library of that part; empty when there is none.
+    static QString partPath(ExecutionProvider provider);
 
     bool isLoaded() const;
     QString modelPath() const;
     ExecutionProvider activeProvider() const;
 
     // Why activeProvider() is the CPU although a card was asked for: an
-    // integer-quantised model, a card that could not be used, or DirectML failing
-    // or disagreeing with the CPU on its first run. Empty otherwise.
+    // integer-quantised model, a card that could not be used, or one that failed or
+    // disagreed with the CPU on its first run. Empty otherwise.
+    //
+    // This class does as it is told. Whether a card may be touched at all is
+    // decided before, by ModelManager and GpuTrials.
     QString fallbackReason() const;
-
-    // A DirectML failure is remembered across runs, because trying again can
-    // hang the GPU for every program on the PC. While one is recorded, load()
-    // uses the CPU without touching the GPU. ModelManager clears it when the
-    // user picks DirectML again. Empty when none is recorded.
-    static QString recordedDirectMlFailure();
-    static void recordDirectMlFailure(const QString &reason);   // empty clears it
 
     QStringList inputNames() const;
     QStringList outputNames() const;

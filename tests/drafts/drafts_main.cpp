@@ -661,6 +661,8 @@ int main(int argc, char **argv)
     }
     if (wanted.isEmpty() || wanted.contains("reader"))
         testReader(ExecutionProvider::Cpu);
+    if (wanted.contains("reader-webgpu"))
+        testReader(ExecutionProvider::WebGpu);
     if (wanted.contains("reader-cuda"))
         testReader(ExecutionProvider::Cuda);
     if (wanted.contains("real"))

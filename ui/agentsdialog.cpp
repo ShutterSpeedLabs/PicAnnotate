@@ -157,7 +157,9 @@ QStringList AgentsDialog::agents()
 
 QString AgentsDialog::connectText(const QString &agent, const McpHost *host, bool showKey)
 {
-    const QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
+    // An AppImage runs from a folder that is gone afterwards, and says where it is itself.
+    const QString image = qEnvironmentVariable("APPIMAGE");
+    const QString exe = QDir::toNativeSeparators(image.isEmpty() ? QCoreApplication::applicationFilePath() : image);
     const auto config = [&exe](const QString &root, const QString &mode, bool withType) {
         QJsonObject server{{QStringLiteral("command"), exe}, {QStringLiteral("args"), QJsonArray{mode}}};
         if (withType)

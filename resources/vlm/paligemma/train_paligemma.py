@@ -201,26 +201,21 @@ def main():
     from transformers import (PaliGemmaForConditionalGeneration, PaliGemmaProcessor, Trainer,
                               TrainingArguments)
 
-    cuda = torch.cuda.is_available()
-    device = "cuda" if cuda else "cpu"
-    dtype = torch.bfloat16 if cuda else torch.float32
-    if device == "cpu":
-        print("Warning: no CUDA GPU found; this will be very slow.")
+    card = vlm_run.Card(four_bit=args.qlora)
     processor = PaliGemmaProcessor.from_pretrained(args.model)
 
     quant = None
     if args.qlora:
         from transformers import BitsAndBytesConfig
         quant = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
-                                   bnb_4bit_compute_dtype=torch.bfloat16)
+                                   bnb_4bit_compute_dtype=card.dtype)
     model = PaliGemmaForConditionalGeneration.from_pretrained(
-        args.model, dtype=dtype, quantization_config=quant,
-        device_map={"": 0} if device == "cuda" else None)
+        args.model, dtype=card.dtype, quantization_config=quant, device_map=card.device_map)
 
     train = read_jsonl(os.path.join(args.data, "train.jsonl"))
     held_out = read_jsonl(os.path.join(args.data, args.eval_split + ".jsonl"))
     print(f"{len(train)} training and {len(held_out)} {args.eval_split} samples")
-    run = vlm_run.Run(args)
+    run = vlm_run.Run(args, card)
     run.begin(args.model, len(train), len(held_out))
 
     if not args.eval_only:
@@ -243,14 +238,14 @@ def main():
                         else s["suffix"] for s in batch]
             enc = processor(text=["<image>" + s["prefix"] for s in batch], images=images,
                             suffix=suffixes, return_tensors="pt", padding="longest")
-            enc["pixel_values"] = enc["pixel_values"].to(dtype)
+            enc["pixel_values"] = enc["pixel_values"].to(card.dtype)
             return enc
 
         training_args = TrainingArguments(
             output_dir=args.output, num_train_epochs=args.epochs, max_steps=args.steps,
             per_device_train_batch_size=args.batch, gradient_accumulation_steps=args.grad_accum,
             learning_rate=args.lr, warmup_steps=0.03, lr_scheduler_type="cosine",
-            weight_decay=0.0, bf16=cuda,
+            weight_decay=0.0, **card.precision(),
             logging_steps=min(10, max(1, args.steps // 5)) if args.steps > 0 else 10,
             **run.saving(), gradient_checkpointing=True,
             gradient_checkpointing_kwargs={"use_reentrant": False},
@@ -278,7 +273,7 @@ def main():
             print("Masks are not scored, only their boxes: vae-oid.npz is not here (see README.md).")
         print(f"Scoring {len(held_out)} {args.eval_split} samples ...")
         with run.answers(args.eval_split) as answers:
-            scores = evaluate(model, processor, args.data, held_out, device, decoder, answers)
+            scores = evaluate(model, processor, args.data, held_out, card.device, decoder, answers)
         run.end(scores)
     else:
         print(f"Nothing to score: the export has no {args.eval_split}.jsonl.")

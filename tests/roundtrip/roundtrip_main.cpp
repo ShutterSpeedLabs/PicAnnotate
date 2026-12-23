@@ -45,6 +45,15 @@ static int g_checks = 0;
 
 // ---- B17: video frame N is the same picture however it is reached ----------
 
+// A codec with frames that depend on others, as real videos have.
+#ifdef Q_OS_MACOS
+constexpr int kWriter = cv::CAP_AVFOUNDATION;
+static const int kCodec = cv::VideoWriter::fourcc('a', 'v', 'c', '1');
+#else
+constexpr int kWriter = cv::CAP_FFMPEG;
+static const int kCodec = cv::VideoWriter::fourcc('m', 'p', '4', 'v');
+#endif
+
 static constexpr int kBits = 10;
 static constexpr int kBarWidth = 64;
 
@@ -87,8 +96,7 @@ static void testVideoSeek(const QString &root)
     const cv::Size size(640, 360);
     const int frames = 300;
     {
-        cv::VideoWriter writer(FileIO::narrowPath(path), cv::CAP_FFMPEG,
-                               cv::VideoWriter::fourcc('m', 'p', '4', 'v'), 25.0, size);
+        cv::VideoWriter writer(FileIO::narrowPath(path), kWriter, kCodec, 25.0, size);
         CHECK(writer.isOpened());
         if (!writer.isOpened())
             return;
@@ -481,8 +489,7 @@ static void testFrameCache(const QString &root)
     const QString path = root + "/coded.mp4";
     const cv::Size size(640, 360);
     {
-        cv::VideoWriter writer(FileIO::narrowPath(path), cv::CAP_FFMPEG,
-                               cv::VideoWriter::fourcc('m', 'p', '4', 'v'), 25.0, size);
+        cv::VideoWriter writer(FileIO::narrowPath(path), kWriter, kCodec, 25.0, size);
         for (int i = 0; i < 120; ++i)
             writer.write(codedFrame(i, size));
     }

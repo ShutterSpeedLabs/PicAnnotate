@@ -75,38 +75,26 @@ are copied next to `PicAnnotate.exe` after linking.
 To run the exe outside Qt Creator, also run `windeployqt` on it once. This
 copies the Qt DLLs and the platform plugin beside it.
 
-## 4. ONNX Runtime with DirectML (SAM and CLIP)
+## 4. ONNX Runtime (SAM, CLIP, the text reader and graphics cards)
 
-Microsoft's prebuilt ONNX Runtime works with MinGW: its C++ API is a
-header-only wrapper over a C API. The DirectML build, which runs SAM and CLIP
-on any DirectX 12 GPU (Intel, AMD or NVIDIA), ships only as two NuGet packages:
-
-| Package | What to take |
-|---|---|
-| [Microsoft.ML.OnnxRuntime.DirectML](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime.DirectML) | `build/native/include/*` and `runtimes/win-x64/native/*` |
-| [Microsoft.AI.DirectML](https://www.nuget.org/packages/Microsoft.AI.DirectML) | `bin/x64-win/DirectML.dll` and `.lib`, `include/DirectML*.h` |
-
-A `.nupkg` is a zip file. Arrange the files as one SDK folder:
-
-```text
-onnxruntime-directml-1.24.4  include\   onnxruntime_cxx_api.h, dml_provider_factory.h, DirectML.h, ...
-  lib\       onnxruntime.dll, onnxruntime.lib, DirectML.dll, DirectML.lib
-```
-
-Then pass it to qmake:
+Microsoft's prebuilt ONNX Runtime works with MinGW: its C++ API is a header-only wrapper
+over a C API. Fetch it with its part for graphics cards:
 
 ```sh
-qmake ../../PicAnnotate.pro CONFIG+=release ONNXRUNTIME_DIR=D:/sdk/onnxruntime-directml-1.24.4
+python tools/get_runtime.py --to ../PicAnnotate-deps
 ```
 
-qmake prints *DirectML provider available*, and both DLLs are copied next to
-`PicAnnotate.exe`. They must stay there: Windows has its own, older
-`onnxruntime.dll` in System32, which it would otherwise load first.
+Then pass both to qmake:
 
-`DirectML.h` uses MSVC-only annotations that MinGW cannot parse, so under
-MinGW `ai/onnxsession.cpp` declares the one function it needs,
-`OrtSessionOptionsAppendExecutionProvider_DML`, instead of including the
-header. That function is a plain C export of `onnxruntime.dll`.
+```sh
+qmake ../../PicAnnotate.pro CONFIG+=release \
+  ONNXRUNTIME_DIR=D:/QtProjects/PicAnnotate-deps/onnxruntime \
+  ONNXRUNTIME_WEBGPU_DIR=D:/QtProjects/PicAnnotate-deps/gpu/webgpu
+```
+
+`onnxruntime.dll` is copied next to `PicAnnotate.exe` and must stay there: Windows has its
+own, older `onnxruntime.dll` in System32, which it would otherwise load first. The part for
+graphics cards goes into `gpu\webgpu`. See [Systems and graphics cards](GRAPHICS_CARDS.md).
 
 ## 5. Bundle the models into the executable
 

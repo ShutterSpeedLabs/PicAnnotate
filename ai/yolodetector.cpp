@@ -60,12 +60,9 @@ bool YoloDetector::load(const ModelSpec &spec, const QString &modelPath,
     }
 
     if (!m_openCvOnly) {
-        // Not on DirectML, which has not been tried with these networks.
-        const bool cuda = m_provider == ExecutionProvider::Cuda;
         auto session = std::make_unique<OnnxSession>();
-        if (session->load(modelPath, cuda ? ExecutionProvider::Cuda : ExecutionProvider::Cpu, nullptr)) {
-            if (cuda)
-                m_note = session->fallbackReason();
+        if (session->load(modelPath, m_provider, nullptr)) {
+            m_note = session->fallbackReason();
             m_session = std::move(session);
         }
     }

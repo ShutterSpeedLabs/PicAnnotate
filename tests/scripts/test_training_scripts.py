@@ -153,7 +153,7 @@ with tempfile.TemporaryDirectory() as folder:
     check(messages[0]['content'][0] == {'type': 'video'}, 'a place for the clip')
     p = argparse.ArgumentParser(); p.add_argument('--output'); p.add_argument('--steps', type=int, default=-1); vlm_run.add_arguments(p)
     args = p.parse_args(['--output', folder + '/out']); os.makedirs(folder + '/out'); open(folder + '/out/STOP', 'w').close()
-    run = vlm_run.Run(args); check(not os.path.exists(folder + '/out/STOP'), 'an old request to stop is forgotten'); check(run.saving()['save_strategy'] == 'epoch' and run.checkpoint() is None, 'a checkpoint every epoch')
+    run = vlm_run.Run(args, vlm_run.Card()); check(not os.path.exists(folder + '/out/STOP'), 'an old request to stop is forgotten'); check(run.saving()['save_strategy'] == 'epoch' and run.checkpoint() is None, 'a checkpoint every epoch')
     with run.answers('val') as a: a.add({'task': 'detect_all', 'about': {'frame': 1}}, 'p', 'w', 'g', True, [('car', (0, .1, .5, 1))], 1)
     row = json.loads(open(folder + '/out/answers_val.jsonl', encoding='utf-8').read()); check(row['boxes'] == [{'label': 'car', 'box': [0, .1, .5, 1]}] and row['right'] is True and row['about'] == {'frame': 1}, 'answers are kept')
     try:
@@ -162,4 +162,24 @@ with tempfile.TemporaryDirectory() as folder:
     check(json.loads(open(folder + '/out/answers_val.jsonl', encoding='utf-8').readline())['task'] == 'detect_all' and not os.path.exists(folder + '/out/answers_val.jsonl.part'), 'the last answers stay when scoring is cut short')
 s = vs.Scores(); check(s.add_boxes('d', [('car', (0, 0, 1, 1))], [('car', (0, 0, 1, 1))]) and not s.add_boxes('d', [], [('car', (0, 0, 1, 1))]) and s.add_text('t', 'a', 'a ') and not s.add_text('t', 'a', 'b'), 'right or not')
 check(s.table()[0]['recall'] == .5 and s.table()[1]['exact'] == .5, 'the table for the Train window')
+# Every maker's card, pretended.
+import types, torch
+def pretend(kind, bf16=True):
+    module = types.SimpleNamespace(is_available=lambda: True, is_bf16_supported=lambda: bf16, max_memory_allocated=lambda: 3 * 2 ** 30,
+                                   get_device_properties=lambda i: types.SimpleNamespace(name='A card', total_memory=16 * 2 ** 30))
+    absent = types.SimpleNamespace(is_available=lambda: False)
+    mps = types.SimpleNamespace(recommended_max_memory=lambda: 12 * 2 ** 30, driver_allocated_memory=lambda: 2 ** 30)
+    fake = types.SimpleNamespace(cuda=module if kind == 'cuda' else absent, xpu=module if kind == 'xpu' else absent, mps=mps,
+                                 backends=types.SimpleNamespace(mps=module if kind == 'mps' else absent),
+                                 bfloat16=torch.bfloat16, float16=torch.float16, float32=torch.float32)
+    real, sys.modules['torch'] = sys.modules['torch'], fake
+    try: return vlm_run.Card(), fake
+    finally: sys.modules['torch'] = real
+for kind, bf16, dtype, precision, where, memory, used in (
+        ('cuda', True, torch.bfloat16, {'bf16': True}, {'': 0}, 16, 3), ('cuda', False, torch.float16, {'fp16': True}, {'': 0}, 16, 3),
+        ('xpu', True, torch.bfloat16, {'bf16': True}, {'': 'xpu:0'}, 16, 3), ('mps', True, torch.bfloat16, {}, {'': 'mps'}, 12, 1),
+        ('none', True, torch.float32, {}, None, 0, 0)):
+    card, fake = pretend(kind, bf16)
+    check((card.dtype, card.precision(), card.device_map, card.memory, card.used()) == (dtype, precision, where, memory, used), f'training on {kind}, bf16 {bf16}')
+    check(card.device == {'none': 'cpu'}.get(kind, kind), f'the place for {kind}')
 print(f'{checks} checks, {fails} failures'); sys.exit(1 if fails else 0)

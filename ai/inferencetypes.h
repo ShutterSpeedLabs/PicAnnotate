@@ -12,8 +12,8 @@
 // instead of silently running 20x slower than the user expects.
 enum class ExecutionProvider {
     Cpu,
-    DirectMl,   // Windows, any DX12 GPU (Intel/AMD/NVIDIA)
-    Cuda        // NVIDIA only, needs the CUDA-enabled ORT build
+    WebGpu,     // any graphics card, through Direct3D 12, Vulkan or Metal
+    Cuda        // NVIDIA only, and faster there
 };
 
 QString executionProviderToString(ExecutionProvider provider);

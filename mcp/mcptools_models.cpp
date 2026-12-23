@@ -6,6 +6,8 @@
 #include "../ai/autoannotator.h"
 #include "../ai/bundledmodels.h"
 #include "../ai/clipcontroller.h"
+#include "../ai/gputrials.h"
+#include "../ai/graphicscards.h"
 #include "../ai/modeldownload.h"
 #include "../ai/modelmanager.h"
 #include "../ai/onnxsession.h"
@@ -28,6 +30,25 @@
 #include <QThreadPool>
 
 using namespace McpSchema;
+
+namespace {
+
+QJsonObject graphicsCardsJson()
+{
+    QJsonArray cards, tried;
+    for (const GraphicsCard &card : GraphicsCards::list())
+        cards.append(card.describe());
+    for (ExecutionProvider provider : OnnxSession::availableProviders()) {
+        if (provider != ExecutionProvider::Cpu)
+            tried.append(GpuTrials::describe(provider, GpuTrials::result(provider)));
+    }
+    QJsonObject out{{"cards", cards}, {"tried", tried}, {"being_tried", GpuTrials::instance().isRunning()}};
+    if (!GraphicsCards::risk().isEmpty())
+        out.insert("warning", GraphicsCards::risk());
+    return out;
+}
+
+} // namespace
 
 void McpTools::addModelTools()
 {
@@ -347,7 +368,7 @@ void McpTools::addModelTools()
                 out.append(one);
             }
             return McpResult::ok({{"models", out}, {"runs_on", executionProviderToString(manager.preferredProvider())},
-                                  {"directml_failed_before", !OnnxSession::recordedDirectMlFailure().isEmpty()}});
+                                  {"graphics_cards", graphicsCardsJson()}});
         }));
 
     add("manage_model", "Choose, add or download a model",
@@ -485,10 +506,11 @@ void McpTools::addWindowTools()
          [](const QJsonValue &v) { AppSettings::setDetectorConfidence(v.toDouble()); }},
         {"detection_overlap", num("Overlap above which two detections count as one.", 0.01, 1), [] { return AppSettings::detectorNmsThreshold(); },
          [](const QJsonValue &v) { AppSettings::setDetectorNmsThreshold(v.toDouble()); }},
-        {"run_models_on", str("Where SAM and CLIP run. directml uses the graphics card; on some cards with old drivers it hangs "
-                              "the display, so change this only if the user asks.", {"cpu", "directml"}),
-         [] { return executionProviderToString(ModelManager::instance().preferredProvider()); },
-         [](const QJsonValue &v) { ModelManager::instance().setPreferredProvider(executionProviderFromString(v.toString())); }}});
+        {"run_models_on", str("Where the built-in models run: auto (the fastest that works), cpu, webgpu (any graphics card) or cuda "
+                              "(NVIDIA). A card is tried first; with an old driver that can freeze the screen, so ask for one only "
+                              "if the user wants it.", {"auto", "cpu", "webgpu", "cuda"}),
+         [] { return ModelManager::instance().providerChoice(); },
+         [](const QJsonValue &v) { ModelManager::instance().setProviderChoice(v.toString()); }}});
 
     const auto settingsJson = [settings] {
         QJsonObject out;

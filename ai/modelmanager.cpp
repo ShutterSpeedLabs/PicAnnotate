@@ -1,5 +1,6 @@
 #include "modelmanager.h"
 #include "bundledmodels.h"
+#include "gputrials.h"
 #include "modeldownload.h"
 #include "onnxsession.h"
 
@@ -30,6 +31,8 @@ ModelManager &ModelManager::instance()
 ModelManager::ModelManager()
     : m_network(new QNetworkAccessManager(this))
 {
+    m_provider = preferredProvider();
+    connect(&GpuTrials::instance(), &GpuTrials::finished, this, &ModelManager::providerMayHaveChanged);
 }
 
 QStringList ModelManager::searchPaths() const
@@ -39,8 +42,16 @@ QStringList ModelManager::searchPaths() const
     // state at all. Then the download folder. Last, the models compiled into the
     // executable (tools/bundle_models.py), so a file on disk with the same name
     // always overrides the built-in copy.
-    return {QCoreApplication::applicationDirPath() + QStringLiteral("/models"),
-            downloadDirectory(), BundledModels::directory()};
+    return {programDirectory(), downloadDirectory(), BundledModels::directory()};
+}
+
+QString ModelManager::programDirectory()
+{
+#ifdef Q_OS_MACOS
+    return QCoreApplication::applicationDirPath() + QStringLiteral("/../Resources/models");   // in the bundle
+#else
+    return QCoreApplication::applicationDirPath() + QStringLiteral("/models");
+#endif
 }
 
 QString ModelManager::downloadDirectory()
@@ -155,31 +166,58 @@ bool ModelManager::isUsable(const QString &modelId, QString *reason) const
     return true;
 }
 
-ExecutionProvider ModelManager::preferredProvider() const
+QString ModelManager::providerChoice() const
 {
-    // A build with CUDA was made for an NVIDIA card. DirectML has to be chosen, as
-    // it hangs the graphics chip of some laptops.
-    const bool cuda = OnnxSession::builtInProviders().contains(ExecutionProvider::Cuda);
-    QSettings settings;
-    const ExecutionProvider chosen = executionProviderFromString(
-        settings.value(QLatin1String(kProviderKey), cuda ? QStringLiteral("cuda") : QStringLiteral("cpu"))
-            .toString());
+    const QString chosen = QSettings().value(QLatin1String(kProviderKey), QStringLiteral("auto")).toString();
+    if (chosen == QLatin1String("auto"))
+        return chosen;
     // A settings file from another build may name one that this one does not have.
-    return OnnxSession::builtInProviders().contains(chosen) ? chosen : ExecutionProvider::Cpu;
+    const ExecutionProvider provider = executionProviderFromString(chosen);
+    if (chosen != QLatin1String("cpu") && (provider == ExecutionProvider::Cpu
+                                           || !OnnxSession::availableProviders().contains(provider)))
+        return QStringLiteral("auto");
+    return executionProviderToString(provider);
 }
 
-void ModelManager::setPreferredProvider(ExecutionProvider provider)
+void ModelManager::setProviderChoice(const QString &choice)
 {
-    if (provider == preferredProvider())
+    QSettings().setValue(QLatin1String(kProviderKey), choice);
+    if (choice != QLatin1String("auto")) {
+        const ExecutionProvider provider = executionProviderFromString(choice);
+        // Choosing a card is a request to try it, whatever happened before.
+        if (provider != ExecutionProvider::Cpu && !GpuTrials::result(provider).usable())
+            GpuTrials::instance().start(provider);
+    }
+    providerMayHaveChanged();
+}
+
+ExecutionProvider ModelManager::preferredProvider() const
+{
+    const QString choice = providerChoice();
+    if (choice != QLatin1String("auto")) {
+        const ExecutionProvider provider = executionProviderFromString(choice);
+        return GpuTrials::result(provider).usable() ? provider : ExecutionProvider::Cpu;
+    }
+    for (ExecutionProvider provider : OnnxSession::availableProviders()) {
+        if (GpuTrials::result(provider).state == GpuTrial::State::Works)
+            return provider;
+    }
+    return ExecutionProvider::Cpu;
+}
+
+void ModelManager::tryGraphicsCards()
+{
+    if (providerChoice() != QLatin1String("cpu"))
+        GpuTrials::instance().startWhereWanted();
+}
+
+void ModelManager::providerMayHaveChanged()
+{
+    const ExecutionProvider now = preferredProvider();
+    if (now == m_provider)
         return;
-
-    // Choosing DirectML is a request to try it, whatever happened before.
-    if (provider == ExecutionProvider::DirectMl)
-        OnnxSession::recordDirectMlFailure(QString());
-
-    QSettings settings;
-    settings.setValue(QLatin1String(kProviderKey), executionProviderToString(provider));
-    emit preferredProviderChanged(provider);
+    m_provider = now;
+    emit preferredProviderChanged(now);
 }
 
 QString ModelManager::selectedModelId(ModelTask task) const

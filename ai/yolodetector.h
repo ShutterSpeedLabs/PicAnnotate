@@ -58,7 +58,7 @@ public:
         QSet<int> classFilter;
     };
 
-    // Where the next load() puts the network: CUDA, or the processor for anything else.
+    // Where the next load() puts the network.
     // Where the card cannot be used it is the processor too, and note() says why.
     // `openCvOnly` leaves ONNX Runtime out, to compare the two.
     void setProvider(ExecutionProvider provider, bool openCvOnly = false);

@@ -7,7 +7,7 @@
 #include <QString>
 
 class QDialogButtonBox;
-class QComboBox;
+class RunOnWidget;
 class QLabel;
 class QProgressBar;
 class QPushButton;
@@ -34,7 +34,6 @@ private slots:
     void onOpenFolderClicked();
     void onAddCustomClicked();
     void onRemoveCustomClicked();
-    void onProviderChanged(int index);
     void onAvailabilityChanged(const QString &modelId);
 
 private:
@@ -48,7 +47,7 @@ private:
     const ModelSpec *currentSpec() const;
 
     QLabel *m_runtimeBanner;
-    QComboBox *m_providerCombo;
+    RunOnWidget *m_runOn;
     QTreeWidget *m_tree;
 
     QLabel *m_detailTitle;

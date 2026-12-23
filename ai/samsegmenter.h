@@ -71,7 +71,7 @@ public:
 
     // Where the encoder actually runs, which is the CPU when the provider asked
     // for is not in this ONNX Runtime build.
-    // The CPU when either half runs there (each may leave DirectML on its own,
+    // The CPU when either half runs there (each may leave the card on its own,
     // see OnnxSession::run()).
     ExecutionProvider activeProvider() const
     {

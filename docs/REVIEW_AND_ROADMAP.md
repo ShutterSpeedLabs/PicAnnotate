@@ -168,7 +168,7 @@ Market direction in 2026: **SAM 3 concept prompts ("find all <text>" / "find all
 ## 6. Decisions (2026-12-17)
 
 - **Licensing:** non-commercial, may be open-sourced. Licence choice is left open: all code is original (no GPL code copied), and **every model is a separate download**. Nothing is bundled.
-- **Hardware:** laptops (CPU/DirectML) and NVIDIA workstations equally. Light models are the defaults; heavy ones (SAM 3, SAM 2.1-large) are optional, picked by the detected hardware.
+- **Hardware:** laptops and workstations equally, on Windows, Linux and Mac, with any maker's graphics card or none ([how](GRAPHICS_CARDS.md)). Light models are the defaults; heavy ones (SAM 3, SAM 2.1-large) are optional, picked by the detected hardware.
 - **Workloads:** detection, segmentation, keypoints/pose and video tracking all matter.
 - **Scope:** all four phases, in order.
 - **Project file:** v3 files open as before and save as v4, with a one-time `.v3.bak` backup.

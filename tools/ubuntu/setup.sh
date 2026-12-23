@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Sets up an Ubuntu workstation with an NVIDIA card (made for the RTX 5090) for
-# PicAnnotate: builds the program with CUDA, puts everything it needs into one folder
-# that is ready to run, makes the Python environment for training, and checks each
-# part. Ubuntu 24.04 or later.
+# Sets up an Ubuntu computer for PicAnnotate: builds the program, puts everything it
+# needs into one folder that is ready to run, makes the Python environment for training,
+# and checks each part. Made for a workstation with an RTX 5090; AMD and Intel cards are
+# recognised too, and without a card everything runs on the processor. Ubuntu 24.04 or
+# later.
 #
 #   bash tools/ubuntu/setup.sh              everything, asking before each large part
 #   bash tools/ubuntu/setup.sh --yes        without asking
@@ -13,8 +14,8 @@
 #   packages   from Ubuntu: compilers, FFmpeg, what Qt needs (asks for your password)
 #   qt         Qt 6.11.0, 1.5 GB
 #   opencv     OpenCV 4.14, compiled here: about 5 minutes
-#   onnx       ONNX Runtime 1.24.4 for CUDA 13, 180 MB
-#   training   Python with PyTorch for CUDA 13, about 8 GB
+#   onnx       ONNX Runtime 1.32 with its parts for graphics cards, 20 MB; for NVIDIA 260 MB
+#   training   Python with PyTorch for your card, about 8 GB
 #   build      PicAnnotate
 #   app        the folder that is ready to run, with an entry in the applications menu
 #   tests      the program's own tests, on the processor and on the card
@@ -32,7 +33,8 @@ REPORT="$HOME_DIR/report.txt"
 DOWNLOADS="$HOME_DIR/downloads"
 QT="$HOME_DIR/Qt/6.11.0/gcc_64"
 OPENCV="$HOME_DIR/opencv"
-ORT="$HOME_DIR/onnxruntime"
+DEPS="$HOME_DIR/deps"
+ORT="$DEPS/onnxruntime"
 ENV_DIR="$HOME_DIR/training-env"
 BUILD="$HOME_DIR/build"
 APP="$HOME_DIR/app"
@@ -40,10 +42,7 @@ JOBS="$(nproc)"
 
 QT_VERSION=6.11.0
 OPENCV_VERSION=4.14.0
-ORT_NAME=onnxruntime-linux-x64-gpu_cuda13-1.24.4
-ORT_SHA256=fdc6eb18317b4eaeda8b3b86595e5da7e853f72bac67ccac9b04ffc20c9f7fe0
-TORCH_INDEX=https://download.pytorch.org/whl/cu132
-LEAST_DRIVER=580        # CUDA 13
+LEAST_DRIVER=580        # of NVIDIA, for CUDA 13
 ALL_STEPS="look packages qt opencv onnx training build app tests ollama try"
 
 yes=0
@@ -98,7 +97,18 @@ fetch() {   # fetch URL FILE [SHA256]
     mv "$2.part" "$2"
 }
 driver_major() { nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 | cut -d. -f1; }
-has_card() { [ -n "$(driver_major)" ]; }
+# Whose card the computer has: nvidia, amd, intel or none. The strongest counts.
+maker() {
+    if [ -n "$(driver_major)" ]; then echo nvidia; return; fi
+    local vendors
+    vendors="$(cat /sys/class/drm/card*/device/vendor 2> /dev/null)"
+    case "$vendors" in
+        *0x1002*) echo amd ;;
+        *0x8086*) echo intel ;;
+        *) echo none ;;
+    esac
+}
+has_nvidia() { [ "$(maker)" = nvidia ]; }
 
 # ---- the steps ------------------------------------------------------------------------
 step_look() {
@@ -109,10 +119,18 @@ step_look() {
     free_gb="$(df -BG --output=avail "$HOME_DIR" | tail -1 | tr -dc 0-9)"
     [ "$free_gb" -ge 40 ] && good "there is room" || bad "only $free_gb GB are free; 40 are needed, and more for large models"
     if [ "${VERSION_ID%%.*}" -lt 24 ] 2>/dev/null; then bad "Ubuntu 24.04 or later is needed"; fi
-    if ! has_card; then
-        bad "no NVIDIA driver answers. Install it with:  sudo ubuntu-drivers install  and restart the computer"
-        note "Without it the program works on the processor only."
-        return 1
+    if ! has_nvidia; then
+        if grep -qs 0x10de /sys/class/drm/card*/device/vendor; then
+            bad "the NVIDIA driver does not answer. Install it with:  sudo ubuntu-drivers install  and restart the computer"
+            return 1
+        fi
+        case "$(maker)" in
+            amd) good "an AMD card: models run on it through Vulkan, training through ROCm"
+                 groups | grep -qw render || note "for training, allow yourself to use the card:  sudo usermod -aG render,video $USER  and log in again" ;;
+            intel) good "Intel graphics: models run on it through Vulkan, training through XPU" ;;
+            *) note "no graphics card was found: everything runs on the processor, and training is far too slow" ;;
+        esac
+        return 0
     fi
     nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader | while read -r line; do note "$line"; done
     if [ "$(driver_major)" -ge "$LEAST_DRIVER" ]; then
@@ -129,7 +147,9 @@ step_packages() {
         libgl1-mesa-dev libegl1-mesa-dev libfontconfig1 libfreetype6 libdbus-1-3 libglib2.0-0t64 libxkbcommon0
         libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0
         libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-util1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 libx11-xcb1
-        libsm6 libice6 fonts-noto-core"
+        libsm6 libice6 fonts-noto-core libvulkan1 mesa-vulkan-drivers"
+    # What PyTorch needs for Intel's cards.
+    [ "$(maker)" = intel ] && list="$list libze1 libze-intel-gpu1 intel-opencl-icd"
     local wanted=() missing=() package
     for package in $list; do
         dpkg -s "$package" > /dev/null 2>&1 || missing+=("$package")
@@ -172,40 +192,53 @@ step_opencv() {
 }
 
 step_onnx() {
-    if [ -f "$ORT/lib/libonnxruntime_providers_cuda.so" ]; then good "ONNX Runtime for CUDA is there"; return 0; fi
-    ask "Download ONNX Runtime 1.24.4 for CUDA 13 (180 MB, github.com)?" || { bad "ONNX Runtime is missing"; return 1; }
-    local archive="$DOWNLOADS/$ORT_NAME.tgz"
-    fetch "https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/$ORT_NAME.tgz" "$archive" "$ORT_SHA256" \
-        || { bad "ONNX Runtime could not be downloaded"; return 1; }
-    mkdir -p "$ORT"
-    log onnx tar -xzf "$archive" -C "$ORT" --strip-components=1 && good "ONNX Runtime 1.24.4" || { bad "ONNX Runtime could not be unpacked"; return 1; }
+    local options=() size=20
+    has_nvidia && { options=(--cuda); size=260; }
+    if [ -d "$ORT/include" ] && [ -d "$DEPS/gpu/webgpu" ] && { ! has_nvidia || [ -d "$DEPS/gpu/cuda" ]; }; then
+        good "ONNX Runtime is there"
+        return 0
+    fi
+    ask "Download ONNX Runtime with its parts for your card ($size MB, github.com and pypi.org)?" || { bad "ONNX Runtime is missing"; return 1; }
+    log onnx python3 "$PROJECT/tools/get_runtime.py" --to "$DEPS" --downloads "$DOWNLOADS" "${options[@]}" \
+        && good "ONNX Runtime" || { bad "ONNX Runtime could not be fetched"; return 1; }
 }
 
 step_training() {
-    local python="$ENV_DIR/bin/python"
+    local python="$ENV_DIR/bin/python" index
+    # AMD's ROCm and Intel's XPU come with these packages; only the kernel's driver is needed.
+    case "$(maker)" in
+        nvidia) index=cu132 ;;
+        amd) index=rocm10.2 ;;
+        intel) index=xpu ;;
+        *) index=cpu ;;
+    esac
     if ! "$python" -c 'import torch, transformers, peft' 2> /dev/null; then
-        ask "Make the training environment with PyTorch for CUDA 13 (about 8 GB)?" || { bad "the training environment is missing"; return 1; }
+        ask "Make the training environment with PyTorch for your card ($index, up to 8 GB)?" || { bad "the training environment is missing"; return 1; }
         [ -x "$python" ] || log training python3 -m venv "$ENV_DIR" || { bad "Python could not make an environment"; return 1; }
         echo "  installing PyTorch; this takes a while ..."
         log training "$ENV_DIR/bin/pip" install --upgrade pip || return 1
-        log training "$ENV_DIR/bin/pip" install torch torchvision --index-url "$TORCH_INDEX" || { bad "PyTorch could not be installed"; return 1; }
+        log training "$ENV_DIR/bin/pip" install torch torchvision --index-url "https://download.pytorch.org/whl/$index" || { bad "PyTorch could not be installed"; return 1; }
         log training "$ENV_DIR/bin/pip" install 'transformers>=5.10.1,<6' 'peft>=0.19' 'accelerate>=1.0' pillow numpy jinja2 bitsandbytes \
             sentencepiece || { bad "the training packages could not be installed"; return 1; }
-        # Makes Qwen3.5 and later quick. Training works without it.
-        log training "$ENV_DIR/bin/pip" install flash-linear-attention || note "flash-linear-attention could not be installed: Qwen3.5 and later will train slowly"
+        # Makes Qwen3.5 and later quick. Training works without it. For NVIDIA only.
+        if [ "$index" = cu132 ]; then
+            log training "$ENV_DIR/bin/pip" install flash-linear-attention || note "flash-linear-attention could not be installed: Qwen3.5 and later will train slowly"
+        fi
     fi
-    "$python" - <<'PYTHON' | while read -r line; do note "$line"; done
+    PYTHONPATH="$PROJECT/resources/vlm/common" "$python" - > "$LOGS/training-card.log" 2>&1 <<'PYTHON'
 import torch, transformers
+import vlm_run
 print(f"PyTorch {torch.__version__}, transformers {transformers.__version__}")
-if torch.cuda.is_available():
-    p = torch.cuda.get_device_properties(0)
-    x = torch.randn(4096, 4096, device="cuda", dtype=torch.bfloat16)
-    print(f"{p.name}: {p.total_memory / 2 ** 30:.0f} GB, calculates: {bool(torch.isfinite((x @ x).float().sum()))}")
-else:
-    print("PyTorch finds no card")
+card = vlm_run.Card()
+if card.kind != "cpu":
+    x = torch.randn(4096, 4096, device=card.device, dtype=card.dtype)
+    print(f"{card.name}: {card.memory:.0f} GB, {card.dtype}, calculates: {bool(torch.isfinite((x @ x).float().sum()))}")
 PYTHON
-    if "$python" -c 'import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)' 2> /dev/null; then
+    while read -r line; do note "$line"; done < "$LOGS/training-card.log"
+    if grep -q 'calculates: True' "$LOGS/training-card.log"; then
         good "the training environment uses the card"
+    elif [ "$(maker)" = none ]; then
+        note "PyTorch works, on the processor"
     else
         bad "PyTorch cannot use the card"
         return 1
@@ -225,8 +258,9 @@ step_build() {
     export PKG_CONFIG_PATH="$OPENCV/lib/pkgconfig"
     # After the libraries' own folders, so that the program also starts from here.
     log build "$qmake" "$PROJECT/PicAnnotate.pro" CONFIG+=release "ONNXRUNTIME_DIR=$ORT" \
+        "ONNXRUNTIME_WEBGPU_DIR=$DEPS/gpu/webgpu" "ONNXRUNTIME_CUDA_DIR=$DEPS/gpu/cuda" \
         "QMAKE_RPATHDIR=$OPENCV/lib $ORT/lib" || { bad "qmake failed"; return 1; }
-    grep -q 'CUDA provider available' "$LOGS/build.log" && good "it is built with CUDA" || bad "ONNX Runtime's CUDA part was not found"
+    grep -q 'Graphics part webgpu from' "$LOGS/build.log" && good "its part for graphics cards is there" || bad "the part for graphics cards was not found"
     log build make -j "$JOBS" && good "PicAnnotate is built" || { bad "PicAnnotate could not be compiled"; return 1; }
 }
 
@@ -256,32 +290,43 @@ step_app() {
                  wayland-shell-integration wayland-decoration-client wayland-graphics-integration-client; do
         [ -d "$QT/plugins/$group" ] && cp -R "$QT/plugins/$group" "$APP/plugins/"
     done
-    cp -L "$ORT"/lib/libonnxruntime.so.1 "$ORT"/lib/libonnxruntime_providers_shared.so "$ORT"/lib/libonnxruntime_providers_cuda.so "$APP/lib/"
+    cp -L "$ORT"/lib/libonnxruntime.so.1 "$APP/lib/"
+    cp -R "$BUILD/app/gpu" "$APP/"
     # Twice: the libraries that were copied need others.
     collect "$APP/PicAnnotate" "$APP"/plugins/*/*.so
     collect "$APP"/lib/*.so*
     printf '[Paths]\nPrefix=.\nLibraries=lib\nPlugins=plugins\n' > "$APP/qt.conf"
-    # The CUDA libraries that ONNX Runtime needs came with PyTorch. Links, not copies:
-    # they are 2 GB.
-    local packages count=0 library
-    packages="$(echo "$ENV_DIR"/lib/python3*/site-packages/nvidia)"
-    if [ -d "$packages" ]; then
-        while read -r library; do
-            [ -e "$APP/lib/$(basename "$library")" ] || cp -lL "$library" "$APP/lib/" 2> /dev/null || cp -L "$library" "$APP/lib/"
-            count=$((count + 1))
-        done < <(find "$packages" \( -name 'libcudart.so.*' -o -name 'libcublas*.so.*' -o -name 'libcufft.so.*' -o -name 'libcudnn*.so.*' \
-                                     -o -name 'libnvJitLink.so.*' -o -name 'libnvrtc*.so.*' \) \( -type f -o -type l \))
-    fi
     local lacking
-    lacking="$(LD_LIBRARY_PATH="$APP/lib" ldd "$APP/lib/libonnxruntime_providers_cuda.so" | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')"
-    if [ -z "$lacking" ]; then good "$count CUDA libraries are beside the program"
-    else bad "ONNX Runtime lacks $lacking: SAM, YOLO and the text reader will run on the processor. Run the step training first"; fi
+    if [ -d "$APP/gpu/cuda" ]; then
+        # The CUDA libraries that ONNX Runtime needs came with PyTorch. Links, not copies:
+        # they are 2 GB. The program loads what lies beside its CUDA part.
+        local packages count=0 library
+        packages="$(echo "$ENV_DIR"/lib/python3*/site-packages/nvidia)"
+        if [ -d "$packages" ]; then
+            while read -r library; do
+                [ -e "$APP/gpu/cuda/$(basename "$library")" ] || cp -lL "$library" "$APP/gpu/cuda/" 2> /dev/null || cp -L "$library" "$APP/gpu/cuda/"
+                count=$((count + 1))
+            done < <(find "$packages" \( -name 'libcudart.so.*' -o -name 'libcublas*.so.*' -o -name 'libcufft.so.*' -o -name 'libcudnn*.so.*' \
+                                         -o -name 'libnvJitLink.so.*' -o -name 'libnvrtc*.so.*' \) \( -type f -o -type l \))
+        fi
+        lacking="$(LD_LIBRARY_PATH="$APP/gpu/cuda:$APP/lib" ldd "$APP/gpu/cuda/libonnxruntime_providers_cuda.so" | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')"
+        if [ -z "$lacking" ]; then good "$count CUDA libraries are beside the program"
+        else bad "the CUDA part lacks $lacking: models will use the card through Vulkan instead. Run the step training first"; fi
+    fi
     lacking="$(ldd "$APP/PicAnnotate" "$APP/plugins/platforms/libqxcb.so" | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')"
     [ -z "$lacking" ] || { bad "missing libraries: $lacking"; APP="$kept"; return 1; }
     if QT_QPA_PLATFORM=offscreen timeout 60 "$APP/PicAnnotate" --version > "$LOGS/app.log" 2>&1; then
         good "it starts: $(grep '^PicAnnotate' "$LOGS/app.log")"
-        if grep -q 'CUDA.*: works' "$LOGS/app.log"; then good "its models run on the card"
-        else bad "its models do not run on the card: $(grep 'CUDA' "$LOGS/app.log" | tail -1)"; fi
+        # As the program does it itself the first time: the processor's results against the card's.
+        local part answer
+        for part in cuda webgpu; do
+            [ -d "$APP/gpu/$part" ] || continue
+            answer="$(timeout 180 "$APP/PicAnnotate" --try-gpu "$part" 2>> "$LOGS/app.log" | grep '"works"' | tail -1)"
+            case "$answer" in
+                *'"works":true'*) good "models run on the card through $part: $answer" ;;
+                *) if [ "$(maker)" = none ]; then note "$part: no card"; else bad "models do not run on the card through $part: ${answer:-no answer}"; fi ;;
+            esac
+        done
     else
         bad "it does not start; see $LOGS/app.log"
         tail -5 "$LOGS/app.log" | sed 's/^/    /' | tee -a "$REPORT"
@@ -310,20 +355,25 @@ DESKTOP
 step_tests() {
     export QT_DIR="$QT" ONNXRUNTIME_DIR="$ORT" PYTHON="$ENV_DIR/bin/python" PKG_CONFIG_PATH="$OPENCV/lib/pkgconfig"
     export PICANNOTATE_TEST_BUILD="$BUILD/tests" JOBS
-    # The app's folder has the CUDA libraries too.
     export LD_LIBRARY_PATH="$APP/lib:$OPENCV/lib:$ORT/lib:$QT/lib"
     echo "  compiling and running the tests; about 10 minutes ..."
     if bash "$PROJECT/tests/run_all.sh" > "$LOGS/tests.log" 2>&1; then good "$(tail -1 "$LOGS/tests.log")"
     else bad "some of the tests"; tail -30 "$LOGS/tests.log" | sed 's/^/    /' | tee -a "$REPORT"; fi
-    if has_card; then
-        if bash "$PROJECT/tests/run_all.sh" --no-build inference-cuda drafts-cuda > "$LOGS/tests-cuda.log" 2>&1; then
-            good "on the card: $(tail -1 "$LOGS/tests-cuda.log")"
+    local card names
+    export PICANNOTATE_GPU_DIR="$APP/gpu"
+    for card in webgpu cuda; do
+        { [ "$(maker)" != none ] && [ -d "$APP/gpu/$card" ]; } || continue
+        names="inference-$card drafts-$card"
+        # shellcheck disable=SC2086
+        if bash "$PROJECT/tests/run_all.sh" --no-build $names > "$LOGS/tests-$card.log" 2>&1; then
+            good "on the card through $card: $(tail -1 "$LOGS/tests-$card.log")"
         else
-            bad "the tests on the card"
-            tail -30 "$LOGS/tests-cuda.log" | sed 's/^/    /' | tee -a "$REPORT"
+            bad "the tests on the card through $card"
+            tail -30 "$LOGS/tests-$card.log" | sed 's/^/    /' | tee -a "$REPORT"
         fi
-        grep -hE 'ms with|ms/frame|encode|running on' "$BUILD"/tests/logs/*-cuda.log 2> /dev/null | sed 's/^/  /' | tee -a "$REPORT"
-    fi
+        grep -hE 'ms with|ms/frame|encode|running on' "$BUILD"/tests/logs/*-"$card".log 2> /dev/null | sed 's/^/  /' | tee -a "$REPORT"
+    done
+    unset PICANNOTATE_GPU_DIR
     unset LD_LIBRARY_PATH
 }
 

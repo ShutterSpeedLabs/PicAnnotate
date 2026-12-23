@@ -48,15 +48,27 @@ else: unix:!android: target.path = /opt/$${TARGET}/bin
 # spaces, so without the separator the second copy becomes arguments to the first.
 #
 # On Linux there is no such subfolder. The program looks for its libraries in lib/
-# beside itself first, so that a folder with both runs on another computer too.
+# beside itself first, so that a folder with both runs on another computer too. On a
+# Mac everything goes into the program's bundle.
 # ---------------------------------------------------------------------------
-!win32: APP_DEST_DIR = $$OUT_PWD
-else: CONFIG(debug, debug|release): APP_DEST_DIR = $$OUT_PWD/debug
-else: APP_DEST_DIR = $$OUT_PWD/release
+win32 {
+    CONFIG(debug, debug|release): APP_DEST_DIR = $$OUT_PWD/debug
+    else: APP_DEST_DIR = $$OUT_PWD/release
+    GPU_DEST_DIR = $$APP_DEST_DIR/gpu
+} else: macx {
+    APP_DEST_DIR = $$OUT_PWD/$${TARGET}.app/Contents/Resources
+    GPU_DEST_DIR = $$OUT_PWD/$${TARGET}.app/Contents/Frameworks/gpu
+    QMAKE_LFLAGS += -Wl,-rpath,@executable_path/../Frameworks
+    QMAKE_INFO_PLIST = $$PWD/tools/mac/Info.plist
+    ICON = $$PWD/resources/brand/picannotate.icns
+} else {
+    APP_DEST_DIR = $$OUT_PWD
+    GPU_DEST_DIR = $$APP_DEST_DIR/gpu
+    # The old kind of entry also counts for the libraries that those libraries open,
+    # as ONNX Runtime does with CUDA's.
+    QMAKE_LFLAGS += -Wl,--disable-new-dtags -Wl,-rpath,\'\$$ORIGIN/lib\'
+}
 MODELS_DEST_DIR = $$APP_DEST_DIR/models
-# The old kind of entry also counts for the libraries that those libraries open, as
-# ONNX Runtime does with CUDA's.
-unix: QMAKE_LFLAGS += -Wl,--disable-new-dtags -Wl,-rpath,\'\$$ORIGIN/lib\'
 
 # The NanoTrack pair the tracker needs, plus anything else dropped in models/.
 win32: QMAKE_POST_LINK += $$QMAKE_COPY_DIR $$shell_path($$PWD/models) $$shell_path($$MODELS_DEST_DIR) $$escape_expand(\\n\\t)
@@ -67,10 +79,8 @@ else: QMAKE_POST_LINK += mkdir -p $$shell_quote($$MODELS_DEST_DIR) && cp -R $$sh
 # from the MSVC package works) if it was copied beside it.
 win32-g++ {
     OPENCV_MINGW_BIN = $$OPENCV_MINGW_DIR/x64/mingw/bin
-    for(dll, $$list(libopencv_world490.dll opencv_videoio_ffmpeg490_64.dll)) {
-        exists($$OPENCV_MINGW_BIN/$$dll) {
-            QMAKE_POST_LINK += $$QMAKE_COPY $$shell_path($$OPENCV_MINGW_BIN/$$dll) $$shell_path($$APP_DEST_DIR) $$escape_expand(\\n\\t)
-        }
+    for(dll, $$list($$files($$OPENCV_MINGW_BIN/libopencv_world*.dll) $$files($$OPENCV_MINGW_BIN/opencv_videoio_ffmpeg*_64.dll))) {
+        QMAKE_POST_LINK += $$QMAKE_COPY $$shell_path($$dll) $$shell_path($$APP_DEST_DIR) $$escape_expand(\\n\\t)
     }
 }
 
@@ -79,10 +89,47 @@ win32:contains(DEFINES, HAVE_ONNXRUNTIME) {
     exists($$ORT_RUNTIME_DLL) {
         QMAKE_POST_LINK += $$QMAKE_COPY $$shell_path($$ORT_RUNTIME_DLL) $$shell_path($$APP_DEST_DIR) $$escape_expand(\\n\\t)
     }
-    # DirectML builds need DirectML.dll alongside; loading fails at startup without it.
-    ORT_DML_DLL = $$ONNXRUNTIME_DIR/lib/DirectML.dll
-    exists($$ORT_DML_DLL) {
-        QMAKE_POST_LINK += $$QMAKE_COPY $$shell_path($$ORT_DML_DLL) $$shell_path($$APP_DEST_DIR) $$escape_expand(\\n\\t)
+}
+
+# ---------------------------------------------------------------------------
+# Graphics cards. ONNX Runtime's parts for them are libraries that the program loads
+# while it runs, from gpu/webgpu (every maker's cards) and gpu/cuda (NVIDIA), so one
+# program runs on every computer. Say where they are with
+#     qmake ONNXRUNTIME_WEBGPU_DIR=... ONNXRUNTIME_CUDA_DIR=...
+# or with environment variables of these names. See docs/GRAPHICS_CARDS.md.
+# ---------------------------------------------------------------------------
+isEmpty(ONNXRUNTIME_WEBGPU_DIR): ONNXRUNTIME_WEBGPU_DIR = $$(ONNXRUNTIME_WEBGPU_DIR)
+isEmpty(ONNXRUNTIME_CUDA_DIR): ONNXRUNTIME_CUDA_DIR = $$(ONNXRUNTIME_CUDA_DIR)
+
+defineTest(copyGraphicsPart) {
+    # 1: its name, 2: the folder it is in
+    PART_NAME = $$1
+    PART_FROM = $$2
+    PART_TO = $$GPU_DEST_DIR/$$PART_NAME
+    win32: PART_FILES = onnxruntime_providers_$${PART_NAME}.dll dxcompiler.dll
+    else: macx: PART_FILES = libonnxruntime_providers_$${PART_NAME}.dylib
+    else: PART_FILES = libonnxruntime_providers_$${PART_NAME}.so
+    PART_MAIN = $$first(PART_FILES)
+    isEmpty(PART_FROM)|!exists($$PART_FROM/$$PART_MAIN) {
+        message("Graphics part $$PART_NAME: not given, so not put into the program's folder.")
+        return(false)
     }
+    message("Graphics part $$PART_NAME from $$PART_FROM")
+    # Qt's own command for it, which suits both cmd.exe and the shell of Git.
+    win32: QMAKE_POST_LINK += $$sprintf($$QMAKE_MKDIR_CMD, $$shell_path($$PART_TO)) $$escape_expand(\\n\\t)
+    else: QMAKE_POST_LINK += && mkdir -p $$shell_quote($$PART_TO)
+    for(file, PART_FILES) {
+        exists($$PART_FROM/$$file) {
+            win32: QMAKE_POST_LINK += $$QMAKE_COPY $$shell_path($$PART_FROM/$$file) $$shell_path($$PART_TO) $$escape_expand(\\n\\t)
+            else: QMAKE_POST_LINK += && cp -L $$shell_quote($$PART_FROM/$$file) $$shell_quote($$PART_TO/)
+        }
+    }
+    export(QMAKE_POST_LINK)
+    return(true)
+}
+
+contains(DEFINES, HAVE_ONNXRUNTIME) {
+    copyGraphicsPart(webgpu, $$ONNXRUNTIME_WEBGPU_DIR)
+    copyGraphicsPart(cuda, $$ONNXRUNTIME_CUDA_DIR)
 }
 

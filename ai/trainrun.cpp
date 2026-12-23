@@ -133,6 +133,8 @@ bool TrainRun::start(const Setup &setup, QString *error)
     environment.insert(QStringLiteral("TOKENIZERS_PARALLELISM"), QStringLiteral("false"));
     // Leaves fewer gaps in the card's memory when images differ in size.
     environment.insert(QStringLiteral("PYTORCH_CUDA_ALLOC_CONF"), QStringLiteral("expandable_segments:True"));
+    // What PyTorch cannot do on an Apple chip's graphics yet, the processor does.
+    environment.insert(QStringLiteral("PYTORCH_ENABLE_MPS_FALLBACK"), QStringLiteral("1"));
     process.setProcessEnvironment(environment);
     qint64 pid = 0;
     if (!process.startDetached(&pid))
@@ -311,7 +313,8 @@ double TrainRun::secondsLeft() const
 QString TrainRun::explain(const QString &errors)
 {
     const auto has = [&errors](const char *text) { return errors.contains(QLatin1String(text), Qt::CaseInsensitive); };
-    if (has("CUDA out of memory") || has("CUDA error: out of memory") || has("OutOfMemoryError")) {
+    // PyTorch says it for CUDA, XPU, HIP and "MPS backend" alike.
+    if (has("out of memory") || has("OutOfMemoryError")) {
         return tr("The graphics card has not enough memory for this. Choose fewer samples at once, a smaller image size or a "
                   "smaller model, or tick \"4-bit\". Other programs may hold some of it: close them, and unload Ollama's "
                   "model.");
@@ -373,17 +376,23 @@ void TrainRun::examine(const QString &python, QObject *context, const std::funct
 import importlib.util as u, json, sys
 out = {"python": sys.version.split()[0]}
 out["missing"] = [m for m in ("torch", "transformers", "peft", "accelerate", "PIL", "numpy") if u.find_spec(m) is None]
-out["four_bit"] = u.find_spec("bitsandbytes") is not None
+out["four_bit"] = u.find_spec("bitsandbytes") is not None and sys.platform != "darwin"
 out["fast_qwen"] = u.find_spec("fla") is not None
 if "torch" not in out["missing"]:
     import torch
     out["torch"] = torch.__version__
-    if torch.cuda.is_available():
-        p = torch.cuda.get_device_properties(0)
-        out["gpu"] = p.name
-        out["gpu_gb"] = round(p.total_memory / 2 ** 30, 1)
+    xpu, mps = getattr(torch, "xpu", None), getattr(torch.backends, "mps", None)
+    kind = "cuda" if torch.cuda.is_available() else "xpu" if xpu and xpu.is_available() else "mps" if mps and mps.is_available() else ""
+    if kind:
+        out["gpu_kind"] = "rocm" if getattr(torch.version, "hip", None) else kind
+        if kind == "mps":
+            out["gpu"], size = "Apple graphics", torch.mps.recommended_max_memory()
+        else:
+            p = getattr(torch, kind).get_device_properties(0)
+            out["gpu"], size = p.name, p.total_memory
+        out["gpu_gb"] = round(size / 2 ** 30, 1)
         try:
-            (torch.ones(8, device="cuda") * 2).sum().item()
+            (torch.ones(8, device=kind) * 2).sum().item()
         except Exception as e:
             out["gpu_error"] = str(e).split("\n")[0]
 print("@@" + json.dumps(out))

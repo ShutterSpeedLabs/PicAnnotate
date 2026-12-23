@@ -27,55 +27,36 @@ OpenCV's `cv::dnn` is already linked and can run YOLO, at about a third of the
 speed. It does not run SAM: the mask decoder relies on dynamic shapes and on operators (`GridSample`,
 `ScatterND`) that `cv::dnn` either does not implement or implements
 differently. Rather than restrict SAM to whichever export `cv::dnn` tolerates,
-those models go through ONNX Runtime, which also opens the door to GPU
-execution via DirectML or CUDA.
+those models go through ONNX Runtime, which also runs them on graphics cards.
 
 ### Install
 
-1. Go to <https://github.com/microsoft/onnxruntime/releases> and pick a release
-   (1.20.x or newer is fine).
-2. Download the Windows x64 archive:
-   - `onnxruntime-win-x64-<version>.zip` — CPU only, about 30 MB. **Start here.**
-   - `onnxruntime-win-x64-directml-<version>.zip` — adds the DirectML provider,
-     which will use any DX12 GPU including Intel integrated graphics.
-   - `onnxruntime-win-x64-gpu-<version>.zip` — CUDA, NVIDIA only, and needs a
-     matching CUDA + cuDNN installation.
-3. Unzip it so that this path exists:
+```
+python tools/get_runtime.py --to ../PicAnnotate-deps
+```
 
-   ```
-   C:\onnxruntime\include\onnxruntime_cxx_api.h
-   C:\onnxruntime\lib\onnxruntime.lib
-   C:\onnxruntime\lib\onnxruntime.dll
-   ```
+This fetches ONNX Runtime and its part for graphics cards for your system, checks both
+against fixed checksums, and unpacks them. Then tell qmake where they are:
 
-   The archive unpacks to a versioned folder; either rename it to
-   `C:\onnxruntime` or keep the name and tell qmake where it is (below).
+```
+qmake PicAnnotate.pro ONNXRUNTIME_DIR=../PicAnnotate-deps/onnxruntime ONNXRUNTIME_WEBGPU_DIR=../PicAnnotate-deps/gpu/webgpu
+```
 
-4. Re-run qmake. `PicAnnotate.pro` probes for the SDK and prints what it found:
+or set environment variables of these names, which Qt Creator picks up as well. qmake
+says what it found:
 
-   ```
-   Project MESSAGE: ONNX Runtime found at C:/onnxruntime — SAM and CLIP enabled.
-   ```
+```
+Project MESSAGE: ONNX Runtime found at ../PicAnnotate-deps/onnxruntime — SAM and CLIP enabled.
+Project MESSAGE: Graphics part webgpu from ../PicAnnotate-deps/gpu/webgpu
+```
 
-   If it prints *not found*, the path is wrong. `C:/onnxruntime` is only the
-   default — override it either way:
+On Windows the build copies the libraries next to the executable, so nothing needs to go
+on `PATH`.
 
-   ```bash
-   qmake ONNXRUNTIME_DIR=D:/sdk/onnxruntime-win-x64-1.20.1
-   ```
+### Processor or graphics card
 
-   or set an `ONNXRUNTIME_DIR` environment variable, which Qt Creator will pick
-   up as well.
-
-The build copies `onnxruntime.dll` (and `DirectML.dll` when present) next to the
-executable automatically, so nothing needs to go on `PATH`.
-
-### Choosing a provider
-
-Model Manager → **Run models on**. The choice is a request, not a guarantee: if
-the installed runtime has no DirectML or CUDA provider, models load on CPU and
-say so. There is no NVIDIA GPU on a typical Intel laptop, so **CPU** and
-**DirectML** are the two realistic options there.
+Model Manager → **Run models on**. *Automatic* uses the card once it was found to work;
+see [Systems and graphics cards](GRAPHICS_CARDS.md).
 
 ---
 

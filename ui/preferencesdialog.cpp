@@ -1,8 +1,7 @@
 #include "preferencesdialog.h"
+#include "runonwidget.h"
 
-#include "../ai/inferencetypes.h"
 #include "../ai/modelmanager.h"
-#include "../ai/onnxsession.h"
 #include "../core/appsettings.h"
 
 #include <QCheckBox>
@@ -11,9 +10,14 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QLabel>
+#include <QScreen>
+#include <QScrollArea>
 #include <QSpinBox>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 PreferencesDialog::PreferencesDialog(QWidget *parent)
     : QDialog(parent)
@@ -29,8 +33,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     , m_frameCache(new QSpinBox(this))
     , m_confidence(new QDoubleSpinBox(this))
     , m_nms(new QDoubleSpinBox(this))
-    , m_provider(new QComboBox(this))
-    , m_providerNote(new QLabel(this))
+    , m_runOn(new RunOnWidget(this))
 {
     setWindowTitle(tr("Preferences"));
 
@@ -100,38 +103,36 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     detectionForm->addRow(tr("Confidence threshold:"), m_confidence);
     detectionForm->addRow(tr("NMS threshold:"), m_nms);
 
-    for (ExecutionProvider provider : OnnxSession::builtInProviders())
-        m_provider->addItem(executionProviderDisplayName(provider), static_cast<int>(provider));
-    detectionForm->addRow(tr("Execution provider:"), m_provider);
 
-    m_providerNote->setWordWrap(true);
-    if (ModelManager::onnxRuntimeAvailable()) {
-        m_providerNote->setText(
-            OnnxSession::builtInProviders().contains(ExecutionProvider::Cuda)
-                ? tr("Where the built-in models run. If the NVIDIA card cannot be used, they run "
-                     "on the processor and say so when they load.")
-                : tr("Applies to SAM, CLIP and the text reader; YOLO runs on the processor. If the "
-                     "graphics card cannot be used, they do too."));
-    } else {
-        // Saying so here rather than silently offering a choice that does nothing.
-        m_providerNote->setText(
-            tr("This build has no ONNX Runtime, so SAM and CLIP are unavailable and "
-               "this setting has no effect. YOLO detection runs through OpenCV and "
-               "is unaffected."));
-        m_provider->setEnabled(false);
-    }
-    detectionForm->addRow(m_providerNote);
+    // Of its own, over the whole width: it has something to tell.
+    auto *runBox = new QGroupBox(tr("Run models on"), this);
+    auto *runLayout = new QVBoxLayout(runBox);
+    runLayout->addWidget(m_runOn);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     connect(buttons, &QDialogButtonBox::accepted, this, &PreferencesDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
+    auto *content = new QWidget(this);
+    auto *boxes = new QVBoxLayout(content);
+    boxes->setContentsMargins(0, 0, 0, 0);
+    for (QGroupBox *box : {autoSaveBox, canvasBox, detectionBox, runBox})
+        boxes->addWidget(box);
+    boxes->addStretch();
+    // On a low screen the buttons must stay in reach.
+    auto *area = new QScrollArea(this);
+    area->setWidget(content);
+    area->setWidgetResizable(true);
+    area->setFrameShape(QFrame::NoFrame);
+    area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto *layout = new QVBoxLayout(this);
-    layout->addWidget(autoSaveBox);
-    layout->addWidget(canvasBox);
-    layout->addWidget(detectionBox);
-    layout->addStretch();
+    layout->addWidget(area);
     layout->addWidget(buttons);
+    const int wide = std::max(520, content->sizeHint().width() + 40);
+    content->layout()->activate();
+    const int high = content->layout()->totalHeightForWidth(wide - 40) + buttons->sizeHint().height() + 50;
+    const QScreen *screen = parent ? parent->screen() : QGuiApplication::primaryScreen();
+    resize(wide, std::min(high, screen ? int(0.9 * screen->availableGeometry().height()) : high));
 
     load();
 }
@@ -155,10 +156,7 @@ void PreferencesDialog::load()
     m_confidence->setValue(AppSettings::detectorConfidence());
     m_nms->setValue(AppSettings::detectorNmsThreshold());
 
-    const ExecutionProvider provider = ModelManager::instance().preferredProvider();
-    const int index = m_provider->findData(static_cast<int>(provider));
-    if (index >= 0)
-        m_provider->setCurrentIndex(index);
+    m_runOn->setChoice(ModelManager::instance().providerChoice());
 }
 
 void PreferencesDialog::accept()
@@ -179,10 +177,8 @@ void PreferencesDialog::accept()
     AppSettings::setDetectorConfidence(m_confidence->value());
     AppSettings::setDetectorNmsThreshold(m_nms->value());
 
-    if (m_provider->isEnabled()) {
-        ModelManager::instance().setPreferredProvider(
-            static_cast<ExecutionProvider>(m_provider->currentData().toInt()));
-    }
+    if (m_runOn->choice() != ModelManager::instance().providerChoice())
+        ModelManager::instance().setProviderChoice(m_runOn->choice());
 
     QDialog::accept();
 }
