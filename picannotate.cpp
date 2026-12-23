@@ -446,6 +446,7 @@ PicAnnotate::PicAnnotate(QWidget *parent)
             predictionStore, &PredictionStore::setScoreThreshold);
     connect(predictionPanel, &PredictionPanel::taskChanged,
             autoAnnotator, &AutoAnnotator::setTask);
+    connect(predictionPanel, &PredictionPanel::taskChanged, this, [this] { updateModelStatus(); });
     connect(predictionPanel, &PredictionPanel::createMissingClassesChanged, this,
             [this](bool enabled) { predictionController->options().createMissingClasses = enabled; });
     connect(predictionPanel, &PredictionPanel::predictionSelected,

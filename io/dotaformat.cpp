@@ -55,15 +55,19 @@ bool readLine(const QByteArray &text, Line *line)
 // then it is the smallest box around them.
 AnnoShape turnedBox(const QVector<QPointF> &corners, int labelId)
 {
-    if (const std::optional<QRectF> upright = AnnoShape::rectFromCorners(corners))
-        return AnnoShape::makeRect(*upright, labelId);
+    // The first side says which way it points: a box turned by 90 degrees is not another
+    // box that stands upright.
+    const QPointF top = corners.at(1) - corners.at(0);
+    if (top.x() > 0.0 && std::abs(top.y()) < 0.1) {
+        if (const std::optional<QRectF> upright = AnnoShape::rectFromCorners(corners, 0.05))
+            return AnnoShape::makeRect(*upright, labelId);
+    }
     std::vector<cv::Point2f> points;
     for (const QPointF &p : corners)
         points.emplace_back(float(p.x()), float(p.y()));
     const cv::RotatedRect box = cv::minAreaRect(points);
     double width = box.size.width, height = box.size.height, angle = box.angle;
-    // The way round that the corners were set in: its first side is the top.
-    const QPointF top = corners.at(1) - corners.at(0);
+    // The way round that the corners were set in.
     const double wanted = qRadiansToDegrees(std::atan2(top.y(), top.x()));
     double turn = std::remainder(angle - wanted, 180.0);
     if (std::abs(turn) > 45.0) {

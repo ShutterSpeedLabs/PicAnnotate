@@ -64,7 +64,7 @@ public:
             image.tracksLeave = it->leaving;
         }
         if (!m_video.isEmpty())
-            m_assembler->alsoTakeUnlabelledImages();   // CVAT lists only frames with something on them
+            m_assembler->alsoTakeAllFrames();   // CVAT lists only frames with something on them
         return true;
     }
 

@@ -30,6 +30,16 @@ jobs:
           strings -n 6 linux/gpu/cuda/*.so | grep -E '^(arena_extend_strategy|cudnn_conv_algo_search|ep\\.cuda|CUDA.*ExecutionProvider|CudaPlugin|kSameAsRequested|HEURISTIC|ORT_DISABLE_TELEMETRY)' | sort -u | head -40
           strings -n 8 linux/gpu/cuda/*.so | grep -E 'lib(cudnn|cublas|cudart|cufft|nvrtc|nvJitLink)[^ ]*\\.so' | sort -u | head -20
 
+      # The packages in resources/ai/cuda.json have to fit together: nothing may be missing
+      # but the driver's own library, and each must load.
+      - name: NVIDIA's libraries without PyTorch
+        run: |
+          python3 tools/get_runtime.py --to alone --only-cuda --nvidia
+          ls -la alone/gpu/cuda | awk '{print $5, $9}'
+          lacking="$(LD_LIBRARY_PATH=alone/gpu/cuda ldd alone/gpu/cuda/*.so* | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')"
+          echo "lacking: $lacking"
+          [ "$lacking" = "libcuda.so.1 " ] || exit 1
+
   setup:
     runs-on: ubuntu-24.04
     timeout-minutes: 120

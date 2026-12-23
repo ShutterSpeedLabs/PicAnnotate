@@ -158,10 +158,10 @@ std::vector<std::vector<cv::Point>> sortedContours(const cv::Mat &binaryMask, in
     return contours;
 }
 
-QVector<QPointF> simplify(const std::vector<cv::Point> &contour, double epsilonFactor)
+QVector<QPointF> simplify(const std::vector<cv::Point> &contour, double epsilonFactor, double leastEpsilon = 0.5)
 {
     std::vector<cv::Point> simplified;
-    const double epsilon = std::max(0.5, epsilonFactor * cv::arcLength(contour, true));
+    const double epsilon = std::max(leastEpsilon, epsilonFactor * cv::arcLength(contour, true));
     cv::approxPolyDP(contour, simplified, epsilon, true);
 
     // approxPolyDP can collapse a thin sliver below three points; the unsimplified
@@ -179,12 +179,12 @@ QVector<QPointF> simplify(const std::vector<cv::Point> &contour, double epsilonF
 } // namespace
 
 QVector<QPointF> largestContourPolygon(const cv::Mat &binaryMask, double epsilonFactor,
-                                       int minimumArea)
+                                       int minimumArea, double leastEpsilon)
 {
     const std::vector<std::vector<cv::Point>> contours = sortedContours(binaryMask, minimumArea);
     if (contours.empty())
         return {};
-    return simplify(contours.front(), epsilonFactor);
+    return simplify(contours.front(), epsilonFactor, leastEpsilon);
 }
 
 QVector<QVector<QPointF>> contourPolygons(const cv::Mat &binaryMask, double epsilonFactor,

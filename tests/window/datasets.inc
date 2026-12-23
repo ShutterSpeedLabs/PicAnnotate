@@ -31,7 +31,7 @@ static void testDatasetsWindow(PicAnnotate &w, const QString &tmp)
     std::printf("-- datasets: the folder that would not open\n"); const QString flir = TestPaths::flir("images_thermal_val");
     if (QFileInfo::exists(flir)) { answer(true, "flir_summary.png"); w.openFolderPath(flir); CHECK(sawDialog && seenImages == QLocale().toString(1144) && seenLabels.startsWith(QLocale().toString(16696)) && p.frameCount() == 1144 && p.totalShapeCount() == 16696 && p.labelSchema().classes().size() == 80); w.onFrameRequested(5); QApplication::processEvents(); grab(&w, "flir_window.png"); }
     std::printf("-- datasets: Import with the type found out\n");
-    { ImportDatasetDialog dlg(&w); CHECK(dlg.m_formatCombo->currentText() == "Detect automatically" && !dlg.selectedFormat() && dlg.m_formatCombo->findText("Images only") < 0); CHECK(dlg.m_formatCombo->count() == 10); dlg.m_formatCombo->setCurrentIndex(1); CHECK(dlg.selectedFormat()->id() == "coco"); }
+    { ImportDatasetDialog dlg(&w); CHECK(dlg.m_formatCombo->currentText() == "Detect automatically" && !dlg.selectedFormat() && dlg.m_formatCombo->findText("Images only") < 0); CHECK(dlg.m_formatCombo->count() == 12); dlg.m_formatCombo->setCurrentIndex(1); CHECK(dlg.selectedFormat()->id() == "coco"); }
     CHECK(openFolder(w, d + "/flir/scenes_val/data")); CHECK(p.totalShapeCount() == 0); ImportOptions o; o.path = d + "/flir/scenes_val/coco.json"; answer(true); whenAsked([](QMessageBox *b) { b->accept(); }); w.importDetected(o); CHECK(sawDialog && p.totalShapeCount() == 4 && p.frameCount() == 4); w.annotations->undoStack()->undo(); CHECK(p.totalShapeCount() == 0);
 
     std::printf("-- whole-image classes: panel, keys, filter, undo\n");

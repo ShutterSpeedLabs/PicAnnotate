@@ -57,8 +57,10 @@ Tensor toNchwFloat(const cv::Mat &image, bool swapRedBlue,
 // Largest connected outline in a binary mask, simplified with Douglas-Peucker.
 // `epsilonFactor` is a fraction of the contour perimeter: 0.002 keeps curves
 // smooth, 0.01 gives a coarse polygon. Empty when the mask has no foreground.
+// `leastEpsilon` in pixels keeps small objects from getting a point for every step of a
+// mask that was enlarged.
 QVector<QPointF> largestContourPolygon(const cv::Mat &binaryMask, double epsilonFactor = 0.002,
-                                       int minimumArea = 16);
+                                       int minimumArea = 16, double leastEpsilon = 0.5);
 
 // Every outline in the mask, largest first. Used where a single instance mask
 // legitimately has disjoint parts and the caller wants to keep them.

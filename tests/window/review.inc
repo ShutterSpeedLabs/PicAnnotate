@@ -137,6 +137,8 @@ static void testReview(PicAnnotate &w, const QString &tmp)
     std::printf("-- review\n");
     makeFolder(tmp + "/review", 6);
     CHECK(openFolder(w, tmp + "/review"));
+    w.project.setLabelSchema(LabelSchema());   // classes stay when another folder is opened
+    w.annotations->notifyLabelSchemaChanged();
     const int thing = w.project.labelSchema().addClass("thing", Qt::red);
     for (int f = 0; f < 4; ++f)
         w.annotations->addShape(f, AnnoShape::makeRect(QRectF(10, 10, 50, 50), thing));
@@ -280,4 +282,131 @@ static void testFindingWindows(PicAnnotate &w, const QString &tmp)
     CHECK(ModelManager::instance().toDownload("sam2.1-large-encoder").size() == 2 || ModelManager::instance().isUsable("sam2.1-large-encoder"));
     CHECK(ModelManager::instance().toDownload("yolov8n").isEmpty());
     Q_UNUSED(tmp);
+}
+
+// A red ball on a table that rolls to the right, one picture after another.
+static void rollingBall(const QString &dir, int count)
+{
+    QDir().mkpath(dir);
+    for (int i = 0; i < count; ++i) {
+        QImage image(900, 600, QImage::Format_RGB32);
+        image.fill(QColor(190, 170, 150));
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.fillRect(0, 380, 900, 220, QColor(140, 100, 70));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(200, 30, 40));
+        painter.drawEllipse(QPointF(200 + 14 * i, 340), 90, 90);
+        painter.setBrush(QColor(240, 140, 150));
+        painter.drawEllipse(QPointF(170 + 14 * i, 305), 18, 18);
+        painter.end();
+        image.save(QStringLiteral("%1/ball%2.png").arg(dir).arg(i, 2, 10, QLatin1Char('0')));
+    }
+}
+
+// What an agent does with all of it. The parts whose models are not there are left out.
+static void testAgentFinds(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- agent tools for fields, review, finding, outlines and tracks\n");
+    rollingBall(tmp + "/ball", 8);
+    CHECK(openFolder(w, tmp + "/ball"));
+    w.project.setLabelSchema(LabelSchema());
+    McpAccess::setAllowedFolders({tmp});
+    McpHost host(&w, false);
+    int id = 0;
+    const auto call = [&](const QString &tool, const QJsonObject &args) {
+        QJsonObject out;
+        bool answered = false;
+        host.server()->handle({{"jsonrpc", "2.0"}, {"id", ++id}, {"method", "tools/call"}, {"params", QJsonObject{{"name", tool}, {"arguments", args}}}},
+                              nullptr, [&](const McpServer::Reply &reply) { out = reply.message["result"].toObject(); answered = true; });
+        CHECK(QTest::qWaitFor([&answered] { return answered; }, 60000));
+        return out;
+    };
+    // Long work answers with a job; its result comes later.
+    const auto finished = [&](QJsonObject reply) {
+        for (int i = 0; i < 20 && reply["structuredContent"].toObject().contains("job_id")
+                        && !reply["structuredContent"].toObject().contains("result") && !reply["isError"].toBool(); ++i) {
+            const QJsonObject content = reply["structuredContent"].toObject();
+            if (content.contains("state") && content["state"] != "running")
+                break;
+            reply = call("job_status", {{"job_id", content["job_id"]}, {"wait_seconds", 20}});
+        }
+        return reply;
+    };
+    host.server()->handle({{"jsonrpc", "2.0"}, {"id", 0}, {"method", "initialize"}, {"params", QJsonObject{{"protocolVersion", "2025-11-25"}, {"clientInfo", QJsonObject{{"name", "robot"}}}}}},
+                          nullptr, [](const McpServer::Reply &) {});
+    const auto data = [](const QJsonObject &r) { return r["structuredContent"].toObject(); };
+    const auto refused = [](const QJsonObject &r) { return r["isError"].toBool(); };
+    const auto text = [](const QJsonObject &r) { return QString::fromUtf8(QJsonDocument(r).toJson(QJsonDocument::Compact)); };
+
+    // Fields.
+    const QJsonArray fields{QJsonObject{{"name", "colour"}, {"choices", QJsonArray{"red", "blue"}}}, QJsonObject{{"name", "rolls"}, {"kind", "yes_no"}}};
+    QJsonObject r = call("add_class", {{"name", "ball"}, {"fields", fields}});
+    CHECK(!refused(r) && text(r).contains("colour") && w.project.labelSchema().findClassByName("ball")->fields.size() == 2);
+    CHECK(refused(call("edit_class", {{"name", "ball"}, {"fields", QJsonArray{QJsonObject{{"name", "confidence"}, {"kind", "text"}}}}})));
+    CHECK(refused(call("edit_class", {{"name", "ball"}, {"fields", QJsonArray{QJsonObject{{"name", "size"}, {"choices", QJsonArray{"one"}}}}}})));
+    CHECK(w.project.labelSchema().findClassByName("ball")->fields.size() == 2);
+    r = data(call("add_shapes", {{"frame", 1}, {"shapes", QJsonArray{QJsonObject{{"class", "ball"}, {"box", QJsonArray{110, 250, 180, 180}}, {"attributes", QJsonObject{{"colour", "Red"}}}}}}}));
+    const QString ball = r["ids"][0].toString();
+    CHECK(!ball.isEmpty() && std::as_const(w.project).annotationsAt(0).shapes().at(0).attributes().value("colour") == "red");
+    r = call("edit_shapes", {{"frame", 1}, {"shapes", QJsonArray{QJsonObject{{"id", ball}, {"attributes", QJsonObject{{"colour", "green"}}}}}}});
+    CHECK(refused(r) && text(r).contains("red, blue"));
+    r = data(call("edit_shapes", {{"frame", 1}, {"shapes", QJsonArray{QJsonObject{{"id", ball}, {"attributes", QJsonObject{{"rolls", "yes"}, {"colour", QJsonValue::Null}}}}}}}));
+    CHECK(r["shapes"][0]["attributes"]["rolls"] == true && !r["shapes"][0]["attributes"].toObject().contains("colour"));
+
+    // Review.
+    CHECK(!refused(call("set_frame_status", {{"frames", QJsonArray{1}}, {"status", "needs_fix"}, {"note", "the shadow is not the ball"}})));
+    r = data(call("list_frames", {{"status", "needs_fix"}}));
+    CHECK(r["frames"].toArray().size() == 1 && text(r).contains("the shadow is not the ball"));
+    CHECK(!refused(call("set_frame_status", {{"frames", QJsonArray{1}}, {"status", "checked"}})));
+    CHECK(std::as_const(w.project).annotationsAt(0).reviewNote().isEmpty() && std::as_const(w.project).annotationsAt(0).boxesComplete());
+
+    CHECK(refused(call("boxes_to_outlines", {{"class", "elephant"}})) && refused(call("find_tracks", {{"first_frame", 3}, {"last_frame", 3}})));
+    ModelManager &models = ModelManager::instance();
+    if (!models.isUsable("dfine-s") || !models.isUsable("sam2.1-tiny-encoder")) {
+        std::printf("   left out: D-FINE S or SAM 2.1 is not here\n");
+        return;
+    }
+    CHECK(!refused(call("manage_model", {{"action", "select"}, {"model_id", "dfine-s"}})));
+    CHECK(!refused(call("manage_model", {{"action", "select"}, {"model_id", "sam2.1-tiny-encoder"}})));
+    CHECK(models.selectedModelId(ModelTask::SamDecoder) == "sam2.1-tiny-decoder");   // its other half
+    const auto shapeNow = [&w] { return std::as_const(w.project).annotationsAt(0).shapes().value(0); };
+    r = finished(call("boxes_to_outlines", {{"frames", QJsonArray{1}}, {"wait_seconds", 40}}));
+    CHECK(text(r).contains("\"boxes_outlined\":1") && shapeNow().type() == ShapeType::Polygon && shapeNow().id() == ball);
+    CHECK(shapeNow().attributes().value("rolls") == true && !w.runsForAgent && !w.runInProgress && !w.runProgress);
+    call("undo", {});
+    CHECK(shapeNow().type() == ShapeType::Rect);
+
+    r = finished(call("find_tracks", {{"min_score", 0.35}, {"wait_seconds", 40}}));
+    const TrackTimeline &tracks = std::as_const(w.project).tracks();
+    CHECK(!refused(r) && tracks.trackCount() >= 1 && !w.runInProgress);
+    std::printf("   %s\n", qPrintable(text(data(r)).left(300)));
+    r = call("export_dataset", {{"format", "mot"}, {"output_folder", tmp + "/ball_mot"}, {"wait_seconds", 30}});
+    CHECK(!refused(r) && QFile::exists(tmp + "/ball_mot/ball/gt/gt.txt") && QFile::exists(tmp + "/ball_mot/ball/img1/000008.png"));
+
+    // Boxes by a detector, outlined by SAM, from the panel this time.
+    PredictionPanel *panel = w.predictionPanel;
+    panel->m_taskCombo->setCurrentIndex(0);
+    panel->m_outlines->setChecked(true);
+    w.onFrameRequested(4);
+    w.autoAnnotator->detectorOptions().confidenceThreshold = 0.3f;
+    QSignalSpy over(w.autoAnnotator, &AutoAnnotator::finished);
+    emit panel->runOnFrameRequested();
+    CHECK(over.wait(60000) || !over.isEmpty());
+    const QVector<Prediction> found = w.predictionStore->allPredictions(4);
+    CHECK(std::any_of(found.cbegin(), found.cend(), [](const Prediction &p) { return p.hasPolygon(); }));
+    panel->m_outlines->setChecked(false);
+
+    if (!models.isUsable("grounding-dino-tiny-int8")) {
+        std::printf("   left out: Grounding DINO is not here\n");
+        return;
+    }
+    CHECK(refused(call("run_detection", {{"find", QJsonArray{" , "}}})));
+    r = finished(call("run_detection", {{"frames", QJsonArray{8}}, {"find", QJsonArray{"giraffe", "red ball"}}, {"min_score", 0.4}, {"accept", true}, {"wait_seconds", 50}}));
+    CHECK(!refused(r));
+    QStringList names;
+    for (const AnnoShape &shape : std::as_const(w.project).annotationsAt(7).shapes())
+        names << w.project.labelSchema().findClass(shape.labelId())->name;
+    std::printf("   found by text: %s\n", qPrintable(names.join(", ")));
+    CHECK(names.contains("red ball") && !names.contains("giraffe"));
 }

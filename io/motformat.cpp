@@ -119,7 +119,7 @@ IoReport MotFormat::importDataset(const ImportOptions &given, ImportedDataset *o
         return report;
     const FolderScan &scan = *options->scan;
     DatasetAssembler assembler(*options, out, &report);
-    assembler.alsoTakeUnlabelledImages();
+    assembler.alsoTakeAllFrames();
     int ignored = 0, broken = 0;
     int firstId = 0;    // objects are counted from 1 in every sequence anew
     for (int at = 0; at < options->source.files.size(); ++at) {

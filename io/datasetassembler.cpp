@@ -386,7 +386,7 @@ bool DatasetAssembler::finish(bool mayStayUnmatched)
             if (!folders.contains(it.key()))
                 continue;
             // Labels for a few images of a large pool are a dataset of those few.
-            if (folders.value(it.key()) * 2 < it->size()) {
+            if (!m_takeAllFrames && folders.value(it.key()) * 2 < it->size()) {
                 for (const QString &name : it.value()) {
                     const QString key = DatasetPath::join(it.key(), name).mid(prefix);
                     if (listed.contains(key))

@@ -506,7 +506,10 @@ std::optional<SamSegmenter::Result> SamSegmenter::maskToResult(const Tensor &mas
     }
 
     Result result;
-    result.polygon = ImageBlob::largestContourPolygon(atSourceScale, polygonEpsilon);
+    // The mask is coarser than the image: closer than a third of one of its cells an outline
+    // follows only the enlarging.
+    const double cell = double(std::max(m_sourceSize.width(), m_sourceSize.height())) / std::max(maskWidth, maskHeight);
+    result.polygon = ImageBlob::largestContourPolygon(atSourceScale, polygonEpsilon, 16, std::clamp(cell / 3.0, 0.5, 4.0));
     if (!result.isValid())
         return std::nullopt;
 

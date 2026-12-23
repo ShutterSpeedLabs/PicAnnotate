@@ -49,6 +49,7 @@ ClassEditDialog::ClassEditDialog(const LabelSchema *schema, Mode mode, QWidget *
     , m_colorButton(new QPushButton(this))
     , m_templateCombo(new QComboBox(this))
     , m_fields(new QTableWidget(0, 4, this))
+    , m_reason(new QLabel(this))
 {
     setWindowTitle(mode == Mode::Add ? tr("Add Class") : tr("Edit Class"));
 
@@ -102,6 +103,11 @@ ClassEditDialog::ClassEditDialog(const LabelSchema *schema, Mode mode, QWidget *
     m_fields->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_fields->setSelectionMode(QAbstractItemView::SingleSelection);
     m_fields->setMinimumHeight(110);
+    m_fields->setMinimumWidth(440);
+    m_fields->setColumnWidth(0, 110);
+    m_fields->setColumnWidth(1, 105);
+    m_fields->setColumnWidth(3, 75);
+    m_fields->verticalHeader()->setDefaultSectionSize(30);
     auto *addField = new QPushButton(tr("Add Field"), fieldsBox);
     auto *removeField = new QPushButton(tr("Remove Field"), fieldsBox);
     addField->setObjectName(QStringLiteral("addField"));
@@ -136,6 +142,9 @@ ClassEditDialog::ClassEditDialog(const LabelSchema *schema, Mode mode, QWidget *
     layout->addWidget(typesBox);
     layout->addWidget(hint);
     layout->addWidget(fieldsBox, 1);
+    m_reason->setWordWrap(true);
+    m_reason->setStyleSheet(QStringLiteral("color: #f0b95a;"));
+    layout->addWidget(m_reason);
     layout->addWidget(buttons);
 
     connect(m_colorButton, &QPushButton::clicked, this, &ClassEditDialog::onPickColor);
@@ -318,6 +327,8 @@ void ClassEditDialog::updateOkEnabled()
         names.append(field.name);
     }
 
+    m_reason->setText(reason);
+    m_reason->setVisible(!reason.isEmpty() && !name.isEmpty());   // an empty form needs no reproach
     m_okButton->setEnabled(reason.isEmpty());
     m_okButton->setToolTip(reason);
 }

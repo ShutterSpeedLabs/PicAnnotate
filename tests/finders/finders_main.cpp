@@ -24,6 +24,9 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -618,6 +621,88 @@ static void testAutoTracks()
     CHECK(tracks == 0 && known == 0 && project.tracks().isEmpty());
 }
 
+// How good found tracks are, against the ones that people made for FLIR's videos. By name
+// only, "flirtracks": it takes a minute or two.
+static void testFlirTracks()
+{
+    std::printf("-- tracks of FLIR's videos\n");
+    const QString root = TestPaths::flir() + "/video_rgb_test";
+    QFile file(root + "/coco.json");
+    if (!isHere("dfine-s") || !file.open(QIODevice::ReadOnly))
+        return;
+    const QJsonObject coco = QJsonDocument::fromJson(file.readAll()).object();
+    QMap<int, QString> names;
+    for (const QJsonValue &c : coco["categories"].toArray())
+        names.insert(c["id"].toInt(), c["name"].toString());
+    ModelManager::instance().setSelectedModelId(ModelTask::Detection, "dfine-s");
+    for (const char *video : {"FkqCGijjAKpABetZZ", "dvZBYnphN2BwdMKBc"}) {
+        QMap<QString, int> images;   // sorted by name, which is by time
+        for (const QJsonValue &i : coco["images"].toArray()) {
+            if (i["file_name"].toString().contains(video))
+                images.insert(QFileInfo(i["file_name"].toString()).fileName(), i["id"].toInt());
+        }
+        const QStringList files = images.keys().mid(0, 60);
+        struct Truth { int track; QRectF rect; };
+        QMap<int, QVector<Truth>> truth;
+        QSet<int> tracks;
+        for (const QJsonValue &a : coco["annotations"].toArray()) {
+            const int frame = int(files.indexOf(images.key(a["image_id"].toInt(-1))));
+            const QJsonArray b = a["bbox"].toArray();
+            const QString name = names.value(a["category_id"].toInt());
+            if (frame < 0 || !QStringList({"person", "car", "truck", "bus", "bike", "motor"}).contains(name) || std::min(b[2].toDouble(), b[3].toDouble()) < 12)
+                continue;
+            truth[frame].append({a["track_id"].toInt(), QRectF(b[0].toDouble(), b[1].toDouble(), b[2].toDouble(), b[3].toDouble())});
+            tracks.insert(a["track_id"].toInt());
+        }
+        Project project;
+        QString error;
+        CHECK(project.openImageList(root + "/data", files, &error));
+        AnnotationController annotations(&project);
+        PredictionStore store;
+        PredictionController predictions(&project, &annotations, &store);
+        AutoTrackRun run(&project, &annotations, &predictions);
+        AutoTrackRun::Settings settings;
+        settings.to = int(files.size()) - 1;
+        settings.onlyClasses = QStringList{"person", "car", "truck", "bus", "bicycle", "motorcycle"};
+        QElapsedTimer time;
+        time.start();
+        CHECK(run.start(settings, &error));
+        CHECK(waitFor(&run, &AutoTrackRun::finished));
+        int hits = 0, all = 0, extra = 0, switches = 0, keyframes = 0;
+        QHash<int, int> last;
+        for (int frame = 0; frame < files.size(); ++frame) {
+            const QVector<AnnoShape> found = std::as_const(project).resolvedShapes(frame);
+            QSet<int> used;
+            for (const Truth &t : truth.value(frame)) {
+                ++all;
+                int best = -1;
+                double most = 0.5;
+                for (int i = 0; i < found.size(); ++i) {
+                    const double fits = iou(found.at(i).boundingRect(), t.rect);
+                    if (!used.contains(i) && fits > most) {
+                        most = fits;
+                        best = i;
+                    }
+                }
+                if (best < 0)
+                    continue;
+                used.insert(best);
+                ++hits;
+                const int track = found.at(best).trackId();
+                switches += last.contains(t.track) && last.value(t.track) != track ? 1 : 0;
+                last.insert(t.track, track);
+            }
+            extra += int(found.size() - used.size());
+        }
+        for (const AnnoTrack &track : project.tracks().tracks())
+            keyframes += track.keyframeCount();
+        std::printf("   %s: %d frames in %lld s, %d true tracks, %d found with %d keyframes; %.0f%% of %d boxes found, %d others, %d changes of track\n",
+                    video, int(files.size()), time.elapsed() / 1000, int(tracks.size()), project.tracks().trackCount(), keyframes,
+                    100.0 * hits / std::max(1, all), all, extra, switches);
+        CHECK(all > 100 && hits > 0.5 * all && switches * 20 < all);
+    }
+}
+
 int main(int argc, char **argv)
 {
     OnnxSession::forbidTelemetry();
@@ -638,6 +723,7 @@ int main(int argc, char **argv)
     if (want("runs")) testRuns();
     if (want("tracks")) testAutoTracks();
     if (want("text")) testFindByText();
+    if (wanted.contains("flirtracks")) testFlirTracks();
     // On a graphics card only when asked for: an old driver may freeze the screen.
     for (const ExecutionProvider provider : {ExecutionProvider::WebGpu, ExecutionProvider::Cuda}) {
         const QString card = QLatin1Char('-') + executionProviderToString(provider);

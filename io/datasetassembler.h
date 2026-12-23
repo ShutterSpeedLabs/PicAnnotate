@@ -45,6 +45,10 @@ public:
     // ones that have no label file are part of the dataset too. They may be
     // empty, or not labelled yet, so nothing is claimed about them.
     void alsoTakeUnlabelledImages() { m_takeUnlabelled = true; }
+    // The same for the frames of a video, where every one belongs to it, however few
+    // have something on them. Otherwise a few labels among many images are taken for a
+    // dataset of those few.
+    void alsoTakeAllFrames() { m_takeUnlabelled = m_takeAllFrames = true; }
 
     // Folders that hold the labels themselves as pictures, never images to label.
     void setLabelFolders(const QStringList &folders) { m_labelFolders = folders; }
@@ -66,6 +70,7 @@ private:
     std::shared_ptr<const FolderScan> m_scan;
     std::deque<Image> m_images;
     bool m_takeUnlabelled = false;
+    bool m_takeAllFrames = false;
     QStringList m_labelFolders;
     QVector<QString> m_paths;    // per image, relative to the scan's root; "" when missing
 };

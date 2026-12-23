@@ -12,6 +12,7 @@ class QCheckBox;
 class QComboBox;
 class QLineEdit;
 class QPushButton;
+class QLabel;
 class QTableWidget;
 
 // Creates or edits one LabelClass.
@@ -62,6 +63,7 @@ private:
     QComboBox *m_templateCombo;
     QPushButton *m_okButton = nullptr;
     QTableWidget *m_fields;
+    QLabel *m_reason;      // why it cannot be accepted yet
 
     // Index order matches ShapeType, so the checkbox list and the flag list stay
     // in step without a second mapping to keep correct.
