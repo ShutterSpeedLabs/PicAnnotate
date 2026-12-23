@@ -53,6 +53,8 @@ void ReviewBar::setState(bool reviewing, ReviewStatus status, const QString &not
         text = tr("Fixed, it says. It was: %1").arg(note);
     else if (status == ReviewStatus::Completed)
         text = tr("Done. Is it right?");
+    else if (counts.hereWaits)
+        text = tr("Is it right?");
     else
         text = tr("Not marked done yet.");
     if (reviewing) {

@@ -2,6 +2,8 @@
 
 #include "project.h"
 
+#include <QSet>
+
 #include <algorithm>
 
 namespace FrameSearch {
@@ -61,23 +63,6 @@ QVector<int> framesWithOwnShapes(const Project &project)
 
 namespace {
 
-bool usesDone(const Project &project)
-{
-    for (const FrameAnnotations &frame : project.storedFrames()) {
-        if (frame.isDone())
-            return true;
-    }
-    return false;
-}
-
-bool waits(const Project &project, int frame, const FrameAnnotations &annotations, bool withDone)
-{
-    if (withDone)
-        return annotations.status() == ReviewStatus::Completed;
-    return annotations.status() != ReviewStatus::NeedsFix && annotations.status() != ReviewStatus::Skipped
-           && (annotations.hasContent() || !project.tracks().tracksOnFrame(frame).isEmpty());
-}
-
 // The first of these after `from`, or the first of all.
 int after(const QVector<int> &frames, int from)
 {
@@ -90,26 +75,55 @@ int after(const QVector<int> &frames, int from)
 
 } // namespace
 
-bool isWaitingForReview(const Project &project, int frame)
+bool hasDoneFrames(const Project &project)
 {
-    return frame >= 0 && waits(project, frame, project.annotationsAt(frame), usesDone(project));
+    const QMap<int, FrameAnnotations> &stored = project.storedFrames();
+    return std::any_of(stored.begin(), stored.end(),
+                       [](const FrameAnnotations &frame) { return frame.status() == ReviewStatus::Completed; });
 }
 
-QVector<int> waitingForReview(const Project &project)
+bool isWaitingForReview(const Project &project, int frame, bool onlyDone)
 {
-    QVector<int> waiting;
-    const bool withDone = usesDone(project);
-    const QMap<int, FrameAnnotations> &stored = project.storedFrames();
-    for (auto it = stored.begin(); it != stored.end(); ++it) {
-        if (waits(project, it.key(), it.value(), withDone))
-            waiting.append(it.key());
+    if (frame < 0)
+        return false;
+    const FrameAnnotations &annotations = project.annotationsAt(frame);
+    switch (annotations.status()) {
+    case ReviewStatus::Completed:
+        return true;
+    case ReviewStatus::Checked:
+    case ReviewStatus::NeedsFix:
+    case ReviewStatus::Skipped:
+        return false;
+    case ReviewStatus::Unlabeled:
+    case ReviewStatus::InProgress:
+        break;
     }
+    return !onlyDone && (annotations.hasContent() || !project.tracks().tracksOnFrame(frame).isEmpty());
+}
+
+QVector<int> waitingForReview(const Project &project, bool onlyDone)
+{
+    QSet<int> frames;
+    const QList<int> stored = project.storedFrames().keys();
+    for (int frame : stored)
+        frames.insert(frame);
+    if (!onlyDone) {
+        // Frames that show tracks only have nothing of their own stored.
+        for (int frame : project.tracks().coveredFrames())
+            frames.insert(frame);
+    }
+    QVector<int> waiting;
+    for (int frame : std::as_const(frames)) {
+        if (isWaitingForReview(project, frame, onlyDone))
+            waiting.append(frame);
+    }
+    std::sort(waiting.begin(), waiting.end());
     return waiting;
 }
 
-int nextToReview(const Project &project, int from)
+int nextToReview(const Project &project, int from, bool onlyDone)
 {
-    return after(waitingForReview(project), from);
+    return after(waitingForReview(project, onlyDone), from);
 }
 
 int nextWithStatus(const Project &project, int from, ReviewStatus status)

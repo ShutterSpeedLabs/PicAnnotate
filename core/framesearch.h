@@ -26,12 +26,15 @@ QVector<int> allKeyframes(const Project &project);
 
 // ---- checking what is done --------------------------------------------------------
 
-// Whether a frame waits to be checked: it is marked done. In a project where nobody marks
-// frames done, every frame with something on it waits.
-bool isWaitingForReview(const Project &project, int frame);
-QVector<int> waitingForReview(const Project &project);
+// Whether some frame is marked done and not checked yet. Then those are what a review goes
+// through; where nobody marks frames done, it is every frame with something on it. This is
+// asked once, when a review begins: the last one that is checked must not change it.
+bool hasDoneFrames(const Project &project);
+// Whether a frame waits to be checked, by that choice. Shapes of tracks count too.
+bool isWaitingForReview(const Project &project, int frame, bool onlyDone);
+QVector<int> waitingForReview(const Project &project, bool onlyDone);
 // The next one after `from`, and from the start again after the last; -1 when none waits.
-int nextToReview(const Project &project, int from);
+int nextToReview(const Project &project, int from, bool onlyDone);
 int nextWithStatus(const Project &project, int from, ReviewStatus status);
 
 } // namespace FrameSearch

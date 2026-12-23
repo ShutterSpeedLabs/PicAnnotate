@@ -22,6 +22,7 @@ public:
         int waiting = 0;     // done, and not checked
         int needsFix = 0;
         int checked = 0;
+        bool hereWaits = false;   // the image that is shown
     };
     void setState(bool reviewing, ReviewStatus status, const QString &note, const Counts &counts);
 

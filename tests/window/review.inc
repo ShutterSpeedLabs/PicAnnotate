@@ -169,13 +169,27 @@ static void testReview(PicAnnotate &w, const QString &tmp)
     const int thing = w.project.labelSchema().addClass("thing", Qt::red);
     for (int f = 0; f < 4; ++f)
         w.annotations->addShape(f, AnnoShape::makeRect(QRectF(10, 10, 50, 50), thing));
-    // Nobody marks images done: all with something on them wait.
-    CHECK(FrameSearch::waitingForReview(w.project) == QVector<int>({0, 1, 2, 3}));
+    // Nobody marks images done: all with something on them wait, those with only a track too.
+    CHECK(!FrameSearch::hasDoneFrames(w.project) && FrameSearch::waitingForReview(w.project, false) == QVector<int>({0, 1, 2, 3}));
+    const int follows = w.project.tracks().createTrack(thing, ShapeType::Rect);
+    w.project.tracks().track(follows)->setKeyframe(3, AnnoShape::makeRect(QRectF(90, 90, 30, 30), thing));
+    w.project.tracks().track(follows)->setKeyframe(5, AnnoShape::makeRect(QRectF(95, 90, 30, 30), thing));
+    CHECK(FrameSearch::waitingForReview(w.project, false) == QVector<int>({0, 1, 2, 3, 4, 5}));
+    w.onFrameRequested(0);
+    action(w, "actionReview")->trigger();
+    CHECK(w.reviewBar->m_text->text().contains("6 to check") && w.reviewBar->m_text->text().startsWith("Is it right?"));
+    w.reviewBar->m_checked->click();
+    // The first one that is checked does not end the review of the others.
+    CHECK(w.project.currentIndex() == 1 && w.reviewBar->m_text->text().contains("5 to check, 0 to fix, 1 checked"));
+    w.reviewBar->m_close->click();
+    w.project.tracks().removeTrack(follows);
+    w.annotations->undoStack()->undo();
+    CHECK(std::as_const(w.project).annotationsAt(0).status() != ReviewStatus::Checked);
     for (int f : {1, 2, 3}) {
         w.onFrameRequested(f);
         action(w, "actionMark_Frame_Done")->trigger();
     }
-    CHECK(FrameSearch::waitingForReview(w.project) == QVector<int>({1, 2, 3}));
+    CHECK(FrameSearch::hasDoneFrames(w.project) && FrameSearch::waitingForReview(w.project, true) == QVector<int>({1, 2, 3}));
     w.onFrameRequested(0);
     CHECK(w.reviewBar->isHidden());
     action(w, "actionReview")->trigger();

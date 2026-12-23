@@ -205,7 +205,7 @@ QVariant FrameListModel::data(const QModelIndex &index, int role) const
         static const QIcon done = ActionRegistry::tintedIcon(QStringLiteral("circle-check"), QColor(0x4c, 0xc2, 0x7a));
         static const QIcon doneEmpty = ActionRegistry::tintedIcon(QStringLiteral("circle-check"), QColor(0x7a, 0x8a, 0x9a));
         static const QIcon needsFix = ActionRegistry::tintedIcon(QStringLiteral("circle-dot"), QColor(0xf0, 0x5a, 0x5a));
-        static const QIcon checked = ActionRegistry::tintedIcon(QStringLiteral("circle-check"), QColor(0x4f, 0x8c, 0xff));
+        static const QIcon checked = ActionRegistry::tintedIcon(QStringLiteral("circle-check"), QColor(0x3a, 0xd6, 0xe8));   // not the blue of the selected row
         static const QIcon predicted = ActionRegistry::tintedIcon(QStringLiteral("sparkles"), QColor(0x4f, 0x8c, 0xff));
         const Status status = statusOf(frame);
         if (hasPredictions(frame) && (status == Status::NotStarted || status == Status::InProgress))

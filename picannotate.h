@@ -338,6 +338,7 @@ private:
     void setShapeField(int frame, const QVector<int> &indices, const QString &field, const QVariant &value);
     ReviewBar *reviewBar = nullptr;
     QAction *reviewAction = nullptr;
+    bool reviewOnlyDone = false;   // see FrameSearch::hasDoneFrames()
     FieldsPanel *fieldsPanel = nullptr;
 
     // ---- training, and what came of it (picannotate_ai.cpp) ------------------

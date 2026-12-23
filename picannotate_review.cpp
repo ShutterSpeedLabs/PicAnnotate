@@ -33,6 +33,7 @@ void PicAnnotate::setupReviewCommands()
                            tr("Go through the images that are done, and say of each whether it is right"));
     reviewAction->setCheckable(true);
     connect(reviewAction, &QAction::toggled, this, [this](bool on) {
+        reviewOnlyDone = FrameSearch::hasDoneFrames(std::as_const(project));
         updateReviewBar();
         if (on && !isWaitingForReview(project.currentIndex()))
             goToNextToReview();
@@ -74,7 +75,7 @@ void PicAnnotate::setupReviewCommands()
 
 bool PicAnnotate::isWaitingForReview(int frame) const
 {
-    return FrameSearch::isWaitingForReview(project, frame);
+    return FrameSearch::isWaitingForReview(project, frame, reviewOnlyDone);
 }
 
 void PicAnnotate::updateReviewBar()
@@ -93,9 +94,10 @@ void PicAnnotate::updateReviewBar()
             counts.needsFix += it->status() == ReviewStatus::NeedsFix ? 1 : 0;
             counts.checked += it->status() == ReviewStatus::Checked ? 1 : 0;
         }
-        counts.waiting = int(FrameSearch::waitingForReview(std::as_const(project)).size());
+        counts.waiting = int(FrameSearch::waitingForReview(std::as_const(project), reviewOnlyDone).size());
     }
     const FrameAnnotations &here = std::as_const(project).annotationsAt(frame);
+    counts.hereWaits = isWaitingForReview(frame);
     reviewBar->setState(reviewAction->isChecked(), here.status(), here.reviewNote(), counts);
 }
 
@@ -130,11 +132,11 @@ bool PicAnnotate::askWhatToFix()
 
 void PicAnnotate::goToNextToReview()
 {
-    const int next = FrameSearch::nextToReview(std::as_const(project), project.currentIndex());
+    const int next = FrameSearch::nextToReview(std::as_const(project), project.currentIndex(), reviewOnlyDone);
     if (next >= 0 && next != project.currentIndex())
         onFrameRequested(next);
     else if (next < 0)
-        statusBar()->showMessage(tr("All images that are done are checked."), 8000);
+        statusBar()->showMessage(reviewOnlyDone ? tr("All images that are done are checked.") : tr("All images are checked."), 8000);
     updateReviewBar();
 }
 
