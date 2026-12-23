@@ -1,11 +1,9 @@
-# Install PyTorch first, built for CUDA 12.8 (needed by RTX 50-series GPUs):
-#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
-# Versions from Google's "Vision fine-tuning with Gemma 4" guide.
-transformers>=5.10.1
-trl>=0.16.0
+# Install PyTorch first, built for CUDA 13 (driver 580 or later; RTX 50 cards need at least CUDA 12.8):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu132
+transformers>=5.10.1,<6
 peft>=0.19.0
 accelerate>=1.0
-datasets
 pillow
+numpy
 # Only for --qlora (4-bit base model):
 bitsandbytes

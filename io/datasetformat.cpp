@@ -9,10 +9,19 @@ QString datasetTaskToString(DatasetTask task)
         return "segmentation";
     case DatasetTask::Keypoints:
         return "keypoints";
+    case DatasetTask::Classification:
+        return "classification";
     case DatasetTask::Detection:
     default:
         return "detection";
     }
+}
+
+IoReport IDatasetFormat::exportDataset(const Project &, const ExportOptions &) const
+{
+    IoReport report;
+    report.fail(QStringLiteral("%1 can only be imported.").arg(displayName()));
+    return report;
 }
 
 QString datasetTaskDisplayName(DatasetTask task)
@@ -24,6 +33,8 @@ QString datasetTaskDisplayName(DatasetTask task)
         return QStringLiteral("Instance segmentation (polygons)");
     case DatasetTask::Keypoints:
         return QStringLiteral("Keypoints / pose (skeletons)");
+    case DatasetTask::Classification:
+        return QStringLiteral("Classification (whole images)");
     case DatasetTask::Detection:
     default:
         return QStringLiteral("Object detection (boxes)");
@@ -50,12 +61,21 @@ void IoReport::fail(const QString &message)
     error = message;
 }
 
+void IoReport::useSplit(const DatasetSplit &used, const QStringList &notes)
+{
+    split = used;
+    for (const QString &note : notes)
+        warn(note);
+}
+
 QString IoReport::toText() const
 {
     if (!ok)
         return error.isEmpty() ? QStringLiteral("Operation failed.") : error;
 
     QStringList lines;
+    if (!summary.isEmpty())
+        lines << summary << QString();
     lines << QStringLiteral("Frames: %1").arg(frames);
     lines << QStringLiteral("Shapes: %1").arg(shapes);
     if (tracks > 0)
@@ -68,6 +88,13 @@ QString IoReport::toText() const
         lines << QStringLiteral("Wrote:");
         for (const QString &output : outputs)
             lines << QStringLiteral("  %1").arg(output);
+    }
+
+    if (!notes.isEmpty()) {
+        lines << QString();
+        lines << QStringLiteral("Notes:");
+        for (const QString &one : notes)
+            lines << QStringLiteral("  - %1").arg(one);
     }
 
     if (!warnings.isEmpty()) {

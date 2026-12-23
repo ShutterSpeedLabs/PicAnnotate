@@ -157,11 +157,16 @@ bool ClipController::classifyFrame(int frameIndex, bool onlyUnlabelled, QString 
 
 bool ClipController::classifyShapes(int frameIndex, const QList<int> &shapeIndices, QString *error)
 {
-    if (isBusy()) {
+    // Cancelled while the model was still loading: nothing waits for it, so a
+    // new request can take its place.
+    const bool loadingForNobody = m_configuring && !m_hasPending;
+    const auto busy = [error] {
         if (error)
             *error = tr("A classification run is already in progress.");
         return false;
-    }
+    };
+    if (isBusy() && !loadingForNobody)
+        return busy();
     if (shapeIndices.isEmpty()) {
         if (error)
             *error = tr("No shapes were selected.");
@@ -201,6 +206,15 @@ bool ClipController::classifyShapes(int frameIndex, const QList<int> &shapeIndic
         return false;
     }
     const QString fingerprint = candidateFingerprint() + QLatin1Char('\n') + config.key();
+    if (loadingForNobody) {
+        if (fingerprint == m_configuredFingerprint) {
+            emit statusChanged(tr("Embedding class names..."));
+            return true;   // onConfigured() dispatches it
+        }
+        m_hasPending = false;   // loading something else; ask again after it
+        m_pendingRefs.clear();
+        return busy();
+    }
     if (fingerprint == m_configuredFingerprint)
         return dispatch(error);
 

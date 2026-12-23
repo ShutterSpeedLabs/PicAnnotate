@@ -72,6 +72,23 @@ private:
     AnnoShape m_after;
 };
 
+// Chats and timed events, all at once: there are few of them.
+class SetMediaTextsCommand : public QUndoCommand
+{
+public:
+    SetMediaTextsCommand(AnnotationController *controller, Project *project, const MediaTexts &after,
+                         const QString &text);
+
+    void undo() override;
+    void redo() override;
+
+private:
+    AnnotationController *m_controller;
+    Project *m_project;
+    MediaTexts m_before;
+    MediaTexts m_after;
+};
+
 // Whole-frame swap: used for "clear frame" and for importers that replace a
 // frame's contents wholesale.
 class SetFrameAnnotationsCommand : public QUndoCommand

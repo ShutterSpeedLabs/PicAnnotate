@@ -58,18 +58,52 @@ let PicAnnotate through its firewall.
 
 | Area | Tools |
 |---|---|
-| Project | `get_state`, `open_source`, `save_project`, `import_dataset`, `export_dataset`, `create_dataset`, `undo`, `redo` |
-| Frames | `get_image`, `list_frames`, `go_to_frame`, `set_frame_status`, `set_image_texts` |
-| Classes | `add_class`, `edit_class`, `remove_class`, `list_skeletons`, `add_skeleton` |
+| Project | `get_state`, `inspect_folder`, `open_source`, `save_project`, `import_dataset`, `check_dataset`, `export_dataset`, `create_dataset`, `undo`, `redo` |
+| Frames | `get_image`, `list_frames`, `go_to_frame`, `set_frame_status`, `set_boxes_complete`, `set_image_texts`, `set_image_classes` |
+| Classes | `edit_image_classes`, `add_class`, `edit_class`, `remove_class`, `list_question_wordings`, `set_question_wordings`, `list_skeletons`, `add_skeleton` |
 | Shapes | `get_annotations`, `add_shapes`, `edit_shapes`, `delete_shapes`, `copy_shapes`, `convert_box_polygons` |
 | Video | `list_tracks`, `track_object`, `edit_track` |
-| Models | `run_detection`, `get_predictions`, `resolve_predictions`, `segment_object`, `classify_shapes`, `list_models`, `manage_model` |
+| Clips and chats | `list_chats_and_events`, `set_chat`, `set_events`, `remove_chats_and_events` |
+| Texts by a local AI model | `list_ai_models`, `write_drafts`, `discard_drafts` |
+| Models | `run_detection`, `get_predictions`, `resolve_predictions`, `segment_object`, `classify_shapes`, `list_models`, `manage_model`, `training_status`, `compare_model_answers` |
 | Window and settings | `control_window`, `see_window`, `get_settings`, `change_settings`, `list_commands`, `run_command`, `set_shortcut` |
 | Long work | `job_status`, `cancel_job` |
 
 Frames count from 1 and geometry is in pixels of the full image, as in the
 window. Long work answers with a `job_id` if it takes longer than
-`wait_seconds`.
+`wait_seconds`; one such job runs at a time, and edits wait until it ends.
+
+A refused edit changes nothing. Shapes that stick out of the image are clipped to
+it while *Keep shapes inside the image* is on in Preferences. Opening another
+folder keeps the classes, as it does in the window.
+
+**Dataset folders.** `open_source` on a folder that holds a dataset opens it with
+its labels; `inspect_folder` says beforehand which datasets are in it.
+[Datasets](DATASETS.md) lists the types.
+
+**Text an agent writes is a draft.** Captions, questions, image text and text on
+shapes are stored with the agent's name and left out of exports for
+vision-language models until you press *Accept* in the Text panel or edit them. An agent can say
+that a text is yours (`written_by: person`) or that you have checked it
+(`reviewed: true`), and `include_unreviewed_text` exports drafts anyway.
+
+**Texts by a model of your own.** `write_drafts` has the model of your AI server write
+captions, questions and phrases, or reads the text in images. They are drafts as well.
+Agents can discard drafts but not accept them for you.
+
+**Training.** Agents can read how a training goes and compare its result with the labels.
+Starting one is left to you, as it runs a program from a folder that agents may write to.
+
+**Boxes complete.** Those exports list objects, or say there are none, only for
+frames marked complete. `set_boxes_complete` sets the mark;
+`set_frame_status` with `done` sets it too, unless the frame holds only text.
+
+**Checking a dataset.** `check_dataset` says what an export for a vision-language
+model (`paligemma`, `gemma4`, `qwen`, `internvl` or `florence2`) would hold and what to put right first, with the frames each finding is about.
+It writes nothing; `train_on_similar` moves validation images that look almost
+like a training image into the training part. `edit_class` sets what the datasets
+call a class (`training_name`, `other_words`, `hindi_name`).
+[Training data](TRAINING_DATA.md) explains both.
 
 ## For developers
 

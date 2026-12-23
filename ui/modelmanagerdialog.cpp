@@ -3,6 +3,7 @@
 #include "../ai/bundledmodels.h"
 #include "../ai/modeldownload.h"
 #include "../ai/modelmanager.h"
+#include "../ai/onnxsession.h"
 #include "recentpaths.h"
 
 #include <QComboBox>
@@ -39,6 +40,8 @@ const ModelTask kGroupedTasks[] = {
     ModelTask::ClipText,
     ModelTask::Classification,
     ModelTask::MaskEncoder,
+    ModelTask::TextFinder,
+    ModelTask::TextReader,
 };
 
 QString formatBytes(qint64 bytes)
@@ -195,15 +198,11 @@ ModelManagerDialog::ModelManagerDialog(QWidget *parent)
 
     m_runtimeBanner->setWordWrap(true);
 
-    m_providerCombo->addItem(executionProviderDisplayName(ExecutionProvider::Cpu),
-                             static_cast<int>(ExecutionProvider::Cpu));
-    m_providerCombo->addItem(executionProviderDisplayName(ExecutionProvider::DirectMl),
-                             static_cast<int>(ExecutionProvider::DirectMl));
-    m_providerCombo->addItem(executionProviderDisplayName(ExecutionProvider::Cuda),
-                             static_cast<int>(ExecutionProvider::Cuda));
+    for (ExecutionProvider provider : OnnxSession::builtInProviders())
+        m_providerCombo->addItem(executionProviderDisplayName(provider), static_cast<int>(provider));
     m_providerCombo->setToolTip(
-        QStringLiteral("Requested execution provider. If the ONNX Runtime build does not have "
-                       "it, models fall back to CPU and say so when they load."));
+        QStringLiteral("Where models run. If the graphics card cannot be used, they run on "
+                       "the processor and say so when they load."));
 
     m_tree->setColumnCount(4);
     m_tree->setHeaderLabels({QStringLiteral("Model"), QStringLiteral("Runtime"),
@@ -285,7 +284,7 @@ ModelManagerDialog::ModelManagerDialog(QWidget *parent)
             &ModelManagerDialog::onAvailabilityChanged);
 
     const ExecutionProvider provider = ModelManager::instance().preferredProvider();
-    m_providerCombo->setCurrentIndex(m_providerCombo->findData(static_cast<int>(provider)));
+    m_providerCombo->setCurrentIndex(qMax(0, m_providerCombo->findData(static_cast<int>(provider))));
 
     refreshRuntimeBanner();
     buildTree();
@@ -296,7 +295,7 @@ void ModelManagerDialog::refreshRuntimeBanner()
 {
     if (ModelManager::onnxRuntimeAvailable()) {
         m_runtimeBanner->setText(
-            QStringLiteral("ONNX Runtime %1 is available. OpenCV DNN handles the YOLO models.")
+            QStringLiteral("ONNX Runtime %1 is available and runs the models.")
                 .arg(ModelManager::onnxRuntimeVersion()));
         m_runtimeBanner->setStyleSheet(QStringLiteral("color: gray;"));
     } else {

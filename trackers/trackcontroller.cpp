@@ -66,19 +66,20 @@ void TrackController::startTracking(int shapeIndex)
         return;
     }
 
-    // Everything the run produces lands on one track, so a shape drawn as a
-    // plain box becomes a track before the first step.
-    m_trackId = m_annotations->promoteToTrack(frameIndex, shapeIndex);
-    if (m_trackId < 0) {
+    const ShapeTarget target = m_project->shapeTargetAt(frameIndex, shapeIndex);
+    if (!target.isTrackShape() && !target.isFrameShape()) {
         emit statusChanged(QStringLiteral("Could not start a track for that shape."));
         return;
     }
-    m_labelId = shape.labelId();
 
-    // The run's per-frame keyframes collapse into one undo step; without this a
-    // 500-frame run would need 500 presses of Ctrl+Z to take back.
-    m_annotations->beginCompound(QStringLiteral("Track %1").arg(m_trackId));
+    // Everything the run produces lands on one track, so a shape drawn as a
+    // plain box becomes a track before the first step. That and the run's
+    // per-frame keyframes are one undo step, which gives the plain box back;
+    // without it a 500-frame run would need 500 presses of Ctrl+Z.
+    m_annotations->beginCompound(QStringLiteral("Track object"));
     m_compoundOpen = true;
+    m_trackId = m_annotations->promoteToTrack(frameIndex, shapeIndex);
+    m_labelId = shape.labelId();
 
     m_timer->start(kTrackIntervalMs);
     emit trackingStarted(m_trackId);

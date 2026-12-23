@@ -74,6 +74,12 @@ void AnnotationController::recordProjectStateChange(const ProjectAnnotationState
     m_undoStack->push(new ProjectStateCommand(this, m_project, before, after, text));
 }
 
+void AnnotationController::setMediaTexts(const MediaTexts &media, const QString &commandText)
+{
+    if (media != std::as_const(*m_project).mediaTexts())
+        m_undoStack->push(new SetMediaTextsCommand(this, m_project, media, commandText));
+}
+
 void AnnotationController::clearFrame(int frameIndex)
 {
     if (frameIndex < 0)
@@ -128,6 +134,26 @@ int AnnotationController::convertBoxPolygonsToRects()
         setFrameAnnotations(change.first, change.second, QStringLiteral("Convert polygons to boxes"));
     m_undoStack->endMacro();
     return converted;
+}
+
+int AnnotationController::markAllBoxesComplete()
+{
+    const ProjectAnnotationState before = m_project->annotationState();
+    ProjectAnnotationState after = before;
+    int marked = 0;
+    for (int frame : m_project->annotatedFrameIndices()) {
+        const FrameAnnotations &stored = std::as_const(*m_project).annotationsAt(frame);
+        if (stored.boxesComplete() || m_project->resolvedShapes(frame).isEmpty())
+            continue;
+        after.frames[frame].setBoxesComplete(true);
+        ++marked;
+    }
+    if (marked > 0) {
+        m_project->restoreAnnotationState(after);
+        recordProjectStateChange(before, after, QStringLiteral("Mark all boxes complete"));
+        notifyTracksChanged();   // the command itself only repaints when undone or redone
+    }
+    return marked;
 }
 
 void AnnotationController::clearAll()
@@ -450,6 +476,11 @@ void AnnotationController::removeLabelClass(int labelId)
 void AnnotationController::notifyFrameChanged(int frameIndex)
 {
     emit frameAnnotationsChanged(frameIndex);
+}
+
+void AnnotationController::notifyMediaTextsChanged()
+{
+    emit mediaTextsChanged();
 }
 
 void AnnotationController::notifyLabelSchemaChanged()

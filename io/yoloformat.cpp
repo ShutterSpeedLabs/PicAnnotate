@@ -1,6 +1,8 @@
 #include "yoloformat.h"
 #include "frameexporter.h"
+#include "datasetassembler.h"
 #include "iogeometry.h"
+#include "splitplanner.h"
 
 #include "../core/imagefoldersource.h"
 #include "../core/project.h"
@@ -20,6 +22,7 @@
 #include <QTextStream>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -239,39 +242,6 @@ QString locateDataYaml(const QString &path)
                                      QStringLiteral("dataset.yaml"), QStringLiteral("dataset.yml")}) {
         if (dir.exists(candidate))
             return dir.absoluteFilePath(candidate);
-    }
-    return QString();
-}
-
-// Maps labels/train/x.txt -> images/train/x.<ext>, falling back to an image
-// sitting next to the label file.
-QString findImageForLabel(const QString &labelPath, const QDir &root)
-{
-    const QFileInfo labelInfo(labelPath);
-    const QString stem = labelInfo.completeBaseName();
-
-    QStringList candidateDirs;
-    QString relativeDir = root.relativeFilePath(labelInfo.absolutePath());
-    if (!relativeDir.startsWith(QStringLiteral(".."))) {
-        QStringList parts = relativeDir.split('/', Qt::SkipEmptyParts);
-        for (QString &part : parts) {
-            if (part.compare(QStringLiteral("labels"), Qt::CaseInsensitive) == 0) {
-                part = QStringLiteral("images");
-                break;
-            }
-        }
-        candidateDirs << root.absoluteFilePath(parts.join('/'));
-    }
-    candidateDirs << labelInfo.absolutePath();
-
-    for (const QString &dirPath : candidateDirs) {
-        const QDir dir(dirPath);
-        for (const QString &filter : ImageFolderSource::supportedNameFilters()) {
-            const QString extension = filter.mid(1); // "*.png" -> ".png"
-            const QString candidate = dir.absoluteFilePath(stem + extension);
-            if (QFileInfo::exists(candidate))
-                return candidate;
-        }
     }
     return QString();
 }
@@ -513,8 +483,9 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
         }
     }
 
-    const QVector<FrameExporter::Split> splits =
-        FrameExporter::assignSplits(project, frameIndices, options);
+    const SplitPlan plan = planSplit(project, frameIndices, options);
+    const QVector<FrameExporter::Split> &splits = plan.parts;
+    report.useSplit(plan.record, plan.notes);
     FrameExporter::NameAllocator names;
     QSet<QString> createdDirs;
     const auto ensureDir = [&](const QString &relative) -> bool {
@@ -877,6 +848,120 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
     return report;
 }
 
+namespace {
+
+// A row of a label file: a class index and numbers, all but the angle of some
+// oriented formats within the image. Anything else in a .txt is not a label.
+bool parseRow(const QString &line, int *classIndex, QVector<double> *values)
+{
+    static const QRegularExpression spaces(QStringLiteral("\\s+"));
+    const QStringList tokens = line.split(spaces, Qt::SkipEmptyParts);
+    if (tokens.isEmpty())
+        return false;
+    bool ok = false;
+    *classIndex = tokens.first().toInt(&ok);
+    if (!ok) {
+        // Some tools write the class as "0.0".
+        const double number = tokens.first().toDouble(&ok);
+        if (!ok || number != std::floor(number))
+            return false;
+        *classIndex = int(number);
+    }
+    values->clear();
+    for (int i = 1; i < tokens.size(); ++i) {
+        values->append(tokens.at(i).toDouble(&ok));
+        if (!ok)
+            return false;
+    }
+    return *classIndex >= 0;
+}
+
+bool looksLikeLabels(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+    int rows = 0;
+    while (!file.atEnd() && rows < 5) {
+        const QString line = QString::fromUtf8(file.readLine(4096)).trimmed();
+        if (line.isEmpty())
+            continue;
+        int classIndex = 0;
+        QVector<double> values;
+        if (!parseRow(line, &classIndex, &values) || values.size() < 4 || classIndex > 10000)
+            return false;
+        for (int i = 0; i < 4; ++i) {
+            if (values.at(i) < -0.5 || values.at(i) > 1.5)
+                return false;
+        }
+        ++rows;
+    }
+    return rows > 0;
+}
+
+// Class names kept beside the labels, one per line: classes.txt from labelImg,
+// obj.names from Darknet.
+QStringList namesBeside(const FolderScan &scan, const QStringList &labelFolders)
+{
+    static const QSet<QString> kNames{"classes.txt", "classes.names", "obj.names", "names.txt",
+                                      "labels.txt", "class_names.txt", "_darknet.labels",
+                                      "data.names", "coco.names"};
+    QStringList folders = labelFolders;
+    for (const QString &folder : labelFolders) {
+        for (QString up = folder; !up.isEmpty(); up = DatasetPath::folderOf(up))
+            folders.append(DatasetPath::folderOf(up));
+    }
+    folders.append(QString());
+    folders.removeDuplicates();
+    for (const char *extension : {"txt", "names", "labels"}) {
+        const QMap<QString, QStringList> files = scan.files(QLatin1String(extension));
+        for (const QString &folder : std::as_const(folders)) {
+            for (const QString &name : files.value(folder)) {
+                const QString path = scan.absolute(DatasetPath::join(folder, name));
+                if (!kNames.contains(name.toLower()) || looksLikeLabels(path))
+                    continue;
+                QFile file(path);
+                if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+                    continue;
+                QStringList names;
+                for (const QString &line : QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'))) {
+                    if (!line.trimmed().isEmpty())
+                        names.append(line.trimmed());
+                }
+                if (!names.isEmpty())
+                    return names;
+            }
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+QVector<DatasetSource> YoloFormat::detect(const FolderScan &scan) const
+{
+    const QVector<FolderScan::LabelSet> sets =
+        scan.labelSets(QStringLiteral("txt"), [&scan](const QString &file) -> std::optional<bool> {
+            // Without an image of its name it is a readme or a list of files, and an
+            // empty one is an image without objects.
+            const QString path = scan.absolute(file);
+            if (scan.findImages(DatasetPath::stemOf(file), file).isEmpty() || QFileInfo(path).size() == 0)
+                return std::nullopt;
+            return looksLikeLabels(path);
+        });
+    QVector<DatasetSource> found;
+    for (const FolderScan::LabelSet &set : sets) {
+        DatasetSource source;
+        source.formatId = id();
+        source.name = set.name;
+        source.files = set.folders;
+        source.labelFileCount = set.files;
+        source.confidence = 85;
+        found.append(source);
+    }
+    return found;
+}
+
 IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset *out) const
 {
     IoReport report;
@@ -885,26 +970,50 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
         return report;
     }
 
-    const QString yamlPath = locateDataYaml(options.path);
+    // ---- where the names of the classes are ---------------------------------
+    QString yamlPath = options.scan ? QString() : locateDataYaml(options.path);
+    ImportOptions reading = options;
+    if (!options.scan) {
+        const QFileInfo info(yamlPath.isEmpty() ? options.path : yamlPath);
+        const QString folder = info.isDir() ? info.absoluteFilePath() : info.absolutePath();
+        const std::shared_ptr<FolderScan> scan = FolderScan::read(folder, options.progress);
+        if (!scan) {
+            report.fail(QStringLiteral("Cancelled."));
+            return report;
+        }
+        const QVector<DatasetSource> found = detect(*scan);
+        if (found.isEmpty()) {
+            report.fail(QStringLiteral("No YOLO label files (.txt beside or below %1, one per "
+                                       "image) were found.")
+                            .arg(QDir::toNativeSeparators(folder)));
+            return report;
+        }
+        reading.scan = scan;
+        reading.source = found.last();   // with several sets, that one has them all
+    }
+    const FolderScan &scan = *reading.scan;
     if (yamlPath.isEmpty()) {
-        report.fail(QStringLiteral("No data.yaml found in %1. Select the dataset root or its "
-                                   "data.yaml directly.").arg(options.path));
-        return report;
+        // The one nearest to the labels.
+        for (QString folder = DatasetPath::folderOf(reading.source.files.value(0) + QLatin1Char('/'));;
+             folder = DatasetPath::folderOf(folder)) {
+            yamlPath = locateDataYaml(scan.absolute(folder));
+            if (!yamlPath.isEmpty() || folder.isEmpty())
+                break;
+        }
     }
 
     DataYaml yaml;
-    QString yamlError;
-    if (!parseDataYaml(yamlPath, &yaml, &yamlError)) {
-        report.fail(yamlError);
-        return report;
+    if (!yamlPath.isEmpty()) {
+        QString yamlError;
+        if (!parseDataYaml(yamlPath, &yaml, &yamlError)) {
+            report.fail(yamlError);
+            return report;
+        }
+    } else {
+        yaml.names = namesBeside(scan, reading.source.files);
     }
+    const bool namesKnown = !yaml.names.isEmpty();
 
-    // The dataset root is data.yaml's own directory; a `path:` key is usually an
-    // absolute path from whichever machine exported it and is often stale.
-    const QDir root = QFileInfo(yamlPath).absoluteDir();
-
-    QVector<int> classIdByIndex;
-    classIdByIndex.reserve(yaml.names.size());
     QString templateId;
     if (yaml.keypointCount > 0) {
         QStringList pointNames;
@@ -926,223 +1035,137 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
                                                         ? coco.edges
                                                         : QVector<QPair<int, int>>()));
     }
+    ShapeTypeFlags allowed = RectShapeFlag | PolygonShapeFlag;
+    if (yaml.keypointCount > 0)
+        allowed |= SkeletonShapeFlag;
 
-    for (const QString &name : yaml.names) {
-        ShapeTypeFlags allowed = RectShapeFlag | PolygonShapeFlag;
-        if (yaml.keypointCount > 0)
-            allowed |= SkeletonShapeFlag;
-        classIdByIndex.append(out->schema.ensureClass(name, allowed, templateId));
-    }
-
-    // --- collect label files -------------------------------------------------
-    QStringList labelFiles;
-    const QString labelsRoot = root.absoluteFilePath(QStringLiteral("labels"));
-    if (QFileInfo(labelsRoot).isDir()) {
-        QDirIterator it(labelsRoot, {QStringLiteral("*.txt")}, QDir::Files,
-                        QDirIterator::Subdirectories);
-        while (it.hasNext())
-            labelFiles.append(it.next());
-    } else {
-        QDirIterator it(root.absolutePath(), {QStringLiteral("*.txt")}, QDir::Files,
-                        QDirIterator::Subdirectories);
-        while (it.hasNext()) {
-            const QString candidate = it.next();
-            if (QFileInfo(candidate).fileName().compare(QStringLiteral("classes.txt"),
-                                                        Qt::CaseInsensitive) != 0) {
-                labelFiles.append(candidate);
-            }
-        }
-    }
-
-    if (labelFiles.isEmpty()) {
-        report.fail(QStringLiteral("No .txt label files found under ") + root.absolutePath());
+    // ---- the label files ----------------------------------------------------
+    const std::optional<QVector<DatasetReading::LabelFile>> files =
+        DatasetReading::readAll(reading, reading.source.files, QStringLiteral("txt"), &report);
+    if (!files)
         return report;
-    }
-    std::sort(labelFiles.begin(), labelFiles.end());
 
-    QHash<QString, int> directoryVotes;
-    int boxPolygons = 0;
-    struct PendingFrame
-    {
-        QString imagePath;
-        FrameAnnotations annotations;
+    DatasetAssembler assembler(reading, out, &report);
+    assembler.alsoTakeUnlabelledImages();
+    QVector<int> classIds;   // by index
+    const auto classFor = [&](int index) {
+        while (classIds.size() <= index) {
+            const int next = int(classIds.size());
+            classIds.append(out->schema.ensureClass(
+                next < yaml.names.size() ? yaml.names.at(next) : QStringLiteral("class_%1").arg(next),
+                allowed, templateId));
+        }
+        return classIds.at(index);
     };
-    QList<PendingFrame> pending;
+    if (namesKnown)
+        classFor(int(yaml.names.size()) - 1);
 
-    for (const QString &labelPath : labelFiles) {
-        const QString imagePath = findImageForLabel(labelPath, root);
-        if (imagePath.isEmpty()) {
-            report.warn(QStringLiteral("No image found for %1.")
-                            .arg(root.relativeFilePath(labelPath)));
+    int boxPolygons = 0;
+    for (const DatasetReading::LabelFile &file : *files) {
+        const QString stem = DatasetPath::stemOf(file.name);
+        const QString where = file.place();
+        if (!file.read) {
             ++report.skipped;
             continue;
         }
-
-        const QSize imageSize = FileIO::imageSize(imagePath);
-        if (!imageSize.isValid() || imageSize.isEmpty()) {
-            report.warn(QStringLiteral("Could not read the size of %1.")
-                            .arg(QFileInfo(imagePath).fileName()));
-            ++report.skipped;
+        if (scan.findImages(stem, where).isEmpty()) {
+            if (!scan.isPartial()) {
+                report.warn(QStringLiteral("No image found for %1.")
+                                .arg(DatasetPath::join(file.folder, file.name)));
+                ++report.skipped;
+            }
             continue;
         }
 
-        QFile file(labelPath);
-        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            report.warn(QStringLiteral("Could not read ") + labelPath);
-            ++report.skipped;
-            continue;
-        }
-
-        PendingFrame frame;
-        frame.imagePath = imagePath;
-        frame.annotations.setImageSize(imageSize);
-
-        QTextStream stream(&file);
+        DatasetAssembler::Image &image = assembler.add(stem, where);
+        image.normalised = true;
         int lineNumber = 0;
-        while (!stream.atEnd()) {
+        for (const QString &line : QString::fromUtf8(file.text).split(QLatin1Char('\n'))) {
             ++lineNumber;
-            const QString line = stream.readLine().trimmed();
-            if (line.isEmpty())
+            if (line.trimmed().isEmpty())
                 continue;
-
-            const QStringList tokens = line.split(QRegularExpression(QStringLiteral("\\s+")),
-                                                  Qt::SkipEmptyParts);
-            if (tokens.size() < 5) {
-                report.warn(QStringLiteral("%1:%2 has too few values.")
-                                .arg(QFileInfo(labelPath).fileName()).arg(lineNumber));
+            const auto skip = [&](const QString &why) {
+                report.warn(QStringLiteral("%1:%2 %3").arg(file.name).arg(lineNumber).arg(why));
                 ++report.skipped;
-                continue;
-            }
-
-            bool classOk = false;
-            const int classIndex = tokens.first().toInt(&classOk);
-            if (!classOk || classIndex < 0 || classIndex >= classIdByIndex.size()) {
-                report.warn(QStringLiteral("%1:%2 references class index %3, which data.yaml "
-                                           "does not define.")
-                                .arg(QFileInfo(labelPath).fileName())
-                                .arg(lineNumber)
-                                .arg(tokens.first()));
-                ++report.skipped;
-                continue;
-            }
-            const int labelId = classIdByIndex.at(classIndex);
-
+            };
+            int classIndex = 0;
             QVector<double> values;
-            values.reserve(tokens.size() - 1);
-            bool numbersOk = true;
-            for (int i = 1; i < tokens.size(); ++i) {
-                bool ok = false;
-                values.append(tokens.at(i).toDouble(&ok));
-                numbersOk = numbersOk && ok;
-            }
-            if (!numbersOk) {
-                report.warn(QStringLiteral("%1:%2 contains non-numeric values.")
-                                .arg(QFileInfo(labelPath).fileName()).arg(lineNumber));
-                ++report.skipped;
+            if (!parseRow(line, &classIndex, &values)) {
+                skip(QStringLiteral("contains non-numeric values."));
                 continue;
             }
+            if (values.size() < 4) {
+                skip(QStringLiteral("has too few values."));
+                continue;
+            }
+            if ((namesKnown && classIndex >= yaml.names.size()) || classIndex > 10000) {
+                skip(QStringLiteral("references class index %1, which the dataset does not "
+                                    "define.").arg(classIndex));
+                continue;
+            }
+            const int labelId = classFor(classIndex);
 
-            const int count = values.size();
-            const bool poseShape = yaml.keypointCount > 0
-                && count == 4 + yaml.keypointCount * yaml.keypointDims;
-
-            if (poseShape) {
+            int count = int(values.size());
+            const int poseCount = 4 + yaml.keypointCount * yaml.keypointDims;
+            if (yaml.keypointCount > 0 && count == poseCount) {
                 QVector<QPointF> points;
                 QVector<int> flags;
                 for (int i = 0; i < yaml.keypointCount; ++i) {
                     const int base = 4 + i * yaml.keypointDims;
-                    const double x = values.at(base) * imageSize.width();
-                    const double y = values.at(base + 1) * imageSize.height();
-                    const int visibility = yaml.keypointDims >= 3
-                        ? static_cast<int>(values.at(base + 2))
-                        : static_cast<int>(PointVisibility::Visible);
-                    points.append(QPointF(x, y));
-                    flags.append(visibility);
+                    points.append(QPointF(values.at(base), values.at(base + 1)));
+                    flags.append(yaml.keypointDims >= 3
+                                     ? static_cast<int>(values.at(base + 2))
+                                     : static_cast<int>(PointVisibility::Visible));
                 }
-                frame.annotations.addShape(AnnoShape::makeSkeleton(points, labelId, flags));
-                ++report.shapes;
-
-            } else if (count == 4) {
-                const double cx = values.at(0) * imageSize.width();
-                const double cy = values.at(1) * imageSize.height();
-                const double w = values.at(2) * imageSize.width();
-                const double h = values.at(3) * imageSize.height();
-                const QRectF rect(cx - w / 2.0, cy - h / 2.0, w, h);
-                frame.annotations.addShape(
-                    AnnoShape::makeRect(IoGeometry::clampRectToImage(rect, imageSize), labelId));
-                ++report.shapes;
-
-            } else if (count >= 6 && count % 2 == 0) {
-                const QVector<QPointF> points = IoGeometry::denormalizePoints(values, imageSize);
-                if (points.size() < 3) {
-                    ++report.skipped;
-                    continue;
-                }
-                const QVector<QPointF> clamped = IoGeometry::clampPointsToImage(points, imageSize);
-                // A box written as its four corners, in any order, is a box.
-                if (const std::optional<QRectF> box = AnnoShape::rectFromCorners(clamped)) {
-                    frame.annotations.addShape(AnnoShape::makeRect(*box, labelId));
-                    ++boxPolygons;
-                } else {
-                    frame.annotations.addShape(AnnoShape::makePolygon(clamped, labelId));
-                }
-                ++report.shapes;
-
-            } else {
-                report.warn(QStringLiteral("%1:%2 has %3 values, which matches no YOLO row "
-                                           "shape for this dataset.")
-                                .arg(QFileInfo(labelPath).fileName()).arg(lineNumber).arg(count));
-                ++report.skipped;
+                image.content.addShape(AnnoShape::makeSkeleton(points, labelId, flags));
                 continue;
             }
+            if (count == 5) {
+                count = 4;   // a detector's output: the fifth is its confidence
+            }
+            if (count == 4) {
+                const double left = values.at(0) - values.at(2) / 2.0;
+                const double top = values.at(1) - values.at(3) / 2.0;
+                const QRectF box(QPointF(IoGeometry::clamp01(left), IoGeometry::clamp01(top)),
+                                 QPointF(IoGeometry::clamp01(left + values.at(2)),
+                                         IoGeometry::clamp01(top + values.at(3))));
+                AnnoShape shape = AnnoShape::makeRect(box, labelId);
+                if (values.size() == 5) {
+                    shape.setAttribute(QLatin1String(kConfidenceAttribute), values.at(4));
+                    shape.setSource(ShapeSource::Predicted);
+                }
+                image.content.addShape(shape);
+            } else if (count >= 6 && count % 2 == 0) {
+                QVector<QPointF> points;
+                for (int i = 0; i + 1 < count; i += 2) {
+                    points.append(QPointF(IoGeometry::clamp01(values.at(i)),
+                                          IoGeometry::clamp01(values.at(i + 1))));
+                }
+                // A box written as its four corners, in any order, is a box. In
+                // 0-1 half a pixel is about this much.
+                DatasetReading::addOutline(&image.content, points, labelId, &boxPolygons, {}, 0.0005);
+            } else {
+                skip(QStringLiteral("has %1 values, which matches no YOLO row shape for this "
+                                    "dataset.").arg(count));
+            }
         }
-
-        directoryVotes[QFileInfo(imagePath).absolutePath()] += 1;
-        pending.append(frame);
     }
 
-    if (pending.isEmpty()) {
+    if (assembler.count() == 0) {
         report.fail(QStringLiteral("No label file could be paired with an image."));
         return report;
     }
-
-    // A project has one image folder, so pick the split that contributed most
-    // and tell the user what was left behind.
-    QString chosenDirectory;
-    int bestVotes = 0;
-    for (auto it = directoryVotes.constBegin(); it != directoryVotes.constEnd(); ++it) {
-        if (it.value() > bestVotes) {
-            bestVotes = it.value();
-            chosenDirectory = it.key();
-        }
+    if (!assembler.finish())
+        return report;
+    if (!namesKnown) {
+        report.warn(QStringLiteral("The dataset does not say what its classes are called (no "
+                                   "data.yaml or classes.txt), so they are named class_0, class_1 "
+                                   "and so on. Rename them in the Labels panel."));
     }
     if (boxPolygons > 0) {
         report.warn(QStringLiteral("%1 polygon row(s) were just a box's four corners and were "
                                    "imported as boxes.")
                         .arg(boxPolygons));
     }
-    if (directoryVotes.size() > 1) {
-        report.warn(QStringLiteral("Images span %1 directories (train/val). Importing the largest "
-                                   "group (%2 images) from %3.")
-                        .arg(directoryVotes.size()).arg(bestVotes).arg(chosenDirectory));
-    }
-
-    out->imageDirectory = chosenDirectory;
-    for (const PendingFrame &frame : pending) {
-        if (QFileInfo(frame.imagePath).absolutePath() != chosenDirectory)
-            continue;
-
-        const QString baseName = QFileInfo(frame.imagePath).fileName();
-        out->byFileName.insert(baseName, frame.annotations);
-        out->imageFileNames.append(baseName);
-    }
-
-    report.frames = out->byFileName.size();
-    if (report.frames == 0) {
-        report.fail(QStringLiteral("No frames survived import."));
-        return report;
-    }
-
-    report.ok = true;
     return report;
 }

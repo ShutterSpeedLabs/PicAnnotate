@@ -36,13 +36,17 @@ public:
     bool load(const QString &modelPath, ExecutionProvider requested, QString *error);
     void unload();
 
+    // What this build can run models on, the processor first. Whether the
+    // computer has the card for it shows only when a model is loaded.
+    static QList<ExecutionProvider> builtInProviders();
+
     bool isLoaded() const;
     QString modelPath() const;
     ExecutionProvider activeProvider() const;
 
-    // Why activeProvider() is the CPU although DirectML was asked for: an
-    // integer-quantised model, or DirectML failing or disagreeing with the CPU
-    // on its first run. Empty otherwise.
+    // Why activeProvider() is the CPU although a card was asked for: an
+    // integer-quantised model, a card that could not be used, or DirectML failing
+    // or disagreeing with the CPU on its first run. Empty otherwise.
     QString fallbackReason() const;
 
     // A DirectML failure is remembered across runs, because trying again can

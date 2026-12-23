@@ -13,7 +13,8 @@ int nextUnannotated(const Project &project, int from, int step)
     const int count = project.frameCount();
     for (int frame = from + step; frame >= 0 && frame < count; frame += step) {
         const FrameAnnotations &annotations = project.annotationsAt(frame);
-        if (annotations.status() == ReviewStatus::Completed || annotations.hasContent())
+        if (annotations.status() == ReviewStatus::Completed || annotations.boxesComplete()
+            || annotations.hasContent())
             continue;
         if (project.tracks().tracksOnFrame(frame).isEmpty())
             return frame;

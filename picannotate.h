@@ -2,6 +2,7 @@
 #define PICANNOTATE_H
 
 #include <QMainWindow>
+#include <QPointer>
 #include <QPointF>
 #include <QRectF>
 #include <QSet>
@@ -12,6 +13,9 @@
 
 #include "core/annoshape.h"
 #include "core/project.h"
+#include "io/datasetcheck.h"
+#include "io/datasetdetector.h"
+#include "io/modelanswers.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -26,6 +30,8 @@ class ClipController;
 class LabelPanel;
 class FrameListPanel;
 class ImageAdjustPanel;
+class ImageClassPanel;
+class MediaPanel;
 class FrameNavigator;
 class ShapeTablePanel;
 class PredictionController;
@@ -34,6 +40,11 @@ class PredictionStore;
 class SamController;
 class StatusInfo;
 class TextPanel;
+class TrainWindow;
+class DatasetCheckDialog;
+class CompareDialog;
+class DraftWriter;
+class DraftsDialog;
 class WelcomeOverlay;
 class McpHost;
 class QLabel;
@@ -44,7 +55,6 @@ class QActionGroup;
 class QDockWidget;
 class QThreadPool;
 class QTimer;
-struct IoReport;
 struct ImportOptions;
 struct ImportedDataset;
 
@@ -93,9 +103,13 @@ private slots:
     void on_actionDisplay_Label_toggled(bool checked);
     void on_actionClear_Frame_Annotations_triggered();
     void on_actionMark_Frame_Done_triggered(bool checked);
+    void on_actionBoxes_Complete_triggered(bool checked);
+    void on_actionAll_Boxes_Complete_triggered();
     void on_actionModel_Manager_triggered();
     void onShortcutsTriggered();
     void on_actionCreate_Dataset_triggered();
+    void on_actionCheck_Dataset_triggered();
+    void on_actionTraining_Words_triggered();
 
     void onDrawToolTriggered();
     void onRectDrawn(const QRectF &imageRect);
@@ -119,6 +133,9 @@ private slots:
     void onShapeVisibilityToggled(int shapeIndex);
     void onShapeLockToggled(int shapeIndex);
     void onImageTextsEdited(int frameIndex, const QVector<ImageText> &texts);
+    // Ticks a class of the current image on or off.
+    void toggleImageClass(int classId);
+    void onImageClassesEdited(const ImageClassSet &classes, int removed, const QString &undoText);
     void onShapeTextEdited(int frameIndex, const QString &shapeId, const ShapeText &text);
     // Points the Text panel at the current frame and selected shape.
     void refreshTextPanel();
@@ -258,7 +275,53 @@ private:
     static QString hideKey(const AnnoShape &shape);
     QSet<int> hiddenIndicesFor(const QVector<AnnoShape> &shapes) const;
     void updateFrameDoneAction();
+    void keepDatasetSplit(const IoReport &report);
+
+    // ---- training sets for vision-language models ---------------------------
+    DatasetCheck::Result runDatasetCheck(DatasetCheck::Options options);
+    ExportOptions checkedExport() const;
+    void showCheckedFrame(int frame, const QVector<int> &shapes);
+    // ---- texts written by a model (picannotate_ai.cpp) -----------------------
+    void setupAiCommands();
+    void openDraftsDialog();
+    // Looks through all images, so only after something changed.
+    void countDrafts();
+    void showDraftsWaiting();
+    int imagesWithDrafts = 0;
+    void goToNextDraft();
+    void showTextPanel();
+    void makeRoomToType(QDockWidget *dock, QWidget *field);
+    void acceptDraftsHere();
+    void discardDraftsHere();
+    void discardAllDrafts();
+    DraftWriter *draftWriter = nullptr;
+    QPointer<DraftsDialog> draftsDialog;
+
+    // ---- training, and what came of it (picannotate_ai.cpp) ------------------
+    void refreshMediaPanel();
+    void openTrainWindow();
+    // Without a path it asks for the answers.
+    void compareModel(const QString &answers = QString());
+    void showComparedImage(const ModelAnswers::Image &image);
+    QPointer<TrainWindow> trainWindow;
+    QPointer<CompareDialog> compareDialog;
+
+    void trainOnPairs(const DatasetCheck::Result &result, const QVector<QPair<int, int>> &pairs);
+    void editTrainingWords(QWidget *parent);
+    QPointer<DatasetCheckDialog> checkDialog;
+
+    // Opens a folder of images. When it holds a dataset, or belongs to one, shows
+    // what was found and opens the images with their labels.
+    void openFolderPath(const QString &folder);
+    bool openPlainFolder(const QString &folder);
+    // The same for File > Import Dataset with the type left open: the labels go
+    // onto the open images when they belong to them.
+    void importDetected(const ImportOptions &options);
+    static DatasetDetector::Result detectWithProgress(QWidget *parent, const QString &folder);
+    // Replaces the open source by the dataset's own images and labels.
+    IoReport openDataset(const ImportedDataset &dataset);
     void refreshTrackPanel();
+    void refreshImageClassPanel();
     void refreshPredictions();
 
     // Locks out everything that would move the playhead or edit annotations
@@ -349,7 +412,11 @@ private:
     QDockWidget *navigatorDock = nullptr;
     QDockWidget *predictionDock = nullptr;
     QDockWidget *textDock = nullptr;
+    QDockWidget *imageClassDock = nullptr;
+    ImageClassPanel *imageClassPanel = nullptr;
     TextPanel *textPanel = nullptr;
+    QDockWidget *mediaDock = nullptr;
+    MediaPanel *mediaPanel = nullptr;
     WelcomeOverlay *welcomeOverlay = nullptr;
 
     // Lets agents use the window over MCP; its tools work on the members here.

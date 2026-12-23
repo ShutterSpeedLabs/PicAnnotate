@@ -24,6 +24,8 @@ const TaskName kTaskNames[] = {
     {ModelTask::ClipText,       "clip-text"},
     {ModelTask::Classification, "classification"},
     {ModelTask::MaskEncoder,    "mask-encoder"},
+    {ModelTask::TextFinder,     "text-finder"},
+    {ModelTask::TextReader,     "text-reader"},
 };
 
 } // namespace
@@ -48,6 +50,8 @@ QString modelTaskDisplayName(ModelTask task)
     case ModelTask::ClipText:       return QObject::tr("CLIP text encoder");
     case ModelTask::Classification: return QObject::tr("Classification");
     case ModelTask::MaskEncoder:    return QObject::tr("PaliGemma mask encoder");
+    case ModelTask::TextFinder:     return QObject::tr("Text reader: finds lines");
+    case ModelTask::TextReader:     return QObject::tr("Text reader: reads lines");
     case ModelTask::Unknown:        break;
     }
     return QObject::tr("Unknown");
@@ -71,7 +75,7 @@ QString modelRuntimeToString(ModelRuntime runtime)
 
 QString modelRuntimeDisplayName(ModelRuntime runtime)
 {
-    return runtime == ModelRuntime::OpenCvDnn ? QObject::tr("OpenCV DNN")
+    return runtime == ModelRuntime::OpenCvDnn ? QObject::tr("ONNX Runtime or OpenCV")
                                               : QObject::tr("ONNX Runtime");
 }
 

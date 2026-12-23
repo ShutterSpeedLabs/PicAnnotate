@@ -120,8 +120,11 @@ void McpTools::addModelTools()
         Simple([this, predictionsJson](const QJsonObject &args) {
             QJsonArray out;
             if (args.contains("frames")) {
-                for (const QJsonValue &v : args.value("frames").toArray())
+                for (const QJsonValue &v : args.value("frames").toArray()) {
+                    if (v.toInt() > w->project.frameCount())
+                        return McpResult::fail(QString("There is no frame %1.").arg(v.toInt()));
                     out.append(predictionsJson(v.toInt() - 1));
+                }
             } else {
                 for (int f : w->predictionStore->frames()) {
                     if (out.size() < 50 && w->predictionStore->visibleCount(f) > 0)
@@ -317,6 +320,10 @@ void McpTools::addModelTools()
                 out.insert("left_unchanged", left);
                 finishJob(job, out, problem);
             }, Qt::QueuedConnection);
+            // A model that will not load, or nothing big enough to look at,
+            // ends without finished().
+            *links << connect(w->clipController, &ClipController::failed, this,
+                              [this, job](const QString &problem) { finishJob(job, {}, problem); }, Qt::QueuedConnection);
             job->cleanup = [links] { for (const auto &link : std::as_const(*links)) disconnect(link); };
             job->cancel = [this, job] { w->clipController->cancel(); finishJob(job, {}); };
             if (!w->clipController->classifyShapes(f, indices, &error))
@@ -348,18 +355,25 @@ void McpTools::addModelTools()
         "add registers your own ONNX model; remove takes an added one out of the list (its file stays).",
         object({{"action", str("What to do.", {"select", "download", "locate", "add", "remove"})},
                 {"model_id", str("The model, from list_models. For add: a new id such as my-detector.")},
-                {"path", str("For locate and add: full path of the model file.")}, {"name", str("For add: name to show.")},
+                {"path", str("For locate and add: full path of the model file. locate without it goes back to the model's own file.")}, {"name", str("For add: name to show.")},
                 {"task", str("For add: what it does.", {"detection", "segmentation"})},
                 {"input_size", whole("For add: input width and height in pixels (default 640).", 32, 4096)}, wait()},
                {"action", "model_id"}),
         NeedIdle, false, false, Handler([this](const QJsonObject &args, const McpDone &done) {
             ModelManager &manager = ModelManager::instance();
             const QString action = args.value("action").toString();
-            const QString id = args.value("model_id").toString().trimmed();
+            QString id = args.value("model_id").toString().trimmed();
+            if (action == "add")
+                id = id.toLower().simplified().replace(' ', '-');
             const ModelSpec *spec = manager.registry().model(id);
             QString error;
             if (action != "add" && !spec) {
                 done(McpResult::fail("There is no such model. See list_models."));
+                return;
+            }
+            if (action == "locate" && args.value("path").toString().isEmpty()) {
+                manager.setUserPath(id, QString());   // back to its own file
+                done(McpResult::ok({{"model_id", id}, {"done", action}, {"ready", manager.isUsable(id)}}));
                 return;
             }
             if (action == "locate" || action == "add") {
@@ -384,9 +398,14 @@ void McpTools::addModelTools()
                     return;
                 }
             } else if (action == "add") {
+                if (spec || id.isEmpty()) {
+                    done(McpResult::fail(QString("There is already a model \"%1\". Choose another id, or point that one at "
+                                                 "a file with action locate.").arg(id)));
+                    return;
+                }
                 ModelSpec made;
-                made.id = id.toLower().replace(' ', '-');
-                made.displayName = args.value("name").toString(id);
+                made.id = id;
+                made.displayName = args.value("name").toString(args.value("model_id").toString().trimmed());
                 made.task = modelTaskFromString(args.value("task").toString("detection"));
                 made.runtime = ModelRuntime::OpenCvDnn;
                 made.fileName = QFileInfo(path).fileName();
@@ -408,8 +427,12 @@ void McpTools::addModelTools()
                     job->done = total > 0 ? int(got * 100 / total) : 0;
                 });
                 connect(download, &ModelDownload::finished, this, [this, job, id](bool ok, const QString &problem) {
-                    finishJob(job, {{"model_id", id}}, ok ? QString() : problem);
+                    finishJob(job, {{"model_id", id}}, ok || job->cancelled ? QString() : problem);
                 });
+                job->cancel = [download = QPointer<ModelDownload>(download)] {
+                    if (download)
+                        download->cancel();
+                };
                 answerWhenDone(job, waitSeconds(args), done);
                 return;
             }
@@ -506,6 +529,17 @@ void McpTools::addWindowTools()
                 {"contrast", num("-1 to 1; 0 is unchanged.", -1, 1)}, {"gamma", num("0.2 to 3; 1 is unchanged.", 0.2, 3)}}),
         NeedBoth, false, false, Simple([this, tools](const QJsonObject &args) {
             AnnotationGraphicsView *view = w->ui->graphicsView;
+            QVector<int> chosen;   // looked up first: a refusal changes nothing
+            for (const QJsonValue &v : args.value("select").toArray()) {
+                chosen.append(findShape(w->project.currentIndex(), v.toString()));
+                if (chosen.last() < 0)
+                    return McpResult::fail(QString("No shape \"%1\" on this frame.").arg(v.toString()));
+            }
+            QAction *const actions[] = {w->actionSelectTool, w->ui->actionRectBox, w->ui->actionSquare, w->ui->actionPolygone,
+                                        w->ui->actionPolyline, w->ui->actionKeypoint, w->ui->actionSketlton, w->ui->actionSAM_Segment};
+            QAction *tool = args.contains("tool") ? actions[tools.indexOf(args.value("tool").toString())] : nullptr;
+            if (tool && !tool->isEnabled())
+                return McpResult::fail("The current class cannot be drawn with that tool.");
             if (args.value("reset_layout").toBool())
                 w->on_actionReset_Layout_triggered();
             const QHash<QString, QDockWidget *> docks{{"labels", w->labelDock}, {"annotations", w->ui->dockAnnotations},
@@ -516,25 +550,10 @@ void McpTools::addWindowTools()
                 docks.value(v.toString())->show();
                 docks.value(v.toString())->raise();
             }
-            if (args.contains("tool")) {
-                QAction *const actions[] = {w->actionSelectTool, w->ui->actionRectBox, w->ui->actionSquare, w->ui->actionPolygone,
-                                            w->ui->actionPolyline, w->ui->actionKeypoint, w->ui->actionSketlton, w->ui->actionSAM_Segment};
-                QAction *action = actions[tools.indexOf(args.value("tool").toString())];
-                if (!action->isEnabled())
-                    return McpResult::fail("The current class cannot be drawn with that tool.");
-                if (!action->isChecked())
-                    action->trigger();
-            }
-            if (args.contains("select")) {
-                QVector<int> indices;
-                for (const QJsonValue &v : args.value("select").toArray()) {
-                    const int index = findShape(w->project.currentIndex(), v.toString());
-                    if (index < 0)
-                        return McpResult::fail(QString("No shape \"%1\" on this frame.").arg(v.toString()));
-                    indices.append(index);
-                }
-                view->selectShapes(indices);
-            }
+            if (tool && !tool->isChecked())
+                tool->trigger();
+            if (args.contains("select"))
+                view->selectShapes(chosen);
             if (args.contains("brightness") || args.contains("contrast") || args.contains("gamma")) {
                 ImageAdjustPanel *p = w->imageAdjustPanel;
                 p->setImageAdjustment(args.value("brightness").toDouble(p->brightness()), args.value("contrast").toDouble(p->contrast()),
@@ -617,15 +636,23 @@ void McpTools::addWindowTools()
             const QKeySequence keys(wanted, QKeySequence::PortableText);
             if (wanted != "default" && !wanted.isEmpty() && (keys.isEmpty() || keys.toString().isEmpty()))
                 return McpResult::fail("That is not a shortcut.");
-            for (const ActionRegistry::Entry &e : w->actionRegistry->entries()) {
-                if (wanted == "default" && e.action == action) {
-                    w->actionRegistry->setShortcuts(action, e.defaults);
-                    return McpResult::ok({{"shortcut", QKeySequence::listToString(action->shortcuts())}});
+            QList<QKeySequence> next;
+            if (wanted == "default") {
+                for (const ActionRegistry::Entry &e : w->actionRegistry->entries()) {
+                    if (e.action == action)
+                        next = e.defaults;
                 }
-                if (!wanted.isEmpty() && e.action != action && e.action->shortcuts().contains(keys))
-                    return McpResult::fail(QString("%1 already belongs to \"%2\".").arg(wanted, e.name));
+            } else if (!wanted.isEmpty()) {
+                next = {keys};
             }
-            w->actionRegistry->setShortcuts(action, wanted.isEmpty() ? QList<QKeySequence>() : QList<QKeySequence>{keys});
+            for (const ActionRegistry::Entry &e : w->actionRegistry->entries()) {
+                for (const QKeySequence &key : std::as_const(next)) {
+                    if (e.action != action && e.action->shortcuts().contains(key))
+                        return McpResult::fail(QString("%1 already belongs to \"%2\".")
+                                                   .arg(key.toString(QKeySequence::PortableText), e.name));
+                }
+            }
+            w->actionRegistry->setShortcuts(action, next);
             return McpResult::ok({{"shortcut", QKeySequence::listToString(action->shortcuts())}});
         }));
 }

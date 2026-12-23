@@ -1,0 +1,427 @@
+#include "trainrun.h"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QTimer>
+
+#include <algorithm>
+
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#else
+#include <cerrno>
+#include <signal.h>
+#endif
+
+namespace {
+
+const char kPythonKey[] = "training/python";
+const char kRunFile[] = "train_run.json";
+const char kLogFile[] = "train_log.txt";
+const char kErrorFile[] = "train_errors.txt";
+const char kStopFile[] = "STOP";
+constexpr int kLogKept = 60000;
+
+bool isRunning(qint64 pid)
+{
+    if (pid <= 0)
+        return false;
+#ifdef Q_OS_WIN
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, DWORD(pid));
+    if (!process)
+        return false;
+    DWORD code = 0;
+    const bool running = GetExitCodeProcess(process, &code) && code == STILL_ACTIVE;
+    CloseHandle(process);
+    return running;
+#else
+    return ::kill(pid_t(pid), 0) == 0 || errno == EPERM;
+#endif
+}
+
+void endProcess(qint64 pid)
+{
+#ifdef Q_OS_WIN
+    if (HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, DWORD(pid))) {
+        TerminateProcess(process, 1);
+        CloseHandle(process);
+    }
+#else
+    ::kill(pid_t(pid), SIGTERM);
+#endif
+}
+
+QString tailOf(const QString &path, qint64 most)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return QString();
+    if (file.size() > most)
+        file.seek(file.size() - most);
+    return QString::fromUtf8(file.readAll());
+}
+
+} // namespace
+
+TrainRun::TrainRun(QObject *parent)
+    : QObject(parent)
+    , m_timer(new QTimer(this))
+{
+    m_timer->setInterval(1000);
+    connect(m_timer, &QTimer::timeout, this, &TrainRun::look);
+}
+
+bool TrainRun::isActive() const
+{
+    return m_state == State::Starting || m_state == State::Training || m_state == State::Scoring
+           || m_state == State::Stopping;
+}
+
+void TrainRun::setState(State state)
+{
+    m_state = state;
+    if (isActive())
+        m_timer->start();
+    else
+        m_timer->stop();
+}
+
+bool TrainRun::start(const Setup &setup, QString *error)
+{
+    const auto refuse = [error](const QString &why) {
+        *error = why;
+        return false;
+    };
+    if (isActive())
+        return refuse(tr("A training is at work already."));
+    if (!QFileInfo::exists(setup.script))
+        return refuse(tr("There is no training script at %1.").arg(setup.script));
+    if (setup.python.isEmpty())
+        return refuse(tr("Choose the Python with PyTorch in it first."));
+    if (!QDir().mkpath(setup.output))
+        return refuse(tr("Could not make the folder %1.").arg(setup.output));
+    // Another PicAnnotate, or this one before it was closed, may have one there.
+    TrainRun other;
+    if (other.attach(setup.output) && other.isActive())
+        return refuse(tr("A training is at work in this folder already."));
+
+    const QDir output(setup.output);
+    QFile::remove(output.filePath(QLatin1String(kStopFile)));
+    QFile::remove(output.filePath(QLatin1String(kLogFile)));
+    QFile::remove(output.filePath(QLatin1String(kErrorFile)));
+
+    QStringList arguments{QStringLiteral("-u"), setup.script, QStringLiteral("--data"), QFileInfo(setup.script).absolutePath(),
+                          QStringLiteral("--output"), output.absolutePath(), QStringLiteral("--progress")};
+    arguments += setup.arguments;
+    QProcess process;
+    process.setProgram(setup.python);
+    process.setArguments(arguments);
+    process.setWorkingDirectory(QFileInfo(setup.script).absolutePath());
+    process.setStandardOutputFile(output.filePath(QLatin1String(kLogFile)));
+    process.setStandardErrorFile(output.filePath(QLatin1String(kErrorFile)));
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("PYTHONUTF8"), QStringLiteral("1"));
+    environment.insert(QStringLiteral("TOKENIZERS_PARALLELISM"), QStringLiteral("false"));
+    // Leaves fewer gaps in the card's memory when images differ in size.
+    environment.insert(QStringLiteral("PYTORCH_CUDA_ALLOC_CONF"), QStringLiteral("expandable_segments:True"));
+    process.setProcessEnvironment(environment);
+    qint64 pid = 0;
+    if (!process.startDetached(&pid))
+        return refuse(tr("%1 could not be started: %2").arg(setup.python, process.errorString()));
+
+    QFile record(output.filePath(QLatin1String(kRunFile)));
+    if (record.open(QIODevice::WriteOnly)) {
+        record.write(QJsonDocument(QJsonObject{{"pid", pid},
+                                               {"started", QDateTime::currentDateTime().toString(Qt::ISODate)},
+                                               {"python", setup.python},
+                                               {"arguments", QJsonArray::fromStringList(arguments)}}).toJson());
+        record.close();
+    }
+    return attach(setup.output);
+}
+
+bool TrainRun::attach(const QString &output)
+{
+    QFile record(QDir(output).filePath(QLatin1String(kRunFile)));
+    if (!record.open(QIODevice::ReadOnly))
+        return false;
+    const QJsonObject run = QJsonDocument::fromJson(record.readAll()).object();
+    m_output = QDir(output).absolutePath();
+    m_pid = run[QStringLiteral("pid")].toInteger();
+    m_logRead = 0;
+    m_unfinished.clear();
+    m_progress = Progress();
+    m_error.clear();
+    m_log.clear();
+    m_latest.clear();
+    m_asked = QFileInfo::exists(QDir(output).filePath(QLatin1String(kStopFile)));
+    m_firstSeconds = 0.0;
+    m_firstStep = 0;
+    // The number of a program that ended may belong to another one after a restart of
+    // the computer; the log then says nothing new, and it was last written long ago.
+    const QFileInfo log(QDir(output).filePath(QLatin1String(kLogFile)));
+    const QDateTime started = QDateTime::fromString(run[QStringLiteral("started")].toString(), Qt::ISODate);
+    if (started.secsTo(QDateTime::currentDateTime()) > 6 * 3600 && log.lastModified().secsTo(QDateTime::currentDateTime()) > 6 * 3600)
+        m_pid = 0;
+    setState(State::Starting);
+    look();
+    return true;
+}
+
+void TrainRun::look()
+{
+    const bool running = isRunning(m_pid);   // asked first, so that its last words are read below
+    QFile log(QDir(m_output).filePath(QLatin1String(kLogFile)));
+    if (log.open(QIODevice::ReadOnly) && log.seek(m_logRead)) {
+        const QByteArray more = log.readAll();
+        m_logRead += more.size();
+        m_unfinished += more;
+        const qsizetype end = m_unfinished.lastIndexOf('\n');
+        if (end >= 0) {
+            for (const QByteArray &line : m_unfinished.left(end).split('\n'))
+                read(QString::fromUtf8(line).trimmed());
+            m_unfinished.remove(0, end + 1);
+        }
+    }
+
+    const QString errors = tailOf(QDir(m_output).filePath(QLatin1String(kErrorFile)), 6000);
+    const QStringList rows = errors.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts);
+    m_latest = rows.isEmpty() ? QString() : rows.last().trimmed();
+
+    if (!running && isActive()) {
+        if (!m_asked)
+            m_error = explain(errors);
+        setState(m_asked ? State::Stopped : State::Failed);
+    }
+    emit changed();
+}
+
+void TrainRun::read(const QString &line)
+{
+    if (!line.startsWith(QLatin1String("@@"))) {
+        if (!line.isEmpty()) {
+            m_log += line + QLatin1Char('\n');
+            if (m_log.size() > kLogKept)
+                m_log.remove(0, m_log.size() - kLogKept);
+        }
+        return;
+    }
+    const QJsonObject said = QJsonDocument::fromJson(QStringView(line).mid(2).toUtf8()).object();
+    const QString event = said[QStringLiteral("event")].toString();
+    Progress &p = m_progress;
+    const auto active = [this](State state) { return m_asked && state != State::Scoring ? State::Stopping : state; };
+    if (event == QLatin1String("begin")) {
+        p.model = said[QStringLiteral("model")].toString();
+        p.trainingSamples = said[QStringLiteral("training")].toInt();
+        p.heldOutSamples = said[QStringLiteral("held_out")].toInt();
+        p.gpu = said[QStringLiteral("gpu")].toString();
+        p.gpuTotalGb = said[QStringLiteral("gpu_gb")].toDouble();
+    } else if (event == QLatin1String("training")) {
+        p.steps = said[QStringLiteral("steps")].toInt();
+        p.step = m_firstStep = said[QStringLiteral("step")].toInt();
+        setState(active(State::Training));
+    } else if (event == QLatin1String("step")) {
+        p.step = said[QStringLiteral("step")].toInt();
+        p.steps = said[QStringLiteral("steps")].toInt();
+        p.loss.append(QPointF(p.step, said[QStringLiteral("loss")].toDouble()));
+        p.gpuUsedGb = std::max(p.gpuUsedGb, said[QStringLiteral("gpu_gb")].toDouble());
+        const double seconds = said[QStringLiteral("seconds")].toDouble();
+        if (p.loss.size() == 1) {
+            m_firstSeconds = seconds;
+            m_firstStep = p.step;
+        } else if (p.step > m_firstStep) {
+            p.secondsPerStep = (seconds - m_firstSeconds) / (p.step - m_firstStep);
+        }
+        setState(active(State::Training));
+    } else if (event == QLatin1String("saved")) {
+        p.savedStep = said[QStringLiteral("step")].toInt();
+    } else if (event == QLatin1String("scoring")) {
+        p.scored = said[QStringLiteral("done")].toInt();
+        p.toScore = said[QStringLiteral("total")].toInt();
+        setState(State::Scoring);
+    } else if (event == QLatin1String("answers")) {
+        p.answersPath = said[QStringLiteral("path")].toString();
+    } else if (event == QLatin1String("stopped")) {
+        setState(State::Stopped);
+    } else if (event == QLatin1String("done")) {
+        const auto number = [](const QJsonObject &row, const char *key) {
+            return QString::number(row[QLatin1String(key)].toDouble(), 'f', 2);
+        };
+        p.scores.clear();
+        for (const QJsonValue &value : said[QStringLiteral("scores")].toArray()) {
+            const QJsonObject row = value.toObject();
+            Score score;
+            score.task = row[QStringLiteral("task")].toString();
+            score.samples = row[QStringLiteral("samples")].toInt();
+            if (row.contains(QStringLiteral("exact")))
+                score.text = tr("the same as yours: %1").arg(number(row, "exact"));
+            else if (row.contains(QStringLiteral("near")))
+                score.text = tr("points in the right place: %1").arg(number(row, "near"));
+            else
+                score.text = tr("precision %1, recall %2, overlap %3")
+                                 .arg(number(row, "precision"), number(row, "recall"), number(row, "overlap"));
+            if (const int unread = row[QStringLiteral("unread")].toInt())
+                score.text += tr(" (%n could not be read)", nullptr, unread);
+            p.scores.append(score);
+        }
+        setState(State::Done);
+    }
+}
+
+void TrainRun::askToStop()
+{
+    if (!isActive())
+        return;
+    QFile stop(QDir(m_output).filePath(QLatin1String(kStopFile)));
+    if (stop.open(QIODevice::WriteOnly))
+        stop.close();
+    m_asked = true;
+    // It looks for the file after each step; before the first and while it scores
+    // there is nothing to save.
+    if (m_state != State::Training)
+        kill();
+    else
+        setState(State::Stopping);
+    emit changed();
+}
+
+void TrainRun::kill()
+{
+    m_asked = true;
+    endProcess(m_pid);
+    QTimer::singleShot(300, this, &TrainRun::look);
+}
+
+double TrainRun::secondsLeft() const
+{
+    if (m_state != State::Training || m_progress.secondsPerStep <= 0.0)
+        return -1.0;
+    return m_progress.secondsPerStep * (m_progress.steps - m_progress.step);
+}
+
+QString TrainRun::explain(const QString &errors)
+{
+    const auto has = [&errors](const char *text) { return errors.contains(QLatin1String(text), Qt::CaseInsensitive); };
+    if (has("CUDA out of memory") || has("CUDA error: out of memory") || has("OutOfMemoryError")) {
+        return tr("The graphics card has not enough memory for this. Choose fewer samples at once, a smaller image size or a "
+                  "smaller model, or tick \"4-bit\". Other programs may hold some of it: close them, and unload Ollama's "
+                  "model.");
+    }
+    if (has("gated repo") || has("401 Client Error") || has("403 Client Error") || has("awaiting a review")) {
+        return tr("Hugging Face does not give out this model yet. Open its page there, accept the terms, make an access token "
+                  "and log in on this computer with: hf auth login");
+    }
+    if (has("No module named")) {
+        static const QRegularExpression module(QStringLiteral("No module named '([^']+)'"));
+        return tr("Python has no package \"%1\". Install what requirements.txt beside the script lists, or run the "
+                  "workstation's setup script again.").arg(module.match(errors).captured(1));
+    }
+    if (has("no kernel image is available") || has("is not compatible with the current PyTorch installation")) {
+        return tr("This PyTorch is too old for the graphics card. An RTX 50 card needs one built for CUDA 12.8 or later.");
+    }
+    if (has("ConnectionError") || has("couldn't connect to") || has("Max retries exceeded"))
+        return tr("The model could not be downloaded: huggingface.co cannot be reached. Try again when the computer is online.");
+    if (has("No space left on device"))
+        return tr("The disk is full. A model takes 5 to 60 GB, in ~/.cache/huggingface.");
+    QStringList rows = errors.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts);
+    rows = rows.mid(std::max<qsizetype>(0, rows.size() - 6));
+    return rows.isEmpty() ? tr("It ended without saying why.") : tr("It failed:\n%1").arg(rows.join(QLatin1Char('\n')));
+}
+
+QString TrainRun::findPython()
+{
+    const QString chosen = QSettings().value(QLatin1String(kPythonKey)).toString();
+    if (!chosen.isEmpty() && QFileInfo::exists(chosen))
+        return chosen;
+    const QString inside = QStringLiteral(
+#ifdef Q_OS_WIN
+        "Scripts/python.exe"
+#else
+        "bin/python"
+#endif
+    );
+    const QString fromEnvironment = qEnvironmentVariable("PICANNOTATE_PYTHON");
+    if (!fromEnvironment.isEmpty() && QFileInfo::exists(fromEnvironment))
+        return fromEnvironment;
+    const QString app = QCoreApplication::applicationDirPath();
+    for (const QString &folder : {app + QStringLiteral("/training-env"), app + QStringLiteral("/../training-env"),
+                                  QDir::homePath() + QStringLiteral("/picannotate/training-env")}) {
+        const QString python = QDir::cleanPath(folder + QLatin1Char('/') + inside);
+        if (QFileInfo::exists(python))
+            return python;
+    }
+    return QString();
+}
+
+void TrainRun::rememberPython(const QString &path)
+{
+    QSettings().setValue(QLatin1String(kPythonKey), path);
+}
+
+void TrainRun::examine(const QString &python, QObject *context, const std::function<void(const QJsonObject &)> &done)
+{
+    static const char kQuestions[] = R"(
+import importlib.util as u, json, sys
+out = {"python": sys.version.split()[0]}
+out["missing"] = [m for m in ("torch", "transformers", "peft", "accelerate", "PIL", "numpy") if u.find_spec(m) is None]
+out["four_bit"] = u.find_spec("bitsandbytes") is not None
+out["fast_qwen"] = u.find_spec("fla") is not None
+if "torch" not in out["missing"]:
+    import torch
+    out["torch"] = torch.__version__
+    if torch.cuda.is_available():
+        p = torch.cuda.get_device_properties(0)
+        out["gpu"] = p.name
+        out["gpu_gb"] = round(p.total_memory / 2 ** 30, 1)
+        try:
+            (torch.ones(8, device="cuda") * 2).sum().item()
+        except Exception as e:
+            out["gpu_error"] = str(e).split("\n")[0]
+print("@@" + json.dumps(out))
+)";
+    auto *process = new QProcess(context);
+    const auto finish = [process, done](const QJsonObject &answer) {
+        process->disconnect();
+        process->deleteLater();
+        done(answer);
+    };
+    connect(process, &QProcess::errorOccurred, context, [finish, process, python](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            finish({{"error", tr("%1 could not be started.").arg(python)}});
+    });
+    connect(process, &QProcess::finished, context, [finish, process] {
+        const QString said = QString::fromUtf8(process->readAllStandardOutput());
+        const qsizetype at = said.lastIndexOf(QLatin1String("@@"));
+        const QJsonObject answer = at < 0 ? QJsonObject() : QJsonDocument::fromJson(said.mid(at + 2).trimmed().toUtf8()).object();
+        finish(answer.isEmpty() ? QJsonObject{{"error", explain(QString::fromUtf8(process->readAllStandardError()))}} : answer);
+    });
+    QTimer::singleShot(90000, process, [process] { process->kill(); });
+    process->start(python, {QStringLiteral("-c"), QString::fromLatin1(kQuestions)});
+}
+
+bool TrainRun::canContinue(const QString &output)
+{
+    return !QDir(output).entryList({QStringLiteral("checkpoint-*")}, QDir::Dirs).isEmpty();
+}
+
+std::optional<VlmModel> TrainRun::modelIn(const QString &folder, QString *script)
+{
+    for (VlmModel model : VlmModels::all()) {
+        const QString path = QDir(folder).filePath(QStringLiteral("train_%1.py").arg(VlmModels::id(model)));
+        if (QFileInfo::exists(path) && QFileInfo::exists(QDir(folder).filePath(QStringLiteral("train.jsonl")))) {
+            if (script)
+                *script = path;
+            return model;
+        }
+    }
+    return std::nullopt;
+}

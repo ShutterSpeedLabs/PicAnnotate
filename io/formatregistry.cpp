@@ -1,6 +1,14 @@
 #include "formatregistry.h"
+#include "classificationformat.h"
 #include "cocoformat.h"
+#include "cvatformat.h"
+#include "imagesonlyformat.h"
+#include "labelmeformat.h"
+#include "labelstudioformat.h"
+#include "maskformat.h"
+#include "scalabelformat.h"
 #include "vlmformat.h"
+#include "vocformat.h"
 #include "yoloformat.h"
 
 #include <memory>
@@ -12,8 +20,19 @@ const QVector<std::shared_ptr<IDatasetFormat>> &registeredFormats()
     static const QVector<std::shared_ptr<IDatasetFormat>> formats = {
         std::make_shared<CocoFormat>(),
         std::make_shared<YoloFormat>(),
+        std::make_shared<VocFormat>(),
+        std::make_shared<LabelMeFormat>(),
+        std::make_shared<MaskFormat>(),
+        std::make_shared<ClassificationFormat>(),
+        std::make_shared<ScalabelFormat>(),
+        std::make_shared<CvatFormat>(),
+        std::make_shared<LabelStudioFormat>(),
+        std::make_shared<ImagesOnlyFormat>(),
         std::make_shared<VlmFormat>(VlmFormat::Model::PaliGemma),
         std::make_shared<VlmFormat>(VlmFormat::Model::Gemma4),
+        std::make_shared<VlmFormat>(VlmFormat::Model::Qwen),
+        std::make_shared<VlmFormat>(VlmFormat::Model::InternVl),
+        std::make_shared<VlmFormat>(VlmFormat::Model::Florence2),
     };
     return formats;
 }

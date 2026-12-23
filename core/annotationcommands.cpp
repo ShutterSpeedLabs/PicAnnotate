@@ -82,6 +82,28 @@ void ReplaceShapeCommand::undo()
     m_controller->notifyFrameChanged(m_frameIndex);
 }
 
+SetMediaTextsCommand::SetMediaTextsCommand(AnnotationController *controller, Project *project,
+                                           const MediaTexts &after, const QString &text)
+    : QUndoCommand(text)
+    , m_controller(controller)
+    , m_project(project)
+    , m_before(project->mediaTexts())
+    , m_after(after)
+{
+}
+
+void SetMediaTextsCommand::redo()
+{
+    m_project->setMediaTexts(m_after);
+    m_controller->notifyMediaTextsChanged();
+}
+
+void SetMediaTextsCommand::undo()
+{
+    m_project->setMediaTexts(m_before);
+    m_controller->notifyMediaTextsChanged();
+}
+
 SetFrameAnnotationsCommand::SetFrameAnnotationsCommand(AnnotationController *controller,
                                                        Project *project, int frameIndex,
                                                        const FrameAnnotations &before,
@@ -251,6 +273,7 @@ void ProjectStateCommand::apply(const ProjectAnnotationState &state)
     m_project->restoreAnnotationState(state);
 
     m_controller->notifyLabelSchemaChanged();
+    m_controller->notifyMediaTextsChanged();
     m_controller->notifyTracksChanged();
     std::sort(frames.begin(), frames.end());
     frames.erase(std::unique(frames.begin(), frames.end()), frames.end());

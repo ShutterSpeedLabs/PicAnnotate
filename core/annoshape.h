@@ -14,6 +14,16 @@
 
 class QJsonObject;
 
+// Shape attributes that change what a shape means, so every reader of shapes
+// has to know them.
+namespace ShapeAttribute {
+// Shapes of one class with the same value here are parts of one object, such
+// as a car split in two by a pole in front of it.
+inline constexpr const char *kObjectGroup = "coco_group";
+// 1 for a region covering a crowd of objects rather than one object.
+inline constexpr const char *kCrowd = "iscrowd";
+}
+
 enum class ShapeType {
     Rect,
     Polygon,

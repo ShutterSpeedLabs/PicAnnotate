@@ -273,6 +273,20 @@ QTabBar::tab:selected {
     border-bottom: 2px solid #4F8CFF;
 }
 
+/* A cell being written in: the usual padding would cut its text off. */
+QAbstractItemView QLineEdit {
+    padding: 0px 3px;
+    border-radius: 0px;
+    min-height: 0px;
+}
+
+/* The pages of a tabbed window, which the style would paint grey. */
+QTabWidget::pane {
+    background: #1C1F26;
+    border: 1px solid #313742;
+    border-radius: 6px;
+}
+
 /* ---- lists ------------------------------------------------------------- */
 QListView,
 QListWidget,
@@ -401,6 +415,17 @@ QCheckBox::indicator:checked,
 QRadioButton::indicator:checked {
     background: #4F8CFF;
     border-color: #4F8CFF;
+}
+
+QCheckBox:disabled,
+QRadioButton:disabled {
+    color: #5B6270;
+}
+
+QCheckBox::indicator:disabled,
+QRadioButton::indicator:disabled {
+    background: #1A1D23;
+    border-color: #262B33;
 }
 
 /* ---- slider (the frame navigator) -------------------------------------- */

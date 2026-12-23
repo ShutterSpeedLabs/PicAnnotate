@@ -1,6 +1,8 @@
 #ifndef FRAMEEXPORTER_H
 #define FRAMEEXPORTER_H
 
+#include "../core/datasetsplit.h"
+
 #include <QHash>
 #include <QList>
 #include <QSet>
@@ -21,20 +23,13 @@ QString imageFileName(const Project &project, int index);
 // Copies (folder source) or encodes (video source) the frame image to destPath.
 bool writeFrameImage(const Project &project, int index, const QString &destPath, QString *error);
 
-// Frames the export should cover, in ascending order.
+// Frames the export should cover, in ascending order: those with shapes, those
+// with text when options.includeTextFrames asks for them, and the frames without
+// shapes that options.emptyFrames lets in.
 QList<int> framesToExport(const Project &project, const ExportOptions &options);
 
-enum class Split { Train, Val, Test };
+using Split = DatasetPart;        // see splitplanner.h for who gets which
 QString splitName(Split split);   // "train", "val", "test"
-
-// The split of each frame in `frames` (same order). Exact to the frame for
-// image folders: round(n * fraction) frames each for val and test. Video frames
-// are grouped into two-second windows that go to one split together, so the
-// counts are as close as whole windows allow. Shuffled with options.splitSeed
-// by a generator whose output is fixed by the C++ standard, so the result is
-// the same on every compiler.
-QVector<Split> assignSplits(const Project &project, const QList<int> &frames,
-                            const ExportOptions &options);
 
 // Hands out image file names that are unique within a folder. Two frames can
 // share a name (a.jpg and a.png share the label a.txt; frames from different

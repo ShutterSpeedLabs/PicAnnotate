@@ -2,6 +2,47 @@
 
 #include <QLocale>
 
+TextOrigin TextOrigin::fromModel(const QString &model, bool reviewed)
+{
+    TextOrigin origin;
+    origin.writer = Writer::Model;
+    origin.model = model.simplified();
+    origin.date = QDate::currentDate();
+    origin.reviewed = reviewed;
+    return origin;
+}
+
+bool TextOrigin::operator==(const TextOrigin &other) const
+{
+    return writer == other.writer && model == other.model && date == other.date
+           && reviewed == other.reviewed;
+}
+
+void TextOrigin::writeTo(QJsonObject *obj) const
+{
+    if (writer == Writer::Model) {
+        (*obj)["by"] = QStringLiteral("model");
+        if (!model.isEmpty())
+            (*obj)["model"] = model;
+        if (date.isValid())
+            (*obj)["date"] = date.toString(Qt::ISODate);
+    }
+    if (!reviewed)
+        (*obj)["reviewed"] = false;
+}
+
+TextOrigin TextOrigin::readFrom(const QJsonObject &obj)
+{
+    TextOrigin origin;
+    if (obj["by"].toString() == QLatin1String("model")) {
+        origin.writer = Writer::Model;
+        origin.model = obj["model"].toString();
+        origin.date = QDate::fromString(obj["date"].toString(), Qt::ISODate);
+    }
+    origin.reviewed = obj["reviewed"].toBool(true);
+    return origin;
+}
+
 bool ImageText::isEmpty() const
 {
     if (kind == Kind::Question)
@@ -12,7 +53,7 @@ bool ImageText::isEmpty() const
 bool ImageText::operator==(const ImageText &other) const
 {
     return kind == other.kind && text == other.text && answer == other.answer
-           && language == other.language;
+           && language == other.language && origin == other.origin;
 }
 
 QString ImageText::kindToString(Kind kind)
@@ -45,6 +86,7 @@ QJsonObject ImageText::toJson() const
     if (kind == Kind::Question)
         obj["answer"] = answer;
     obj["lang"] = language;
+    origin.writeTo(&obj);
     return obj;
 }
 
@@ -55,12 +97,14 @@ ImageText ImageText::fromJson(const QJsonObject &obj)
     entry.text = obj["text"].toString();
     entry.answer = obj["answer"].toString();
     entry.language = obj["lang"].toString(QStringLiteral("en"));
+    entry.origin = TextOrigin::readFrom(obj);
     return entry;
 }
 
 bool ShapeText::operator==(const ShapeText &other) const
 {
-    return kind == other.kind && text == other.text && language == other.language;
+    return kind == other.kind && text == other.text && language == other.language
+           && origin == other.origin;
 }
 
 QJsonObject ShapeText::toJson() const
@@ -69,6 +113,7 @@ QJsonObject ShapeText::toJson() const
     obj["kind"] = kind == Kind::Words ? QStringLiteral("words") : QStringLiteral("description");
     obj["text"] = text;
     obj["lang"] = language;
+    origin.writeTo(&obj);
     return obj;
 }
 
@@ -78,6 +123,7 @@ ShapeText ShapeText::fromJson(const QJsonObject &obj)
     entry.kind = obj["kind"].toString() == QLatin1String("words") ? Kind::Words : Kind::Description;
     entry.text = obj["text"].toString();
     entry.language = obj["lang"].toString(QStringLiteral("en"));
+    entry.origin = TextOrigin::readFrom(obj);
     return entry;
 }
 

@@ -32,6 +32,7 @@ public:
 
     IoReport exportDataset(const Project &project, const ExportOptions &options) const override;
     IoReport importDataset(const ImportOptions &options, ImportedDataset *out) const override;
+    QVector<DatasetSource> detect(const FolderScan &scan) const override;
 };
 
 #endif // COCOFORMAT_H

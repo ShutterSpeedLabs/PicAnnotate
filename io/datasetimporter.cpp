@@ -4,8 +4,51 @@
 
 #include <QFileInfo>
 #include <QHash>
+#include <QSet>
+
+#include <cmath>
+#include <memory>
 
 namespace {
+
+// Where the images of a dataset are among the frames of the open source. A whole
+// relative path identifies an image; a bare file name does when only one frame
+// has it, which is how labels find images that were moved into other folders.
+class FrameNames
+{
+public:
+    explicit FrameNames(const Project &project)
+    {
+        const QStringList names = project.fileNames();
+        m_byPath.reserve(names.size());
+        for (int i = 0; i < names.size(); ++i) {
+            const QString path = names.at(i).toLower();
+            m_byPath.insert(path, i);
+            const QString base = path.section(QLatin1Char('/'), -1);
+            m_byName.insert(base, m_byName.contains(base) ? -1 : i);
+        }
+    }
+
+    int find(const QString &name) const   // -1 when there is no such frame
+    {
+        const QString path = name.toLower();
+        const auto it = m_byPath.constFind(path);
+        return it != m_byPath.constEnd() ? it.value()
+                                         : m_byName.value(path.section(QLatin1Char('/'), -1), -1);
+    }
+
+    int countMatches(const ImportedDataset &dataset) const
+    {
+        int matches = 0;
+        for (auto it = dataset.byFileName.constBegin(); it != dataset.byFileName.constEnd(); ++it)
+            matches += find(it.key()) >= 0 ? 1 : 0;
+        return matches;
+    }
+
+private:
+    QHash<QString, int> m_byPath;
+    QHash<QString, int> m_byName;
+};
 
 // Maps the dataset's label ids onto the project's, creating classes by name so
 // re-importing into an existing project does not duplicate the label list.
@@ -26,27 +69,6 @@ QHash<int, int> mergeSchema(Project &project, const ImportedDataset &dataset)
     return labelIdMap;
 }
 
-// Frame index for each of the source's file names, so lookups are O(1) and
-// case-insensitive on Windows.
-QHash<QString, int> buildFrameIndexByName(const Project &project)
-{
-    QHash<QString, int> index;
-    const QStringList names = project.fileNames();
-    for (int i = 0; i < names.size(); ++i)
-        index.insert(names.at(i).toLower(), i);
-    return index;
-}
-
-int countMatches(const QHash<QString, int> &frameIndex, const ImportedDataset &dataset)
-{
-    int matches = 0;
-    for (auto it = dataset.byFileName.constBegin(); it != dataset.byFileName.constEnd(); ++it) {
-        if (frameIndex.contains(it.key().toLower()))
-            ++matches;
-    }
-    return matches;
-}
-
 } // namespace
 
 namespace DatasetImporter {
@@ -55,26 +77,26 @@ bool opensNewSource(const Project &project, const ImportedDataset &dataset)
 {
     if (!project.hasSource())
         return true;
-    return countMatches(buildFrameIndexByName(project), dataset) == 0;
+    return FrameNames(project).countMatches(dataset) == 0;
 }
 
 IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExisting,
-               bool groupTracks)
+               bool groupTracks, bool openOwnImages)
 {
     IoReport report;
 
-    if (dataset.isEmpty()) {
+    if (dataset.isEmpty() && !openOwnImages) {
         report.fail(QStringLiteral("The dataset contained no annotations to apply."));
         return report;
     }
 
     // Prefer the source that is already open — the user may have opened the exact
     // folder the dataset describes, and reopening would discard their navigation.
-    QHash<QString, int> frameIndex;
-    if (project.hasSource())
-        frameIndex = buildFrameIndexByName(project);
+    std::unique_ptr<FrameNames> frameNames;
+    if (project.hasSource() && !openOwnImages)
+        frameNames = std::make_unique<FrameNames>(project);
 
-    const int matchesAgainstCurrent = frameIndex.isEmpty() ? 0 : countMatches(frameIndex, dataset);
+    const int matchesAgainstCurrent = frameNames ? frameNames->countMatches(dataset) : 0;
 
     if (matchesAgainstCurrent == 0) {
         if (dataset.imageDirectory.isEmpty()) {
@@ -89,7 +111,7 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
             report.fail(openError);
             return report;
         }
-        frameIndex = buildFrameIndexByName(project);
+        frameNames = std::make_unique<FrameNames>(project);
     } else if (matchesAgainstCurrent < dataset.byFileName.size()) {
         report.warn(QStringLiteral("%1 of %2 annotated images matched the open source; the rest "
                                    "were ignored.")
@@ -97,6 +119,28 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
     }
 
     const QHash<int, int> labelIdMap = mergeSchema(project, dataset);
+
+    // The classes of whole images, merged by name in the same way.
+    QHash<int, int> imageClassMap;
+    {
+        ImageClassSet classes = project.imageClasses();
+        const bool had = !classes.schema.classes().isEmpty();
+        for (const LabelClass &imported : dataset.imageClasses.schema.classes())
+            imageClassMap.insert(imported.id, classes.schema.ensureClass(imported.name));
+        if (!had)
+            classes.onlyOne = dataset.imageClasses.onlyOne;
+        else if (!imageClassMap.isEmpty())
+            classes.onlyOne = classes.onlyOne && dataset.imageClasses.onlyOne;
+        project.setImageClasses(classes);
+    }
+    const auto mappedClasses = [&imageClassMap](const FrameAnnotations &frame) {
+        QVector<int> classes;
+        for (int id : frame.imageClasses()) {
+            if (imageClassMap.contains(id))
+                classes.append(imageClassMap.value(id));
+        }
+        return classes;
+    };
 
     // Resolve everything before touching the project: tracks need frame indices,
     // which only exist once file names have been matched, and a track id has to be
@@ -106,16 +150,18 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
     int touchedFrames = 0;
 
     for (auto it = dataset.byFileName.constBegin(); it != dataset.byFileName.constEnd(); ++it) {
-        const auto found = frameIndex.constFind(it.key().toLower());
-        if (found == frameIndex.constEnd()) {
+        const int targetIndex = frameNames->find(it.key());
+        if (targetIndex < 0) {
             ++report.skipped;
             continue;
         }
 
-        const int targetIndex = found.value();
         FrameAnnotations &target = resolvedFrames[targetIndex];
         if (it.value().hasImageSize())
             target.setImageSize(it.value().imageSize());
+        target.setTexts(it.value().texts());
+        target.setImageClasses(mappedClasses(it.value()));
+        target.setBoxesComplete(it.value().boxesComplete());
         ++touchedFrames;
 
         for (AnnoShape shape : it.value().shapes()) {
@@ -146,11 +192,15 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
         }
     }
 
-    if (touchedFrames == 0) {
+    if (touchedFrames == 0 && !openOwnImages) {
         report.fail(QStringLiteral("No imported frame could be matched to a source frame."));
         return report;
     }
 
+    // A dataset normally labels every object of its classes, so its images are
+    // complete, unless the project already had classes the dataset knows nothing
+    // about.
+    const bool onlyThisDataset = replaceExisting || project.totalShapeCount() == 0;
     if (replaceExisting)
         project.clearAllAnnotations();
 
@@ -173,17 +223,39 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
                     merged.addShape(shape);
                 }
             }
+            QVector<ImageText> texts = merged.texts();
+            for (const ImageText &text : it.value().texts()) {
+                if (!texts.contains(text))
+                    texts.append(text);
+            }
+            merged.setTexts(texts);
+            QVector<int> classes = it.value().imageClasses();
+            if (!project.imageClasses().onlyOne || classes.isEmpty())
+                classes += merged.imageClasses();
+            merged.setImageClasses(classes);
         }
 
-        if (merged.shapes().isEmpty() && !merged.hasImageSize())
+        if (!merged.hasContent() && !merged.hasImageSize())
             continue;
 
-        if (!merged.shapes().isEmpty())
+        if (merged.hasContent())
             merged.setStatus(ReviewStatus::InProgress);
         project.setAnnotations(it.key(), merged);
-        if (!merged.shapes().isEmpty())
+        if (merged.hasContent())
             ++report.frames;
     }
+
+    // Frames where a track is known to be out of view, and the frames the dataset
+    // says anything about: an object it does not list on one of them is not there.
+    QMap<int, QSet<int>> leaving;                            // dataset track id -> frames
+    for (const QPair<QString, int> &leave : dataset.tracksLeave) {
+        const int frame = frameNames->find(leave.first);
+        if (frame >= 0)
+            leaving[leave.second].insert(frame);
+    }
+    QSet<int> labelledFrames;
+    for (auto it = dataset.byFileName.constBegin(); it != dataset.byFileName.constEnd(); ++it)
+        labelledFrames.insert(frameNames->find(it.key()));
 
     // Fresh ids, allocated after the frame shapes are stored so nextTrackId()
     // accounts for anything they still carry.
@@ -214,6 +286,18 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
                 mixedLabels = true;
             track.setKeyframe(frameIt.key(), frameIt.value());
         }
+        // Between two frames of the track its shape is interpolated, unless the
+        // object was out of view there.
+        const QList<int> keyframes = track.keyframeFrames();
+        for (int k = 0; k + 1 < keyframes.size(); ++k) {
+            const QSet<int> gone = leaving.value(it.key());
+            for (int frame = keyframes.at(k) + 1; frame < keyframes.at(k + 1); ++frame) {
+                if (gone.contains(frame) || labelledFrames.contains(frame)) {
+                    track.setKeyframe(frame, *track.shapeAt(keyframes.at(k)), true);
+                    break;
+                }
+            }
+        }
 
         if (mixedTypes) {
             report.warn(QStringLiteral("Track %1 mixed geometry types; only its %2 shapes "
@@ -240,9 +324,41 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
         }
     }
 
-    if (report.shapes == 0) {
+    if (report.shapes == 0 && report.frames == 0 && !openOwnImages) {
         report.fail(QStringLiteral("Nothing could be applied to the open source."));
         return report;
+    }
+
+    // The dataset's own train, validation and test parts, for later exports.
+    if (!dataset.parts.isEmpty() && project.datasetSplit().isEmpty()) {
+        DatasetSplit split;
+        const QStringList names = project.fileNames();
+        for (int i = 0; i < names.size(); ++i)
+            split.frames.insert(i, DatasetPart::Train);
+        for (auto it = dataset.parts.constBegin(); it != dataset.parts.constEnd(); ++it) {
+            const int frame = frameNames->find(it.key());
+            if (frame >= 0)
+                split.frames.insert(frame, it.value());
+        }
+        // To two places, as the export window shows them: asking for the shares
+        // shown must not count as asking for others.
+        const double n = std::max<double>(1.0, split.frames.size());
+        split.val = std::round(split.count(DatasetPart::Val) / n * 100.0) / 100.0;
+        split.test = std::round(split.count(DatasetPart::Test) / n * 100.0) / 100.0;
+        project.setDatasetSplit(split);
+    }
+
+    if (onlyThisDataset && report.shapes > 0) {
+        for (int frame : project.annotatedFrameIndices()) {
+            if (project.resolvedShapes(frame).isEmpty())
+                continue;
+            FrameAnnotations complete = std::as_const(project).annotationsAt(frame);
+            complete.setBoxesComplete(true);
+            project.setAnnotations(frame, complete);
+        }
+        report.warn(QStringLiteral("The imported images are marked \"boxes complete\", because a "
+                                   "dataset normally labels every object. Untick Annotate > Boxes "
+                                   "Complete on images where objects are missing."));
     }
     if (updatedShapes > 0) {
         report.warn(QStringLiteral("%1 shape(s) matched shapes already in the project by id and "

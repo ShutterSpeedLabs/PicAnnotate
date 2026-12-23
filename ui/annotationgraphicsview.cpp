@@ -34,6 +34,9 @@ AnnotationGraphicsView::AnnotationGraphicsView(QWidget *parent)
     , m_imageItem(new QGraphicsPixmapItem)
 {
     m_scene->addItem(m_imageItem);
+    // Under everything: predictions lie below the shapes, and were hidden behind the
+    // image while both had their usual places.
+    m_imageItem->setZValue(-1.0);
     setScene(m_scene);
     // In the Select tool a drag on empty canvas selects every shape it touches.
     setDragMode(QGraphicsView::RubberBandDrag);

@@ -49,11 +49,23 @@
         <file alias="zoom-out.svg">resources/icons/zoom-out.svg</file>
     </qresource>
     <qresource prefix="/vlm">
+        <file alias="common/vlm_scoring.py">resources/vlm/common/vlm_scoring.py</file>
+        <file alias="common/vlm_run.py">resources/vlm/common/vlm_run.py</file>
         <file alias="paligemma/train_paligemma.py">resources/vlm/paligemma/train_paligemma.py</file>
         <file alias="paligemma/requirements.txt">resources/vlm/paligemma/requirements.txt</file>
         <file alias="paligemma/README.md">resources/vlm/paligemma/README.md</file>
         <file alias="gemma4/train_gemma4.py">resources/vlm/gemma4/train_gemma4.py</file>
         <file alias="gemma4/requirements.txt">resources/vlm/gemma4/requirements.txt</file>
         <file alias="gemma4/README.md">resources/vlm/gemma4/README.md</file>
+        <file alias="chat/vlm_chat_training.py">resources/vlm/chat/vlm_chat_training.py</file>
+        <file alias="qwen/train_qwen.py">resources/vlm/qwen/train_qwen.py</file>
+        <file alias="qwen/requirements.txt">resources/vlm/qwen/requirements.txt</file>
+        <file alias="qwen/README.md">resources/vlm/qwen/README.md</file>
+        <file alias="internvl/train_internvl.py">resources/vlm/internvl/train_internvl.py</file>
+        <file alias="internvl/requirements.txt">resources/vlm/internvl/requirements.txt</file>
+        <file alias="internvl/README.md">resources/vlm/internvl/README.md</file>
+        <file alias="florence2/train_florence2.py">resources/vlm/florence2/train_florence2.py</file>
+        <file alias="florence2/requirements.txt">resources/vlm/florence2/requirements.txt</file>
+        <file alias="florence2/README.md">resources/vlm/florence2/README.md</file>
     </qresource>
 </RCC>

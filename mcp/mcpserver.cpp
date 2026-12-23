@@ -288,6 +288,7 @@ void McpServer::callTool(const QJsonValue &id, const QJsonObject &params, bool m
         return;
     }
     emit toolCalled(client.isEmpty() ? QStringLiteral("An agent") : client, tool.title);
+    m_callClient = client;
     tool.run(arguments.toObject(), finish);
 }
 

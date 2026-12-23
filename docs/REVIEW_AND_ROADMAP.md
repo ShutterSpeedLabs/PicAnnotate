@@ -126,7 +126,7 @@ Market direction in 2026: **SAM 3 concept prompts ("find all <text>" / "find all
 | F4 | **Detector + ByteTrack auto-tracks**: run a detector over a frame range and link into tracks with sparse keyframes + interpolation; tracker runs backward too. | X-AnyLabeling, Supervisely, CVAT | M | **DO** |
 | F5 | **Attributes & tags**: per-class attribute schema (enum/bool/number/text) edited in a side panel; per-track and per-frame attributes; image-level tags/classification. Data model already has a `QVariantMap`. | CVAT, Label Studio, X-AnyLabeling | M | **DO** |
 | F6 | **Review / QA mode**: use the existing (unused) `ReviewStatus` — mark frame done/needs-fix/skip, filter by status, "next unreviewed"; validation rules (min box size, required attributes, keypoint count, no unlabeled shapes) as warnings before export. | Encord, CVAT, Roboflow | M | **DO** |
-| F7 | **Formats**: Pascal VOC (stub exists), LabelMe JSON, CVAT XML (images + video tracks), MOT, semantic-mask PNG, DOTA / YOLO-OBB import, COCO RLE; merge-import with label remapping. | most tools | S each | **DO** (VOC, LabelMe, CVAT XML, MOT, YOLO-OBB import) |
+| F7 | *(mostly done 2026-12-22, see [Datasets](DATASETS.md); MOT and DOTA are left)* **Formats**: Pascal VOC (stub exists), LabelMe JSON, CVAT XML (images + video tracks), MOT, semantic-mask PNG, DOTA / YOLO-OBB import, COCO RLE; merge-import with label remapping. | most tools | S each | **DO** (VOC, LabelMe, CVAT XML, MOT, YOLO-OBB import) |
 | F8 | **Dataset stats & health check**: per-class counts, box-size histogram, empty/unvisited frames, tiny/duplicate/out-of-bounds boxes, class imbalance, per-split counts. | CVAT, Roboflow | S | **DO** |
 
 ### Tier 2 — high value, after Tier 1
@@ -150,7 +150,8 @@ Market direction in 2026: **SAM 3 concept prompts ("find all <text>" / "find all
 | F18 | Temporal events / frame-range classification for video. | OPTIONAL |
 | F19 | Two-annotator comparison: IoU matching, agreement score, confusion matrix. | OPTIONAL |
 | F20 | Label snapshots/versions per export; CLI batch mode (`picannotate --export ...`). | OPTIONAL |
-| F21 | Cuboids, point clouds, audio, chat/VLM labeling. | SKIP |
+| F21 | Cuboids, point clouds, audio. | SKIP |
+| F22 | Datasets for vision-language models: decided on 2026-12-22, built in stages (section 8). | DO |
 
 ---
 
@@ -182,3 +183,16 @@ Market direction in 2026: **SAM 3 concept prompts ("find all <text>" / "find all
 3. **Phase 3 — Formats & QA** (≈2–3 weeks): F5–F8.
 4. **Phase 4 — AI assistance** (≈3–5 weeks): F1–F4, P4–P5, B14 depth.
 5. **Phase 5 — Curation & advanced** : Tier 2 by demand.
+
+## 8. Datasets for vision-language models (2026-12-22)
+
+The app exported for PaliGemma and Gemma 4 at first. A review of that export, with research on what these models need, gave this order:
+
+1. **Corrections (done):** lists of objects and "nothing here" only from images marked *boxes complete*; no segmentation or keypoint sample where part of a class lacks them; words in reading order; one object for shapes that are its parts; no duplicate or contradicting prompts; Google's outline format; a split that is grouped by video and kept by the project; who wrote each text, and whether it was reviewed; training scripts that train on whole answers and score each task properly.
+2. **Samples made from existing boxes (done):** presence, counting, lists, places, left and right, phrases such as "the car on the left", region captions, outlines by phrase, and "nothing here" for outlines, with balanced answers; names for training and several wordings per question, in English and Hindi; and a **dataset check** before export. See [Training data](TRAINING_DATA.md).
+3. **More models (done):** Qwen3-VL and newer, InternVL, Florence-2, each with a training script that was run on a miniature or the smallest real model; files for LLaMA-Factory and ms-swift; the dataset check for every model.
+4. **Local AI help (done):** drafts of captions, questions, phrases and image text by a model on the user's own server, kept as drafts until accepted; a built-in text reader for Hindi and English. See [Drafts](DRAFTS.md).
+5. **Small objects and results (done):** parts of images where objects are too small, every Nth frame, the trained model's answers compared with the labels, and a Train window with progress, stop and continue.
+6. **Video and chats (done):** questions about clips, timed events, several images, longer chats, for Qwen, Gemma 4 and InternVL.
+
+The workstation with an RTX 5090 runs Ubuntu: [Setup](WORKSTATION_UBUNTU.md). The Linux and CUDA parts were written on a laptop without either: every file was compiled for Linux as a check, and the first run waits for the workstation. Not tried yet: training the large models, and LLaMA-Factory and ms-swift with clips.

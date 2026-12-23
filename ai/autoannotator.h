@@ -32,7 +32,9 @@ class DetectionWorker : public QObject
 {
     Q_OBJECT
 public slots:
-    void configure(const ModelSpec &spec, const QString &modelPath, const QStringList &classNames);
+    // `provider` is an ExecutionProvider.
+    void configure(const ModelSpec &spec, const QString &modelPath, const QStringList &classNames,
+                   int provider);
     void detect(quint64 requestId, int frameIndex, const cv::Mat &image,
                 YoloDetector::Options options);
     void release();

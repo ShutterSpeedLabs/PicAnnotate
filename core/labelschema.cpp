@@ -75,6 +75,17 @@ bool LabelSchema::renameClass(int id, const QString &name)
     return false;
 }
 
+bool LabelSchema::setClassWords(int id, const ClassWords &words)
+{
+    for (LabelClass &label : m_classes) {
+        if (label.id == id) {
+            label.words = words;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool LabelSchema::setClassColor(int id, const QColor &color)
 {
     for (LabelClass &label : m_classes) {

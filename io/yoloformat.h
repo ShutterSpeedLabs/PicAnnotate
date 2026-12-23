@@ -54,6 +54,7 @@ public:
     // would tell Ultralytics that flipping changes nothing.
     static QVector<int> flipIndices(const QStringList &pointNames);
     IoReport importDataset(const ImportOptions &options, ImportedDataset *out) const override;
+    QVector<DatasetSource> detect(const FolderScan &scan) const override;
 };
 
 #endif // YOLOFORMAT_H

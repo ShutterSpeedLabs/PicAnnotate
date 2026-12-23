@@ -21,6 +21,8 @@ enum class ModelTask {
     ClipText,       // token ids -> embedding
     Classification, // crop -> class scores over a fixed label set
     MaskEncoder,    // object mask -> PaliGemma <seg> codes, for dataset export
+    TextFinder,     // image -> where its lines of text are
+    TextReader,     // line of text -> its letters
     Unknown
 };
 
@@ -28,9 +30,10 @@ QString modelTaskToString(ModelTask task);
 QString modelTaskDisplayName(ModelTask task);
 ModelTask modelTaskFromString(const QString &s);
 
-// Which inference stack loads the file. YOLO goes through cv::dnn (already
-// linked, and it handles those graphs well); SAM and CLIP need ONNX Runtime
-// because their graphs use dynamic shapes and ops cv::dnn does not implement.
+// What can load the file. OpenCvDnn: either will do, ONNX Runtime being the faster and
+// OpenCV the one that is always there; the YOLO networks are such. SAM, CLIP and the
+// text reader need ONNX Runtime, because their graphs use dynamic shapes and
+// operations that cv::dnn does not implement.
 enum class ModelRuntime {
     OpenCvDnn,
     OnnxRuntime

@@ -10,6 +10,36 @@
 #include <algorithm>
 #include <cmath>
 
+QString Vlm::taskName(const Record &record)
+{
+    switch (record.task) {
+    case Task::DetectAll:
+        return QStringLiteral("detect_all");
+    case Task::DetectClass:
+        return QStringLiteral("detect_class");
+    case Task::Segment:
+        return QStringLiteral("segment");
+    case Task::Keypoints:
+        return QStringLiteral("keypoints");
+    case Task::Caption:
+        return QStringLiteral("caption");
+    case Task::Question:
+        return record.madeAbout.isEmpty() ? QStringLiteral("question")
+                                          : QStringLiteral("question_") + record.madeAbout;
+    case Task::Ocr:
+        return QStringLiteral("ocr");
+    case Task::Refer:
+        return QStringLiteral("refer");
+    case Task::RegionText:
+        return QStringLiteral("region_text");
+    case Task::ReferSegment:
+        return QStringLiteral("refer_segment");
+    case Task::RegionCaption:
+        return QStringLiteral("region_caption");
+    }
+    return QString();
+}
+
 // ---- PaliGemma -----------------------------------------------------------------
 
 namespace PaliGemmaSyntax {
@@ -27,29 +57,57 @@ QString boxTokens(const Vlm::Box &box)
     return loc(box.ymin) + loc(box.xmin) + loc(box.ymax) + loc(box.xmax);
 }
 
+QString cleanName(const QString &name)
+{
+    QString clean = name;
+    clean.replace(QLatin1Char(';'), QLatin1Char(','));
+    clean.replace(QLatin1Char('<'), QLatin1Char('('));
+    clean.replace(QLatin1Char('>'), QLatin1Char(')'));
+    return clean.simplified();   // a line break would end the prompt
+}
+
+namespace {
+
+QString nameList(const QStringList &names)
+{
+    QStringList clean;
+    for (const QString &name : names)
+        clean << cleanName(name);
+    return clean.join(QStringLiteral(" ; "));
+}
+
+} // namespace
+
 QString prefix(const Vlm::Record &record)
 {
     using Vlm::Task;
     switch (record.task) {
     case Task::DetectAll:
     case Task::DetectClass:
-        return QStringLiteral("detect ") + record.classes.join(QStringLiteral(" ; "));
+        return QStringLiteral("detect ") + nameList(record.classes);
     case Task::Segment:
-        return QStringLiteral("segment ") + record.classes.join(QStringLiteral(" ; "));
+        return QStringLiteral("segment ") + nameList(record.classes);
     case Task::Keypoints:
         // Not one of PaliGemma's own tasks: a prefix of its own, learnt from
         // the data like any other fine-tuned task.
-        return QStringLiteral("keypoints ") + record.classes.join(QStringLiteral(" ; "));
+        return QStringLiteral("keypoints ") + nameList(record.classes);
     case Task::Caption:
         return QStringLiteral("caption ") + record.language;
     case Task::Question:
-        return QStringLiteral("answer %1 %2").arg(record.language, record.question);
+        return QStringLiteral("answer %1 %2").arg(record.language, record.question.simplified());
     case Task::Ocr:
         return QStringLiteral("ocr");
     case Task::Refer:
-        return QStringLiteral("detect ") + record.phrase;
+        return QStringLiteral("detect ") + cleanName(record.phrase);
     case Task::RegionText:
         return QStringLiteral("read text");
+    case Task::ReferSegment:
+        return QStringLiteral("segment ") + cleanName(record.phrase);
+    case Task::RegionCaption:
+        // PaliGemma's own form has no language, as it was trained on English.
+        return QStringLiteral("caption ")
+               + (record.language == QLatin1String("en") ? QString() : record.language + QLatin1Char(' '))
+               + boxTokens(record.region);
     }
     return QString();
 }
@@ -62,11 +120,18 @@ std::optional<QString> suffix(const Vlm::Record &record, const QVector<QVector<i
     case Task::DetectAll:
     case Task::DetectClass:
     case Task::Refer:
-    case Task::RegionText:
         for (const Vlm::Object &object : record.objects)
+            parts << boxTokens(object.box) + QLatin1Char(' ') + cleanName(object.label);
+        return parts.join(QStringLiteral(" ; "));
+    case Task::RegionText:
+        for (const Vlm::Object &object : record.objects) {
+            if (cleanName(object.label) != object.label)
+                return std::nullopt;
             parts << boxTokens(object.box) + QLatin1Char(' ') + object.label;
+        }
         return parts.join(QStringLiteral(" ; "));
     case Task::Segment:
+    case Task::ReferSegment:
         if (segTokens.size() != record.objects.size())
             return std::nullopt;
         for (int i = 0; i < record.objects.size(); ++i) {
@@ -76,15 +141,16 @@ std::optional<QString> suffix(const Vlm::Record &record, const QVector<QVector<i
             for (int code : segTokens.at(i))
                 seg += QStringLiteral("<seg%1>").arg(std::clamp(code, 0, 127), 3, 10, QLatin1Char('0'));
             parts << boxTokens(record.objects.at(i).box) + seg + QLatin1Char(' ')
-                         + record.objects.at(i).label;
+                         + cleanName(record.task == Task::Segment ? record.objects.at(i).label : record.phrase);
         }
         return parts.join(QStringLiteral(" ; "));
     case Task::Keypoints:
         for (const Vlm::Object &object : record.objects) {
-            QString part = object.hasBox ? boxTokens(object.box) + QLatin1Char(' ') + object.label
-                                         : object.label;
+            QString part = object.hasBox ? boxTokens(object.box) + QLatin1Char(' ') : QString();
+            part += cleanName(object.label);
             for (const Vlm::NamedPoint &point : object.points) {
-                part += QLatin1Char(' ') + loc(point.y) + loc(point.x) + QLatin1Char(' ') + point.name;
+                part += QLatin1Char(' ') + loc(point.y) + loc(point.x) + QLatin1Char(' ')
+                        + cleanName(point.name);
                 if (point.occluded)
                     part += QStringLiteral(" occluded");
             }
@@ -94,6 +160,7 @@ std::optional<QString> suffix(const Vlm::Record &record, const QVector<QVector<i
     case Task::Caption:
     case Task::Question:
     case Task::Ocr:
+    case Task::RegionCaption:
         return record.text;
     }
     return std::nullopt;
@@ -134,28 +201,12 @@ QString fenced(const QJsonArray &array)
 
 } // namespace
 
-QString taskName(Vlm::Task task)
+QString systemPrompt(const Vlm::Record &record)
 {
-    using Vlm::Task;
-    switch (task) {
-    case Task::DetectAll:
-        return QStringLiteral("detect_all");
-    case Task::DetectClass:
-        return QStringLiteral("detect_class");
-    case Task::Segment:
-        return QStringLiteral("segment");
-    case Task::Keypoints:
-        return QStringLiteral("keypoints");
-    case Task::Caption:
-        return QStringLiteral("caption");
-    case Task::Question:
-        return QStringLiteral("question");
-    case Task::Ocr:
-        return QStringLiteral("ocr");
-    case Task::Refer:
-        return QStringLiteral("refer");
-    case Task::RegionText:
-        return QStringLiteral("region_text");
+    // Word for word from Google's segmentation notebook for Gemma 4.
+    if (record.task == Vlm::Task::Segment || record.task == Vlm::Task::ReferSegment) {
+        return QStringLiteral("when asked to segment objects in an image, return a JSON with the "
+                              "following format: [{\"label\": \"...\", \"outline\": [[y, x], ...]}]");
     }
     return QString();
 }
@@ -168,8 +219,7 @@ QString prompt(const Vlm::Record &record)
     case Task::DetectClass:
         return QStringLiteral("Detect %1. Output only JSON.").arg(listPhrase(record.classes));
     case Task::Segment:
-        return QStringLiteral("Segment %1. Output only JSON with box_2d, polygon and label.")
-            .arg(listPhrase(record.classes));
+        return QStringLiteral("segment ") + listPhrase(record.classes);
     case Task::Keypoints:
         return QStringLiteral("Find the keypoints of every %1. Output only JSON.")
             .arg(listPhrase(record.classes));
@@ -183,6 +233,14 @@ QString prompt(const Vlm::Record &record)
         return QStringLiteral("Detect %1. Output only JSON.").arg(record.phrase);
     case Task::RegionText:
         return QStringLiteral("Find every piece of text in this image and read it. Output only JSON.");
+    case Task::ReferSegment:
+        return QStringLiteral("segment ") + record.phrase;
+    case Task::RegionCaption: {
+        const QString box = QString::fromUtf8(QJsonDocument(boxJson(record.region)).toJson(QJsonDocument::Compact));
+        return QStringLiteral("What is in the box %1? Its numbers are [ymin, xmin, ymax, xmax] from 0 to 1000.").arg(box)
+               + (record.language == QLatin1String("en")
+                      ? QString() : QStringLiteral(" Answer in %1.").arg(languageDisplayName(record.language)));
+    }
     }
     return QString();
 }
@@ -203,13 +261,19 @@ QString answer(const Vlm::Record &record)
             objects.append(QJsonObject{{"box_2d", boxJson(object.box)}, {"text", object.label}});
         return fenced(objects);
     case Task::Segment:
+    case Task::ReferSegment:
         for (const Vlm::Object &object : record.objects) {
-            QJsonArray polygon;
-            for (const QPointF &p : object.polygon)
-                polygon.append(QJsonArray{grid(p.y()), grid(p.x())});
-            objects.append(QJsonObject{{"box_2d", boxJson(object.box)},
-                                       {"label", object.label},
-                                       {"polygon", polygon}});
+            // An outline holds one ring, so the parts of a split object are
+            // separate entries.
+            for (const QVector<QPointF> &ring : object.outlines) {
+                QJsonArray outline;
+                for (const QPointF &p : ring) {
+                    const QJsonArray point{grid(p.y()), grid(p.x())};
+                    if (outline.isEmpty() || outline.last() != QJsonValue(point))
+                        outline.append(point);   // close points can share a grid step
+                }
+                objects.append(QJsonObject{{"label", object.label}, {"outline", outline}});
+            }
         }
         return fenced(objects);
     case Task::Keypoints:
@@ -232,6 +296,7 @@ QString answer(const Vlm::Record &record)
     case Task::Caption:
     case Task::Question:
     case Task::Ocr:
+    case Task::RegionCaption:
         return record.text;
     }
     return QString();

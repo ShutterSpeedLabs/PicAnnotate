@@ -34,7 +34,8 @@ namespace {
 // created, and creating a second one per model wastes its thread pools.
 Ort::Env &ortEnv()
 {
-    static Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "PicAnnotate");
+    // Its warnings are about how a model file could be tidier.
+    static Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "PicAnnotate");
     return env;
 }
 
@@ -58,8 +59,10 @@ QVector<qint64> toShapeVector(const std::vector<int64_t> &shape)
 // Adds the requested provider to `options`, returning what was actually
 // registered. A missing provider is not an error: the model still runs, just on
 // the CPU, and the caller reports that rather than refusing to work.
-ExecutionProvider applyProvider(Ort::SessionOptions &options, ExecutionProvider requested)
+// `why` says what kept a requested card from being used.
+ExecutionProvider applyProvider(Ort::SessionOptions &options, ExecutionProvider requested, QString *why)
 {
+    Q_UNUSED(why);
     switch (requested) {
     case ExecutionProvider::DirectMl:
 #ifdef HAVE_ORT_DIRECTML
@@ -83,10 +86,18 @@ ExecutionProvider applyProvider(Ort::SessionOptions &options, ExecutionProvider 
 #ifdef HAVE_ORT_CUDA
         try {
             OrtCUDAProviderOptions cudaOptions;
+            // Take memory as it is needed and not in doubling blocks: drafts and
+            // training want the same card.
+            cudaOptions.arena_extend_strategy = 1;
+            // The default tries every way to compute each new image size, which
+            // takes seconds: too slow for the text reader, whose sizes vary.
+            cudaOptions.cudnn_conv_algo_search = OrtCudnnConvAlgoSearchHeuristic;
             options.AppendExecutionProvider_CUDA(cudaOptions);
             return ExecutionProvider::Cuda;
-        } catch (const Ort::Exception &) {
-            // No CUDA device or no matching driver: fall through to CPU.
+        } catch (const Ort::Exception &e) {
+            // No NVIDIA card, or its driver or libraries do not match: the CPU.
+            qWarning("CUDA could not be used, using the CPU: %s", e.what());
+            *why = QObject::tr("CUDA could not be started: %1").arg(QString::fromUtf8(e.what()).section(QLatin1Char('\n'), 0, 0));
         }
 #endif
         break;
@@ -103,13 +114,13 @@ ExecutionProvider applyProvider(Ort::SessionOptions &options, ExecutionProvider 
 // null result with `error` set means the model bytes could not be read.
 std::unique_ptr<Ort::Session> createSession(const QString &modelPath, ExecutionProvider requested,
                                             int intraOpThreads, ExecutionProvider *active,
-                                            QString *error)
+                                            QString *why, QString *error)
 {
     Ort::SessionOptions options;
     options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
     if (intraOpThreads > 0)
         options.SetIntraOpNumThreads(intraOpThreads);
-    *active = applyProvider(options, requested);
+    *active = applyProvider(options, requested, why);
 
     if (BundledModels::isEmbedded(modelPath)) {
         // Built into the executable: ONNX Runtime parses it from memory.
@@ -355,6 +366,18 @@ OnnxSession::OnnxSession()
 
 OnnxSession::~OnnxSession() = default;
 
+QList<ExecutionProvider> OnnxSession::builtInProviders()
+{
+    QList<ExecutionProvider> providers{ExecutionProvider::Cpu};
+#ifdef HAVE_ORT_DIRECTML
+    providers << ExecutionProvider::DirectMl;
+#endif
+#ifdef HAVE_ORT_CUDA
+    providers << ExecutionProvider::Cuda;
+#endif
+    return providers;
+}
+
 bool OnnxSession::isLoaded() const
 {
     return d->loaded;
@@ -461,10 +484,13 @@ bool OnnxSession::load(const QString &modelPath, ExecutionProvider requested, QS
     try {
         ExecutionProvider effective = requested;
         QString reason;
-        if (requested == ExecutionProvider::DirectMl && usesIntegerQuantisation(modelPath)) {
+        if (requested != ExecutionProvider::Cpu && usesIntegerQuantisation(modelPath)) {
             effective = ExecutionProvider::Cpu;
-            reason = QObject::tr("integer-quantised models run on the CPU: DirectML does not "
-                                 "run them reliably");
+            reason = requested == ExecutionProvider::DirectMl
+                         ? QObject::tr("integer-quantised models run on the CPU: DirectML does not "
+                                       "run them reliably")
+                         : QObject::tr("integer-quantised models are made for the CPU: CUDA would "
+                                       "copy every step back and forth");
         }
         const QString earlierFailure = recordedDirectMlFailure();
         if (effective == ExecutionProvider::DirectMl && !earlierFailure.isEmpty()) {
@@ -475,7 +501,18 @@ bool OnnxSession::load(const QString &modelPath, ExecutionProvider requested, QS
         }
         ExecutionProvider active = ExecutionProvider::Cpu;
         QString readError;
-        d->session = createSession(modelPath, effective, d->intraOpThreads, &active, &readError);
+        try {
+            d->session = createSession(modelPath, effective, d->intraOpThreads, &active, &reason, &readError);
+        } catch (const Ort::Exception &e) {
+            if (effective != ExecutionProvider::Cuda)
+                throw;
+            // Most likely the card's memory is taken, by a training run or a chat model.
+            reason = QObject::tr("the NVIDIA card could not take the model: %1")
+                         .arg(QString::fromUtf8(e.what()).section(QLatin1Char('\n'), 0, 0));
+            qWarning("%s", qPrintable(reason));
+            d->session = createSession(modelPath, ExecutionProvider::Cpu, d->intraOpThreads, &active, &reason,
+                                       &readError);
+        }
         if (!d->session) {
             if (error)
                 *error = readError;
@@ -568,7 +605,8 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
     QString cpuError;
     try {
         ExecutionProvider cpuActive = ExecutionProvider::Cpu;
-        cpu = createSession(d->path, ExecutionProvider::Cpu, d->intraOpThreads, &cpuActive,
+        QString why;
+        cpu = createSession(d->path, ExecutionProvider::Cpu, d->intraOpThreads, &cpuActive, &why,
                             &cpuError);
     } catch (const std::exception &e) {
         cpuError = QString::fromUtf8(e.what());

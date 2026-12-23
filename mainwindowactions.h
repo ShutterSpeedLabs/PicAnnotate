@@ -26,12 +26,20 @@ struct CodeActions
     QAction *deleteSelected = nullptr;
     QAction *convertBoxPolygons = nullptr;
     QList<QAction *> classKeys;   // "Use class 1".."Use class 9"
+    QList<QAction *> imageClassKeys;   // the same for classes of the whole image
     QAction *nextUnannotated = nullptr;
     QAction *previousUnannotated = nullptr;
     QAction *nextKeyframe = nullptr;
     QAction *previousKeyframe = nullptr;
     QAction *crosshair = nullptr;
     QAction *imageAdjust = nullptr;
+    QAction *train = nullptr;
+    QAction *compare = nullptr;
+    QAction *writeDrafts = nullptr;
+    QAction *nextDraft = nullptr;
+    QAction *acceptDrafts = nullptr;
+    QAction *discardDrafts = nullptr;
+    QAction *discardAllDrafts = nullptr;
 };
 
 // The table of every main-window command: category, default shortcuts and

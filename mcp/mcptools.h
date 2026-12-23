@@ -4,12 +4,14 @@
 #include "mcpserver.h"
 
 #include "../core/annoshape.h"
+#include "../io/datasetdetector.h"
 
 #include <QHash>
 #include <QObject>
 #include <QStringList>
 
 #include <functional>
+#include <optional>
 #include <memory>
 
 class PicAnnotate;
@@ -58,6 +60,8 @@ private:
     void addShapeTools();
     void addTrackTools();
     void addModelTools();
+    void addDraftTools();
+    void addMediaTools();
     void addWindowTools();
 
     // ---- jobs: work that outlives one call ---------------------------------
@@ -99,6 +103,19 @@ private:
                    QString *error);
     QImage renderFrame(int frame, const QJsonObject &args, QJsonObject *info) const;
     void classesChanged();
+    // Opens the dataset found in a folder, as a job: reading a large one takes a
+    // minute. `choice` holds the tool's arguments.
+    void openDataset(const DatasetDetector::Result &found, const QJsonObject &choice, const McpDone &done);
+    static QJsonArray sourcesJson(const DatasetDetector::Result &found);
+    // Refuses a shape outside the image and, when the user keeps shapes inside
+    // it, clips one that sticks out.
+    bool placeInImage(int frame, AnnoShape *shape, QString *error) const;
+    // Who wrote a text, from the arguments that came with it (their names start
+    // with `prefix`). An agent's text is a draft for the user to accept, unless
+    // the agent says a person wrote or checked it. `before` is the origin of
+    // the same text when it was there already, which rewriting does not change.
+    TextOrigin originFrom(const QJsonObject &from, const QString &prefix,
+                          const std::optional<TextOrigin> &before) const;
 
     PicAnnotate *w;
     McpServer *m_server;

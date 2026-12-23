@@ -1,6 +1,7 @@
 #include "picannotate.h"
 #include "ui_picannotate.h"
 
+#include "ai/draftwriter.h"
 #include "ai/autoannotator.h"
 #include "ai/clipcontroller.h"
 #include "ai/modelmanager.h"
@@ -25,12 +26,18 @@
 #include "ui/annotationgraphicsview.h"
 #include "ui/classpicker.h"
 #include "ui/datasetwizard.h"
+#include "ui/comparedialog.h"
+#include "ui/datasetcheckdialog.h"
+#include "ui/datasetsummarydialog.h"
 #include "ui/exportdatasetdialog.h"
+#include "ui/trainwindow.h"
+#include "ui/imageclasspanel.h"
 #include "ui/framelistpanel.h"
 #include "ui/framenavigator.h"
 #include "ui/imageadjustpanel.h"
 #include "ui/importdatasetdialog.h"
 #include "ui/labelpanel.h"
+#include "ui/mediapanel.h"
 #include "ui/modelmanagerdialog.h"
 #include "ui/predictionpanel.h"
 #include "ui/preferencesdialog.h"
@@ -42,6 +49,7 @@
 #include "ui/textpanel.h"
 #include "ui/theme.h"
 #include "ui/trackpanel.h"
+#include "ui/trainingwordsdialog.h"
 #include "ui/welcomeoverlay.h"
 
 #include <QAction>
@@ -309,6 +317,17 @@ PicAnnotate::PicAnnotate(QWidget *parent)
         addAction(action);   // window-wide shortcut without a menu entry
         classKeyActions.append(action);
     }
+    for (int n = 1; n <= 9; ++n) {
+        QAction *action = makeAction(tr("Image Class %1").arg(n),
+                                     QStringLiteral("actionImage_Class_%1").arg(n).toLatin1().constData());
+        action->setToolTip(tr("Tick class %1 of the Image Classes list on or off for this image").arg(n));
+        connect(action, &QAction::triggered, this, [this, n] {
+            const QVector<LabelClass> &classes = std::as_const(project).imageClasses().schema.classes();
+            if (n <= classes.size())
+                toggleImageClass(classes.at(n - 1).id);
+        });
+        addAction(action);
+    }
 
     // ---- view adjustments ------------------------------------------------------
     QAction *crosshairAction = makeAction(tr("Crosshair"), "actionCrosshair");
@@ -376,6 +395,12 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     // Class colours and names are baked into the drawn shapes and the annotation
     // list, so both have to be rebuilt when the schema changes.
     connect(labelPanel, &LabelPanel::labelsChanged, this, &PicAnnotate::refreshShapes);
+    // Class edits do not go through the undo stack, so nothing else would say
+    // that there is something to save.
+    connect(labelPanel, &LabelPanel::labelsChanged, this, [this] {
+        unsavedOutsideUndo = true;
+        updateWindowModifiedState();
+    });
     // Editing a class may narrow the geometries it allows, so which tools are
     // usable has to be recomputed on a schema change and not only on selection.
     connect(labelPanel, &LabelPanel::labelsChanged, this,
@@ -532,6 +557,17 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     connect(shapeTable, &ShapeTablePanel::lockToggled, this, &PicAnnotate::onShapeLockToggled);
     connect(textPanel, &TextPanel::imageTextsEdited, this, &PicAnnotate::onImageTextsEdited);
     connect(textPanel, &TextPanel::shapeTextEdited, this, &PicAnnotate::onShapeTextEdited);
+    connect(mediaPanel, &MediaPanel::mediaEdited, this, [this](const MediaTexts &media, const QString &undoText) {
+        annotations->setMediaTexts(media, undoText);
+        refreshMediaPanel();   // the images per second may have changed what is possible
+    });
+    connect(textPanel, &TextPanel::typingStarted, this, [this](QWidget *field) { makeRoomToType(textDock, field); });
+    connect(mediaPanel, &MediaPanel::typingStarted, this, [this](QWidget *field) { makeRoomToType(mediaDock, field); });
+    connect(textPanel, &TextPanel::committing, mediaPanel, &MediaPanel::commitPending);
+    connect(mediaPanel, &MediaPanel::frameRequested, this, &PicAnnotate::onFrameRequested);
+    connect(annotations, &AnnotationController::mediaTextsChanged, this, &PicAnnotate::refreshMediaPanel);
+    connect(imageClassPanel, &ImageClassPanel::classToggled, this, &PicAnnotate::toggleImageClass);
+    connect(imageClassPanel, &ImageClassPanel::classesEdited, this, &PicAnnotate::onImageClassesEdited);
     connect(ui->graphicsView, &AnnotationGraphicsView::selectionChanged, this,
             [this] { refreshTextPanel(); });
     connect(labelPanel, &LabelPanel::hiddenClassesChanged, this, [this] { refreshShapes(); });
@@ -539,6 +575,7 @@ PicAnnotate::PicAnnotate(QWidget *parent)
             &FrameListPanel::allFramesChanged);
 
     setupPanelsMenu();
+    setupAiCommands();
 
     // After every action exists: registers icons and default shortcuts, then
     // applies the user's saved overrides.
@@ -558,12 +595,21 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     codeActions.convertBoxPolygons = findChild<QAction *>(QStringLiteral("actionConvert_Box_Polygons"));
     for (int n = 1; n <= 9; ++n)
         codeActions.classKeys.append(findChild<QAction *>(QStringLiteral("actionUse_Class_%1").arg(n)));
+    for (int n = 1; n <= 9; ++n)
+        codeActions.imageClassKeys.append(findChild<QAction *>(QStringLiteral("actionImage_Class_%1").arg(n)));
     codeActions.nextUnannotated = findChild<QAction *>(QStringLiteral("actionNext_Unannotated"));
     codeActions.previousUnannotated = findChild<QAction *>(QStringLiteral("actionPrevious_Unannotated"));
     codeActions.nextKeyframe = findChild<QAction *>(QStringLiteral("actionNext_Keyframe"));
     codeActions.previousKeyframe = findChild<QAction *>(QStringLiteral("actionPrevious_Keyframe"));
     codeActions.crosshair = findChild<QAction *>(QStringLiteral("actionCrosshair"));
     codeActions.imageAdjust = findChild<QAction *>(QStringLiteral("actionImage_Adjustments"));
+    codeActions.train = findChild<QAction *>(QStringLiteral("actionTrain_Model"));
+    codeActions.compare = findChild<QAction *>(QStringLiteral("actionCompare_Model"));
+    codeActions.writeDrafts = findChild<QAction *>(QStringLiteral("actionWrite_Drafts"));
+    codeActions.nextDraft = findChild<QAction *>(QStringLiteral("actionNext_Draft"));
+    codeActions.acceptDrafts = findChild<QAction *>(QStringLiteral("actionAccept_Drafts"));
+    codeActions.discardDrafts = findChild<QAction *>(QStringLiteral("actionDiscard_Drafts"));
+    codeActions.discardAllDrafts = findChild<QAction *>(QStringLiteral("actionDiscard_All_Drafts"));
     registerMainWindowActions(actionRegistry, ui, codeActions);
 
     // The empty canvas offers the ways to start, until something is open.
@@ -682,6 +728,16 @@ void PicAnnotate::setupDocks()
     textDock->setObjectName(QStringLiteral("dockText"));
     textDock->setWidget(scrollableDockContent(textPanel, textDock));
 
+    imageClassPanel = new ImageClassPanel(this);
+    imageClassDock = new QDockWidget(QStringLiteral("Image Classes"), this);
+    imageClassDock->setObjectName(QStringLiteral("dockImageClasses"));
+    imageClassDock->setWidget(scrollableDockContent(imageClassPanel, imageClassDock));
+
+    mediaPanel = new MediaPanel(this);
+    mediaDock = new QDockWidget(QStringLiteral("Clips"), this);
+    mediaDock->setObjectName(QStringLiteral("dockClips"));
+    mediaDock->setWidget(scrollableDockContent(mediaPanel, mediaDock));
+
     predictionDock = new QDockWidget(QStringLiteral("Predictions"), this);
     predictionDock->setObjectName(QStringLiteral("dockPredictions"));
     predictionDock->setWidget(scrollableDockContent(predictionPanel, predictionDock));
@@ -710,6 +766,10 @@ void PicAnnotate::setupDocks()
     // Captions and Q&A are about the image the shapes are on, so Text shares
     // the Shapes slot.
     tabifyDockWidget(ui->dockAnnotations, textDock);
+    // So are the classes of the whole image. A slot of their own, or tabs on the
+    // Labels slot, would not leave enough height on a laptop's screen.
+    tabifyDockWidget(textDock, imageClassDock);
+    tabifyDockWidget(imageClassDock, mediaDock);
     ui->dockAnnotations->raise();
     ui->dockFiles->raise();
 
@@ -727,8 +787,8 @@ void PicAnnotate::setupPanelsMenu()
 {
     // Each dock contributes its own show/hide action, so a panel closed by
     // accident can always be brought back.
-    for (QDockWidget *dock : {labelDock, ui->dockAnnotations, textDock, ui->dockFiles, trackDock,
-                              predictionDock}) {
+    for (QDockWidget *dock : {labelDock, imageClassDock, ui->dockAnnotations, textDock, mediaDock, ui->dockFiles,
+                              trackDock, predictionDock}) {
         ui->menuPanels->addAction(dock->toggleViewAction());
     }
 
@@ -763,8 +823,35 @@ void PicAnnotate::restoreLayout()
     }
 
     restoreGeometry(geometry);
-    if (!state.isEmpty())
-        restoreState(state);
+    if (state.isEmpty())
+        return;
+
+    // A layout saved before a panel existed says nothing about it, and Qt does
+    // not cope with a tab it finds no word about. So such a panel is taken out
+    // while the layout is restored and put in its place afterwards. The names are
+    // in the state as big-endian UTF-16.
+    const auto isKnown = [&state](const QDockWidget *dock) {
+        QByteArray name;
+        for (const QChar c : dock->objectName()) {
+            name.append(char(c.unicode() >> 8));
+            name.append(char(c.unicode() & 0xff));
+        }
+        return state.contains(name);
+    };
+    QList<QDockWidget *> added;
+    for (QDockWidget *dock : {imageClassDock, mediaDock}) {
+        if (!isKnown(dock)) {
+            removeDockWidget(dock);
+            added << dock;
+        }
+    }
+    restoreState(state);
+    for (QDockWidget *dock : std::as_const(added)) {
+        addDockWidget(Qt::RightDockWidgetArea, dock);
+        tabifyDockWidget(textDock, dock);
+        dock->show();
+        ui->dockAnnotations->raise();
+    }
 }
 
 void PicAnnotate::closeEvent(QCloseEvent *event)
@@ -1038,6 +1125,8 @@ void PicAnnotate::displayCurrentFrame()
     frameNavigator->setCurrentFrame(project.currentIndex());
     refreshShapes();
     updateFrameDoneAction();
+    showDraftsWaiting();
+    mediaPanel->setCurrentFrame(project.currentIndex());
 
     // SAM's embedding belongs to one frame, so moving the playhead invalidates
     // it and starts encoding the new one.
@@ -1059,6 +1148,7 @@ void PicAnnotate::refreshShapes()
     shapeTable->setShapes(shapes, project.labelSchema(), hidden);
     shapeTable->setSelectedRows(ui->graphicsView->selectedShapeIndices());
     refreshTextPanel();
+    refreshImageClassPanel();
 
     refreshTrackPanel();
     refreshPredictions();
@@ -1156,6 +1246,63 @@ void PicAnnotate::onImageTextsEdited(int frameIndex, const QVector<ImageText> &t
     annotations->setFrameAnnotations(frameIndex, updated, tr("Edit image text"));
 }
 
+void PicAnnotate::refreshImageClassPanel()
+{
+    const int frameIndex = project.currentIndex();
+    imageClassPanel->setContents(project.hasSource(), std::as_const(project).imageClasses(),
+                          frameIndex >= 0 ? std::as_const(project).annotationsAt(frameIndex).imageClasses()
+                                          : QVector<int>());
+}
+
+void PicAnnotate::toggleImageClass(int classId)
+{
+    const int frameIndex = project.currentIndex();
+    const ImageClassSet &classes = std::as_const(project).imageClasses();
+    const LabelClass *one = classes.schema.findClass(classId);
+    if (!project.hasSource() || frameIndex < 0 || !one)
+        return;
+    FrameAnnotations updated = std::as_const(project).annotationsAt(frameIndex);
+    QVector<int> chosen = updated.imageClasses();
+    if (chosen.contains(classId))
+        chosen.removeAll(classId);
+    else if (classes.onlyOne)
+        chosen = {classId};
+    else
+        chosen.append(classId);
+    updated.setImageClasses(chosen);
+    if (updated.status() == ReviewStatus::Unlabeled && updated.hasContent())
+        updated.setStatus(ReviewStatus::InProgress);
+    annotations->setFrameAnnotations(frameIndex, updated, tr("Image class %1").arg(one->name));
+}
+
+void PicAnnotate::onImageClassesEdited(const ImageClassSet &classes, int removed, const QString &undoText)
+{
+    const ProjectAnnotationState before = project.annotationState();
+    ProjectAnnotationState after = before;
+    after.imageClasses = classes;
+    int reduced = 0;
+    for (auto it = after.frames.begin(); it != after.frames.end(); ++it) {
+        QVector<int> chosen = it->imageClasses();
+        chosen.removeAll(removed);
+        // Allowing only one keeps an image's first.
+        if (classes.onlyOne && chosen.size() > 1) {
+            chosen.resize(1);
+            ++reduced;
+        }
+        if (chosen != it->imageClasses())
+            it->setImageClasses(chosen);
+    }
+    project.restoreAnnotationState(after);
+    annotations->recordProjectStateChange(before, after, undoText);
+    refreshImageClassPanel();
+    framePanel->refreshClasses();
+    framePanel->allFramesChanged();
+    if (reduced > 0) {
+        statusBar()->showMessage(tr("%n image(s) had several classes and kept the first. Undo brings the "
+                                    "others back.", "", reduced), 8000);
+    }
+}
+
 void PicAnnotate::onShapeTextEdited(int frameIndex, const QString &shapeId, const ShapeText &text)
 {
     if (!project.hasSource() || frameIndex < 0 || frameIndex >= project.frameCount())
@@ -1206,6 +1353,12 @@ void PicAnnotate::updateFrameDoneAction()
     ui->actionMark_Frame_Done->setChecked(
         frameIndex >= 0
         && std::as_const(project).annotationsAt(frameIndex).status() == ReviewStatus::Completed);
+
+    const QSignalBlocker completeBlocker(ui->actionBoxes_Complete);
+    ui->actionBoxes_Complete->setEnabled(project.hasSource() && frameIndex >= 0);
+    ui->actionBoxes_Complete->setChecked(
+        frameIndex >= 0 && std::as_const(project).annotationsAt(frameIndex).boxesComplete());
+    ui->actionAll_Boxes_Complete->setEnabled(project.hasSource());
 }
 
 void PicAnnotate::on_actionMark_Frame_Done_triggered(bool checked)
@@ -1214,16 +1367,59 @@ void PicAnnotate::on_actionMark_Frame_Done_triggered(bool checked)
     if (!project.hasSource() || frameIndex < 0)
         return;
 
+    textPanel->commitPending();   // a caption being typed decides what "done" covers
     FrameAnnotations updated = std::as_const(project).annotationsAt(frameIndex);
-    if (checked) {
-        updated.setStatus(ReviewStatus::Completed);
-    } else {
-        updated.setStatus(updated.hasContent() ? ReviewStatus::InProgress
-                                               : ReviewStatus::Unlabeled);
-    }
+    updated.markDone(checked, !project.tracks().tracksOnFrame(frameIndex).isEmpty());
     annotations->setFrameAnnotations(frameIndex, updated,
                                      checked ? QStringLiteral("Mark frame done")
                                              : QStringLiteral("Mark frame not done"));
+    if (checked && !updated.boxesComplete()) {
+        statusBar()->showMessage(tr("Marked done for its text only. If none of your objects are on "
+                                    "this image, also tick Annotate > Boxes Complete."),
+                                 8000);
+    }
+}
+
+void PicAnnotate::on_actionBoxes_Complete_triggered(bool checked)
+{
+    const int frameIndex = project.currentIndex();
+    if (!project.hasSource() || frameIndex < 0)
+        return;
+    FrameAnnotations updated = std::as_const(project).annotationsAt(frameIndex);
+    updated.setBoxesComplete(checked);
+    annotations->setFrameAnnotations(frameIndex, updated,
+                                     checked ? QStringLiteral("Mark boxes complete")
+                                             : QStringLiteral("Mark boxes not complete"));
+}
+
+void PicAnnotate::on_actionAll_Boxes_Complete_triggered()
+{
+    if (!project.hasSource())
+        return;
+    const auto reply = QMessageBox::question(
+        this, tr("Boxes Complete"),
+        tr("Mark the boxes complete on every frame that has shapes?\n\nDo this only if no object "
+           "of your classes is missing on them. A model trained on them learns that whatever has "
+           "no shape is not there. One Undo takes it back."),
+        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+    if (reply != QMessageBox::Yes)
+        return;
+    const int marked = annotations->markAllBoxesComplete();
+    updateFrameDoneAction();
+    statusBar()->showMessage(marked > 0 ? tr("Marked %n frame(s) complete.", "", marked)
+                                        : tr("Every frame with shapes was marked complete already."),
+                             5000);
+}
+
+// Later exports repeat the split this one used, so it becomes part of the
+// project, to be saved with it.
+void PicAnnotate::keepDatasetSplit(const IoReport &report)
+{
+    if (!report.ok || !report.split || *report.split == project.datasetSplit())
+        return;
+    project.setDatasetSplit(*report.split);
+    unsavedOutsideUndo = true;
+    updateWindowModifiedState();
 }
 
 void PicAnnotate::onTracksChanged()
@@ -1242,10 +1438,16 @@ void PicAnnotate::onSourceOpened()
     autoAnnotator->abort();
     clipController->cancel();
     samController->onSourceChanged();
+    if (checkDialog)
+        checkDialog->close();   // its images are those of the previous source
+    draftWriter->stop();
+    if (compareDialog)
+        compareDialog->close();
 
     hiddenShapeKeys.clear();
     // What these panels show belongs to the previous source.
     textPanel->clear();
+    refreshMediaPanel();
     predictionPanel->clearStatus();
     trackPanel->setStatusText(tr("Idle"));
     framePanel->resetSource();
@@ -1691,7 +1893,15 @@ void PicAnnotate::showIoReport(const QString &title, const IoReport &report)
         box.setText(report.error);
     } else {
         box.setIcon(report.warnings.isEmpty() ? QMessageBox::Information : QMessageBox::Warning);
-        box.setText(QStringLiteral("%1 frames, %2 shapes.").arg(report.frames).arg(report.shapes));
+        box.setText(!report.summary.isEmpty()
+                        ? report.summary
+                        : QStringLiteral("%1 frames, %2 shapes.").arg(report.frames).arg(report.shapes));
+        // A warning sign alone says nothing. A few are shown at once; a long list
+        // stays under the details.
+        if (report.warnings.size() <= 3)
+            box.setInformativeText(report.warnings.join(QStringLiteral("\n\n")));
+        else
+            box.setInformativeText(tr("%1 warnings are under the details.").arg(report.warnings.size()));
         box.setDetailedText(report.toText());
     }
 
@@ -1810,15 +2020,90 @@ void PicAnnotate::on_actionOpen_Folder_triggered()
         }
     }
 
-    QString error;
-    if (!project.openFolder(folderPath, &error)) {
-        QMessageBox::warning(this, "Open Folder", error);
-        return;
-    }
+    openFolderPath(folderPath);
+}
 
+DatasetDetector::Result PicAnnotate::detectWithProgress(QWidget *parent, const QString &folder)
+{
+    DatasetDetector::Result found;
+    ProgressRunner::run(parent, tr("Open Folder"), tr("Looking for images and labels..."),
+                        [&](const ProgressRunner::Progress &progress) {
+                            found = DatasetDetector::detect(folder, progress);
+                        });
+    return found;
+}
+
+bool PicAnnotate::openPlainFolder(const QString &folder)
+{
+    QString error;
+    if (!project.openFolder(folder, &error)) {
+        QMessageBox::warning(this, tr("Open Folder"), error);
+        return false;
+    }
     currentProjectPath.clear();
     onSourceOpened();
     offerRecoveryAfterOpen();
+    return true;
+}
+
+void PicAnnotate::openFolderPath(const QString &folder)
+{
+    const DatasetDetector::Result found = detectWithProgress(this, folder);
+    if (!found.scan)
+        return;   // cancelled
+    if (found.sources.isEmpty()) {
+        QMessageBox::warning(this, tr("Open Folder"),
+                             tr("There are no images in %1 or the folders below it.")
+                                 .arg(QDir::toNativeSeparators(folder)));
+        return;
+    }
+    // A plain folder of images opens as it always has.
+    if (!found.hasLabels() && !found.scan->images().value(QString()).isEmpty()) {
+        openPlainFolder(folder);
+        return;
+    }
+
+    DatasetSummaryDialog summary(found, 0, tr("Open"), this);
+    if (!summary.readFirst() || summary.exec() != QDialog::Accepted)
+        return;
+    const IoReport report = openDataset(summary.dataset());
+    if (!report.ok) {
+        QMessageBox::warning(this, tr("Open Folder"), report.error);
+        return;
+    }
+    const QString images = QLocale().toString(project.frameCount());
+    statusBar()->showMessage(report.shapes > 0
+                                 ? tr("Opened %1 images with %2 shapes.")
+                                       .arg(images, QLocale().toString(report.shapes))
+                                 : tr("Opened %1 images.").arg(images),
+                             8000);
+    offerRecoveryAfterOpen();
+}
+
+IoReport PicAnnotate::openDataset(const ImportedDataset &dataset)
+{
+    // The dataset brings its own classes. Adding them to those of whatever was
+    // open before would mix up the two.
+    const LabelSchema schemaBefore = project.labelSchema();
+    const ImageClassSet imageClassesBefore = project.imageClasses();
+    if (!dataset.schema.classes().isEmpty() || !dataset.imageClasses.schema.classes().isEmpty()) {
+        project.setLabelSchema(LabelSchema());
+        project.setImageClasses(ImageClassSet());
+    }
+    const IoReport report = DatasetImporter::apply(project, dataset, true, true, true);
+    if (!report.ok) {
+        project.setLabelSchema(schemaBefore);
+        project.setImageClasses(imageClassesBefore);
+        return report;
+    }
+    currentProjectPath.clear();
+    onSourceOpened();
+    if (dataset.schema.classes().isEmpty() && !dataset.imageClasses.schema.classes().isEmpty())
+        imageClassDock->raise();
+    // Nothing is lost by closing now: the dataset is still on the disk.
+    unsavedOutsideUndo = false;
+    updateWindowModifiedState();
+    return report;
 }
 
 void PicAnnotate::on_actionOpen_Image_triggered()
@@ -1914,13 +2199,20 @@ void PicAnnotate::on_actionImport_Dataset_triggered()
         return;
 
     const IDatasetFormat *format = dialog.selectedFormat();
-    if (!format)
+    ImportOptions options = dialog.options();
+    if (!format) {
+        importDetected(options);
         return;
-
-    const ImportOptions options = dialog.options();
+    }
 
     ImportedDataset dataset;
-    IoReport report = format->importDataset(options, &dataset);
+    IoReport report;
+    ProgressRunner::run(this, tr("Import %1").arg(format->displayName()), tr("Reading %1 of %2..."),
+                        [&](const ProgressRunner::Progress &progress) {
+                            options.progress = progress;
+                            report = format->importDataset(options, &dataset);
+                        });
+    options.progress = nullptr;
     if (!report.ok) {
         showIoReport(QStringLiteral("Import %1").arg(format->displayName()), report);
         return;
@@ -1934,6 +2226,37 @@ void PicAnnotate::on_actionImport_Dataset_triggered()
 
     showIoReport(QStringLiteral("Import %1").arg(format->displayName()),
                  applyImportedDataset(dataset, options, format->displayName(), report));
+}
+
+void PicAnnotate::importDetected(const ImportOptions &options)
+{
+    const QFileInfo info(options.path);
+    const DatasetDetector::Result found =
+        detectWithProgress(this, info.isFile() ? info.absolutePath() : options.path);
+    if (!found.scan)
+        return;
+    if (!found.hasLabels()) {
+        QMessageBox::information(this, tr("Import Dataset"),
+                                 tr("No labels of a type PicAnnotate can read were found in %1.")
+                                     .arg(QDir::toNativeSeparators(options.path)));
+        return;
+    }
+    int first = 0;
+    if (info.isFile()) {
+        const QString file = QDir(found.scan->root()).relativeFilePath(info.absoluteFilePath());
+        for (int i = 0; i < found.sources.size(); ++i) {
+            if (found.sources.at(i).files.contains(file))
+                first = i;
+        }
+    }
+    DatasetSummaryDialog summary(found, first, tr("Import"), this);
+    if (!summary.readFirst() || summary.exec() != QDialog::Accepted)
+        return;
+    if (DatasetImporter::opensNewSource(project, summary.dataset()) && !confirmDiscardChanges())
+        return;
+    const QString name = FormatRegistry::formatById(summary.source().formatId)->displayName();
+    showIoReport(QStringLiteral("Import %1").arg(name),
+                 applyImportedDataset(summary.dataset(), options, name, summary.report()));
 }
 
 IoReport PicAnnotate::applyImportedDataset(const ImportedDataset &dataset,
@@ -1991,7 +2314,7 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
     }
     textPanel->commitPending();
     // Text alone is enough for a caption or Q&A dataset.
-    if (project.totalShapeCount() == 0 && project.annotatedFrameIndices().isEmpty()) {
+    if (!project.hasLabels()) {
         QMessageBox::information(this, "Export", "There are no annotations to export.");
         return;
     }
@@ -2005,6 +2328,28 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
 
     ExportDatasetDialog dialog(project.isVideoSource(), this);
     dialog.setMaskEncoderAvailable(maskEncoder != nullptr);
+    dialog.setProject(project);
+    connect(&dialog, &ExportDatasetDialog::trainingWordsRequested, this,
+            [this, &dialog] { editTrainingWords(&dialog); });
+    connect(&dialog, &ExportDatasetDialog::checkRequested, this, [this, &dialog] {
+        const auto *format = dynamic_cast<const VlmFormat *>(dialog.selectedFormat());
+        if (!format)
+            return;
+        DatasetCheckDialog check([this](const DatasetCheck::Options &o) { return runDatasetCheck(o); },
+                                 [this](int frame) { return project.framePath(frame); }, &dialog);
+        const VlmFormat::Model model = format->model();
+        check.setExporting(dialog.options(), &model);
+        connect(&check, &DatasetCheckDialog::frameRequested, this, &PicAnnotate::showCheckedFrame);
+        connect(&check, &DatasetCheckDialog::moveToTrainingRequested, this,
+                [this, &check, &dialog](const QVector<QPair<int, int>> &pairs) {
+                    trainOnPairs(check.result(), pairs);
+                    dialog.setProject(project);
+                    check.setExporting(dialog.options());
+                    check.check();
+                });
+        QTimer::singleShot(0, &check, &DatasetCheckDialog::check);
+        check.exec();
+    });
     if (dialog.exec() != QDialog::Accepted)
         return;
 
@@ -2042,6 +2387,7 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
         frameNavigator->togglePlayback();
     clipController->cancel();
 
+    const DraftWriter::Hold hold(draftWriter);
     IoReport report;
     ProgressRunner::run(this, tr("Export %1").arg(format->displayName()),
                         tr("Exporting frame %1 of %2..."),
@@ -2049,7 +2395,131 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
                             options.progress = progress;
                             report = format->exportDataset(project, options);
                         });
+    keepDatasetSplit(report);
     showIoReport(QStringLiteral("Export %1").arg(format->displayName()), report);
+    if (report.ok && trainWindow && dynamic_cast<const VlmFormat *>(format))
+        trainWindow->setFolder(options.outputDir);
+}
+
+DatasetCheck::Result PicAnnotate::runDatasetCheck(DatasetCheck::Options options)
+{
+    // As for an export: the check reads the project on a thread.
+    textPanel->commitPending();
+    if (frameNavigator->isPlaying())
+        frameNavigator->togglePlayback();
+    clipController->cancel();
+    if (const auto encoder = loadMaskEncoder())
+        options.exporting.vlm.maskTokenizer = [encoder](const QImage &mask) { return encoder->encode(mask); };
+    const DraftWriter::Hold hold(draftWriter);
+    DatasetCheck::Result result;
+    // In front of the window that asked, which must stay until the check is done.
+    QWidget *parent = QApplication::activeModalWidget();
+    if (!parent && checkDialog && checkDialog->isVisible())
+        parent = checkDialog;
+    ProgressRunner::run(parent ? parent : this, tr("Check Dataset"), tr("Looking at image %1 of %2..."),
+                        [&](const ProgressRunner::Progress &progress) {
+                            options.exporting.progress = progress;
+                            result = DatasetCheck::run(project, options);
+                        });
+    return result;
+}
+
+void PicAnnotate::showCheckedFrame(int frame, const QVector<int> &shapes)
+{
+    onFrameRequested(frame);
+    if (!shapes.isEmpty())
+        ui->graphicsView->selectShapes(shapes);
+    // Ready to correct it: Delete and the other keys must reach the image and
+    // not the list that was clicked.
+    if (!QApplication::activeModalWidget()) {
+        activateWindow();
+        ui->graphicsView->setFocus();
+    }
+}
+
+void PicAnnotate::trainOnPairs(const DatasetCheck::Result &result, const QVector<QPair<int, int>> &pairs)
+{
+    project.setDatasetSplit(DatasetCheck::withPairsInTraining(result.split, pairs));
+    unsavedOutsideUndo = true;
+    updateWindowModifiedState();
+}
+
+void PicAnnotate::on_actionCheck_Dataset_triggered()
+{
+    if (!project.hasSource()) {
+        QMessageBox::information(this, tr("Check Dataset"), tr("Open images or a video first."));
+        return;
+    }
+    if (!checkDialog) {
+        checkDialog = new DatasetCheckDialog([this](const DatasetCheck::Options &o) { return runDatasetCheck(o); },
+                                             [this](int frame) { return project.framePath(frame); }, this);
+        checkDialog->setAttribute(Qt::WA_DeleteOnClose);
+        connect(checkDialog, &DatasetCheckDialog::frameRequested, this, &PicAnnotate::showCheckedFrame);
+        connect(annotations->undoStack(), &QUndoStack::indexChanged, checkDialog, &DatasetCheckDialog::setOutdated);
+        connect(labelPanel, &LabelPanel::labelsChanged, checkDialog, &DatasetCheckDialog::setOutdated);
+        connect(checkDialog, &DatasetCheckDialog::moveToTrainingRequested, this,
+                [this](const QVector<QPair<int, int>> &pairs) {
+                    trainOnPairs(checkDialog->result(), pairs);
+                    checkDialog->setExporting(checkedExport());
+                    checkDialog->check();
+                });
+    }
+    checkDialog->setExporting(checkedExport());
+    checkDialog->show();
+    checkDialog->raise();
+    checkDialog->activateWindow();
+    checkDialog->check();
+}
+
+// The samples of the last export and the split it would use now.
+ExportOptions PicAnnotate::checkedExport() const
+{
+    ExportOptions options;
+    options.vlm.records = ExportDatasetDialog::savedSamples();
+    options.vlm.parts = ExportDatasetDialog::savedParts();
+    const DatasetSplit &split = project.datasetSplit();
+    options.valSplit = split.isEmpty() ? 0.1 : split.val;
+    options.testSplit = split.test;
+    return options;
+}
+
+void PicAnnotate::on_actionTraining_Words_triggered()
+{
+    if (project.labelSchema().classes().isEmpty()) {
+        QMessageBox::information(this, tr("Names and Questions for Training"), tr("The project has no classes yet."));
+        return;
+    }
+    editTrainingWords(this);
+}
+
+void PicAnnotate::editTrainingWords(QWidget *parent)
+{
+    QSet<int> used;
+    for (const FrameAnnotations &frame : project.storedFrames()) {
+        for (const AnnoShape &shape : frame.shapes())
+            used.insert(shape.labelId());
+    }
+    for (const AnnoTrack &track : std::as_const(project).tracks().tracks())
+        used.insert(track.labelId());
+    TrainingWordsDialog dialog(project.labelSchema(), project.questionWordings(), used, parent);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const QMap<int, ClassWords> words = dialog.classWords();
+    bool changed = !(dialog.questionWordings() == project.questionWordings());
+    for (auto it = words.constBegin(); it != words.constEnd(); ++it) {
+        const LabelClass *label = project.labelSchema().findClass(it.key());
+        if (label && !(label->words == it.value())) {
+            project.labelSchema().setClassWords(it.key(), it.value());
+            changed = true;
+        }
+    }
+    if (!changed)
+        return;
+    project.setQuestionWordings(dialog.questionWordings());
+    if (checkDialog)
+        checkDialog->setOutdated();
+    unsavedOutsideUndo = true;
+    updateWindowModifiedState();
 }
 
 void PicAnnotate::on_actionNext_Frame_triggered()
@@ -2801,6 +3271,7 @@ void PicAnnotate::scheduleTimelineMarkers()
 
 void PicAnnotate::updateTimelineMarkers()
 {
+    countDrafts();
     timelineMarkersPending = false;
     frameNavigator->setMarkers(FrameSearch::framesWithOwnShapes(project),
                                FrameSearch::allKeyframes(project));

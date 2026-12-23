@@ -4,6 +4,7 @@
 #include "imageblob.h"
 #include "inferencetypes.h"
 #include "modelspec.h"
+#include "onnxsession.h"
 
 #include <QSet>
 #include <QString>
@@ -13,8 +14,12 @@
 #include <opencv2/core.hpp>
 #include <opencv2/dnn.hpp>
 
-// YOLOv8 / YOLO11 detection and instance segmentation through OpenCV's DNN
-// module.
+#include <memory>
+
+// YOLOv8 / YOLO11 detection and instance segmentation. The network runs in ONNX
+// Runtime, on an NVIDIA card or on the processor, where it is about three times as
+// fast as OpenCV's DNN module. That one takes its place in a build without ONNX
+// Runtime. Both give the same raw outputs, and everything after that is shared.
 //
 // Both generations share one output layout, which is why a single decoder
 // handles them:
@@ -53,6 +58,13 @@ public:
         QSet<int> classFilter;
     };
 
+    // Where the next load() puts the network: CUDA, or the processor for anything else.
+    // Where the card cannot be used it is the processor too, and note() says why.
+    // `openCvOnly` leaves ONNX Runtime out, to compare the two.
+    void setProvider(ExecutionProvider provider, bool openCvOnly = false);
+    ExecutionProvider activeProvider() const;
+    QString note() const { return m_note; }
+
     bool load(const ModelSpec &spec, const QString &modelPath, const QStringList &classNames,
               QString *error);
     void unload();
@@ -82,6 +94,11 @@ public:
                               QString *error = nullptr);
 
 private:
+    bool loadOpenCv(const QString &modelPath, QString *error);
+
+    // One pass through the network, wherever it is, for a letterboxed BGR image.
+    bool forward(const cv::Mat &letterboxed, std::vector<cv::Mat> *outputs, QString *error);
+
     // Runs one forward pass on a blank image at load time to learn the real
     // output layout. The alternative is guessing the class count from the
     // catalogue, which silently mis-decodes any fine-tuned model whose class
@@ -116,6 +133,10 @@ private:
                                 double polygonEpsilon) const;
 
     cv::dnn::Net m_net;
+    std::unique_ptr<OnnxSession> m_session;   // instead of m_net, see setProvider()
+    ExecutionProvider m_provider = ExecutionProvider::Cpu;
+    bool m_openCvOnly = false;
+    QString m_note;
     bool m_loaded = false;
     bool m_segmentation = false;
     bool m_endToEnd = false;

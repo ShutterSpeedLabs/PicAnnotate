@@ -27,8 +27,11 @@ ImportDatasetDialog::ImportDatasetDialog(QWidget *parent)
 {
     setWindowTitle(QStringLiteral("Import Dataset"));
 
-    for (const IDatasetFormat *format : FormatRegistry::importFormats())
-        m_formatCombo->addItem(format->displayName(), format->id());
+    m_formatCombo->addItem(QStringLiteral("Detect automatically"), QString());
+    for (const IDatasetFormat *format : FormatRegistry::importFormats()) {
+        if (format->id() != QLatin1String("images"))   // nothing to import
+            m_formatCombo->addItem(format->displayName(), format->id());
+    }
 
     m_formatDescription->setWordWrap(true);
     m_formatDescription->setStyleSheet(QStringLiteral("color: gray;"));
@@ -86,14 +89,14 @@ const IDatasetFormat *ImportDatasetDialog::selectedFormat() const
 void ImportDatasetDialog::onFormatChanged()
 {
     const IDatasetFormat *format = selectedFormat();
-    if (!format)
-        return;
-
-    m_formatDescription->setText(format->description());
+    m_formatDescription->setText(
+        format ? format->description()
+               : QStringLiteral("Looks through the folder for labels of any type PicAnnotate can read, "
+                                "and shows what it found first."));
     // Some formats are a single annotation file, others a directory tree; say
     // which one the path field wants.
-    m_pathLabel->setText(format->importsDirectory() ? QStringLiteral("Dataset folder:")
-                                                    : QStringLiteral("Annotation file:"));
+    m_pathLabel->setText(!format || format->importsDirectory() ? QStringLiteral("Dataset folder:")
+                                                               : QStringLiteral("Annotation file:"));
     m_pathEdit->clear();
     validate();
 }
@@ -101,14 +104,11 @@ void ImportDatasetDialog::onFormatChanged()
 void ImportDatasetDialog::onBrowseClicked()
 {
     const IDatasetFormat *format = selectedFormat();
-    if (!format)
-        return;
-
     const QString start = m_pathEdit->text().isEmpty() ? RecentPaths::dir(RecentPaths::Datasets)
                                                        : m_pathEdit->text();
 
     QString chosen;
-    if (format->importsDirectory()) {
+    if (!format || format->importsDirectory()) {
         chosen = QFileDialog::getExistingDirectory(this, QStringLiteral("Select Dataset Folder"),
                                                    start, QFileDialog::ShowDirsOnly);
     } else {

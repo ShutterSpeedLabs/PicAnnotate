@@ -5,6 +5,7 @@
 #include "../ai/predictioncontroller.h"
 #include "../ai/predictionstore.h"
 #include "../core/annotationcontroller.h"
+#include "../core/appsettings.h"
 #include "../io/datasetformat.h"
 #include "../picannotate.h"
 #include "../trackers/cvimageconvert.h"
@@ -65,6 +66,8 @@ McpTools::McpTools(PicAnnotate *window, McpServer *server, bool headless, QObjec
     addShapeTools();
     addTrackTools();
     addModelTools();
+    addDraftTools();
+    addMediaTools();
     addWindowTools();
 }
 
@@ -336,6 +339,18 @@ QString typeName(ShapeType type)
 
 } // namespace
 
+// Says who wrote a text when it was not simply the user.
+static void insertOrigin(QJsonObject *out, const QString &prefix, const TextOrigin &origin)
+{
+    if (origin.writer == TextOrigin::Writer::Model) {
+        out->insert(prefix + QStringLiteral("written_by"), QStringLiteral("model"));
+        if (!origin.model.isEmpty())
+            out->insert(prefix + QStringLiteral("model"), origin.model);
+    }
+    if (origin.isDraft() || origin.writer == TextOrigin::Writer::Model)
+        out->insert(prefix + QStringLiteral("reviewed"), origin.reviewed);
+}
+
 QJsonObject McpTools::shapeJson(const AnnoShape &shape, int number) const
 {
     const LabelClass *label = std::as_const(w->project).labelSchema().findClass(shape.labelId());
@@ -373,6 +388,7 @@ QJsonObject McpTools::shapeJson(const AnnoShape &shape, int number) const
                    shape.text().kind == ShapeText::Kind::Words ? QStringLiteral("words")
                                                                : QStringLiteral("description"));
         out.insert(QStringLiteral("text_language"), shape.text().language);
+        insertOrigin(&out, QStringLiteral("text_"), shape.text().origin);
     }
     if (!shape.attributes().isEmpty())
         out.insert(QStringLiteral("attributes"), QJsonObject::fromVariantMap(shape.attributes()));
@@ -386,6 +402,7 @@ QJsonObject McpTools::frameJson(int frame, bool withShapes) const
     QJsonObject out{{QStringLiteral("frame"), frame + 1},
                     {QStringLiteral("name"), w->project.frameLabel(frame)},
                     {QStringLiteral("status"), frameStatusNames().value(int(stored.status()))},
+                    {QStringLiteral("boxes_complete"), stored.boxesComplete()},
                     {QStringLiteral("shape_count"), int(shapes.size())}};
     if (!withShapes) {
         if (!stored.texts().isEmpty())
@@ -399,6 +416,13 @@ QJsonObject McpTools::frameJson(int frame, bool withShapes) const
     for (int i = 0; i < shapes.size(); ++i)
         list.append(shapeJson(shapes.at(i), i + 1));
     out.insert(QStringLiteral("shapes"), list);
+    QJsonArray imageClasses;
+    for (int id : stored.imageClasses()) {
+        if (const LabelClass *one = std::as_const(w->project).imageClasses().schema.findClass(id))
+            imageClasses.append(one->name);
+    }
+    if (!imageClasses.isEmpty())
+        out.insert(QStringLiteral("image_classes"), imageClasses);
     QJsonArray texts;
     for (const ImageText &text : stored.texts()) {
         QJsonObject t{{QStringLiteral("kind"), text.kind == ImageText::Kind::Caption
@@ -410,6 +434,7 @@ QJsonObject McpTools::frameJson(int frame, bool withShapes) const
                       {QStringLiteral("language"), text.language}};
         if (text.kind == ImageText::Kind::Question)
             t.insert(QStringLiteral("answer"), text.answer);
+        insertOrigin(&t, QString(), text.origin);
         texts.append(t);
     }
     if (!texts.isEmpty())
@@ -436,10 +461,23 @@ QJsonObject McpTools::classesJson() const
             if (label.allows(type))
                 types.append(typeName(type));
         }
-        classes.append(QJsonObject{{QStringLiteral("name"), label.name},
-                                   {QStringLiteral("color"), label.color.name()},
-                                   {QStringLiteral("can_be"), types},
-                                   {QStringLiteral("shapes_and_tracks"), uses.value(label.id)}});
+        QJsonObject one{{QStringLiteral("name"), label.name},
+                        {QStringLiteral("color"), label.color.name()},
+                        {QStringLiteral("can_be"), types},
+                        {QStringLiteral("shapes_and_tracks"), uses.value(label.id)}};
+        if (label.allows(ShapeType::Skeleton))
+            one.insert(QStringLiteral("skeleton"), schema.templateForClass(label.id).name);
+        if (!label.words.name.isEmpty())
+            one.insert(QStringLiteral("training_name"), label.words.name);
+        if (!label.words.plural.isEmpty())
+            one.insert(QStringLiteral("training_plural"), label.words.plural);
+        if (!label.words.synonyms.isEmpty())
+            one.insert(QStringLiteral("other_words"), QJsonArray::fromStringList(label.words.synonyms));
+        if (!label.trainingName(QStringLiteral("hi")).isEmpty())
+            one.insert(QStringLiteral("hindi_name"), label.trainingName(QStringLiteral("hi")));
+        if (label.words.translatedPlurals.contains(QStringLiteral("hi")))
+            one.insert(QStringLiteral("hindi_plural"), label.words.translatedPlurals.value(QStringLiteral("hi")));
+        classes.append(one);
     }
     return {{QStringLiteral("classes"), classes}};
 }
@@ -479,6 +517,15 @@ QJsonObject McpTools::stateJson() const
     out.insert(QStringLiteral("tracks"), project.tracks().trackCount());
     out.insert(QStringLiteral("frames_done"),
                int(project.framesWithStatus(ReviewStatus::Completed).size()));
+    out.insert(QStringLiteral("frames_with_boxes_complete"),
+               int(project.framesWithBoxesComplete().size()));
+    const DatasetSplit &split = project.datasetSplit();
+    if (!split.isEmpty()) {
+        out.insert(QStringLiteral("dataset_split"),
+                   QJsonObject{{QStringLiteral("train"), split.count(DatasetPart::Train)},
+                               {QStringLiteral("validation"), split.count(DatasetPart::Val)},
+                               {QStringLiteral("test"), split.count(DatasetPart::Test)}});
+    }
     out.insert(QStringLiteral("pending_predictions"), w->predictionStore->totalVisibleCount());
     out.insert(QStringLiteral("current_frame"), frameJson(project.currentIndex(), false));
     QJsonArray selected;
@@ -490,6 +537,19 @@ QJsonObject McpTools::stateJson() const
     if (!selected.isEmpty())
         out.insert(QStringLiteral("selected_shapes"), selected);
     out.insert(QStringLiteral("classes"), classesJson().value(QStringLiteral("classes")));
+    const ImageClassSet &imageClasses = project.imageClasses();
+    if (!imageClasses.schema.classes().isEmpty()) {
+        QHash<int, int> uses;
+        for (const FrameAnnotations &frame : project.storedFrames()) {
+            for (int id : frame.imageClasses())
+                ++uses[id];
+        }
+        QJsonArray list;
+        for (const LabelClass &one : imageClasses.schema.classes())
+            list.append(QJsonObject{{QStringLiteral("name"), one.name}, {QStringLiteral("images"), uses.value(one.id)}});
+        out.insert(QStringLiteral("image_classes"), list);
+        out.insert(QStringLiteral("one_image_class_only"), imageClasses.onlyOne);
+    }
     QUndoStack *undo = w->annotations->undoStack();
     if (undo->canUndo())
         out.insert(QStringLiteral("undo_would_revert"), undo->undoText());
@@ -502,6 +562,36 @@ void McpTools::classesChanged()
     w->onLabelSchemaChanged();
     w->unsavedOutsideUndo = true;
     w->updateWindowModifiedState();
+}
+
+bool McpTools::placeInImage(int frame, AnnoShape *shape, QString *error) const
+{
+    const QRectF image(QPointF(0, 0), QSizeF(w->project.frameSize(frame)));
+    if (!image.isValid())
+        return true;
+    const auto outside = [&] {
+        *error = QStringLiteral("it lies outside the image, which is %1 x %2 pixels.")
+                     .arg(image.width()).arg(image.height());
+        return false;
+    };
+    if (!shape->boundingRect().adjusted(0, 0, 0.01, 0.01).intersects(image))
+        return outside();
+    if (!AppSettings::clampShapesToImage() || image.contains(shape->boundingRect()))
+        return true;
+    if (shape->type() == ShapeType::Rect) {
+        if (shape->isRotated())
+            return true;   // cutting a tilted box would change its shape
+        const QRectF inside = shape->rect() & image;
+        if (inside.width() < 1 || inside.height() < 1)
+            return outside();
+        shape->setRect(inside);
+        return true;
+    }
+    QVector<QPointF> points = shape->points();
+    for (QPointF &p : points)
+        p = QPointF(std::clamp(p.x(), 0.0, image.width()), std::clamp(p.y(), 0.0, image.height()));
+    shape->setPoints(points);
+    return true;
 }
 
 bool McpTools::readShape(const QJsonObject &from, AnnoShape *shape, bool isNew, bool createClasses,
@@ -611,18 +701,46 @@ bool McpTools::readShape(const QJsonObject &from, AnnoShape *shape, bool isNew, 
     shape->setLabelId(labelId);
     if (from.contains(QStringLiteral("locked")))
         shape->setLocked(from.value(QStringLiteral("locked")).toBool());
-    if (from.contains(QStringLiteral("text"))) {
+    if (from.contains(QStringLiteral("text")) || from.contains(QStringLiteral("text_kind"))
+        || from.contains(QStringLiteral("text_language"))) {
         ShapeText text = shape->text();
-        text.text = from.value(QStringLiteral("text")).toString().trimmed();
-        text.kind = from.value(QStringLiteral("text_kind")).toString() == QLatin1String("words")
-                        ? ShapeText::Kind::Words : ShapeText::Kind::Description;
+        text.text = from.value(QStringLiteral("text")).toString(text.text).trimmed();
+        if (from.contains(QStringLiteral("text_kind")))
+            text.kind = from.value(QStringLiteral("text_kind")).toString() == QLatin1String("words")
+                            ? ShapeText::Kind::Words : ShapeText::Kind::Description;
         text.language = from.value(QStringLiteral("text_language")).toString(text.language);
+        const ShapeText old = shape->text();
+        const bool same = !old.isEmpty() && text.text == old.text;
+        text.origin = text.isEmpty() ? TextOrigin()
+                                     : originFrom(from, QStringLiteral("text_"),
+                                                  same ? std::optional(old.origin) : std::nullopt);
+        shape->setText(text);
+    } else if (!shape->text().isEmpty()) {
+        ShapeText text = shape->text();
+        text.origin = originFrom(from, QStringLiteral("text_"), text.origin);
         shape->setText(text);
     }
     const QJsonObject attributes = from.value(QStringLiteral("attributes")).toObject();
     for (auto it = attributes.begin(); it != attributes.end(); ++it)
         shape->setAttribute(it.key(), it.value().toVariant());
     return true;
+}
+
+TextOrigin McpTools::originFrom(const QJsonObject &from, const QString &prefix,
+                                const std::optional<TextOrigin> &before) const
+{
+    const QString by = from.value(prefix + QStringLiteral("written_by")).toString();
+    const QString model = from.value(prefix + QStringLiteral("model")).toString();
+    const QJsonValue reviewed = from.value(prefix + QStringLiteral("reviewed"));
+
+    TextOrigin origin;
+    if (before && by.isEmpty() && model.isEmpty())
+        origin = *before;
+    else if (by != QLatin1String("person"))
+        origin = TextOrigin::fromModel(model.isEmpty() ? m_server->callingClient() : model);
+    if (reviewed.isBool())
+        origin.reviewed = reviewed.toBool();
+    return origin;
 }
 
 QImage McpTools::renderFrame(int frame, const QJsonObject &args, QJsonObject *info) const

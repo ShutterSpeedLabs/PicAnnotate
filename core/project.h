@@ -1,10 +1,13 @@
 #ifndef PROJECT_H
 #define PROJECT_H
 
+#include "datasetsplit.h"
 #include "framecache.h"
 #include "framesource.h"
 #include "frameannotations.h"
 #include "labelschema.h"
+#include "mediatexts.h"
+#include "questionwordings.h"
 #include "tracktimeline.h"
 
 #include <QHash>
@@ -14,6 +17,15 @@
 #include <QSize>
 #include <QStringList>
 #include <memory>
+
+// The classes an image as a whole can have. Kept apart from the classes shapes
+// have: they are counted, exported and numbered separately. The schema only
+// uses names, colours and export indices.
+struct ImageClassSet
+{
+    LabelSchema schema;
+    bool onlyOne = false;   // choosing a class takes the image's other one off
+};
 
 // Outcome of opening a project file. A missing source is reported separately
 // from other failures so the caller can ask the user where it went and retry
@@ -25,6 +37,9 @@ struct ProjectAnnotationState
     QMap<int, FrameAnnotations> frames;
     TrackTimeline tracks;
     LabelSchema schema;
+    ImageClassSet imageClasses;
+    QuestionWordings wordings;
+    MediaTexts media;
     QJsonObject orphanFrames;
 };
 
@@ -36,9 +51,13 @@ struct ProjectSnapshot
 {
     QJsonObject source;
     LabelSchema schema;
+    ImageClassSet imageClasses;
+    QuestionWordings wordings;
+    MediaTexts media;
     TrackTimeline tracks;
     QMap<int, FrameAnnotations> frames;
     QJsonObject orphanFrames;
+    DatasetSplit split;
 };
 
 struct ProjectLoadResult
@@ -118,6 +137,21 @@ public:
     const LabelSchema &labelSchema() const { return m_labelSchema; }
     void setLabelSchema(const LabelSchema &schema) { m_labelSchema = schema; }
 
+    const ImageClassSet &imageClasses() const { return m_imageClasses; }
+    void setImageClasses(const ImageClassSet &classes) { m_imageClasses = classes; }
+
+    // The user's own wordings of the questions made from boxes; empty for the
+    // built-in ones.
+    const QuestionWordings &questionWordings() const { return m_wordings; }
+    void setQuestionWordings(const QuestionWordings &wordings) { m_wordings = wordings; }
+
+    // Chats about clips and several images, and timed events.
+    const MediaTexts &mediaTexts() const { return m_media; }
+    void setMediaTexts(const MediaTexts &media) { m_media = media; }
+    // Frames per second: the video's own, or what the user says of a folder with the
+    // frames of one. 0 when time means nothing here.
+    double clipRate() const { return isVideoSource() ? frameRate() : m_media.imagesPerSecond; }
+
     FrameAnnotations &currentAnnotations();
     const FrameAnnotations &currentAnnotations() const;
 
@@ -146,7 +180,18 @@ public:
 
     // Frames whose review status is `status`, ascending.
     QList<int> framesWithStatus(ReviewStatus status) const;
+
+    // Frames whose boxes are marked complete, ascending.
+    QList<int> framesWithBoxesComplete() const;
+
+    // The train/validation/test split earlier exports used, to be repeated.
+    const DatasetSplit &datasetSplit() const { return m_datasetSplit; }
+    void setDatasetSplit(const DatasetSplit &split) { m_datasetSplit = split; }
+
     int totalShapeCount() const;
+    // Whether there is something to export: shapes, classes or texts of images, or
+    // chats and events, which a video can have without any shape.
+    bool hasLabels() const;
 
     bool hasAnnotations(int index) const;
     void clearAnnotations(int index);
@@ -215,8 +260,12 @@ private:
     QJsonObject m_orphanFrames;
 
     LabelSchema m_labelSchema;
+    ImageClassSet m_imageClasses;
+    QuestionWordings m_wordings;
+    MediaTexts m_media;
     QMap<int, FrameAnnotations> m_annotations;
     TrackTimeline m_tracks;
+    DatasetSplit m_datasetSplit;
     mutable QHash<int, QSize> m_frameSizeCache;
 };
 

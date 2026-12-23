@@ -18,9 +18,9 @@ keyframes; and let models propose annotations for you to accept or correct.
   skeletons with templates, each with a class, attributes and optional text.
 - **Video:** tracks with keyframes and interpolation, occlusion and
   outside-of-frame states, and NanoTrack object tracking.
-- **Model assistance:** YOLO detection and segmentation through OpenCV DNN;
-  MobileSAM click-to-segment and CLIP classification through ONNX Runtime, on
-  the CPU or any DirectX 12 GPU through DirectML. The models can be compiled
+- **Model assistance:** YOLO detection and segmentation, MobileSAM click-to-segment,
+  CLIP classification and a text reader for Hindi and English, on the processor, an
+  NVIDIA card (Linux, CUDA) or a DirectX 12 card (Windows, DirectML). The models can be compiled
   into the executable ([building](docs/BUILDING_MINGW.md)); others are added
   from AI > Model Manager.
 - **AI agents:** a built-in Model Context Protocol server lets Claude and other
@@ -28,14 +28,34 @@ keyframes; and let models propose annotations for you to accept or correct.
   ([how to connect](docs/AGENTS_MCP.md)).
 - **Text for vision-language models:** captions, questions and answers, text in
   the image, and text per shape, in several languages.
-- **Datasets:** import and export COCO and YOLO (detect, segment, OBB and pose);
-  export fine-tuning sets for PaliGemma and Gemma 4.
+- **Datasets:** open a dataset folder and its type is found out by itself: COCO,
+  YOLO, Pascal VOC, LabelMe, CVAT, Label Studio, BDD100K, mask images and
+  classification folders ([which and how](docs/DATASETS.md)). Most can be exported
+  too, as can fine-tuning sets for PaliGemma, Gemma 4, Qwen3-VL and newer, InternVL
+  and Florence-2, with training scripts. Only
+  images marked *boxes complete* teach a model that something is not there, and
+  validation images stay validation images in every export.
+- **Training data from boxes:** balanced questions in English and Hindi made from
+  your boxes, and a check that says what to put right before training
+  ([how](docs/TRAINING_DATA.md)).
+- **Drafts by your own AI model:** captions, questions and phrases written by a model on
+  your computer or network, for you to check ([how](docs/DRAFTS.md)).
+- **Training and comparing:** train a vision-language model from the window, stop and
+  continue it, and see where its answers differ from the labels
+  ([how](docs/TRAINING_DATA.md#train)).
+- **Video for training:** questions about clips, timed events, several images and longer
+  chats ([how](docs/TRAINING_DATA.md#clips-chats-and-events)).
 - **Safe with your work:** undo for every change, autosave with crash recovery,
   and a backup when an older project file is upgraded.
 
 ## Building
 
-- [Building with Qt's MinGW kit](docs/BUILDING_MINGW.md)
+- [On an Ubuntu workstation with an NVIDIA card](docs/WORKSTATION_UBUNTU.md): one script
+- [On Windows, with Qt's MinGW kit](docs/BUILDING_MINGW.md)
+- [Tests](tests/run_all.sh): `bash tests/run_all.sh`
+- [Datasets](docs/DATASETS.md): the types that open and export
+- [Training data](docs/TRAINING_DATA.md): questions from boxes, names, and the check
+- [Drafts](docs/DRAFTS.md): texts by your own AI model, and the text reader
 - [AI setup](docs/AI_SETUP.md): models, ONNX Runtime and the PaliGemma mask encoder
 
 ## Logo

@@ -17,6 +17,7 @@ class ImportDatasetDialog : public QDialog
 public:
     explicit ImportDatasetDialog(QWidget *parent = nullptr);
 
+    // Null when the type is to be found out from the files.
     const IDatasetFormat *selectedFormat() const;
     ImportOptions options() const;
 

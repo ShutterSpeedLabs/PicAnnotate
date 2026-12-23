@@ -157,9 +157,15 @@ bool ModelManager::isUsable(const QString &modelId, QString *reason) const
 
 ExecutionProvider ModelManager::preferredProvider() const
 {
+    // A build with CUDA was made for an NVIDIA card. DirectML has to be chosen, as
+    // it hangs the graphics chip of some laptops.
+    const bool cuda = OnnxSession::builtInProviders().contains(ExecutionProvider::Cuda);
     QSettings settings;
-    return executionProviderFromString(
-        settings.value(QLatin1String(kProviderKey), QStringLiteral("cpu")).toString());
+    const ExecutionProvider chosen = executionProviderFromString(
+        settings.value(QLatin1String(kProviderKey), cuda ? QStringLiteral("cuda") : QStringLiteral("cpu"))
+            .toString());
+    // A settings file from another build may name one that this one does not have.
+    return OnnxSession::builtInProviders().contains(chosen) ? chosen : ExecutionProvider::Cpu;
 }
 
 void ModelManager::setPreferredProvider(ExecutionProvider provider)

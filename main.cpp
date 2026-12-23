@@ -1,3 +1,5 @@
+#include "ai/modelmanager.h"
+#include "ai/onnxsession.h"
 #include "mcp/mcphost.h"
 #include "mcp/mcpstdio.h"
 #include "picannotate.h"
@@ -13,8 +15,38 @@
 #include <QtGlobal>
 
 #include <algorithm>
+#include <cstdio>
 
 #include <opencv2/core/utils/logger.hpp>
+
+namespace {
+
+// --version: what this build is and where models can really run. The workstation's
+// setup script asks, so it tries the card with the smallest model built in.
+int tellVersion()
+{
+    std::printf("PicAnnotate %s, Qt %s, OpenCV %s, ONNX Runtime %s\n", qPrintable(Branding::version()), qVersion(),
+                CV_VERSION, qPrintable(ModelManager::onnxRuntimeVersion()));
+    for (ExecutionProvider provider : OnnxSession::builtInProviders()) {
+        const QByteArray name = executionProviderDisplayName(provider).toUtf8();
+        if (provider != ExecutionProvider::Cuda) {
+            std::printf("%s: built in\n", name.constData());
+            continue;
+        }
+        const QString model = ModelManager::instance().localPath(QStringLiteral("ppocrv5-text-finder"));
+        OnnxSession session;
+        QString error;
+        if (model.isEmpty())
+            std::printf("%s: built in; not tried, as there is no model to try it with\n", name.constData());
+        else if (session.load(model, provider, &error) && session.activeProvider() == provider)
+            std::printf("%s: works\n", name.constData());
+        else
+            std::printf("%s: does not work: %s\n", name.constData(), qPrintable(error + session.fallbackReason()));
+    }
+    return 0;
+}
+
+} // namespace
 
 /**
 + * Main function that initializes the application, sets up the translator for internationalization,
@@ -70,6 +102,9 @@ int main(int argc, char *argv[])
     QApplication::setApplicationVersion(Branding::version());
     // Every window and dialog, and the taskbar button, take this icon.
     QApplication::setWindowIcon(Branding::appIcon());
+
+    if (a.arguments().contains(QStringLiteral("--version")))
+        return tellVersion();
 
     // Before any widget exists, so nothing is created with the default palette.
     Theme::apply(a);

@@ -27,6 +27,10 @@ QList<Prop> shapeProps(bool isNew)
         {"text", str("Text about this shape.")},
         {"text_kind", str("Whether text describes the object, or is the words written in it.", {"description", "words"})},
         {"text_language", str("Language code (default en).")},
+        {"text_written_by", str("Who wrote text: a model (default; it stays a draft until the user accepts it), "
+                                "or a person, for words the user gave you.", {"model", "person"})},
+        {"text_model", str("Name of the model that wrote text (default: your client's name).")},
+        {"text_reviewed", yes("The user has checked text. Drafts are left out of training sets.")},
         {"attributes", QJsonObject{{"type", "object"}, {"description", "Extra named values, such as {\"occluded\": true}."}}}};
     if (isNew)
         props.append({"type", str("Default: box when box is given, else polygon.",
@@ -65,20 +69,24 @@ void McpTools::addShapeTools()
             const int f = frameFrom(args, &error);
             if (f < 0)
                 return McpResult::fail(error);
-            // Everything is checked first, so a mistake in one leaves none drawn.
+            // Everything is checked first, so a mistake in one leaves none
+            // drawn, nor any class made for it.
+            const LabelSchema classesBefore = std::as_const(w->project).labelSchema();
+            const auto refuse = [&](const QString &why) {
+                if (std::as_const(w->project).labelSchema().classes().size() != classesBefore.classes().size()) {
+                    w->project.labelSchema() = classesBefore;
+                    classesChanged();
+                }
+                return McpResult::fail(why + " Nothing was drawn.");
+            };
             QVector<AnnoShape> made;
             const QJsonArray given = args.value("shapes").toArray();
             for (int i = 0; i < given.size(); ++i) {
                 AnnoShape shape;
-                if (!readShape(given.at(i).toObject(), &shape, true, args.value("create_classes").toBool(), &error))
-                    return McpResult::fail(QString("shapes[%1]: %2 Nothing was drawn.").arg(i).arg(error));
+                if (!readShape(given.at(i).toObject(), &shape, true, args.value("create_classes").toBool(), &error)
+                    || !placeInImage(f, &shape, &error))
+                    return refuse(QString("shapes[%1]: %2").arg(i).arg(error));
                 made.append(shape);
-            }
-            const QRectF image(QPointF(0, 0), QSizeF(w->project.frameSize(f)));
-            for (int i = 0; i < made.size(); ++i) {
-                if (image.isValid() && !made.at(i).boundingRect().adjusted(0, 0, 0.01, 0.01).intersects(image))
-                    return McpResult::fail(QString("shapes[%1] lies outside the image, which is %2 x %3 pixels. Nothing was "
-                                                   "drawn.").arg(i).arg(image.width()).arg(image.height()));
             }
             showFrame(f);
             QJsonArray ids;
@@ -103,6 +111,14 @@ void McpTools::addShapeTools()
                 return McpResult::fail(error);
             struct Change { QString ref; AnnoShape before, after; };
             QVector<Change> changes;
+            const LabelSchema classesBefore = std::as_const(w->project).labelSchema();
+            const auto refuse = [&](const QString &why) {
+                if (std::as_const(w->project).labelSchema().classes().size() != classesBefore.classes().size()) {
+                    w->project.labelSchema() = classesBefore;
+                    classesChanged();
+                }
+                return McpResult::fail(why + " Nothing was changed.");
+            };
             const QVector<AnnoShape> shapes = w->project.resolvedShapes(f);
             const QJsonArray given = args.value("shapes").toArray();
             for (int i = 0; i < given.size(); ++i) {
@@ -110,15 +126,19 @@ void McpTools::addShapeTools()
                 const QString ref = from.value("id").toString();
                 const int index = findShape(f, ref);
                 if (index < 0)
-                    return McpResult::fail(QString("shapes[%1]: no shape \"%2\" on frame %3. Nothing was changed.")
-                                               .arg(i).arg(ref).arg(f + 1));
-                Change change{ref, shapes.at(index), shapes.at(index)};
-                if (change.before.isLocked() && from.value("locked").toBool(true))
-                    return McpResult::fail(QString("shapes[%1]: that shape is locked. Unlock it with locked: false. Nothing "
-                                                   "was changed.").arg(i));
-                if (!readShape(from, &change.after, false, args.value("create_classes").toBool(), &error))
-                    return McpResult::fail(QString("shapes[%1]: %2 Nothing was changed.").arg(i).arg(error));
-                changes.append(change);
+                    return refuse(QString("shapes[%1]: no shape \"%2\" on frame %3.").arg(i).arg(ref).arg(f + 1));
+                // A shape listed twice carries on from its first change.
+                qsizetype at = 0;
+                while (at < changes.size() && changes.at(at).ref != ref)
+                    ++at;
+                if (at == changes.size())
+                    changes.append({ref, shapes.at(index), shapes.at(index)});
+                AnnoShape &after = changes[at].after;
+                if (after.isLocked() && from.value("locked").toBool(true))
+                    return refuse(QString("shapes[%1]: that shape is locked. Unlock it with locked: false.").arg(i));
+                if (!readShape(from, &after, false, args.value("create_classes").toBool(), &error)
+                    || ((from.contains("box") || from.contains("points")) && !placeInImage(f, &after, &error)))
+                    return refuse(QString("shapes[%1]: %2").arg(i).arg(error));
             }
             showFrame(f);
             w->annotations->beginCompound(tr("Agent: change %1 shape(s)").arg(changes.size()));
@@ -311,9 +331,10 @@ void McpTools::addTrackTools()
                 if (at >= last)
                     w->trackController->stop();
             });
-            *links << connect(w->trackController, &TrackController::trackingStopped, this, [this, job, trackId, trackJson] {
+            *links << connect(w->trackController, &TrackController::trackingStopped, this, [this, job, trackId, trackJson, last] {
                 QJsonObject out = trackJson(*trackId);
-                out.insert("ended", job->message);
+                out.insert("ended", out.value("last_frame").toInt() > last ? "Followed to the last frame asked for."
+                                                                           : job->message);
                 finishJob(job, out);
             }, Qt::QueuedConnection);   // after the final status message
             job->cleanup = [links] { for (const auto &link : std::as_const(*links)) disconnect(link); };
@@ -367,7 +388,8 @@ void McpTools::addTrackTools()
                     if (args.contains(key))
                         geometry.insert(key, args.value(key));
                 }
-                if (geometry.isEmpty() || !readShape(geometry, &*shape, false, false, &error))
+                if (geometry.isEmpty() || !readShape(geometry, &*shape, false, false, &error)
+                    || !placeInImage(f, &*shape, &error))
                     return McpResult::fail(error.isEmpty() ? "Pass box or points." : error);
                 shape->setSource(ShapeSource::Manual);
                 w->annotations->setTrackKeyframe(id, f, *shape, tr("Agent: set keyframe"));

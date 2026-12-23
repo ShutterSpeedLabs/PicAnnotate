@@ -61,6 +61,7 @@
     <addaction name="separator"/>
     <addaction name="actionCreate_Dataset"/>
     <addaction name="actionImport_Dataset"/>
+    <addaction name="actionCheck_Dataset"/>
     <addaction name="actionExport_Dataset"/>
     <addaction name="separator"/>
     <addaction name="actionExit"/>
@@ -86,6 +87,10 @@
     <addaction name="actionSketlton"/>
     <addaction name="separator"/>
     <addaction name="actionMark_Frame_Done"/>
+    <addaction name="actionBoxes_Complete"/>
+    <addaction name="actionAll_Boxes_Complete"/>
+    <addaction name="separator"/>
+    <addaction name="actionTraining_Words"/>
    </widget>
    <widget class="QMenu" name="menuView">
     <property name="title">
@@ -506,7 +511,26 @@
     <string>Mark Frame Done</string>
    </property>
    <property name="toolTip">
-    <string>Record that this frame has been fully annotated. A done frame with no shapes is known to be empty and can be exported as a background sample.</string>
+    <string>Record that the work on this frame is finished. This also marks its boxes complete, unless the frame holds only text.</string>
+   </property>
+  </action>
+  <action name="actionBoxes_Complete">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Boxes Complete</string>
+   </property>
+   <property name="toolTip">
+    <string>Every object of every class on this frame has its shape. Only such frames teach a model to list all objects, or to answer that something is not there.</string>
+   </property>
+  </action>
+  <action name="actionAll_Boxes_Complete">
+   <property name="text">
+    <string>Boxes Complete on All Annotated Frames...</string>
+   </property>
+   <property name="toolTip">
+    <string>Mark every frame that has shapes as complete, in one step</string>
    </property>
   </action>
   <action name="actionOpen_Project">
@@ -531,6 +555,22 @@
    </property>
    <property name="toolTip">
     <string>Import annotations from COCO JSON or a YOLO dataset</string>
+   </property>
+  </action>
+  <action name="actionCheck_Dataset">
+   <property name="text">
+    <string>Check Dataset...</string>
+   </property>
+   <property name="toolTip">
+    <string>See what a dataset for a vision-language model made from this project would hold, and what to put right first</string>
+   </property>
+  </action>
+  <action name="actionTraining_Words">
+   <property name="text">
+    <string>Names and Questions for Training...</string>
+   </property>
+   <property name="toolTip">
+    <string>What datasets for vision-language models call your classes, and how the questions made from boxes are worded</string>
    </property>
   </action>
   <action name="actionExport_Dataset">

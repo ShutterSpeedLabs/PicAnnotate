@@ -3,6 +3,8 @@
 #include <QJsonArray>
 #include <QJsonObject>
 
+#include <algorithm>
+
 namespace {
 
 QString statusToString(ReviewStatus status)
@@ -77,6 +79,26 @@ int FrameAnnotations::indexOfShapeId(const QString &id) const
     return -1;
 }
 
+void FrameAnnotations::setImageClasses(QVector<int> classIds)
+{
+    std::sort(classIds.begin(), classIds.end());
+    classIds.erase(std::unique(classIds.begin(), classIds.end()), classIds.end());
+    m_imageClasses = classIds;
+}
+
+void FrameAnnotations::markDone(bool done, bool shapesFromTracks)
+{
+    const bool hasShapes = !m_shapes.isEmpty() || shapesFromTracks;
+    if (done) {
+        m_status = ReviewStatus::Completed;
+        if (hasShapes || !hasContent())
+            m_boxesComplete = true;
+    } else {
+        m_status = hasContent() ? ReviewStatus::InProgress : ReviewStatus::Unlabeled;
+        m_boxesComplete = false;
+    }
+}
+
 QJsonObject FrameAnnotations::toJson() const
 {
     QJsonArray shapesArray;
@@ -85,6 +107,10 @@ QJsonObject FrameAnnotations::toJson() const
 
     QJsonObject obj;
     obj["status"] = statusToString(m_status);
+    // Written for a done frame either way, so that its absence marks a file
+    // from before this was recorded.
+    if (m_boxesComplete || m_status == ReviewStatus::Completed)
+        obj["boxesComplete"] = m_boxesComplete;
     obj["shapes"] = shapesArray;
     if (hasImageSize()) {
         obj["imageWidth"] = m_imageSize.width();
@@ -95,6 +121,12 @@ QJsonObject FrameAnnotations::toJson() const
         for (const ImageText &text : m_texts)
             texts.append(text.toJson());
         obj["texts"] = texts;
+    }
+    if (!m_imageClasses.isEmpty()) {
+        QJsonArray classes;
+        for (int id : m_imageClasses)
+            classes.append(id);
+        obj["imageClasses"] = classes;
     }
     return obj;
 }
@@ -114,5 +146,17 @@ FrameAnnotations FrameAnnotations::fromJson(const QJsonObject &obj)
         frame.m_shapes.append(AnnoShape::fromJson(v.toObject()));
     for (const QJsonValue &v : obj["texts"].toArray())
         frame.m_texts.append(ImageText::fromJson(v.toObject()));
+    QVector<int> classes;
+    for (const QJsonValue &v : obj["imageClasses"].toArray())
+        classes.append(v.toInt(-1));
+    classes.removeAll(-1);
+    frame.setImageClasses(classes);
+
+    // Older files: done meant complete, except that a frame with only text says
+    // nothing about boxes. Project does the same for frames with tracks.
+    if (obj.contains("boxesComplete"))
+        frame.m_boxesComplete = obj["boxesComplete"].toBool();
+    else if (frame.m_status == ReviewStatus::Completed)
+        frame.m_boxesComplete = !frame.m_shapes.isEmpty() || frame.m_texts.isEmpty();
     return frame;
 }

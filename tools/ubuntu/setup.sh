@@ -1,0 +1,412 @@
+#!/usr/bin/env bash
+# Sets up an Ubuntu workstation with an NVIDIA card (made for the RTX 5090) for
+# PicAnnotate: builds the program with CUDA, puts everything it needs into one folder
+# that is ready to run, makes the Python environment for training, and checks each
+# part. Ubuntu 24.04 or later.
+#
+#   bash tools/ubuntu/setup.sh              everything, asking before each large part
+#   bash tools/ubuntu/setup.sh --yes        without asking
+#   bash tools/ubuntu/setup.sh build app    only these steps
+#
+# Steps, in this order. Each one can be run again; what is there already is kept.
+#   look       the system, the card and its driver
+#   packages   from Ubuntu: compilers, FFmpeg, what Qt needs (asks for your password)
+#   qt         Qt 6.11.0, 1.5 GB
+#   opencv     OpenCV 4.14, compiled here: about 5 minutes
+#   onnx       ONNX Runtime 1.24.4 for CUDA 13, 180 MB
+#   training   Python with PyTorch for CUDA 13, about 8 GB
+#   build      PicAnnotate
+#   app        the folder that is ready to run, with an entry in the applications menu
+#   tests      the program's own tests, on the processor and on the card
+#   ollama     the AI server for drafts, and a model for it
+#   try        each training script for a few steps; downloads the models it tries
+#
+# Everything goes into ~/picannotate (or $PICANNOTATE_HOME). Nothing is installed
+# elsewhere, except Ubuntu's packages, Ollama and the menu entry. At the end there is
+# a report in ~/picannotate/report.txt: send that file if something went wrong.
+set -u
+PROJECT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+HOME_DIR="${PICANNOTATE_HOME:-$HOME/picannotate}"
+LOGS="$HOME_DIR/logs"
+REPORT="$HOME_DIR/report.txt"
+DOWNLOADS="$HOME_DIR/downloads"
+QT="$HOME_DIR/Qt/6.11.0/gcc_64"
+OPENCV="$HOME_DIR/opencv"
+ORT="$HOME_DIR/onnxruntime"
+ENV_DIR="$HOME_DIR/training-env"
+BUILD="$HOME_DIR/build"
+APP="$HOME_DIR/app"
+JOBS="$(nproc)"
+
+QT_VERSION=6.11.0
+OPENCV_VERSION=4.14.0
+ORT_NAME=onnxruntime-linux-x64-gpu_cuda13-1.24.4
+ORT_SHA256=fdc6eb18317b4eaeda8b3b86595e5da7e853f72bac67ccac9b04ffc20c9f7fe0
+TORCH_INDEX=https://download.pytorch.org/whl/cu132
+LEAST_DRIVER=580        # CUDA 13
+ALL_STEPS="look packages qt opencv onnx training build app tests ollama try"
+
+yes=0
+steps=()
+for argument in "$@"; do
+    case "$argument" in
+        --yes|-y) yes=1 ;;
+        -h|--help) sed -n '2,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) case " $ALL_STEPS " in
+               *" $argument "*) steps+=("$argument") ;;
+               *) echo "There is no step called $argument. The steps: $ALL_STEPS"; exit 2 ;;
+           esac ;;
+    esac
+done
+[ "${#steps[@]}" -gt 0 ] || read -r -a steps <<< "$ALL_STEPS"
+
+if [ "$(uname -s)" != Linux ]; then echo "This script is for Ubuntu."; exit 2; fi
+if [ "$(id -u)" = 0 ]; then echo "Run it as yourself, not with sudo: it asks for your password where it needs it."; exit 2; fi
+mkdir -p "$LOGS" "$DOWNLOADS"
+
+# ---- helpers ------------------------------------------------------------------------
+say()   { printf '\n\033[1m%s\033[0m\n' "$*"; }
+note()  { printf '  %s\n' "$*"; echo "  $*" >> "$REPORT"; }
+good()  { printf '  \033[32mok\033[0m    %s\n' "$*"; echo "  ok    $*" >> "$REPORT"; }
+bad()   { printf '  \033[31mfailed\033[0m %s\n' "$*"; echo "  FAILED $*" >> "$REPORT"; failures=$((failures + 1)); }
+failures=0
+ask() {   # ask "question": true for yes
+    [ "$yes" = 1 ] && return 0
+    [ -t 0 ] || return 1
+    local answer
+    read -r -p "  $1 [Y/n] " answer
+    case "$answer" in n|N|no|No|NO) return 1 ;; *) return 0 ;; esac
+}
+# log NAME COMMAND...: runs it with its output in a file, and shows the end of that when it fails
+log() {
+    local file="$LOGS/$1.log"; shift
+    echo "\$ $*" >> "$file"
+    if "$@" >> "$file" 2>&1; then return 0; fi
+    echo "  The last lines of $file:"
+    tail -n 25 "$file" | sed 's/^/    /' | tee -a "$REPORT"
+    return 1
+}
+fetch() {   # fetch URL FILE [SHA256]
+    if [ -s "$2" ] && { [ -z "${3:-}" ] || echo "$3  $2" | sha256sum -c --status; }; then return 0; fi
+    echo "  downloading $(basename "$2") ..."
+    curl -fL --retry 3 --progress-bar -o "$2.part" "$1" || return 1
+    if [ -n "${3:-}" ] && ! echo "$3  $2.part" | sha256sum -c --status; then
+        echo "  $(basename "$2") is not the file that was expected (its checksum differs)."
+        rm -f "$2.part"
+        return 1
+    fi
+    mv "$2.part" "$2"
+}
+driver_major() { nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -1 | cut -d. -f1; }
+has_card() { [ -n "$(driver_major)" ]; }
+
+# ---- the steps ------------------------------------------------------------------------
+step_look() {
+    . /etc/os-release
+    note "$PRETTY_NAME, kernel $(uname -r), $(nproc) cores, $(free -g | awk '/^Mem:/{print $2}') GB of memory"
+    note "$(df -h --output=avail "$HOME_DIR" | tail -1 | tr -d ' ') free for $HOME_DIR"
+    local free_gb
+    free_gb="$(df -BG --output=avail "$HOME_DIR" | tail -1 | tr -dc 0-9)"
+    [ "$free_gb" -ge 40 ] && good "there is room" || bad "only $free_gb GB are free; 40 are needed, and more for large models"
+    if [ "${VERSION_ID%%.*}" -lt 24 ] 2>/dev/null; then bad "Ubuntu 24.04 or later is needed"; fi
+    if ! has_card; then
+        bad "no NVIDIA driver answers. Install it with:  sudo ubuntu-drivers install  and restart the computer"
+        note "Without it the program works on the processor only."
+        return 1
+    fi
+    nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader | while read -r line; do note "$line"; done
+    if [ "$(driver_major)" -ge "$LEAST_DRIVER" ]; then
+        good "the driver is new enough for CUDA 13"
+    else
+        bad "driver $(driver_major) is too old: CUDA 13 needs $LEAST_DRIVER or later. Run  sudo ubuntu-drivers install  and restart"
+        return 1
+    fi
+}
+
+step_packages() {
+    local list="build-essential cmake ninja-build pkg-config curl ca-certificates git python3 python3-venv python3-pip
+        libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libjpeg-dev libpng-dev
+        libgl1-mesa-dev libegl1-mesa-dev libfontconfig1 libfreetype6 libdbus-1-3 libglib2.0-0t64 libxkbcommon0
+        libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0
+        libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-util1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 libx11-xcb1
+        libsm6 libice6 fonts-noto-core"
+    local wanted=() missing=() package
+    for package in $list; do
+        dpkg -s "$package" > /dev/null 2>&1 || missing+=("$package")
+    done
+    if [ "${#missing[@]}" = 0 ]; then good "all packages are there"; return 0; fi
+    echo "  Missing: ${missing[*]}"
+    ask "Install them with apt? (asks for your password)" || { bad "packages are missing"; return 1; }
+    sudo apt-get update || true
+    # Names differ a little between Ubuntu versions: what does not exist is left out and named.
+    for package in "${missing[@]}"; do
+        if apt-cache show "$package" > /dev/null 2>&1; then wanted+=("$package"); else note "Ubuntu has no package $package here; going on without it"; fi
+    done
+    sudo apt-get install -y "${wanted[@]}" && good "packages installed" || { bad "apt could not install the packages"; return 1; }
+}
+
+step_qt() {
+    if [ -x "$QT/bin/qmake6" ] || [ -x "$QT/bin/qmake" ]; then good "Qt $QT_VERSION is there"; return 0; fi
+    ask "Download Qt $QT_VERSION from download.qt.io (1.5 GB unpacked)?" || { bad "Qt is missing"; return 1; }
+    [ -x "$HOME_DIR/tools-env/bin/python" ] || log qt python3 -m venv "$HOME_DIR/tools-env" || return 1
+    log qt "$HOME_DIR/tools-env/bin/pip" install --upgrade pip aqtinstall || return 1
+    log qt "$HOME_DIR/tools-env/bin/python" -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -O "$HOME_DIR/Qt" \
+        && good "Qt $QT_VERSION" || { bad "Qt could not be installed"; return 1; }
+}
+
+step_opencv() {
+    if [ -f "$OPENCV/lib/pkgconfig/opencv4.pc" ]; then good "OpenCV is there"; return 0; fi
+    ask "Download and compile OpenCV $OPENCV_VERSION (90 MB, about 5 minutes)?" || { bad "OpenCV is missing"; return 1; }
+    local archive="$DOWNLOADS/opencv-$OPENCV_VERSION.tar.gz" source="$BUILD/opencv-$OPENCV_VERSION"
+    fetch "https://github.com/opencv/opencv/archive/refs/tags/$OPENCV_VERSION.tar.gz" "$archive" || { bad "OpenCV could not be downloaded"; return 1; }
+    mkdir -p "$BUILD"
+    [ -d "$source" ] || log opencv tar -xzf "$archive" -C "$BUILD" || return 1
+    log opencv cmake -S "$source" -B "$source/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$OPENCV" \
+        -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_LIST=core,imgproc,imgcodecs,video,videoio,dnn,calib3d,features2d,flann \
+        -DOPENCV_GENERATE_PKGCONFIG=ON -DWITH_FFMPEG=ON -DWITH_GTK=OFF -DWITH_QT=OFF -DBUILD_TESTS=OFF -DBUILD_PERF_TESTS=OFF \
+        -DBUILD_EXAMPLES=OFF -DBUILD_opencv_apps=OFF -DBUILD_JAVA=OFF -DBUILD_opencv_python3=OFF \
+        -DCMAKE_INSTALL_RPATH='$ORIGIN' || { bad "OpenCV could not be configured"; return 1; }
+    grep -qE 'FFMPEG: +YES' "$LOGS/opencv.log" || note "OpenCV was made without FFmpeg, so many videos will not open. See $LOGS/opencv.log"
+    log opencv cmake --build "$source/build" -j "$JOBS" && log opencv cmake --install "$source/build" \
+        && good "OpenCV $OPENCV_VERSION" || { bad "OpenCV could not be compiled"; return 1; }
+}
+
+step_onnx() {
+    if [ -f "$ORT/lib/libonnxruntime_providers_cuda.so" ]; then good "ONNX Runtime for CUDA is there"; return 0; fi
+    ask "Download ONNX Runtime 1.24.4 for CUDA 13 (180 MB, github.com)?" || { bad "ONNX Runtime is missing"; return 1; }
+    local archive="$DOWNLOADS/$ORT_NAME.tgz"
+    fetch "https://github.com/microsoft/onnxruntime/releases/download/v1.24.4/$ORT_NAME.tgz" "$archive" "$ORT_SHA256" \
+        || { bad "ONNX Runtime could not be downloaded"; return 1; }
+    mkdir -p "$ORT"
+    log onnx tar -xzf "$archive" -C "$ORT" --strip-components=1 && good "ONNX Runtime 1.24.4" || { bad "ONNX Runtime could not be unpacked"; return 1; }
+}
+
+step_training() {
+    local python="$ENV_DIR/bin/python"
+    if ! "$python" -c 'import torch, transformers, peft' 2> /dev/null; then
+        ask "Make the training environment with PyTorch for CUDA 13 (about 8 GB)?" || { bad "the training environment is missing"; return 1; }
+        [ -x "$python" ] || log training python3 -m venv "$ENV_DIR" || { bad "Python could not make an environment"; return 1; }
+        echo "  installing PyTorch; this takes a while ..."
+        log training "$ENV_DIR/bin/pip" install --upgrade pip || return 1
+        log training "$ENV_DIR/bin/pip" install torch torchvision --index-url "$TORCH_INDEX" || { bad "PyTorch could not be installed"; return 1; }
+        log training "$ENV_DIR/bin/pip" install 'transformers>=5.10.1,<6' 'peft>=0.19' 'accelerate>=1.0' pillow numpy jinja2 bitsandbytes \
+            sentencepiece || { bad "the training packages could not be installed"; return 1; }
+        # Makes Qwen3.5 and later quick. Training works without it.
+        log training "$ENV_DIR/bin/pip" install flash-linear-attention || note "flash-linear-attention could not be installed: Qwen3.5 and later will train slowly"
+    fi
+    "$python" - <<'PYTHON' | while read -r line; do note "$line"; done
+import torch, transformers
+print(f"PyTorch {torch.__version__}, transformers {transformers.__version__}")
+if torch.cuda.is_available():
+    p = torch.cuda.get_device_properties(0)
+    x = torch.randn(4096, 4096, device="cuda", dtype=torch.bfloat16)
+    print(f"{p.name}: {p.total_memory / 2 ** 30:.0f} GB, calculates: {bool(torch.isfinite((x @ x).float().sum()))}")
+else:
+    print("PyTorch finds no card")
+PYTHON
+    if "$python" -c 'import torch, sys; sys.exit(0 if torch.cuda.is_available() else 1)' 2> /dev/null; then
+        good "the training environment uses the card"
+    else
+        bad "PyTorch cannot use the card"
+        return 1
+    fi
+}
+
+step_build() {
+    local qmake="$QT/bin/qmake6"
+    [ -x "$qmake" ] || qmake="$QT/bin/qmake"
+    [ -x "$qmake" ] || { bad "Qt is missing: run the step qt"; return 1; }
+    if ! ls "$PROJECT"/bundled-models/*.onnx > /dev/null 2>&1; then
+        note "bundled-models/ is empty, so no AI models are compiled in. Copy that folder from the other computer, or run"
+        note "  $ENV_DIR/bin/python tools/bundle_models.py --only clip,reader"
+    fi
+    mkdir -p "$BUILD/app"
+    cd "$BUILD/app" || return 1
+    export PKG_CONFIG_PATH="$OPENCV/lib/pkgconfig"
+    # After the libraries' own folders, so that the program also starts from here.
+    log build "$qmake" "$PROJECT/PicAnnotate.pro" CONFIG+=release "ONNXRUNTIME_DIR=$ORT" \
+        "QMAKE_RPATHDIR=$OPENCV/lib $ORT/lib" || { bad "qmake failed"; return 1; }
+    grep -q 'CUDA provider available' "$LOGS/build.log" && good "it is built with CUDA" || bad "ONNX Runtime's CUDA part was not found"
+    log build make -j "$JOBS" && good "PicAnnotate is built" || { bad "PicAnnotate could not be compiled"; return 1; }
+}
+
+# Copies a program's libraries that are not Ubuntu's own into app/lib.
+collect() {
+    local file library
+    for file in "$@"; do
+        LD_LIBRARY_PATH="$APP/lib:$QT/lib:$OPENCV/lib:$ORT/lib" ldd "$file" 2> /dev/null | awk '$2 == "=>" && $3 ~ /^\// {print $3}' \
+        | while read -r library; do
+            case "$library" in
+                "$QT"/*|"$OPENCV"/*|"$ORT"/*) [ -e "$APP/lib/$(basename "$library")" ] || cp -L "$library" "$APP/lib/" ;;
+            esac
+        done
+    done
+}
+
+step_app() {
+    [ -x "$BUILD/app/PicAnnotate" ] || { bad "PicAnnotate is not built yet: run the step build"; return 1; }
+    rm -rf "$APP.new"
+    local kept="$APP"
+    APP="$APP.new"
+    mkdir -p "$APP/lib" "$APP/plugins"
+    cp "$BUILD/app/PicAnnotate" "$APP/"
+    cp -R "$BUILD/app/models" "$APP/" 2> /dev/null || true
+    local group
+    for group in platforms platforminputcontexts xcbglintegrations imageformats iconengines styles platformthemes tls \
+                 wayland-shell-integration wayland-decoration-client wayland-graphics-integration-client; do
+        [ -d "$QT/plugins/$group" ] && cp -R "$QT/plugins/$group" "$APP/plugins/"
+    done
+    cp -L "$ORT"/lib/libonnxruntime.so.1 "$ORT"/lib/libonnxruntime_providers_shared.so "$ORT"/lib/libonnxruntime_providers_cuda.so "$APP/lib/"
+    # Twice: the libraries that were copied need others.
+    collect "$APP/PicAnnotate" "$APP"/plugins/*/*.so
+    collect "$APP"/lib/*.so*
+    printf '[Paths]\nPrefix=.\nLibraries=lib\nPlugins=plugins\n' > "$APP/qt.conf"
+    # The CUDA libraries that ONNX Runtime needs came with PyTorch. Links, not copies:
+    # they are 2 GB.
+    local packages count=0 library
+    packages="$(echo "$ENV_DIR"/lib/python3*/site-packages/nvidia)"
+    if [ -d "$packages" ]; then
+        while read -r library; do
+            [ -e "$APP/lib/$(basename "$library")" ] || cp -lL "$library" "$APP/lib/" 2> /dev/null || cp -L "$library" "$APP/lib/"
+            count=$((count + 1))
+        done < <(find "$packages" \( -name 'libcudart.so.*' -o -name 'libcublas*.so.*' -o -name 'libcufft.so.*' -o -name 'libcudnn*.so.*' \
+                                     -o -name 'libnvJitLink.so.*' -o -name 'libnvrtc*.so.*' \) \( -type f -o -type l \))
+    fi
+    local lacking
+    lacking="$(LD_LIBRARY_PATH="$APP/lib" ldd "$APP/lib/libonnxruntime_providers_cuda.so" | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')"
+    if [ -z "$lacking" ]; then good "$count CUDA libraries are beside the program"
+    else bad "ONNX Runtime lacks $lacking: SAM, YOLO and the text reader will run on the processor. Run the step training first"; fi
+    lacking="$(ldd "$APP/PicAnnotate" "$APP/plugins/platforms/libqxcb.so" | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')"
+    [ -z "$lacking" ] || { bad "missing libraries: $lacking"; APP="$kept"; return 1; }
+    if QT_QPA_PLATFORM=offscreen timeout 60 "$APP/PicAnnotate" --version > "$LOGS/app.log" 2>&1; then
+        good "it starts: $(grep '^PicAnnotate' "$LOGS/app.log")"
+        if grep -q 'CUDA.*: works' "$LOGS/app.log"; then good "its models run on the card"
+        else bad "its models do not run on the card: $(grep 'CUDA' "$LOGS/app.log" | tail -1)"; fi
+    else
+        bad "it does not start; see $LOGS/app.log"
+        tail -5 "$LOGS/app.log" | sed 's/^/    /' | tee -a "$REPORT"
+        APP="$kept"
+        return 1
+    fi
+    rm -rf "$kept"
+    mv "$APP" "$kept"
+    APP="$kept"
+
+    mkdir -p "$HOME/.local/share/applications" "$HOME/.local/share/icons/hicolor/scalable/apps"
+    cp "$PROJECT/resources/brand/picannotate.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/picannotate.svg"
+    cat > "$HOME/.local/share/applications/picannotate.desktop" <<DESKTOP
+[Desktop Entry]
+Type=Application
+Name=PicAnnotate
+Comment=Annotate images and videos for training
+Exec="$APP/PicAnnotate"
+Icon=picannotate
+Categories=Graphics;Science;
+StartupWMClass=PicAnnotate
+DESKTOP
+    good "ready to run: $APP/PicAnnotate, also in the applications menu"
+}
+
+step_tests() {
+    export QT_DIR="$QT" ONNXRUNTIME_DIR="$ORT" PYTHON="$ENV_DIR/bin/python" PKG_CONFIG_PATH="$OPENCV/lib/pkgconfig"
+    export PICANNOTATE_TEST_BUILD="$BUILD/tests" JOBS
+    # The app's folder has the CUDA libraries too.
+    export LD_LIBRARY_PATH="$APP/lib:$OPENCV/lib:$ORT/lib:$QT/lib"
+    echo "  compiling and running the tests; about 10 minutes ..."
+    if bash "$PROJECT/tests/run_all.sh" > "$LOGS/tests.log" 2>&1; then good "$(tail -1 "$LOGS/tests.log")"
+    else bad "some of the tests"; tail -30 "$LOGS/tests.log" | sed 's/^/    /' | tee -a "$REPORT"; fi
+    if has_card; then
+        if bash "$PROJECT/tests/run_all.sh" --no-build inference-cuda drafts-cuda > "$LOGS/tests-cuda.log" 2>&1; then
+            good "on the card: $(tail -1 "$LOGS/tests-cuda.log")"
+        else
+            bad "the tests on the card"
+            tail -30 "$LOGS/tests-cuda.log" | sed 's/^/    /' | tee -a "$REPORT"
+        fi
+        grep -hE 'ms with|ms/frame|encode|running on' "$BUILD"/tests/logs/*-cuda.log 2> /dev/null | sed 's/^/  /' | tee -a "$REPORT"
+    fi
+    unset LD_LIBRARY_PATH
+}
+
+step_ollama() {
+    if ! command -v ollama > /dev/null; then
+        ask "Install Ollama, the AI server for drafts, with its own installer (ollama.com; asks for your password)?" \
+            || { note "Ollama was not installed; drafts by an AI model need it or another server"; return 0; }
+        fetch https://ollama.com/install.sh "$DOWNLOADS/ollama-install.sh" || { bad "Ollama's installer could not be downloaded"; return 1; }
+        sh "$DOWNLOADS/ollama-install.sh" 2>&1 | tee "$LOGS/ollama.log"
+        if [ "${PIPESTATUS[0]}" != 0 ] || ! command -v ollama > /dev/null; then
+            tail -n 12 "$LOGS/ollama.log" >> "$REPORT"
+            bad "Ollama could not be installed"; return 1
+        fi
+    fi
+    good "$(ollama --version 2> /dev/null | tail -1)"
+    local settings=/etc/systemd/system/ollama.service.d/picannotate.conf
+    if [ -d /etc/systemd/system ] && [ ! -f "$settings" ] \
+       && ask "Let Ollama read longer texts and two images at a time? (writes $settings)"; then
+        sudo mkdir -p "$(dirname "$settings")"
+        printf '[Service]\nEnvironment="OLLAMA_CONTEXT_LENGTH=16384"\nEnvironment="OLLAMA_NUM_PARALLEL=2"\n' | sudo tee "$settings" > /dev/null
+        sudo systemctl daemon-reload && sudo systemctl restart ollama
+        sleep 3
+    fi
+    if ! ollama list 2> /dev/null | grep -qE 'qwen3|gemma4'; then
+        local model=qwen3.8:27b
+        if [ "$yes" = 0 ] && [ -t 0 ]; then
+            echo "  Which model shall write the drafts?"
+            echo "    1  qwen3.8:27b   the best that fits 32 GB; 17 GB to download"
+            echo "    2  qwen3.5:9b    quicker, and leaves room on the card; 6 GB"
+            echo "    3  none now"
+            read -r -p "  [1] " choice
+            case "$choice" in 2) model=qwen3.5:9b ;; 3) model= ;; esac
+        fi
+        if [ -n "$model" ]; then
+            ollama pull "$model" && good "$model is there. Choose it in PicAnnotate: AI > Write Drafts with AI" || bad "$model could not be downloaded"
+        fi
+    else
+        good "models: $(ollama list | awk 'NR > 1 {printf "%s ", $1}')"
+    fi
+}
+
+step_try() {
+    local python="$ENV_DIR/bin/python" samples="$BUILD/tests/out/models" name model log
+    [ -d "$samples" ] || { bad "there are no samples to train on: run the step tests first"; return 1; }
+    ask "Try each training script for a few steps? Downloads the models it tries: 0.5 GB for Florence-2, 6 to 10 GB for each other" || return 0
+    command -v ollama > /dev/null && ollama ps 2> /dev/null | awk 'NR > 1 {print $1}' | while read -r model; do ollama stop "$model"; done
+    for name in florence2 qwen internvl gemma4 paligemma; do
+        case "$name" in
+            gemma4|paligemma)
+                if ! "$python" -c 'from huggingface_hub import whoami; whoami()' 2> /dev/null; then
+                    note "$name left out: its makers want you to accept their terms on huggingface.co first, then log in with:"
+                    note "  $ENV_DIR/bin/hf auth login"
+                    continue
+                fi ;;
+        esac
+        log="$LOGS/try-$name.log"
+        echo "  $name ..."
+        if "$python" "$samples/$name/train_$name.py" --steps 10 --batch 1 --grad-accum 1 --eval-samples 4 --eval-split train \
+               --output "$HOME_DIR/try/$name" --progress > "$log" 2>&1; then
+            good "$name trains. $(grep -o '"gpu_gb": [0-9.]*' "$log" | sort -t: -k2 -n | tail -1 | sed 's/"gpu_gb":/Memory of the card used (GB):/')"
+        else
+            bad "$name"
+            tail -n 12 "$log" | sed 's/^/    /' | tee -a "$REPORT"
+        fi
+    done
+}
+
+# ---- run them -----------------------------------------------------------------------------
+{ echo "PicAnnotate on Ubuntu, $(date '+%Y-%m-%d %H:%M')"; echo "steps: ${steps[*]}"; } > "$REPORT"
+for step in "${steps[@]}"; do
+    say "$step"
+    echo "$step" >> "$REPORT"
+    : > "$LOGS/$step.log"
+    "step_$step"
+    result=$?
+    cd "$PROJECT" || exit 1
+    # Later steps need these; without a card or a test they can go on.
+    case "$step" in packages|qt|opencv|onnx|build|app)
+        if [ "$result" != 0 ]; then
+            say "Stopped at \"$step\". When that is put right, run this script again: it goes on from there."
+            break
+        fi ;;
+    esac
+done
+say "$([ "$failures" = 0 ] && echo "Everything worked." || echo "$failures thing(s) did not work.") The report is in $REPORT"
+exit "$((failures > 0))"

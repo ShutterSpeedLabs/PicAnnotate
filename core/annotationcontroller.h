@@ -28,6 +28,8 @@ public:
     void addShape(int frameIndex, const AnnoShape &shape);
     void setFrameAnnotations(int frameIndex, const FrameAnnotations &annotations,
                              const QString &commandText);
+    // Chats about clips or several images, and timed events.
+    void setMediaTexts(const MediaTexts &media, const QString &commandText);
     void clearFrame(int frameIndex);
     void clearAll();
 
@@ -35,6 +37,10 @@ public:
     // into a box (see AnnoShape::asBoxIfRectangular). One undo step. Returns
     // how many shapes changed.
     int convertBoxPolygonsToRects();
+
+    // Marks the boxes complete on every frame that shows a shape, as one undo
+    // step. Returns how many frames were not marked before.
+    int markAllBoxesComplete();
 
     // Records a bulk change already made to the project (an import) as one
     // undoable step.
@@ -94,6 +100,7 @@ public:
     void notifyFrameChanged(int frameIndex);
     void notifyTracksChanged();
     void notifyLabelSchemaChanged();
+    void notifyMediaTextsChanged();
 
     void clearHistory();
 
@@ -108,6 +115,8 @@ signals:
     // The label list changed: names and colours are baked into drawn shapes, so
     // the label panel and the canvas both need rebuilding.
     void labelSchemaChanged();
+
+    void mediaTextsChanged();
 
 private:
     void pushTrackState(int trackId, const AnnoTrack &track, const QString &commandText);

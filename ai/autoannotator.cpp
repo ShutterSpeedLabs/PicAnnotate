@@ -9,9 +9,10 @@
 #include <QThread>
 
 void DetectionWorker::configure(const ModelSpec &spec, const QString &modelPath,
-                                const QStringList &classNames)
+                                const QStringList &classNames, int provider)
 {
     QString error;
+    m_detector.setProvider(static_cast<ExecutionProvider>(provider));
     const bool ok = m_detector.load(spec, modelPath, classNames, &error);
     emit configured(ok, error);
 }
@@ -149,7 +150,8 @@ bool AutoAnnotator::runOnFrames(const QList<int> &frames, QString *error)
 
     emit started(m_queue.size());
 
-    const QString modelKey = QStringList{spec.id, ModelManager::fileStamp(path),
+    const int provider = static_cast<int>(ModelManager::instance().preferredProvider());
+    const QString modelKey = QStringList{spec.id, QString::number(provider), ModelManager::fileStamp(path),
                                          classNames.join(QLatin1Char('|'))}
                                  .join(QLatin1Char('\n'));
     if (m_activeModelKey == modelKey) {
@@ -163,7 +165,7 @@ bool AutoAnnotator::runOnFrames(const QList<int> &frames, QString *error)
     m_activeModelKey = modelKey;
     QMetaObject::invokeMethod(m_worker, "configure", Qt::QueuedConnection,
                               Q_ARG(ModelSpec, spec), Q_ARG(QString, path),
-                              Q_ARG(QStringList, classNames));
+                              Q_ARG(QStringList, classNames), Q_ARG(int, provider));
     return true;
 }
 

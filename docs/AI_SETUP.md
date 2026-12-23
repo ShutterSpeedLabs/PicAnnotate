@@ -23,8 +23,8 @@ on.
 
 ### Why it is a separate dependency
 
-OpenCV 4.9's `cv::dnn` is already linked and runs YOLO well. It does not run
-SAM: the mask decoder relies on dynamic shapes and on operators (`GridSample`,
+OpenCV's `cv::dnn` is already linked and can run YOLO, at about a third of the
+speed. It does not run SAM: the mask decoder relies on dynamic shapes and on operators (`GridSample`,
 `ScatterND`) that `cv::dnn` either does not implement or implements
 differently. Rather than restrict SAM to whichever export `cv::dnn` tolerates,
 those models go through ONNX Runtime, which also opens the door to GPU
@@ -124,8 +124,8 @@ yolo export model=yolov8n-seg.pt format=onnx opset=12 imgsz=640 simplify=True
 Swap `yolov8n-seg` for any of `yolov8n`, `yolov8s`, `yolov8m`, `yolo11n`,
 `yolov8s-seg`, `yolo11n-seg`. The `.pt` checkpoint downloads on first use.
 
-`opset=12` is not optional — later opsets emit operators `cv::dnn` reads
-differently, and the symptom is boxes in the wrong places rather than a load
+`opset=12` keeps the file usable in a build without ONNX Runtime: later opsets
+emit operators `cv::dnn` reads differently, and the symptom is boxes in the wrong places rather than a load
 error. `simplify=True` folds away shape arithmetic that otherwise trips the
 same parser.
 

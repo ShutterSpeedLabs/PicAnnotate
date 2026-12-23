@@ -292,6 +292,42 @@
       "companion": "clip-vit-b32-image-int8",
       "license": "MIT",
       "licenseUrl": "https://github.com/openai/CLIP/blob/main/LICENSE"
+    },
+    {
+      "id": "ppocrv5-text-finder",
+      "displayName": "PP-OCRv5 mobile — finds lines of text",
+      "description": "Finds the lines of text in an image, in any script (5 MB). The text reader needs it.",
+      "task": "text-finder",
+      "runtime": "onnxruntime",
+      "fileName": "ppocrv5-text-finder.onnx",
+      "url": "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx",
+      "sha256": "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d",
+      "bytes": 4826518,
+      "companion": "ppocrv5-text-reader-devanagari",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE"
+    },
+    {
+      "id": "ppocrv5-text-reader-devanagari",
+      "displayName": "PP-OCRv5 mobile — reads Hindi and English",
+      "description": "Reads the lines that were found: Hindi and other languages in the Devanagari script, and English (8 MB).",
+      "task": "text-reader",
+      "runtime": "onnxruntime",
+      "fileName": "ppocrv5-text-reader-devanagari.onnx",
+      "url": "https://huggingface.co/PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx/resolve/251aec19e36739540d35e2cc943f6aa7503b98e5/inference.onnx",
+      "sha256": "cb789212ce96c69d3e74728ae4309d179281d68cb3945d0616b67cafab41c986",
+      "bytes": 7912311,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx/resolve/251aec19e36739540d35e2cc943f6aa7503b98e5/inference.yml",
+          "fileName": "ppocrv5-text-reader-devanagari.yml",
+          "gitBlobSha1": "777c30094e8c858d2aee6182fd3b9aa975da1b52",
+          "bytes": 5027
+        }
+      ],
+      "companion": "ppocrv5-text-finder",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE"
     }
   ]
 }

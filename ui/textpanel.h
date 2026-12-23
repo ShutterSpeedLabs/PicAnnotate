@@ -22,6 +22,9 @@ class QPushButton;
 //
 // Edits are reported when the user leaves a field or switches entry, so one
 // typed sentence is one undo step rather than one per key.
+//
+// Text a model wrote says so and stays a draft until the user presses Accept
+// or edits it; drafts are left out of training sets.
 class TextPanel : public QWidget
 {
     Q_OBJECT
@@ -50,12 +53,23 @@ public:
 
     void setEnabledForSource(bool enabled);
 
+    // How many texts by a model wait to be reviewed, on this image and on how many
+    // images in all. The row about them shows only when there are some.
+    void setDraftsWaiting(int here, int images);
+
     // The language new entries start with (the one used last).
     QString currentLanguage() const { return m_lastLanguage; }
 
 signals:
+    // Someone is about to use what the project holds: what is typed in other panels
+    // has to be stored as well.
+    void committing();
     void imageTextsEdited(int frame, const QVector<ImageText> &texts);
     void shapeTextEdited(int frame, const QString &shapeId, const ShapeText &text);
+    void typingStarted(QWidget *field);   // something was added and is to be filled in there
+    void nextDraftRequested();
+    void acceptDraftsRequested();    // all on the shown image
+    void discardDraftsRequested();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -68,6 +82,10 @@ private:
     void commitShapeText();
     void rebuildList();
     void loadEditor();
+    void acceptEntry();
+    void acceptShapeText();
+    void showOrigins();
+    void markListItem(int row);
     QString entryTitle(const ImageText &text) const;
 
     static QComboBox *makeLanguageCombo(QWidget *parent);
@@ -90,11 +108,20 @@ private:
     QPlainTextEdit *m_text;
     QLabel *m_answerLabel;
     QPlainTextEdit *m_answer;
+    QLabel *m_origin;          // who wrote it, when it was not a person
+    QPushButton *m_accept;
 
+    QWidget *m_drafts;
+    QLabel *m_draftsText;
+    QPushButton *m_acceptAll;
+    QPushButton *m_discardAll;
+    QPushButton *m_nextDraft;
     QGroupBox *m_shapeBox;
     QComboBox *m_shapeKind;
     QComboBox *m_shapeLanguage;
     QLineEdit *m_shapeText;
+    QLabel *m_shapeOrigin;
+    QPushButton *m_shapeAccept;
     ShapeText m_shapeValue;
     int m_shapeFrame = -1;   // what m_shapeValue belongs to
     QString m_shapeId;

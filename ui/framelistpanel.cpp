@@ -17,17 +17,31 @@
 namespace {
 
 // Paints the shape count right-aligned in the row, with the name elided
-// before it rather than running underneath.
+// before it rather than running underneath. Green once the boxes are complete,
+// when a 0 is worth showing too: it says there is nothing to find.
 class FrameRowDelegate : public QStyledItemDelegate
 {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
+    // As wide as the list, whatever the name: a row as wide as a long file name
+    // would push the count at its end out of sight.
+    QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        return QSize(1, QStyledItemDelegate::sizeHint(option, index).height());
+    }
+
     void paint(QPainter *painter, const QStyleOptionViewItem &option,
                const QModelIndex &index) const override
     {
         const int count = index.data(FrameListModel::ShapeCountRole).toInt();
-        const QString countText = count > 0 ? QString::number(count) : QString();
+        const bool complete = index.data(FrameListModel::BoxesCompleteRole).toBool();
+        // In a classification set the class is what one looks for in the list.
+        QString countText = count > 0 || complete ? QString::number(count) : QString();
+        const QString classes = index.data(FrameListModel::ImageClassesRole).toString();
+        if (count == 0 && !classes.isEmpty()) {
+            countText = option.fontMetrics.elidedText(classes, Qt::ElideRight, option.rect.width() / 2);
+        }
         const int countWidth = countText.isEmpty()
                                    ? 0
                                    : option.fontMetrics.horizontalAdvance(countText) + 10;
@@ -49,7 +63,8 @@ public:
             painter->save();
             const bool selected = option.state & QStyle::State_Selected;
             painter->setPen(selected ? option.palette.color(QPalette::HighlightedText)
-                                     : QColor(0x9a, 0xa3, 0xaf));
+                             : complete ? QColor(0x4c, 0xc2, 0x7a)
+                                        : QColor(0x9a, 0xa3, 0xaf));
             painter->drawText(option.rect.adjusted(0, 0, -6, 0),
                               Qt::AlignRight | Qt::AlignVCenter, countText);
             painter->restore();
@@ -114,18 +129,48 @@ bool FrameListModel::hasPredictions(int frame) const
     return m_predictions && m_predictions->visibleCount(frame) > 0;
 }
 
+bool FrameListModel::boxesComplete(int frame) const
+{
+    return m_project->annotationsAt(frame).boxesComplete();
+}
+
+bool FrameListModel::hasDraftText(int frame) const
+{
+    for (const ImageText &text : m_project->annotationsAt(frame).texts()) {
+        if (!text.isEmpty() && text.origin.isDraft())
+            return true;
+    }
+    for (const AnnoShape &shape : m_project->resolvedShapes(frame)) {
+        if (!shape.text().isEmpty() && shape.text().origin.isDraft())
+            return true;
+    }
+    return false;
+}
+
 FrameListModel::Status FrameListModel::statusOf(int frame) const
 {
     const bool done = m_project->annotationsAt(frame).status() == ReviewStatus::Completed;
-    // Text about the image counts as work on it, as shapes do.
-    const bool hasShapes = shapeCount(frame) > 0 || !m_project->annotationsAt(frame).texts().isEmpty();
+    // Text about the image and its classes count as work on it, as shapes do.
+    const bool hasShapes = shapeCount(frame) > 0 || m_project->annotationsAt(frame).hasContent();
     if (done)
         return hasShapes ? Status::Done : Status::DoneEmpty;
     return hasShapes ? Status::InProgress : Status::NotStarted;
 }
 
+QString FrameListModel::imageClassNames(int frame) const
+{
+    QStringList names;
+    for (int id : m_project->annotationsAt(frame).imageClasses()) {
+        if (const LabelClass *one = m_project->imageClasses().schema.findClass(id))
+            names << one->name;
+    }
+    return names.join(QStringLiteral(", "));
+}
+
 bool FrameListModel::frameHasClass(int frame, int labelId) const
 {
+    if (labelId >= kImageClasses)
+        return m_project->annotationsAt(frame).imageClasses().contains(labelId - kImageClasses);
     for (const AnnoShape &shape : m_project->annotationsAt(frame).shapes()) {
         if (shape.labelId() == labelId)
             return true;
@@ -188,6 +233,15 @@ QVariant FrameListModel::data(const QModelIndex &index, int role) const
         }
         const int count = shapeCount(frame);
         text += tr(" · %n shape(s)", nullptr, count);
+        if (boxesComplete(frame))
+            text += tr(" · boxes complete");
+        else if (count > 0 || statusOf(frame) == Status::Done)
+            text += tr(" · boxes not marked complete");
+        const QString classes = imageClassNames(frame);
+        if (!classes.isEmpty())
+            text += QStringLiteral(" \u00b7 ") + classes;
+        if (hasDraftText(frame))
+            text += tr(" · text waiting for review");
         if (hasPredictions(frame))
             text += tr(" · predictions waiting for review");
         return QStringLiteral("%1\n%2").arg(m_project->frameLabel(frame), text);
@@ -205,6 +259,10 @@ QVariant FrameListModel::data(const QModelIndex &index, int role) const
         return shapeCount(frame);
     case PredictionsRole:
         return hasPredictions(frame);
+    case ImageClassesRole:
+        return imageClassNames(frame);
+    case BoxesCompleteRole:
+        return boxesComplete(frame);
     default:
         return QVariant();
     }
@@ -282,6 +340,14 @@ bool FrameFilterProxy::filterAcceptsRow(int sourceRow, const QModelIndex &) cons
         if (!model->hasPredictions(sourceRow))
             return false;
         break;
+    case StatusFilter::BoxesNotComplete:
+        if (model->shapeCount(sourceRow) == 0 || model->boxesComplete(sourceRow))
+            return false;
+        break;
+    case StatusFilter::TextToReview:
+        if (!model->hasDraftText(sourceRow))
+            return false;
+        break;
     }
 
     return m_classId < 0 || model->frameHasClass(sourceRow, m_classId);
@@ -304,6 +370,7 @@ FrameListPanel::FrameListPanel(const Project *project, const PredictionStore *pr
     m_list->setModel(m_proxy);
     m_list->setItemDelegate(new FrameRowDelegate(m_list));
     m_list->setUniformItemSizes(true);   // fast with tens of thousands of rows
+    m_list->setTextElideMode(Qt::ElideMiddle);   // names often differ only at the end
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
     m_list->setEditTriggers(QAbstractItemView::NoEditTriggers);
 
@@ -316,6 +383,10 @@ FrameListPanel::FrameListPanel(const Project *project, const PredictionStore *pr
     m_statusFilter->addItem(tr("Done"), static_cast<int>(FrameFilterProxy::StatusFilter::Done));
     m_statusFilter->addItem(tr("With predictions"),
                             static_cast<int>(FrameFilterProxy::StatusFilter::HasPredictions));
+    m_statusFilter->addItem(tr("Boxes not complete"),
+                            static_cast<int>(FrameFilterProxy::StatusFilter::BoxesNotComplete));
+    m_statusFilter->addItem(tr("Text to review"),
+                            static_cast<int>(FrameFilterProxy::StatusFilter::TextToReview));
     m_classFilter->setToolTip(tr("Only frames showing a shape of this class"));
 
     auto *filters = new QHBoxLayout;
@@ -394,6 +465,8 @@ void FrameListPanel::refreshClasses()
     if (m_project) {
         for (const LabelClass &label : m_project->labelSchema().classes())
             m_classFilter->addItem(label.name, label.id);
+        for (const LabelClass &one : m_project->imageClasses().schema.classes())
+            m_classFilter->addItem(tr("Image: %1").arg(one.name), FrameListModel::kImageClasses + one.id);
     }
     const int index = m_classFilter->findData(selected);
     m_classFilter->setCurrentIndex(index >= 0 ? index : 0);

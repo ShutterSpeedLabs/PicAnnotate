@@ -19,7 +19,12 @@ class FrameListModel : public QAbstractListModel
 {
     Q_OBJECT
 public:
-    enum Role { StatusRole = Qt::UserRole + 1, ShapeCountRole, PredictionsRole };
+    enum Role { StatusRole = Qt::UserRole + 1, ShapeCountRole, PredictionsRole, BoxesCompleteRole,
+                ImageClassesRole };
+
+    // Class ids of whole images, in frameHasClass() and the filter, start here:
+    // they are numbered apart from those of shapes.
+    static constexpr int kImageClasses = 1 << 24;
 
     enum class Status { NotStarted, InProgress, Done, DoneEmpty };
 
@@ -34,7 +39,10 @@ public:
     Status statusOf(int frame) const;
     int shapeCount(int frame) const;
     bool hasPredictions(int frame) const;
+    bool boxesComplete(int frame) const;
+    bool hasDraftText(int frame) const;   // text a model wrote, not accepted yet
     bool frameHasClass(int frame, int labelId) const;
+    QString imageClassNames(int frame) const;
 
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -50,7 +58,9 @@ class FrameFilterProxy : public QSortFilterProxyModel
 {
     Q_OBJECT
 public:
-    enum class StatusFilter { All, NotStarted, InProgress, Done, HasPredictions };
+    enum class StatusFilter {
+        All, NotStarted, InProgress, Done, HasPredictions, BoxesNotComplete, TextToReview
+    };
 
     explicit FrameFilterProxy(QObject *parent = nullptr);
 

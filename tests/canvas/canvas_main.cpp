@@ -1,0 +1,561 @@
+// Offscreen UI checks for the Phase 2 canvas work, driven by synthetic events.
+#include "ui/annotationgraphicsview.h"
+
+#include <QApplication>
+#include <QScrollBar>
+#include <QSignalSpy>
+#include <QTest>
+#include <QWheelEvent>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+static int g_failures = 0;
+static int g_checks = 0;
+
+#define CHECK(cond)                                                                    \
+    do {                                                                               \
+        ++g_checks;                                                                    \
+        if (!(cond)) {                                                                 \
+            ++g_failures;                                                              \
+            std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #cond);               \
+        }                                                                              \
+    } while (0)
+
+static void wheel(QWidget *target, const QPointF &pos, int delta,
+                  Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+    QWheelEvent event(pos, target->mapToGlobal(pos), QPoint(), QPoint(0, delta), Qt::NoButton,
+                      modifiers, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(target, &event);
+}
+
+static void mouse(QWidget *target, QEvent::Type type, const QPoint &pos, Qt::MouseButton button,
+                  Qt::MouseButtons buttons)
+{
+    QMouseEvent event(type, QPointF(pos), target->mapToGlobal(QPointF(pos)), button, buttons,
+                      Qt::NoModifier);
+    QApplication::sendEvent(target, &event);
+}
+
+static void key(QWidget *target, QEvent::Type type, int k, bool autoRepeat = false)
+{
+    QKeyEvent event(type, k, Qt::NoModifier, QString(), autoRepeat);
+    QApplication::sendEvent(target, &event);
+}
+
+static AnnotationGraphicsView *makeView(int w, int h)
+{
+    auto *view = new AnnotationGraphicsView;
+    view->resize(800, 600);
+    view->show();
+    QTest::qWaitForWindowExposed(view);
+    QImage image(w, h, QImage::Format_RGB32);
+    image.fill(QColor(10, 200, 30));
+    view->setImage(image);
+    QApplication::processEvents();
+    return view;
+}
+
+static void testZoomAndPan()
+{
+    std::printf("-- U1: wheel zoom at the pointer, wheel modes, pan, 100%%\n");
+    AnnotationGraphicsView *view = makeView(4000, 2000);
+    QWidget *vp = view->viewport();
+    QSignalSpy zoomSpy(view, &AnnotationGraphicsView::zoomChanged);
+
+    const double fitted = view->zoomFactor();
+    std::printf("   fitted zoom %.3f\n", fitted);
+    CHECK(fitted > 0.15 && fitted < 0.25);
+
+    // Zoom in well past fit so the anchor has room to hold.
+    const QPointF at(260, 180);
+    for (int i = 0; i < 6; ++i)
+        wheel(vp, at, 120);
+    const QPointF before = view->mapToScene(at.toPoint());
+    wheel(vp, at, 120);
+    const QPointF after = view->mapToScene(at.toPoint());
+    std::printf("   zoom %.3f, anchor drift %.2f scene px\n", view->zoomFactor(),
+                std::hypot(after.x() - before.x(), after.y() - before.y()));
+    CHECK(view->zoomFactor() > fitted * 3.0);
+    CHECK(std::hypot(after.x() - before.x(), after.y() - before.y()) < 2.0);
+    CHECK(!zoomSpy.isEmpty());
+
+    // Zoom is clamped.
+    for (int i = 0; i < 200; ++i)
+        wheel(vp, at, 120);
+    CHECK(view->zoomFactor() <= 64.0 + 1e-6);
+
+    view->zoomToActualSize();
+    CHECK(std::abs(view->zoomFactor() - 1.0) < 1e-9);
+
+    // Scroll mode: plain wheel scrolls, Ctrl+wheel zooms.
+    view->setWheelAction(AppSettings::WheelAction::Scroll);
+    const int v0 = view->verticalScrollBar()->value();
+    wheel(vp, at, -120);
+    CHECK(std::abs(view->zoomFactor() - 1.0) < 1e-9);
+    CHECK(view->verticalScrollBar()->value() > v0);
+    wheel(vp, at, 120, Qt::ControlModifier);
+    CHECK(view->zoomFactor() > 1.1);
+
+    // Frame-step mode: one step per full notch, wheel up goes back.
+    view->setWheelAction(AppSettings::WheelAction::StepFrames);
+    QSignalSpy stepSpy(view, &AnnotationGraphicsView::frameStepRequested);
+    const double z = view->zoomFactor();
+    wheel(vp, at, 40);
+    wheel(vp, at, 40);
+    CHECK(stepSpy.isEmpty());
+    wheel(vp, at, 40);
+    CHECK(stepSpy.size() == 1 && stepSpy.at(0).at(0).toInt() == -1);
+    wheel(vp, at, -240);
+    CHECK(stepSpy.size() == 3 && stepSpy.at(2).at(0).toInt() == 1);
+    CHECK(std::abs(view->zoomFactor() - z) < 1e-9);
+
+    // Space+drag pans.
+    view->setWheelAction(AppSettings::WheelAction::Zoom);
+    view->zoomToActualSize();
+    const int h0 = view->horizontalScrollBar()->value();
+    const int vv0 = view->verticalScrollBar()->value();
+    key(view, QEvent::KeyPress, Qt::Key_Space);
+    CHECK(vp->cursor().shape() == Qt::OpenHandCursor);
+    mouse(vp, QEvent::MouseButtonPress, QPoint(400, 300), Qt::LeftButton, Qt::LeftButton);
+    mouse(vp, QEvent::MouseMove, QPoint(300, 250), Qt::NoButton, Qt::LeftButton);
+    mouse(vp, QEvent::MouseButtonRelease, QPoint(300, 250), Qt::LeftButton, Qt::NoButton);
+    key(view, QEvent::KeyRelease, Qt::Key_Space);
+    std::printf("   space-drag moved scroll by (%d, %d)\n",
+                view->horizontalScrollBar()->value() - h0, view->verticalScrollBar()->value() - vv0);
+    CHECK(view->horizontalScrollBar()->value() - h0 == 100);
+    CHECK(view->verticalScrollBar()->value() - vv0 == 50);
+    CHECK(vp->cursor().shape() == Qt::ArrowCursor);
+
+    // Middle-drag pans without Space, and draws nothing in box mode.
+    view->setDrawMode(AnnotationGraphicsView::DrawMode::Rect);
+    QSignalSpy rectSpy(view, &AnnotationGraphicsView::rectDrawn);
+    const int h1 = view->horizontalScrollBar()->value();
+    mouse(vp, QEvent::MouseButtonPress, QPoint(400, 300), Qt::MiddleButton, Qt::MiddleButton);
+    mouse(vp, QEvent::MouseMove, QPoint(460, 300), Qt::NoButton, Qt::MiddleButton);
+    mouse(vp, QEvent::MouseButtonRelease, QPoint(460, 300), Qt::MiddleButton, Qt::NoButton);
+    CHECK(view->horizontalScrollBar()->value() - h1 == -60);
+    CHECK(rectSpy.isEmpty());
+    CHECK(vp->cursor().shape() == Qt::CrossCursor);
+
+    // Pointer position and pixel value.
+    QSignalSpy cursorSpy(view, &AnnotationGraphicsView::cursorMoved);
+    mouse(vp, QEvent::MouseMove, QPoint(100, 100), Qt::NoButton, Qt::NoButton);
+    CHECK(cursorSpy.size() == 1);
+    if (!cursorSpy.isEmpty()) {
+        const QPointF expected = view->mapToScene(QPoint(100, 100));
+        const QPointF got = cursorSpy.at(0).at(0).toPointF();
+        CHECK(std::hypot(got.x() - expected.x(), got.y() - expected.y()) < 1e-6);
+        CHECK(cursorSpy.at(0).at(1).toBool());
+        CHECK(cursorSpy.at(0).at(2).value<QColor>() == QColor(10, 200, 30));
+    }
+    delete view;
+}
+
+// ---- U7: items updated in place, keyed by shape id --------------------------
+
+#include "ui/multipointshapeitem.h"
+#include "ui/rectshapeitem.h"
+
+#include <QGraphicsScene>
+
+template <typename T>
+static QVector<T *> itemsOf(AnnotationGraphicsView *view)
+{
+    QVector<T *> out;
+    for (QGraphicsItem *item : view->scene()->items()) {
+        if (auto *typed = dynamic_cast<T *>(item))
+            out.append(typed);
+    }
+    return out;
+}
+
+static AnnoShape withId(AnnoShape shape, const QString &id)
+{
+    shape.setId(id);
+    return shape;
+}
+
+static void testIncrementalUpdate()
+{
+    std::printf("-- U7: incremental item updates keep identity and selection\n");
+    AnnotationGraphicsView *view = makeView(1000, 800);
+    LabelSchema schema;
+    const int cls = schema.addClass(QStringLiteral("car"), Qt::red);
+    const int cls2 = schema.addClass(QStringLiteral("bus"), Qt::blue);
+
+    const AnnoShape a = withId(AnnoShape::makeRect(QRectF(10, 10, 100, 50), cls), "a");
+    const AnnoShape b = withId(AnnoShape::makePolygon({{200, 200}, {300, 200}, {300, 300}, {200, 300}}, cls), "b");
+    view->setShapes({a, b}, schema);
+    QApplication::processEvents();
+
+    QVector<RectShapeItem *> rects = itemsOf<RectShapeItem>(view);
+    QVector<MultiPointShapeItem *> multis = itemsOf<MultiPointShapeItem>(view);
+    CHECK(rects.size() == 1 && multis.size() == 1);
+    if (rects.size() != 1 || multis.size() != 1)
+        return;
+    RectShapeItem *rectItem = rects.first();
+    MultiPointShapeItem *polyItem = multis.first();
+
+    view->selectShape(0);
+    CHECK(rectItem->isSelected());
+
+    // Move the box, relabel it, and put a new shape in front of it.
+    const AnnoShape aMoved = withId(AnnoShape::makeRect(QRectF(20, 30, 100, 50), cls2), "a");
+    const AnnoShape c = withId(AnnoShape::makeRect(QRectF(500, 500, 40, 40), cls), "c");
+    view->setShapes({c, aMoved, b}, schema);
+    QApplication::processEvents();
+
+    rects = itemsOf<RectShapeItem>(view);
+    CHECK(rects.size() == 2);
+    CHECK(rects.contains(rectItem));                   // same item, not a new one
+    CHECK(rectItem->rect() == QRectF(20, 30, 100, 50));
+    CHECK(rectItem->pen().color() == QColor(Qt::blue));
+    CHECK(rectItem->shapeIndex() == 1);
+    CHECK(rectItem->isSelected());                      // selection survived
+    CHECK(view->selectedShapeIndex() == 1);
+    CHECK(itemsOf<MultiPointShapeItem>(view).value(0) == polyItem);
+    CHECK(polyItem->shapeIndex() == 2);
+
+    // A vertex added to the polygon keeps the item and rebuilds its handles.
+    const AnnoShape b5 = withId(AnnoShape::makePolygon({{200, 200}, {250, 180}, {300, 200}, {300, 300}, {200, 300}}, cls), "b");
+    view->setShapes({c, aMoved, b5}, schema);
+    QApplication::processEvents();
+    CHECK(itemsOf<MultiPointShapeItem>(view).value(0) == polyItem);
+    CHECK(polyItem->childItems().size() >= 5);
+    int handles = 0;
+    for (QGraphicsItem *child : polyItem->childItems())
+        handles += child->type() == QGraphicsEllipseItem::Type ? 1 : 0;
+    CHECK(handles == 5);
+
+    // Interpolated -> keyframe switches the style in place.
+    AnnoShape interp = withId(AnnoShape::makeRect(QRectF(20, 30, 100, 50), cls2), "a");
+    interp.setSource(ShapeSource::Interpolated);
+    view->setShapes({c, interp, b5}, schema);
+    CHECK(rectItem->pen().style() == Qt::DashLine);
+    view->setShapes({c, aMoved, b5}, schema);
+    CHECK(rectItem->pen().style() == Qt::SolidLine);
+
+    // Removed shapes lose their items; the survivor keeps its own.
+    view->setShapes({aMoved}, schema);
+    QApplication::processEvents();
+    CHECK(itemsOf<RectShapeItem>(view).size() == 1);
+    CHECK(itemsOf<RectShapeItem>(view).value(0) == rectItem);
+    CHECK(itemsOf<MultiPointShapeItem>(view).isEmpty());
+
+    // Shapes without ids are never matched, so nothing leaks or doubles up.
+    AnnoShape noId = AnnoShape::makeRect(QRectF(1, 1, 5, 5), cls);
+    noId.setId(QString());
+    view->setShapes({noId, noId}, schema);
+    QApplication::processEvents();
+    view->setShapes({noId, noId}, schema);
+    QApplication::processEvents();
+    CHECK(itemsOf<RectShapeItem>(view).size() == 2);
+    delete view;
+}
+
+// ---- U4/U5: polygon editing, clamping, selection ----------------------------
+
+static void mouseAt(AnnotationGraphicsView *view, QEvent::Type type, const QPointF &scenePos,
+                    Qt::MouseButton button, Qt::MouseButtons buttons,
+                    Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+    const QPoint pos = view->mapFromScene(scenePos);
+    QWidget *vp = view->viewport();
+    QMouseEvent event(type, QPointF(pos), vp->mapToGlobal(QPointF(pos)), button, buttons, modifiers);
+    QApplication::sendEvent(vp, &event);
+}
+
+static void clickAt(AnnotationGraphicsView *view, const QPointF &scenePos,
+                    Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+    mouseAt(view, QEvent::MouseButtonPress, scenePos, Qt::LeftButton, Qt::LeftButton, modifiers);
+    mouseAt(view, QEvent::MouseButtonRelease, scenePos, Qt::LeftButton, Qt::NoButton, modifiers);
+}
+
+static void dragAt(AnnotationGraphicsView *view, const QPointF &from, const QPointF &to,
+                   Qt::KeyboardModifiers modifiers = Qt::NoModifier)
+{
+    mouseAt(view, QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton, modifiers);
+    mouseAt(view, QEvent::MouseMove, (from + to) / 2, Qt::NoButton, Qt::LeftButton, modifiers);
+    mouseAt(view, QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton, modifiers);
+    mouseAt(view, QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton, modifiers);
+}
+
+static QVector<QPointF> lastPoints(QSignalSpy &spy)
+{
+    return spy.isEmpty() ? QVector<QPointF>() : spy.last().at(1).value<QVector<QPointF>>();
+}
+
+static void testPolygonEditing()
+{
+    std::printf("-- U4/U5: move, insert/remove vertices, close on first point, clamping\n");
+    AnnotationGraphicsView *view = makeView(1000, 800);
+    view->zoomToActualSize();
+    view->centerOn(500, 400);
+    LabelSchema schema;
+    const int cls = schema.addClass(QStringLiteral("roof"), Qt::red);
+    const QVector<QPointF> square{{300, 300}, {500, 300}, {500, 500}, {300, 500}};
+    view->setShapes({withId(AnnoShape::makePolygon(square, cls), "p")}, schema);
+    QApplication::processEvents();
+    QSignalSpy geometry(view, &AnnotationGraphicsView::multiPointShapeGeometryChanged);
+    QSignalSpy deleted(view, &AnnotationGraphicsView::deleteRequested);
+
+    // Drag the body: every point moves together.
+    dragAt(view, QPointF(400, 400), QPointF(450, 430));
+    CHECK(geometry.size() == 1);
+    QVector<QPointF> moved = lastPoints(geometry);
+    CHECK(moved.size() == 4 && moved.value(0) == QPointF(350, 330) && moved.value(2) == QPointF(550, 530));
+
+    // Clicks outside the shape but inside its box no longer hit it.
+    const QVector<QPointF> diagonal{{100, 100}, {200, 200}};
+    view->setShapes({withId(AnnoShape::makePolyline(diagonal, cls), "l")}, schema);
+    QApplication::processEvents();
+    clickAt(view, QPointF(190, 110));
+    CHECK(view->selectedShapeIndex() == -1);
+    clickAt(view, QPointF(150, 151));
+    CHECK(view->selectedShapeIndex() == 0);
+
+    // Clamped to the image: dragged far off the left, it stops at x = 0.
+    view->setShapes({withId(AnnoShape::makePolygon(square, cls), "p")}, schema);
+    QApplication::processEvents();
+    geometry.clear();
+    view->centerOn(300, 400);
+    dragAt(view, QPointF(400, 400), QPointF(20, 400));
+    moved = lastPoints(geometry);
+    double minX = 1e9;
+    for (const QPointF &pt : moved)
+        minX = std::min(minX, pt.x());
+    std::printf("   dragged past the edge: left edge at x = %.1f\n", minX);
+    CHECK(!moved.isEmpty() && std::abs(minX) < 1e-9);
+
+    // Alt+click on an edge inserts a vertex there.
+    view->setShapes({withId(AnnoShape::makePolygon(square, cls), "p")}, schema);
+    QApplication::processEvents();
+    view->centerOn(400, 400);
+    geometry.clear();
+    clickAt(view, QPointF(400, 301), Qt::AltModifier);
+    QVector<QPointF> five = lastPoints(geometry);
+    CHECK(five.size() == 5);
+    CHECK(five.size() == 5 && std::abs(five.at(1).x() - 400) < 1.5 && std::abs(five.at(1).y() - 300) < 1e-6);
+
+    // Double-click on an edge does the same.
+    geometry.clear();
+    mouseAt(view, QEvent::MouseButtonPress, QPointF(499, 400), Qt::LeftButton, Qt::LeftButton);
+    mouseAt(view, QEvent::MouseButtonRelease, QPointF(499, 400), Qt::LeftButton, Qt::NoButton);
+    mouseAt(view, QEvent::MouseButtonDblClick, QPointF(499, 400), Qt::LeftButton, Qt::LeftButton);
+    mouseAt(view, QEvent::MouseButtonRelease, QPointF(499, 400), Qt::LeftButton, Qt::NoButton);
+    CHECK(lastPoints(geometry).size() == 5);
+
+    // Apply the five-point shape and remove a vertex with Shift+click.
+    view->setShapes({withId(AnnoShape::makePolygon(five, cls), "p")}, schema);
+    QApplication::processEvents();
+    geometry.clear();
+    clickAt(view, five.at(1), Qt::ShiftModifier);
+    QApplication::processEvents();   // removal is emitted after the click
+    CHECK(lastPoints(geometry).size() == 4);
+
+    // Click a vertex, then Delete: that vertex goes, not the shape.
+    view->setShapes({withId(AnnoShape::makePolygon(square, cls), "p")}, schema);
+    QApplication::processEvents();
+    geometry.clear();
+    clickAt(view, square.at(2));
+    CHECK(view->selectedShapeIndex() == 0);
+    key(view, QEvent::KeyPress, Qt::Key_Delete);
+    QApplication::processEvents();
+    CHECK(lastPoints(geometry).size() == 3);
+    CHECK(deleted.isEmpty());
+
+    // At the minimum, Delete removes the shape instead.
+    const QVector<QPointF> triangle{{300, 300}, {500, 300}, {400, 480}};
+    view->setShapes({withId(AnnoShape::makePolygon(triangle, cls), "p")}, schema);
+    QApplication::processEvents();
+    clickAt(view, triangle.at(2));
+    key(view, QEvent::KeyPress, Qt::Key_Delete);
+    QApplication::processEvents();
+    CHECK(deleted.size() == 1);
+
+    // A vertex dragged outside the image stops at the edge.
+    view->setShapes({withId(AnnoShape::makePolygon({{10, 300}, {200, 300}, {100, 400}}, cls), "p")}, schema);
+    QApplication::processEvents();
+    view->centerOn(200, 400);
+    geometry.clear();
+    dragAt(view, QPointF(10, 300), QPointF(-60, 290));
+    moved = lastPoints(geometry);
+    CHECK(!moved.isEmpty() && std::abs(moved.value(0).x()) < 1e-9);
+    delete view;
+}
+
+static void testDrawingAndRects()
+{
+    std::printf("-- U4/U5: polygon drawing, rubber band clamp, box selection and clamp\n");
+    AnnotationGraphicsView *view = makeView(1000, 800);
+    view->zoomToActualSize();
+    view->centerOn(500, 400);
+    LabelSchema schema;
+    const int cls = schema.addClass(QStringLiteral("car"), Qt::red);
+
+    QSignalSpy drawn(view, &AnnotationGraphicsView::multiPointShapeDrawn);
+    view->setDrawMode(AnnotationGraphicsView::DrawMode::Polygon);
+    clickAt(view, QPointF(300, 300));
+    clickAt(view, QPointF(400, 300));
+    clickAt(view, QPointF(450, 380));
+    clickAt(view, QPointF(350, 450));
+    key(view, QEvent::KeyPress, Qt::Key_Backspace);   // takes back (350, 450)
+    clickAt(view, QPointF(360, 420));
+    clickAt(view, QPointF(302, 302));                  // near the first point: closes
+    CHECK(drawn.size() == 1);
+    if (!drawn.isEmpty()) {
+        const QVector<QPointF> pts = drawn.last().at(1).value<QVector<QPointF>>();
+        CHECK(pts.size() == 4 && pts.last() == QPointF(360, 420));
+    }
+
+    // The box tool's rubber band stops at the image edge.
+    QSignalSpy rect(view, &AnnotationGraphicsView::rectDrawn);
+    view->setDrawMode(AnnotationGraphicsView::DrawMode::Rect);
+    view->centerOn(950, 750);
+    dragAt(view, QPointF(900, 700), QPointF(1100, 900));
+    CHECK(rect.size() == 1 && rect.value(0).value(0).toRectF() == QRectF(900, 700, 100, 100));
+
+    // Box selection replaces, Ctrl+click adds; a box drag stays inside.
+    view->setDrawMode(AnnotationGraphicsView::DrawMode::None);
+    view->setShapes({withId(AnnoShape::makeRect(QRectF(100, 100, 100, 100), cls), "a"),
+                     withId(AnnoShape::makeRect(QRectF(300, 100, 100, 100), cls), "b")},
+                    schema);
+    QApplication::processEvents();
+    view->centerOn(300, 300);
+    const QVector<RectShapeItem *> boxes = itemsOf<RectShapeItem>(view);
+    auto boxWithIndex = [&](int index) -> RectShapeItem * {
+        for (RectShapeItem *b : boxes)
+            if (b->shapeIndex() == index)
+                return b;
+        return nullptr;
+    };
+    clickAt(view, QPointF(150, 150));
+    clickAt(view, QPointF(350, 150));
+    CHECK(boxWithIndex(1)->isSelected() && !boxWithIndex(0)->isSelected());
+    clickAt(view, QPointF(150, 150), Qt::ControlModifier);
+    CHECK(boxWithIndex(0)->isSelected() && boxWithIndex(1)->isSelected());
+
+    QSignalSpy boxMoved(view, &AnnotationGraphicsView::shapeGeometryChanged);
+    clickAt(view, QPointF(150, 150));
+    dragAt(view, QPointF(150, 150), QPointF(-200, 150));
+    CHECK(!boxMoved.isEmpty() && boxMoved.last().at(1).toRectF().left() == 0.0);
+    delete view;
+}
+
+static void testRubberBand()
+{
+    std::printf("-- U8: rubber-band selection in the Select tool\n");
+    AnnotationGraphicsView *view = makeView(1000, 800);
+    view->zoomToActualSize();
+    view->centerOn(300, 300);
+    LabelSchema schema;
+    const int cls = schema.addClass(QStringLiteral("car"), Qt::red);
+    view->setShapes({withId(AnnoShape::makeRect(QRectF(100, 100, 50, 50), cls), "a"),
+                     withId(AnnoShape::makeRect(QRectF(200, 100, 50, 50), cls), "b"),
+                     withId(AnnoShape::makePolygon({{100, 400}, {150, 400}, {125, 450}}, cls), "c")},
+                    schema);
+    QApplication::processEvents();
+    dragAt(view, QPointF(80, 80), QPointF(260, 170));
+    CHECK(view->selectedShapeIndices() == QVector<int>({0, 1}));
+    view->selectAllShapes();
+    CHECK(view->selectedShapeIndices() == QVector<int>({0, 1, 2}));
+    QSignalSpy deleted(view, &AnnotationGraphicsView::deleteRequested);
+    CHECK(view->deleteSelection());
+    CHECK(deleted.size() == 1 && deleted.at(0).at(0).value<QVector<int>>() == QVector<int>({0, 1, 2}));
+    // No rubber band while a drawing tool is active.
+    view->setDrawMode(AnnotationGraphicsView::DrawMode::Rect);
+    CHECK(view->dragMode() == QGraphicsView::NoDrag);
+    delete view;
+}
+
+static void testViewAdjustments()
+{
+    std::printf("-- U12: brightness/contrast/gamma, fill opacity, instance colours, crosshair\n");
+    AnnotationGraphicsView *view = makeView(400, 300);   // filled (10, 200, 30)
+    view->zoomToActualSize();
+    view->centerOn(200, 150);
+
+    view->setImageAdjustment(0.5, 0.0, 1.0);
+    const QColor brighter = view->displayedImage().pixelColor(10, 10);
+    CHECK(brighter.red() > 10 && brighter.green() > 200);
+    // The readout keeps reporting the real pixel.
+    QSignalSpy cursor(view, &AnnotationGraphicsView::cursorMoved);
+    mouse(view->viewport(), QEvent::MouseMove, view->mapFromScene(QPointF(20, 20)), Qt::NoButton, Qt::NoButton);
+    CHECK(!cursor.isEmpty() && cursor.last().at(2).value<QColor>() == QColor(10, 200, 30));
+
+    view->setImageAdjustment(0.0, 0.0, 2.0);
+    CHECK(view->displayedImage().pixelColor(10, 10).red() > 10);   // gamma lifts the shadows
+    view->setImageAdjustment(0.0, -1.0, 1.0);
+    const QColor flat = view->displayedImage().pixelColor(10, 10);
+    CHECK(std::abs(flat.red() - 128) <= 1 && std::abs(flat.green() - 128) <= 1);
+    view->setImageAdjustment(0.0, 0.0, 1.0);
+    CHECK(view->displayedImage().pixelColor(10, 10) == QColor(10, 200, 30));
+
+    LabelSchema schema;
+    const int cls = schema.addClass(QStringLiteral("cell"), Qt::red);
+    view->setShapes({withId(AnnoShape::makeRect(QRectF(20, 20, 40, 40), cls), "a"),
+                     withId(AnnoShape::makeRect(QRectF(100, 20, 40, 40), cls), "b")},
+                    schema);
+    QApplication::processEvents();
+    QVector<RectShapeItem *> boxes = itemsOf<RectShapeItem>(view);
+    CHECK(boxes.size() == 2);
+    view->setFillOpacity(0);
+    CHECK(boxes.size() == 2 && boxes.at(0)->brush().color().alpha() == 0);
+    view->setFillOpacity(100);
+    CHECK(boxes.size() == 2 && boxes.at(0)->brush().color().alpha() == 255);
+    view->setFillOpacity(20);
+
+    CHECK(boxes.at(0)->pen().color() == boxes.at(1)->pen().color());
+    view->setColorByInstance(true);
+    boxes = itemsOf<RectShapeItem>(view);
+    CHECK(boxes.size() == 2 && boxes.at(0)->pen().color() != boxes.at(1)->pen().color());
+    view->setColorByInstance(false);
+    boxes = itemsOf<RectShapeItem>(view);
+    CHECK(boxes.size() == 2 && boxes.at(0)->pen().color() == QColor(Qt::red));
+
+    // The crosshair is drawn through the pointer.
+    view->setShapes({}, schema);
+    QApplication::processEvents();
+    const QPoint at = view->mapFromScene(QPointF(200, 150));
+    const auto whiteInRow = [&](int y) {
+        // Antialiasing can spread the line over two rows, so look at three,
+        // and count pixels lighter in red than the green background (red 10).
+        const QImage grab = view->viewport()->grab().toImage();
+        int white = 0;
+        for (int x = 0; x < grab.width(); ++x) {
+            bool lit = false;
+            for (int dy = -1; dy <= 1; ++dy) {
+                const int yy = std::clamp(y + dy, 0, grab.height() - 1);
+                lit = lit || grab.pixelColor(x, yy).red() > 60;
+            }
+            white += lit ? 1 : 0;
+        }
+        return white;
+    };
+    mouse(view->viewport(), QEvent::MouseMove, at, Qt::NoButton, Qt::NoButton);
+    CHECK(whiteInRow(at.y()) == 0);
+    view->setCrosshairVisible(true);
+    mouse(view->viewport(), QEvent::MouseMove, at, Qt::NoButton, Qt::NoButton);
+    const int drawn = whiteInRow(at.y());
+    std::printf("   crosshair row: %d light pixels\n", drawn);
+    CHECK(drawn > 50);
+    view->setCrosshairVisible(false);
+    delete view;
+}
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    testZoomAndPan();
+    testIncrementalUpdate();
+    testPolygonEditing();
+    testDrawingAndRects();
+    testRubberBand();
+    testViewAdjustments();
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures == 0 ? 0 : 1;
+}

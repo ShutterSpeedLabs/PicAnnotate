@@ -1,0 +1,409 @@
+#include "splitplanner.h"
+
+#include "datasetformat.h"
+
+#include "../core/project.h"
+
+#include <QFileInfo>
+#include <QHash>
+#include <QRegularExpression>
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <random>
+
+namespace {
+
+// Positions in the list of exported frames.
+using Group = QVector<int>;
+
+// Images that follow each other: the frames of a video, or files that share a
+// name up to a number at the end.
+struct Series
+{
+    Group members;       // in order
+    bool numbered = false;
+};
+
+QVector<Series> findSeries(const Project &project, const QList<int> &frames)
+{
+    QVector<Series> all;
+    if (project.isVideoSource()) {
+        Series video;
+        video.numbered = true;
+        for (int i = 0; i < frames.size(); ++i)
+            video.members.append(i);
+        all.append(video);
+        return all;
+    }
+
+    static const QRegularExpression pattern(QStringLiteral("^(.*?)(\\d{1,18})$"));
+    // "video-7cJxWPFM-frame-000289-AHgt2W4m": a number that is said to be a
+    // frame's counts wherever it stands.
+    static const QRegularExpression framed(QStringLiteral("^(.*\\bframe[-_]?)(\\d{1,18})(?:[-_].*)?$"),
+                                           QRegularExpression::CaseInsensitiveOption);
+    QHash<QString, int> byPrefix;
+    QHash<int, qlonglong> numbers;
+    for (int i = 0; i < frames.size(); ++i) {
+        const QFileInfo info(project.frameLabel(frames.at(i)));
+        QRegularExpressionMatch match = framed.match(info.completeBaseName());
+        if (!match.hasMatch())
+            match = pattern.match(info.completeBaseName());
+        if (!match.hasMatch()) {
+            all.append({{i}, false});
+            continue;
+        }
+        numbers.insert(i, match.captured(2).toLongLong());
+        const QString prefix = info.path() + QLatin1Char('/') + match.captured(1).toLower();
+        const auto known = byPrefix.constFind(prefix);
+        if (known == byPrefix.constEnd()) {
+            byPrefix.insert(prefix, int(all.size()));
+            all.append({{i}, true});
+        } else {
+            all[known.value()].members.append(i);
+        }
+    }
+    for (Series &series : all) {
+        std::stable_sort(series.members.begin(), series.members.end(), [&](int a, int b) {
+            return numbers.value(a) < numbers.value(b);
+        });
+        series.numbered = series.numbered && series.members.size() > 1;
+    }
+    return all;
+}
+
+class Planner
+{
+public:
+    Planner(const QVector<Series> &series, const QVector<std::optional<DatasetPart>> &known,
+            int valTarget, int testTarget, quint32 seed, bool mayMove)
+        : m_series(series), m_known(known), m_mayMove(mayMove), m_seed(seed)
+    {
+        m_target[int(DatasetPart::Val)] = valTarget;
+        m_target[int(DatasetPart::Test)] = testTarget;
+        const int smallest = std::min(valTarget > 0 ? valTarget : testTarget,
+                                      testTarget > 0 ? testTarget : valTarget);
+        // Long runs have few ends, and only at its ends does a held-out run
+        // touch images that train. Three runs of a large split still sample
+        // more than one stretch of a video.
+        m_runLength = std::max({1, smallest / 3, std::min(smallest, 60)});
+    }
+
+    // Whole: a series is never shared between parts. Returns whether the parts
+    // came out near the sizes asked for.
+    bool run(bool whole)
+    {
+        m_parts = m_known;
+        for (int &n : m_count)
+            n = 0;
+        for (const std::optional<DatasetPart> &part : std::as_const(m_parts)) {
+            if (part)
+                ++m_count[int(*part)];
+        }
+        m_rng.seed(m_seed);
+        QVector<Group> free;
+        for (const Series &series : m_series) {
+            const Group left = unplaced(series);
+            if (left.isEmpty())
+                continue;
+            if (whole && left.size() == series.members.size()) {
+                free.append(left);
+                continue;
+            }
+            const std::optional<DatasetPart> part = onlyPart(series);
+            if (whole && part)
+                place(left, *part);
+            else
+                cutRuns(series, &free);   // shared already, or has to be
+        }
+        shuffle(&free);
+
+        if (m_mayMove) {
+            for (const DatasetPart part : {DatasetPart::Test, DatasetPart::Val})
+                moveBetween(part, DatasetPart::Train, count(part) - target(part), whole);
+        }
+        distribute(free);
+        if (m_mayMove) {
+            for (const DatasetPart part : {DatasetPart::Test, DatasetPart::Val})
+                moveBetween(DatasetPart::Train, part, target(part) - count(part), whole);
+        }
+
+        for (const DatasetPart part : {DatasetPart::Test, DatasetPart::Val}) {
+            const int wanted = target(part);
+            const int got = count(part);
+            if (wanted > 0 && (got == 0 || std::abs(got - wanted) > std::max(1, wanted / 2)))
+                return false;
+        }
+        return count(DatasetPart::Train) > 0;
+    }
+
+    QVector<DatasetPart> parts() const
+    {
+        QVector<DatasetPart> out;
+        out.reserve(m_parts.size());
+        for (const std::optional<DatasetPart> &part : m_parts)
+            out.append(part.value_or(DatasetPart::Train));
+        return out;
+    }
+
+private:
+    int target(DatasetPart part) const { return m_target[int(part)]; }
+    int count(DatasetPart part) const { return m_count[int(part)]; }
+
+    void place(const Group &group, DatasetPart part)
+    {
+        for (int position : group) {
+            if (m_parts.at(position))
+                --m_count[int(*m_parts.at(position))];
+            m_parts[position] = part;
+            ++m_count[int(part)];
+        }
+    }
+
+    Group unplaced(const Series &series) const
+    {
+        Group left;
+        for (int position : series.members) {
+            if (!m_parts.at(position))
+                left.append(position);
+        }
+        return left;
+    }
+
+    // The part every placed member is in; nothing when none is placed or they
+    // are shared between parts.
+    std::optional<DatasetPart> onlyPart(const Series &series) const
+    {
+        std::optional<DatasetPart> found;
+        for (int position : series.members) {
+            const std::optional<DatasetPart> part = m_parts.at(position);
+            if (!part)
+                continue;
+            if (found && *found != *part)
+                return std::nullopt;
+            found = part;
+        }
+        return found;
+    }
+
+    // Cuts what is not placed yet into runs. A short stretch beside an image
+    // that has its part already joins it: splitting off a few neighbours of a
+    // training image as validation is just the leak this avoids.
+    void cutRuns(const Series &series, QVector<Group> *free)
+    {
+        Group run;
+        std::optional<DatasetPart> before;
+        const auto close = [&](std::optional<DatasetPart> after) {
+            if (run.isEmpty())
+                return;
+            const std::optional<DatasetPart> beside = before ? before : after;
+            if (beside && run.size() * 2 < m_runLength)
+                place(run, *beside);
+            else
+                free->append(run);
+            run.clear();
+        };
+        for (int position : series.members) {
+            if (const std::optional<DatasetPart> part = m_parts.at(position)) {
+                close(part);
+                before = part;
+                continue;
+            }
+            run.append(position);
+            if (run.size() == m_runLength) {
+                free->append(run);
+                run.clear();
+                before.reset();
+            }
+        }
+        close(std::nullopt);
+    }
+
+    // Fills the held-out parts with groups that fit, then tops each up with the
+    // smallest group left if at least half of it is still wanted. The rest
+    // trains.
+    void distribute(const QVector<Group> &groups)
+    {
+        const auto lacking = [this](DatasetPart part) { return target(part) - count(part); };
+        QVector<Group> left;
+        for (const Group &group : groups) {
+            const DatasetPart most = lacking(DatasetPart::Test) >= lacking(DatasetPart::Val)
+                                         ? DatasetPart::Test : DatasetPart::Val;
+            const DatasetPart other = most == DatasetPart::Test ? DatasetPart::Val
+                                                                : DatasetPart::Test;
+            if (group.size() <= lacking(most))
+                place(group, most);
+            else if (group.size() <= lacking(other))
+                place(group, other);
+            else
+                left.append(group);
+        }
+        for (const DatasetPart part : {DatasetPart::Test, DatasetPart::Val})
+            topUp(&left, part, lacking(part));
+        for (const Group &group : std::as_const(left))
+            place(group, DatasetPart::Train);
+    }
+
+    void topUp(QVector<Group> *groups, DatasetPart part, int wanted)
+    {
+        int best = -1;
+        for (int i = 0; i < groups->size(); ++i) {
+            if (groups->at(i).size() <= wanted * 2
+                && (best < 0 || groups->at(i).size() < groups->at(best).size())) {
+                best = i;
+            }
+        }
+        if (best >= 0)
+            place(groups->takeAt(best), part);
+    }
+
+    // Moves about `wanted` images, in whole series or runs, from one part to
+    // another. Used only when the user asks for other fractions than before.
+    void moveBetween(DatasetPart from, DatasetPart to, int wanted, bool whole)
+    {
+        if (wanted <= 0)
+            return;
+        QVector<Group> groups;
+        for (const Series &series : m_series) {
+            Group run;
+            for (int position : series.members) {
+                const bool belongs = m_parts.at(position) == from;
+                if (belongs)
+                    run.append(position);
+                if (!run.isEmpty() && !whole && (!belongs || run.size() == m_runLength)) {
+                    groups.append(run);
+                    run.clear();
+                }
+            }
+            if (!run.isEmpty())
+                groups.append(run);
+        }
+        shuffle(&groups);
+        QVector<Group> left;
+        for (const Group &group : std::as_const(groups)) {
+            if (group.size() <= wanted) {
+                place(group, to);
+                wanted -= int(group.size());
+            } else {
+                left.append(group);
+            }
+        }
+        topUp(&left, to, wanted);
+    }
+
+    // Fisher-Yates over mt19937, whose sequence the standard fixes;
+    // std::shuffle's algorithm is left to each library.
+    void shuffle(QVector<Group> *groups)
+    {
+        for (int i = int(groups->size()) - 1; i > 0; --i)
+            std::swap((*groups)[i], (*groups)[int(m_rng() % quint32(i + 1))]);
+    }
+
+    const QVector<Series> &m_series;
+    QVector<std::optional<DatasetPart>> m_known;
+    QVector<std::optional<DatasetPart>> m_parts;
+    int m_target[3] = {0, 0, 0};   // indexed by DatasetPart
+    int m_count[3] = {0, 0, 0};
+    int m_runLength = 1;
+    bool m_mayMove = false;
+    quint32 m_seed = 0;
+    std::mt19937 m_rng;
+};
+
+} // namespace
+
+SplitPlan planSplit(const Project &project, const QList<int> &frames, const ExportOptions &options)
+{
+    const DatasetSplit &stored = project.datasetSplit();
+    const int n = int(frames.size());
+    SplitPlan plan;
+    plan.parts = QVector<DatasetPart>(n, DatasetPart::Train);
+    plan.record = stored;
+
+    if (n == 0 || !options.hasSplits()) {
+        int held = 0;
+        for (int frame : frames)
+            held += stored.frames.value(frame, DatasetPart::Train) != DatasetPart::Train ? 1 : 0;
+        if (held > 0) {
+            plan.notes << QStringLiteral("%1 image(s) that earlier exports held out are in training "
+                                         "this time, because no validation or test part was asked "
+                                         "for.").arg(held);
+        }
+        return plan;
+    }
+
+    const double val = qBound(0.0, options.valSplit, 1.0);
+    const double test = qBound(0.0, options.testSplit, 1.0);
+    const auto targetFor = [n](double fraction) {
+        if (fraction <= 0.0)
+            return 0;
+        // A part that was asked for gets at least one image once there are a few.
+        return qMax(n >= 3 ? 1 : 0, static_cast<int>(std::lround(n * fraction)));
+    };
+    // Never hold everything out: at least one image stays in training.
+    const int testTarget = qMin(targetFor(test), n - 1);
+    const int valTarget = qMin(targetFor(val), n - 1 - testTarget);
+
+    const bool repeat = !stored.isEmpty() && !options.newSplit;
+    const bool sameFractions = qFuzzyCompare(1.0 + stored.val, 1.0 + val)
+                               && qFuzzyCompare(1.0 + stored.test, 1.0 + test);
+    quint32 seed = repeat ? stored.seed : options.splitSeed;
+    if (options.newSplit && !stored.isEmpty() && seed == stored.seed)
+        ++seed;   // the same seed would only give the old split back
+
+    QVector<std::optional<DatasetPart>> known(n);
+    if (repeat) {
+        for (int i = 0; i < n; ++i) {
+            const auto it = stored.frames.constFind(frames.at(i));
+            if (it != stored.frames.constEnd())
+                known[i] = it.value();
+        }
+    }
+
+    const QVector<Series> series = findSeries(project, frames);
+    Planner planner(series, known, valTarget, testTarget, seed, repeat && !sameFractions);
+    if (!planner.run(true))
+        planner.run(false);
+    plan.parts = planner.parts();
+
+    if (!repeat)
+        plan.record = DatasetSplit();
+    plan.record.seed = seed;
+    plan.record.val = val;
+    plan.record.test = test;
+    int moved = 0;
+    for (int i = 0; i < n; ++i) {
+        const auto before = stored.frames.constFind(frames.at(i));
+        moved += before != stored.frames.constEnd() && before.value() != plan.parts.at(i) ? 1 : 0;
+        plan.record.frames.insert(frames.at(i), plan.parts.at(i));
+    }
+    if (moved > 0) {
+        plan.notes << QStringLiteral("%1 image(s) changed between training, validation and test. "
+                                     "Scores from earlier exports can no longer be compared with "
+                                     "new ones.").arg(moved);
+    }
+
+    int shared = 0;
+    for (const Series &one : series) {
+        if (!one.numbered)
+            continue;
+        const DatasetPart first = plan.parts.at(one.members.first());
+        shared += std::any_of(one.members.begin(), one.members.end(), [&](int position) {
+            return plan.parts.at(position) != first;
+        }) ? 1 : 0;
+    }
+    if (shared > 0) {
+        plan.notes << (project.isVideoSource()
+                           ? QStringLiteral("Training and validation images come from the same "
+                                            "video, so scores will look better than on a video the "
+                                            "model has never seen. Hold out images from other "
+                                            "videos to measure that.")
+                           : QStringLiteral("%1 numbered image series, such as frames of one video, "
+                                            "had to be shared between training and validation or "
+                                            "test, because there are too few series to hold out "
+                                            "whole ones. Scores will look better than on a new "
+                                            "video.").arg(shared));
+    }
+    return plan;
+}

@@ -47,6 +47,10 @@ public:
     void addTool(const McpTool &tool);
     const QVector<McpTool> &tools() const { return m_tools; }
 
+    // The name of the agent whose call is being started, as it gave it; empty
+    // when it gave none. Only meaningful while a tool's handler is entered.
+    QString callingClient() const { return m_callClient; }
+
     // The HTTP headers the protocol mirrors from the body, lower-case names.
     // Null for a transport without headers.
     using Headers = QHash<QByteArray, QByteArray>;
@@ -88,6 +92,7 @@ private:
     QHash<QString, int> m_byName;
     QString m_instructions;
     QString m_legacyClient;   // named once, in `initialize`; display only
+    QString m_callClient;     // who the call being started came from
 };
 
 #endif // MCPSERVER_H

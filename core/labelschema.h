@@ -32,6 +32,7 @@ public:
     bool setClassColor(int id, const QColor &color);
     bool setClassAllowedTypes(int id, ShapeTypeFlags allowedTypes);
     bool setClassKeypointTemplate(int id, const QString &templateId);
+    bool setClassWords(int id, const ClassWords &words);
 
     const LabelClass *findClass(int id) const;
     const LabelClass *findClassByName(const QString &name) const;

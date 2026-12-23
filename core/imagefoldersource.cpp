@@ -3,7 +3,9 @@
 
 #include <QCollator>
 #include <QFileInfo>
+#include <QHash>
 #include <QImageReader>
+#include <QSet>
 
 #include <algorithm>
 
@@ -84,10 +86,24 @@ bool ImageFolderSource::openFileList(const QString &path, const QStringList &fil
         return false;
     }
 
+    // Each folder listed once: asking the disk about every file by itself takes
+    // seconds for a dataset of ten thousand images.
+    QHash<QString, QSet<QString>> listed;
     QStringList present;
     present.reserve(fileNames.size());
     for (const QString &name : fileNames) {
-        if (dir.exists(name))
+        const qsizetype slash = name.lastIndexOf(QLatin1Char('/'));
+        const QString folder = slash < 0 ? QString() : name.left(slash);
+        auto known = listed.constFind(folder);
+        if (known == listed.constEnd()) {
+            const QStringList names = QDir(dir.filePath(folder)).entryList(QDir::Files | QDir::Hidden);
+            QSet<QString> lower;
+            lower.reserve(names.size());
+            for (const QString &one : names)
+                lower.insert(one.toLower());
+            known = listed.insert(folder, lower);
+        }
+        if (known->contains(name.mid(slash + 1).toLower()))
             present.append(name);
     }
 

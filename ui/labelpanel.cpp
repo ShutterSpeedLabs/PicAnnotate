@@ -2,6 +2,7 @@
 
 #include "classeditdialog.h"
 
+#include <QHBoxLayout>
 #include <QIcon>
 #include <QListWidget>
 #include <QListWidgetItem>
@@ -19,9 +20,12 @@ LabelPanel::LabelPanel(QWidget *parent)
 
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(m_listWidget);
-    layout->addWidget(addButton);
-    layout->addWidget(m_editButton);
-    layout->addWidget(m_removeButton);
+    // Side by side: the panels below need the height more.
+    auto *buttons = new QHBoxLayout;
+    buttons->addWidget(addButton);
+    buttons->addWidget(m_editButton);
+    buttons->addWidget(m_removeButton);
+    layout->addLayout(buttons);
 
     connect(addButton, &QPushButton::clicked, this, &LabelPanel::onAddClicked);
     connect(m_editButton, &QPushButton::clicked, this, &LabelPanel::onEditClicked);

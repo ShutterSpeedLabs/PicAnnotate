@@ -16,8 +16,11 @@ namespace DatasetImporter {
 //
 // With groupTracks set, annotations sharing a track id are folded into one track
 // per object instead of landing as unrelated per-frame shapes.
+//
+// With openOwnImages the dataset's own images are opened in any case, even if the
+// open source happens to have files of the same names.
 IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExisting,
-               bool groupTracks = true);
+               bool groupTracks = true, bool openOwnImages = false);
 
 // True when apply() would open the dataset's own image folder rather than add to
 // the source that is open now, discarding whatever that source holds.

@@ -56,6 +56,61 @@ QString resolveSourcePath(const QJsonObject &source, const QString &projectDir)
     return QString();
 }
 
+constexpr std::pair<DatasetPart, const char *> kSplitParts[] = {
+    {DatasetPart::Train, "train"}, {DatasetPart::Val, "val"}, {DatasetPart::Test, "test"}};
+
+// Frames of each part as [first, last] runs: a long video has far more frames
+// than runs.
+QJsonObject splitToJson(const DatasetSplit &split)
+{
+    QJsonObject obj;
+    obj["seed"] = double(split.seed);
+    obj["fractions"] = QJsonArray{split.val, split.test};
+    for (const auto &[part, name] : kSplitParts) {
+        QJsonArray runs;
+        int first = -1;
+        int last = -1;
+        for (auto it = split.frames.constBegin(); it != split.frames.constEnd(); ++it) {
+            if (it.value() != part)
+                continue;
+            if (first < 0 || it.key() != last + 1) {
+                if (first >= 0)
+                    runs.append(QJsonArray{first, last});
+                first = it.key();
+            }
+            last = it.key();
+        }
+        if (first >= 0) {
+            runs.append(QJsonArray{first, last});
+            obj[QLatin1String(name)] = runs;
+        }
+    }
+    return obj;
+}
+
+// `mapFrame` turns an index of the saved file, below `savedCount`, into
+// today's, or -1 when the image is gone.
+template<typename MapFrame>
+DatasetSplit splitFromJson(const QJsonObject &obj, int savedCount, const MapFrame &mapFrame)
+{
+    DatasetSplit split;
+    split.seed = quint32(obj["seed"].toDouble());
+    split.val = obj["fractions"].toArray().at(0).toDouble();
+    split.test = obj["fractions"].toArray().at(1).toDouble();
+    for (const auto &[part, name] : kSplitParts) {
+        for (const QJsonValue &run : obj[QLatin1String(name)].toArray()) {
+            const int first = std::max(0, run.toArray().at(0).toInt(-1));
+            const int last = std::min(savedCount - 1, run.toArray().at(1).toInt(-1));
+            for (int saved = first; saved <= last; ++saved) {
+                const int frame = mapFrame(saved);
+                if (frame >= 0)
+                    split.frames.insert(frame, part);
+            }
+        }
+    }
+    return split;
+}
+
 } // namespace
 
 bool Project::openFolder(const QString &path, QString *error)
@@ -148,10 +203,12 @@ bool Project::openDataset(const QString &videoPath, const QString &annotationPat
 
 void Project::resetAnnotations()
 {
+    m_media = MediaTexts();
     m_annotations.clear();
     m_tracks.clear();
     m_frameSizeCache.clear();
     m_orphanFrames = QJsonObject();
+    m_datasetSplit = DatasetSplit();
 }
 
 QVector<AnnoShape> Project::resolvedShapes(int index) const
@@ -363,8 +420,7 @@ void Project::setAnnotations(int index, const FrameAnnotations &annotations)
 {
     // A reviewed frame with no shapes is information ("nothing here"), so only a
     // frame that is empty, unreviewed and unsized is dropped.
-    if (!annotations.hasContent() && !annotations.hasImageSize()
-        && annotations.status() == ReviewStatus::Unlabeled) {
+    if (!annotations.isWorthKeeping() && !annotations.hasImageSize()) {
         m_annotations.remove(index);
         return;
     }
@@ -394,6 +450,9 @@ ProjectAnnotationState Project::annotationState() const
     state.frames = m_annotations;
     state.tracks = m_tracks;
     state.schema = m_labelSchema;
+    state.imageClasses = m_imageClasses;
+    state.wordings = m_wordings;
+    state.media = m_media;
     state.orphanFrames = m_orphanFrames;
     return state;
 }
@@ -403,6 +462,9 @@ void Project::restoreAnnotationState(const ProjectAnnotationState &state)
     m_annotations = state.frames;
     m_tracks = state.tracks;
     m_labelSchema = state.schema;
+    m_imageClasses = state.imageClasses;
+    m_wordings = state.wordings;
+    m_media = state.media;
     m_orphanFrames = state.orphanFrames;
 }
 
@@ -416,6 +478,16 @@ QList<int> Project::framesWithStatus(ReviewStatus status) const
     return frames;   // QMap iterates in key order
 }
 
+QList<int> Project::framesWithBoxesComplete() const
+{
+    QList<int> frames;
+    for (auto it = m_annotations.constBegin(); it != m_annotations.constEnd(); ++it) {
+        if (it.value().boxesComplete())
+            frames.append(it.key());
+    }
+    return frames;
+}
+
 int Project::totalShapeCount() const
 {
     int count = 0;
@@ -424,6 +496,12 @@ int Project::totalShapeCount() const
 
     // Counts what a frame would actually show, interpolated frames included.
     return count + m_tracks.liveShapeCount();
+}
+
+bool Project::hasLabels() const
+{
+    return totalShapeCount() > 0 || !m_media.conversations.isEmpty() || !m_media.events.isEmpty()
+           || !annotatedFrameIndices().isEmpty();
 }
 
 bool Project::hasAnnotations(int index) const
@@ -469,6 +547,7 @@ void Project::migrateFrameShapesToTracks()
         FrameAnnotations rebuilt;
         rebuilt.setImageSize(it.value().imageSize());
         rebuilt.setStatus(it.value().status());
+        rebuilt.setBoxesComplete(it.value().boxesComplete());
 
         for (const AnnoShape &shape : shapes) {
             if (shape.trackId() < 0) {
@@ -498,7 +577,7 @@ void Project::migrateFrameShapesToTracks()
     const QList<int> frames = m_annotations.keys();
     for (int frame : frames) {
         const FrameAnnotations &annotations = m_annotations.value(frame);
-        if (!annotations.hasContent() && annotations.status() == ReviewStatus::Unlabeled)
+        if (!annotations.isWorthKeeping())
             m_annotations.remove(frame);
     }
 }
@@ -601,9 +680,13 @@ ProjectSnapshot Project::snapshot(const QString &filePath) const
     }
     snap.source = source;
     snap.schema = m_labelSchema;
+    snap.imageClasses = m_imageClasses;
+    snap.wordings = m_wordings;
+    snap.media = m_media;
     snap.tracks = m_tracks;
     snap.frames = m_annotations;
     snap.orphanFrames = m_orphanFrames;
+    snap.split = m_datasetSplit;
     return snap;
 }
 
@@ -613,20 +696,31 @@ bool Project::writeSnapshot(const ProjectSnapshot &snap, const QString &filePath
     root["version"] = kProjectFormatVersion;
     root["source"] = snap.source;
     root["labels"] = snap.schema.toJsonObject();
+    if (!snap.imageClasses.schema.classes().isEmpty()) {
+        QJsonObject imageClasses = snap.imageClasses.schema.toJsonObject();
+        imageClasses["onlyOne"] = snap.imageClasses.onlyOne;
+        root["imageClasses"] = imageClasses;
+    }
+    if (!snap.wordings.isEmpty())
+        root["questionWordings"] = snap.wordings.toJson();
+    if (!snap.media.isEmpty())
+        root["media"] = snap.media.toJson();
     root["tracks"] = snap.tracks.toJson();
 
     QJsonObject frames;
     for (auto it = snap.frames.constBegin(); it != snap.frames.constEnd(); ++it) {
         // Merely visiting a frame records its size, which is not worth saving on
-        // its own. A review status is, even with no shapes: it is what says an
+        // its own. A review mark is, even with no shapes: it is what says an
         // empty frame was looked at and really has nothing in it.
-        if (!it.value().hasContent() && it.value().status() == ReviewStatus::Unlabeled)
+        if (!it.value().isWorthKeeping())
             continue;
         frames[QString::number(it.key())] = it.value().toJson();
     }
     root["frames"] = frames;
     if (!snap.orphanFrames.isEmpty())
         root["orphanFrames"] = snap.orphanFrames;
+    if (!snap.split.isEmpty())
+        root["splits"] = splitToJson(snap.split);
 
     // Projects from an older format are rewritten in the new one on first save;
     // keep the original once, so going back to an older build stays possible.
@@ -771,6 +865,10 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
     const QJsonValue labelsValue = root["labels"];
     m_labelSchema = labelsValue.isArray() ? LabelSchema::fromJson(labelsValue.toArray())
                                           : LabelSchema::fromJsonObject(labelsValue.toObject());
+    const QJsonObject imageClasses = root["imageClasses"].toObject();
+    m_imageClasses.schema = LabelSchema::fromJsonObject(imageClasses);
+    m_imageClasses.onlyOne = imageClasses["onlyOne"].toBool();
+    m_wordings = QuestionWordings::fromJson(root["questionWordings"].toObject());
 
     resetAnnotations();
 
@@ -817,6 +915,11 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
             return savedFiles.at(savedIndex);
         return QStringLiteral("#%1").arg(savedIndex);
     };
+
+    m_media = MediaTexts::fromJson(root["media"].toObject(), [&](int saved) {
+        const int frame = mapFrame(saved);
+        return frame < count ? frame : -1;
+    });
 
     int moved = 0;
     const QJsonObject frames = root["frames"].toObject();
@@ -890,6 +993,23 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
     } else if (version < 3) {
         migrateFrameShapesToTracks();
     }
+
+    // Files from before "boxes complete" was recorded: a frame marked done whose
+    // shapes are all on tracks was as complete as one with shapes of its own.
+    const auto isLegacyDone = [](const QJsonValue &frame) {
+        const QJsonObject obj = frame.toObject();
+        return !obj.contains("boxesComplete") && obj["status"].toString() == QLatin1String("completed");
+    };
+    for (auto it = frames.constBegin(); it != frames.constEnd(); ++it) {
+        if (!isLegacyDone(it.value()))
+            continue;
+        const auto stored = m_annotations.find(mapFrame(it.key().toInt()));
+        if (stored != m_annotations.end() && !m_tracks.tracksOnFrame(stored.key()).isEmpty())
+            stored->setBoxesComplete(true);
+    }
+
+    m_datasetSplit = splitFromJson(root["splits"].toObject(),
+                                   byName ? int(savedFiles.size()) : count, mapFrame);
 
     if (!warnings)
         return;

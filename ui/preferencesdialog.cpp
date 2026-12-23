@@ -2,6 +2,7 @@
 
 #include "../ai/inferencetypes.h"
 #include "../ai/modelmanager.h"
+#include "../ai/onnxsession.h"
 #include "../core/appsettings.h"
 
 #include <QCheckBox>
@@ -99,19 +100,18 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     detectionForm->addRow(tr("Confidence threshold:"), m_confidence);
     detectionForm->addRow(tr("NMS threshold:"), m_nms);
 
-    m_provider->addItem(executionProviderDisplayName(ExecutionProvider::Cpu),
-                        static_cast<int>(ExecutionProvider::Cpu));
-    m_provider->addItem(executionProviderDisplayName(ExecutionProvider::DirectMl),
-                        static_cast<int>(ExecutionProvider::DirectMl));
-    m_provider->addItem(executionProviderDisplayName(ExecutionProvider::Cuda),
-                        static_cast<int>(ExecutionProvider::Cuda));
+    for (ExecutionProvider provider : OnnxSession::builtInProviders())
+        m_provider->addItem(executionProviderDisplayName(provider), static_cast<int>(provider));
     detectionForm->addRow(tr("Execution provider:"), m_provider);
 
     m_providerNote->setWordWrap(true);
     if (ModelManager::onnxRuntimeAvailable()) {
         m_providerNote->setText(
-            tr("Applies to ONNX Runtime models (SAM, CLIP). A provider that is not "
-               "available at run time falls back to CPU."));
+            OnnxSession::builtInProviders().contains(ExecutionProvider::Cuda)
+                ? tr("Where the built-in models run. If the NVIDIA card cannot be used, they run "
+                     "on the processor and say so when they load.")
+                : tr("Applies to SAM, CLIP and the text reader; YOLO runs on the processor. If the "
+                     "graphics card cannot be used, they do too."));
     } else {
         // Saying so here rather than silently offering a choice that does nothing.
         m_providerNote->setText(

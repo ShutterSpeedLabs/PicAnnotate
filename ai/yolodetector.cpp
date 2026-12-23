@@ -34,6 +34,17 @@ int anchorCountFor(const cv::Size &input)
 
 } // namespace
 
+void YoloDetector::setProvider(ExecutionProvider provider, bool openCvOnly)
+{
+    m_provider = provider;
+    m_openCvOnly = openCvOnly;
+}
+
+ExecutionProvider YoloDetector::activeProvider() const
+{
+    return m_session ? m_session->activeProvider() : ExecutionProvider::Cpu;
+}
+
 bool YoloDetector::load(const ModelSpec &spec, const QString &modelPath,
                         const QStringList &classNames, QString *error)
 {
@@ -48,38 +59,18 @@ bool YoloDetector::load(const ModelSpec &spec, const QString &modelPath,
         return false;
     }
 
-    try {
-        if (BundledModels::isEmbedded(modelPath)) {
-            // Built into the executable: read straight from its memory.
-            QString readError;
-            const QByteArray bytes = BundledModels::bytes(modelPath, &readError);
-            if (bytes.isEmpty()) {
-                if (error)
-                    *error = readError;
-                return false;
-            }
-            m_net = cv::dnn::readNetFromONNX(bytes.constData(), size_t(bytes.size()));
-        } else {
-            m_net = cv::dnn::readNetFromONNX(FileIO::narrowPath(modelPath));
+    if (!m_openCvOnly) {
+        // Not on DirectML, which has not been tried with these networks.
+        const bool cuda = m_provider == ExecutionProvider::Cuda;
+        auto session = std::make_unique<OnnxSession>();
+        if (session->load(modelPath, cuda ? ExecutionProvider::Cuda : ExecutionProvider::Cpu, nullptr)) {
+            if (cuda)
+                m_note = session->fallbackReason();
+            m_session = std::move(session);
         }
-    } catch (const cv::Exception &e) {
-        if (error) {
-            *error = QObject::tr("OpenCV could not read %1:\n%2\n\n"
-                                 "Ultralytics exports need opset 12 — re-export with "
-                                 "'yolo export ... opset=12 simplify=True'.")
-                         .arg(QFileInfo(modelPath).fileName(), QString::fromUtf8(e.what()));
-        }
-        return false;
     }
-
-    if (m_net.empty()) {
-        if (error)
-            *error = QObject::tr("%1 loaded as an empty network.").arg(QFileInfo(modelPath).fileName());
+    if (!m_session && !loadOpenCv(modelPath, error))
         return false;
-    }
-
-    m_net.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
-    m_net.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
 
     // The file's own metadata names the classes it was trained on. The
     // catalogue's label set is only a guess, and a wrong one for any model
@@ -112,9 +103,84 @@ bool YoloDetector::load(const ModelSpec &spec, const QString &modelPath,
     return true;
 }
 
+bool YoloDetector::loadOpenCv(const QString &modelPath, QString *error)
+{
+    try {
+        if (BundledModels::isEmbedded(modelPath)) {
+            // Built into the executable: read straight from its memory.
+            QString readError;
+            const QByteArray bytes = BundledModels::bytes(modelPath, &readError);
+            if (bytes.isEmpty()) {
+                if (error)
+                    *error = readError;
+                return false;
+            }
+            m_net = cv::dnn::readNetFromONNX(bytes.constData(), size_t(bytes.size()));
+        } else {
+            m_net = cv::dnn::readNetFromONNX(FileIO::narrowPath(modelPath));
+        }
+    } catch (const cv::Exception &e) {
+        if (error) {
+            *error = QObject::tr("OpenCV could not read %1:\n%2\n\n"
+                                 "Ultralytics exports need opset 12 — re-export with "
+                                 "'yolo export ... opset=12 simplify=True'.")
+                         .arg(QFileInfo(modelPath).fileName(), QString::fromUtf8(e.what()));
+        }
+        return false;
+    }
+
+    if (m_net.empty()) {
+        if (error)
+            *error = QObject::tr("%1 loaded as an empty network.").arg(QFileInfo(modelPath).fileName());
+        return false;
+    }
+
+    m_net.setPreferableBackend(cv::dnn::DNN_BACKEND_OPENCV);
+    m_net.setPreferableTarget(cv::dnn::DNN_TARGET_CPU);
+    return true;
+}
+
+bool YoloDetector::forward(const cv::Mat &letterboxed, std::vector<cv::Mat> *outputs, QString *error)
+{
+    outputs->clear();
+    try {
+        cv::Mat blob;
+        cv::dnn::blobFromImage(letterboxed, blob, 1.0 / 255.0, m_inputSize, cv::Scalar(), true,
+                               false);
+        if (!m_session) {
+            m_net.setInput(blob);
+            m_net.forward(*outputs, m_net.getUnconnectedOutLayersNames());
+            return true;
+        }
+
+        const float *values = blob.ptr<float>();
+        const Tensor image = Tensor::fromFloats({1, 3, m_inputSize.height, m_inputSize.width},
+                                                std::vector<float>(values, values + blob.total()));
+        QVector<Tensor> results;
+        if (!m_session->run({{m_session->inputNames().value(0), image}}, {}, &results, error))
+            return false;
+        for (const Tensor &result : std::as_const(results)) {
+            if (result.type != Tensor::Type::Float32 || !result.isValid())
+                continue;
+            std::vector<int> shape;
+            for (qint64 extent : result.shape)
+                shape.push_back(int(extent));
+            outputs->push_back(cv::Mat(int(shape.size()), shape.data(), CV_32F,
+                                       const_cast<float *>(result.f32.data())).clone());
+        }
+        return true;
+    } catch (const cv::Exception &e) {
+        if (error)
+            *error = QString::fromUtf8(e.what());
+        return false;
+    }
+}
+
 void YoloDetector::unload()
 {
     m_net = cv::dnn::Net();
+    m_session.reset();
+    m_note.clear();
     m_loaded = false;
     m_segmentation = false;
     m_endToEnd = false;
@@ -131,15 +197,11 @@ bool YoloDetector::probeOutputLayout(QString *error)
     const cv::Mat blank(m_inputSize, CV_8UC3, cv::Scalar(114, 114, 114));
 
     std::vector<cv::Mat> outputs;
-    try {
-        cv::Mat blob;
-        cv::dnn::blobFromImage(blank, blob, 1.0 / 255.0, m_inputSize, cv::Scalar(), true, false);
-        m_net.setInput(blob);
-        m_net.forward(outputs, m_net.getUnconnectedOutLayersNames());
-    } catch (const cv::Exception &e) {
+    QString reason;
+    if (!forward(blank, &outputs, &reason)) {
         if (error) {
             *error = QObject::tr("A test run of %1 failed:\n%2")
-                         .arg(QFileInfo(m_modelPath).fileName(), QString::fromUtf8(e.what()));
+                         .arg(QFileInfo(m_modelPath).fileName(), reason);
         }
         return false;
     }
@@ -294,15 +356,10 @@ QVector<Detection> YoloDetector::detect(const cv::Mat &bgrImage, const Options &
         ImageBlob::letterbox(bgrImage, &letterboxed, m_inputSize);
 
     std::vector<cv::Mat> outputs;
-    try {
-        cv::Mat blob;
-        cv::dnn::blobFromImage(letterboxed, blob, 1.0 / 255.0, m_inputSize, cv::Scalar(), true,
-                               false);
-        m_net.setInput(blob);
-        m_net.forward(outputs, m_net.getUnconnectedOutLayersNames());
-    } catch (const cv::Exception &e) {
+    QString reason;
+    if (!forward(letterboxed, &outputs, &reason)) {
         if (error)
-            *error = QObject::tr("Detection failed: %1").arg(QString::fromUtf8(e.what()));
+            *error = QObject::tr("Detection failed: %1").arg(reason);
         return results;
     }
 
@@ -360,16 +417,20 @@ QVector<Detection> YoloDetector::detect(const cv::Mat &bgrImage, const Options &
     if (boxes.empty())
         return results;
 
-    // Batched NMS suppresses within each class rather than across all of them,
-    // so a person standing in front of a car does not delete the car.
+    // Suppressed within each class rather than across all of them, so a person
+    // standing in front of a car does not delete the car: every class is moved
+    // to a place of its own first. OpenCV has a function for this since 4.7, but
+    // Ubuntu 24.04 comes with 4.6.
     std::vector<int> keep;
-    std::vector<cv::Rect> intBoxes;
-    intBoxes.reserve(boxes.size());
-    for (const cv::Rect2d &box : boxes)
-        intBoxes.emplace_back(box);
-
-    cv::dnn::NMSBoxesBatched(intBoxes, scores, classIds, options.confidenceThreshold,
-                             options.nmsThreshold, keep);
+    std::vector<cv::Rect> apart;
+    apart.reserve(boxes.size());
+    const int place = 2 * std::max(m_inputSize.width, m_inputSize.height);
+    for (size_t i = 0; i < boxes.size(); ++i) {
+        cv::Rect box(boxes[i]);
+        box.x += classIds[i] * place;
+        apart.push_back(box);
+    }
+    cv::dnn::NMSBoxes(apart, scores, options.confidenceThreshold, options.nmsThreshold, keep);
 
     const QRectF sourceBounds(0, 0, bgrImage.cols, bgrImage.rows);
 

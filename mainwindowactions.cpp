@@ -39,6 +39,7 @@ void registerMainWindowActions(ActionRegistry *r, Ui::PicAnnotate *ui, const Cod
     r->add(ui->actionSave_Directory, file, {});
     r->add(ui->actionCreate_Dataset, file, {});
     r->add(ui->actionImport_Dataset, file, {});
+    r->add(ui->actionCheck_Dataset, file, {});
     r->add(ui->actionExport_Dataset, file, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_E)},
            QStringLiteral("package"));
     r->add(ui->actionExit, file, {key(Qt::CTRL | Qt::Key_Q)});
@@ -74,10 +75,15 @@ void registerMainWindowActions(ActionRegistry *r, Ui::PicAnnotate *ui, const Cod
     r->add(ui->actionSAM_Segment, tools, {key(Qt::Key_S)}, QStringLiteral("wand-sparkles"));
     r->add(ui->actionMark_Frame_Done, tools, {key(Qt::CTRL | Qt::Key_Return)},
            QStringLiteral("circle-check"));
+    r->add(ui->actionBoxes_Complete, tools, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_Return)});
+    r->add(ui->actionTraining_Words, tools, {});
+    r->add(ui->actionAll_Boxes_Complete, tools, {});
 
     const QString classes = tr("Classes");
     for (int i = 0; i < extra.classKeys.size(); ++i)
         r->add(extra.classKeys.at(i), classes, {key(Qt::Key(Qt::Key_1 + i))});
+    for (int i = 0; i < extra.imageClassKeys.size(); ++i)
+        r->add(extra.imageClassKeys.at(i), classes, {key(Qt::ALT | Qt::Key(Qt::Key_1 + i))});
 
     const QString navigate = tr("Navigate");
     r->add(ui->actionPrevious_Frame, navigate, {key(Qt::Key_A)}, QStringLiteral("chevron-left"));
@@ -110,6 +116,13 @@ void registerMainWindowActions(ActionRegistry *r, Ui::PicAnnotate *ui, const Cod
     r->add(ui->actionClassify_Unlabelled, ai, {});
     r->add(ui->actionAccept_All_Predictions, ai, {});
     r->add(ui->actionClear_Predictions, ai, {});
+    r->add(extra.writeDrafts, ai, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_T)});
+    r->add(extra.nextDraft, ai, {key(Qt::Key_N)});
+    r->add(extra.acceptDrafts, ai, {key(Qt::SHIFT | Qt::Key_Y)});
+    r->add(extra.discardDrafts, ai, {});
+    r->add(extra.discardAllDrafts, ai, {});
+    r->add(extra.train, ai, {});
+    r->add(extra.compare, ai, {});
     r->add(ui->actionModel_Manager, ai, {});
 
     r->add(ui->actionAbout, tr("Help"), {});

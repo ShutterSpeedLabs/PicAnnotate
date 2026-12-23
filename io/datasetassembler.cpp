@@ -1,0 +1,531 @@
+#include "datasetassembler.h"
+
+#include "iogeometry.h"
+#include "parallelfor.h"
+
+#include "../core/fileio.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QImageReader>
+#include <QSet>
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+// For labels given as one file, somewhere near the images: the closest folder
+// around it that holds images. At most two levels up; further away lie other
+// datasets.
+std::shared_ptr<const FolderScan> scanAround(const QString &path, const FolderScan::Progress &progress)
+{
+    const QFileInfo info(path);
+    if (info.isDir())
+        return FolderScan::read(path, progress);
+    QDir dir = info.absoluteDir();
+    std::shared_ptr<FolderScan> scan = FolderScan::read(dir.absolutePath(), progress);
+    for (int up = 0; up < 2 && scan && scan->imageCount() == 0; ++up) {
+        if (!dir.cdUp() || dir.isRoot())
+            break;
+        scan = FolderScan::read(dir.absolutePath(), progress);
+    }
+    return scan;
+}
+
+void scaleShapes(FrameAnnotations *frame, double sx, double sy)
+{
+    for (int i = 0; i < frame->shapes().size(); ++i) {
+        AnnoShape shape = frame->shapes().at(i);
+        QVector<QPointF> points = shape.points();
+        for (QPointF &p : points)
+            p = QPointF(p.x() * sx, p.y() * sy);
+        const QVector<int> flags = shape.visibilityFlags();
+        shape.setPoints(points);
+        shape.setVisibilityFlags(flags);
+        frame->replaceShapeAt(i, shape);
+    }
+}
+
+QString versionOf(const QString &path)
+{
+    return DatasetPath::withoutPart(DatasetPath::folderOf(path));
+}
+
+} // namespace
+
+DatasetAssembler::DatasetAssembler(const ImportOptions &options, ImportedDataset *out,
+                                   IoReport *report)
+    : m_options(options)
+    , m_out(out)
+    , m_report(report)
+    , m_scan(options.scan ? options.scan : scanAround(options.path, options.progress))
+{
+    if (!m_scan)
+        m_scan = std::make_shared<FolderScan>();   // cancelled: nothing will be found
+}
+
+DatasetAssembler::Image &DatasetAssembler::add(const QString &name, const QString &labelFile)
+{
+    m_images.push_back(Image());
+    m_images.back().name = name;
+    m_images.back().labelFile = labelFile;
+    return m_images.back();
+}
+
+QSize DatasetAssembler::sizeOf(int image) const
+{
+    return FileIO::imageSize(m_scan->absolute(m_paths.at(image)));
+}
+
+void DatasetAssembler::chooseVersions()
+{
+    const int n = count();
+    QVector<QVector<FolderScan::Match>> matches(n);
+    QSet<QString> namedVersions;    // folders of images whose very path the labels give
+    int several = 0;       // images there in more than one version
+    QHash<QString, int> coverage;
+    for (int i = 0; i < n; ++i) {
+        QSet<QString> versions;
+        QVector<FolderScan::Match> kept;
+        int kinship = -1;
+        for (const FolderScan::Match &match : m_scan->findImages(m_images[i].name, m_images[i].labelFile)) {
+            const QString version = versionOf(match.path);
+            if (m_labelFolders.contains(DatasetPath::folderOf(match.path))
+                || (!match.exact && DatasetPath::looksLikeMasks(version))) {
+                continue;
+            }
+            // Of images with only the name in common, those in less related
+            // folders are other images: frame 1 of another video.
+            if (!match.exact) {
+                if (kinship >= 0 && match.kinship < kinship)
+                    continue;
+                kinship = match.kinship;
+            }
+            if (!versions.contains(version)) {
+                versions.insert(version);
+                ++coverage[version];
+            }
+            kept.append(match);
+        }
+        matches[i] = kept;
+        if (!kept.isEmpty() && kept.first().exact) {
+            namedVersions.insert(versionOf(kept.first().path));
+        }
+        several += versions.size() > 1 ? 1 : 0;
+    }
+
+    // Folders that hold about as many of the images as the fullest one are
+    // versions of it. A few images that happen to share a name are not.
+    // Neither are folders the labels name themselves: those hold different images.
+    QStringList versions;
+    if (several * 10 >= n && several > 0 && namedVersions.size() < 2) {
+        int most = 0;
+        for (int covered : std::as_const(coverage))
+            most = std::max(most, covered);
+        for (auto it = coverage.constBegin(); it != coverage.constEnd(); ++it) {
+            if (it.value() * 2 >= most)
+                versions.append(it.key());
+        }
+        versions.sort(Qt::CaseInsensitive);
+    }
+    QStringList folderNames;
+    for (const QString &version : std::as_const(versions))
+        folderNames.append(version.section(QLatin1Char('/'), -1));
+    if (versions.size() < 2 || (versions.size() > 2 && DatasetPath::looksLikeSequences(folderNames)))
+        versions.clear();
+
+    // Which one the labels were made on: the one they name, else one of the size
+    // and kind they state.
+    QString chosen;
+    if (!versions.isEmpty()) {
+        QHash<QString, int> points;
+        for (int k = 0; k < std::min(n, 25); ++k) {
+            const int i = int(qint64(k) * n / std::min(n, 25));
+            for (const FolderScan::Match &match : std::as_const(matches[i])) {
+                const QString version = versionOf(match.path);
+                int score = match.exact ? 100 : 0;
+                const Image &image = m_images[i];
+                if (!image.declaredSize.isEmpty() || image.channels > 0) {
+                    QImageReader reader(m_scan->absolute(match.path));
+                    if (!image.declaredSize.isEmpty() && reader.size() == image.declaredSize)
+                        score += 10;
+                    const QImage::Format format = reader.imageFormat();
+                    const bool grey = format == QImage::Format_Grayscale8
+                                      || format == QImage::Format_Grayscale16;
+                    if (image.channels > 0 && format != QImage::Format_Invalid
+                        && grey == (image.channels == 1)) {
+                        score += 1;
+                    }
+                }
+                points[version] += score;
+            }
+        }
+        for (const QString &version : std::as_const(versions)) {
+            if (chosen.isNull() || points.value(version) > points.value(chosen))
+                chosen = version;
+        }
+        if (versions.contains(m_options.imageVersion))
+            chosen = m_options.imageVersion;
+        m_out->versions = versions;
+        m_out->version = chosen;
+    }
+
+    m_paths.resize(n);
+    for (int i = 0; i < n; ++i) {
+        for (const FolderScan::Match &match : std::as_const(matches[i])) {
+            if (versions.isEmpty() || versionOf(match.path) == chosen) {
+                m_paths[i] = match.path;
+                break;
+            }
+        }
+    }
+}
+
+bool DatasetAssembler::checkSizes()
+{
+    const int n = count();
+    // Labels in 0-1, or without a size, need the image's own. A size that is
+    // stated is checked too, as images are sometimes resized after labelling;
+    // on a large set a sample tells, since such a set is resized as a whole.
+    QVector<int> needed;
+    QVector<int> stated;
+    for (int i = 0; i < n; ++i) {
+        if (m_paths.at(i).isEmpty())
+            continue;
+        const bool known = !m_images[i].normalised && !m_images[i].declaredSize.isEmpty();
+        (known ? stated : needed).append(i);
+    }
+    QVector<QSize> actual(n);
+    const auto readSizes = [&](const QVector<int> &images) {
+        return parallelFor(int(images.size()),
+                           [&](int k) { actual[images.at(k)] = sizeOf(images.at(k)); },
+                           m_options.progress);
+    };
+    actual.detach();   // so the threads below each write into the one copy
+
+    constexpr int kSample = 200;
+    QVector<int> sample;
+    for (int k = 0; k < std::min<int>(kSample, stated.size()); ++k)
+        sample.append(stated.at(int(qint64(k) * stated.size() / std::min<int>(kSample, stated.size()))));
+    if (!readSizes(sample + needed))
+        return false;
+    const bool trusted = std::all_of(sample.begin(), sample.end(), [&](int i) {
+        return actual.at(i) == m_images[i].declaredSize;
+    });
+    if (!trusted) {
+        QVector<int> rest;
+        for (int i : std::as_const(stated)) {
+            if (!actual.at(i).isValid())
+                rest.append(i);
+        }
+        if (!readSizes(rest))
+            return false;
+    }
+
+    int resized = 0;
+    int rotated = 0;
+    int mismatched = 0;
+    int unreadable = 0;
+    for (int i = 0; i < n; ++i) {
+        if (m_paths.at(i).isEmpty())
+            continue;
+        Image &image = m_images[i];
+        const QSize size = actual.at(i);
+        if (!size.isValid() || size.isEmpty()) {
+            if (image.normalised || image.declaredSize.isEmpty()) {
+                ++unreadable;
+                m_paths[i].clear();
+            } else {
+                image.content.setImageSize(image.declaredSize);
+            }
+            continue;
+        }
+        image.content.setImageSize(size);
+        if (image.normalised) {
+            scaleShapes(&image.content, size.width(), size.height());
+        } else if (!image.declaredSize.isEmpty() && image.declaredSize != size) {
+            const double sx = double(size.width()) / image.declaredSize.width();
+            const double sy = double(size.height()) / image.declaredSize.height();
+            if (std::abs(sx - sy) <= 0.01 * std::max(sx, sy)) {
+                scaleShapes(&image.content, sx, sy);
+                ++resized;
+            } else if (image.declaredSize.transposed() == size) {
+                ++rotated;
+            } else {
+                ++mismatched;
+            }
+        }
+    }
+    if (resized > 0) {
+        m_report->warn(QStringLiteral("%1 image(s) are a different size than the labels say; their "
+                                      "annotations were scaled to the actual image.").arg(resized));
+    }
+    if (rotated > 0) {
+        m_report->warn(QStringLiteral("%1 image(s) are rotated 90 degrees relative to the size in "
+                                      "the labels (often an EXIF orientation tag). Their "
+                                      "annotations were imported unchanged and may be misplaced.")
+                           .arg(rotated));
+    }
+    if (mismatched > 0) {
+        m_report->warn(QStringLiteral("%1 image(s) differ in size and shape from what the labels "
+                                      "say; their annotations may be misplaced.").arg(mismatched));
+    }
+    if (unreadable > 0)
+        m_report->warn(QStringLiteral("%1 image(s) could not be read.").arg(unreadable));
+    return true;
+}
+
+bool DatasetAssembler::finish(bool mayStayUnmatched)
+{
+    if (m_images.empty()) {
+        if (m_report->error.isEmpty())
+            m_report->fail(QStringLiteral("The label files name no images."));
+        return false;
+    }
+    chooseVersions();
+    const bool anyFound = std::any_of(m_paths.begin(), m_paths.end(),
+                                      [](const QString &path) { return !path.isEmpty(); });
+    if (!anyFound) {
+        if (!mayStayUnmatched) {
+            m_report->fail(QStringLiteral("None of the %1 images the labels name were found in %2.")
+                               .arg(count()).arg(QDir::toNativeSeparators(m_scan->root())));
+            return false;
+        }
+        m_report->warn(QStringLiteral("Could not find the dataset's image files; annotations will "
+                                      "be matched by file name against the source you already have "
+                                      "open."));
+        // By name alone, two images called the same in different folders cannot
+        // be told apart: the first keeps the name.
+        QHash<QString, QString> fullNames;
+        int clashes = 0;
+        for (int i = 0; i < count(); ++i) {
+            const QString full = QDir::cleanPath(m_images[i].name).toLower();
+            const QString base = full.section(QLatin1Char('/'), -1);
+            const auto known = fullNames.constFind(base);
+            if (known != fullNames.constEnd() && known.value() != full) {
+                ++clashes;
+                continue;
+            }
+            fullNames.insert(base, full);
+            m_paths[i] = m_images[i].name.section(QLatin1Char('/'), -1);
+            m_images[i].content.setImageSize(m_images[i].declaredSize);
+        }
+        if (clashes > 0) {
+            m_report->warn(QStringLiteral("%1 image(s) share a file name with another image in a "
+                                          "different folder and were skipped.").arg(clashes));
+        }
+    } else if (!checkSizes()) {
+        m_report->fail(QStringLiteral("Cancelled."));
+        return false;
+    }
+
+    // One folder that holds every image, and the images relative to it.
+    QStringList used;
+    for (const QString &path : std::as_const(m_paths)) {
+        if (!path.isEmpty())
+            used.append(path);
+    }
+    const QString common = DatasetPath::commonFolder(used);
+    if (anyFound)
+        m_out->imageDirectory = m_scan->absolute(common);
+    const int prefix = common.isEmpty() ? 0 : int(common.size()) + 1;
+
+    QSet<QString> listed;
+    QHash<QString, DatasetPart> parts;
+    QSet<int> partsSeen;
+    for (int i = 0; i < count(); ++i) {
+        const QString &path = m_paths.at(i);
+        Image &image = m_images[i];
+        if (path.isEmpty()) {
+            ++m_out->missingImages;
+            m_report->skipped += int(image.content.shapes().size());
+            continue;
+        }
+        const QString key = path.mid(prefix);
+        if (!listed.contains(key)) {
+            listed.insert(key);
+            m_out->imageFileNames.append(key);
+        }
+
+        std::optional<DatasetPart> part = image.part;
+        if (!part)
+            part = DatasetPath::partOf(image.labelFile);
+        if (!part)
+            part = DatasetPath::partOf(DatasetPath::folderOf(path));
+        if (part) {
+            parts.insert(key, *part);
+            partsSeen.insert(int(*part));
+        }
+
+        if (image.content.hasContent() || image.content.boxesComplete()) {
+            FrameAnnotations &frame = m_out->byFileName[key];
+            if (!frame.hasContent()) {
+                frame = image.content;
+            } else {
+                // The same image in two label files: both sets of labels.
+                for (const AnnoShape &shape : image.content.shapes())
+                    frame.addShape(shape);
+                frame.setImageClasses(frame.imageClasses() + image.content.imageClasses());
+                frame.setTexts(frame.texts() + image.content.texts());
+            }
+        }
+        for (int track : std::as_const(image.tracksLeave))
+            m_out->tracksLeave.append({key, track});
+    }
+    if (m_takeUnlabelled && anyFound) {
+        QHash<QString, int> folders;   // with the labelled images in each
+        for (const QString &path : std::as_const(used))
+            ++folders[DatasetPath::folderOf(path)];
+        // Listed afresh in the folders' order, so that neighbours stay neighbours.
+        QStringList ordered;
+        int unlabelled = 0;
+        int leftOut = 0;
+        for (auto it = m_scan->images().constBegin(); it != m_scan->images().constEnd(); ++it) {
+            if (!folders.contains(it.key()))
+                continue;
+            // Labels for a few images of a large pool are a dataset of those few.
+            if (folders.value(it.key()) * 2 < it->size()) {
+                for (const QString &name : it.value()) {
+                    const QString key = DatasetPath::join(it.key(), name).mid(prefix);
+                    if (listed.contains(key))
+                        ordered.append(key);
+                    else
+                        ++leftOut;
+                }
+                continue;
+            }
+            const std::optional<DatasetPart> part = DatasetPath::partOf(it.key());
+            for (const QString &name : it.value()) {
+                const QString key = DatasetPath::join(it.key(), name).mid(prefix);
+                ordered.append(key);
+                if (listed.contains(key))
+                    continue;
+                ++unlabelled;
+                if (part) {
+                    parts.insert(key, *part);
+                    partsSeen.insert(int(*part));
+                }
+            }
+        }
+        m_out->imageFileNames = ordered;
+        if (unlabelled > 0)
+            m_report->warn(QStringLiteral("%1 image(s) have no label file.").arg(unlabelled));
+        if (leftOut > 0) {
+            m_report->warn(QStringLiteral("%1 image(s) in the same folders have no labels and were left "
+                                          "out, as most of the images there have none.").arg(leftOut));
+        }
+    }
+
+    // One part alone is a folder name, not a division: someone who opens only
+    // the val folder does not mean to train on nothing.
+    if (partsSeen.size() > 1)
+        m_out->parts = parts;
+
+    for (const FrameAnnotations &frame : std::as_const(m_out->byFileName))
+        m_report->shapes += int(frame.shapes().size());
+    m_report->frames = int(m_out->byFileName.size());
+    if (m_out->missingImages > 0 && !m_scan->isPartial()) {
+        m_report->warn(QStringLiteral("%1 labelled image(s) are not in this folder and were left "
+                                      "out.").arg(m_out->missingImages));
+    }
+    m_report->ok = true;
+    return true;
+}
+
+namespace DatasetReading {
+
+bool addOutline(FrameAnnotations *frame, const QVector<QPointF> &points, int labelId,
+                int *boxesFromPolygons, const QVariantMap &attributes, double tolerance)
+{
+    if (points.size() < 3)
+        return false;
+    AnnoShape shape;
+    if (const std::optional<QRectF> box = AnnoShape::rectFromCorners(points, tolerance)) {
+        shape = AnnoShape::makeRect(*box, labelId);
+        if (boxesFromPolygons)
+            ++*boxesFromPolygons;
+    } else {
+        shape = AnnoShape::makePolygon(points, labelId);
+    }
+    if (!attributes.isEmpty())
+        shape.setAttributes(attributes);
+    frame->addShape(shape);
+    return true;
+}
+
+std::optional<QVector<LabelFile>> readAll(const ImportOptions &options, const QStringList &folders,
+                                          const QString &extension, IoReport *report)
+{
+    const FolderScan &scan = *options.scan;
+    QVector<LabelFile> files;
+    const QMap<QString, QStringList> names = scan.files(extension);
+    for (const QString &folder : folders) {
+        for (const QString &name : names.value(folder))
+            files.append({folder, name, {}, false});
+    }
+    LabelFile *data = files.data();
+    const bool finished = parallelFor(int(files.size()), [&scan, data](int i) {
+        QFile file(scan.absolute(DatasetPath::join(data[i].folder, data[i].name)));
+        if (file.open(QIODevice::ReadOnly)) {
+            data[i].text = file.readAll();
+            data[i].read = true;
+        }
+    }, options.progress);
+    if (!finished) {
+        report->fail(QStringLiteral("Cancelled."));
+        return std::nullopt;
+    }
+    int unreadable = 0;
+    for (const LabelFile &file : std::as_const(files))
+        unreadable += file.read ? 0 : 1;
+    if (unreadable > 0)
+        report->warn(QStringLiteral("%1 label file(s) could not be read.").arg(unreadable));
+    return files;
+}
+
+SingleFiles singleFiles(const ImportOptions &options, const FolderScan &scan)
+{
+    SingleFiles files;
+    if (options.scan) {
+        files.relative = options.source.files;
+        for (const QString &file : options.source.files)
+            files.absolute.append(scan.absolute(file));
+    } else {
+        files.relative = {QDir(scan.root()).relativeFilePath(options.path)};
+        files.absolute = {options.path};
+    }
+    return files;
+}
+
+std::optional<ImportOptions> withDetectedSource(const ImportOptions &options,
+                                                const IDatasetFormat &format, IoReport *report)
+{
+    if (options.scan)
+        return options;
+    ImportOptions reading = options;
+    const QFileInfo info(options.path);
+    const std::shared_ptr<FolderScan> scan =
+        FolderScan::read(info.isDir() ? options.path : info.absolutePath(), options.progress);
+    if (!scan) {
+        report->fail(QStringLiteral("Cancelled."));
+        return std::nullopt;
+    }
+    const QVector<DatasetSource> found = format.detect(*scan);
+    if (found.isEmpty()) {
+        report->fail(QStringLiteral("No %1 labels were found in %2.")
+                         .arg(format.displayName(), QDir::toNativeSeparators(scan->root())));
+        return std::nullopt;
+    }
+    reading.scan = scan;
+    reading.source = found.first();
+    return reading;
+}
+
+int imageClass(ImportedDataset *out, const QString &name)
+{
+    return out->imageClasses.schema.ensureClass(name.trimmed());
+}
+
+} // namespace DatasetReading
