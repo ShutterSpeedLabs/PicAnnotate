@@ -90,6 +90,8 @@
 #include <QJsonDocument>
 #include <QSignalSpy>
 #include <QTableView>
+#include <QWindow>
+#include <QAbstractItemView>
 #include <QListWidget>
 #include <QListView>
 #include <QLineEdit>
@@ -1030,7 +1032,8 @@ int main(int argc, char **argv)
         testFields(w, data.path());
         testReview(w, data.path());
         testFindingWindows(w, data.path());
-        testAgentFinds(w, data.path());
+        if (!app.arguments().contains(QStringLiteral("quick")))
+            testAgentFinds(w, data.path());
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
     }

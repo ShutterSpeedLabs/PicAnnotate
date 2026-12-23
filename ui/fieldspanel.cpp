@@ -63,11 +63,27 @@ QWidget *FieldsPanel::editorFor(const ClassField &field)
 
 void FieldsPanel::setShapes(const LabelClass *label, const QVector<AnnoShape> &shapes)
 {
-    const QVector<ClassField> fields = label && !shapes.isEmpty() ? label->fields : QVector<ClassField>();
+    if (!label || shapes.isEmpty() || label->fields.isEmpty()) {
+        // Only out of sight: every edit takes the selection away for a moment.
+        hide();
+        return;
+    }
+    const QVector<ClassField> fields = label->fields;
     m_filling = true;
     if (fields != m_fields) {
-        while (m_form->rowCount() > 1)
-            m_form->removeRow(1);
+        // Not deleted at once, as removeRow() does it: the editor whose value was just
+        // changed is still telling so, and the change can bring us here.
+        while (m_form->rowCount() > 1) {
+            const QFormLayout::TakeRowResult row = m_form->takeRow(1);
+            for (QLayoutItem *item : {row.labelItem, row.fieldItem}) {
+                if (item && item->widget()) {
+                    item->widget()->hide();
+                    item->widget()->setObjectName(QString());   // its successor has the name now
+                    item->widget()->deleteLater();
+                }
+                delete item;
+            }
+        }
         m_editors.clear();
         m_fields = fields;
         for (const ClassField &field : fields) {
@@ -78,11 +94,9 @@ void FieldsPanel::setShapes(const LabelClass *label, const QVector<AnnoShape> &s
     for (int i = 0; i < m_fields.size(); ++i)
         fill(m_editors.at(i), m_fields.at(i), shapes);
     m_filling = false;
-    if (!fields.isEmpty()) {
-        m_title->setText(shapes.size() == 1 ? tr("Fields of this %1").arg(label->name)
-                                            : tr("Fields of %1 shapes: %2").arg(shapes.size()).arg(label->name));
-    }
-    setVisible(!fields.isEmpty());
+    m_title->setText(shapes.size() == 1 ? tr("Fields of this %1").arg(label->name)
+                                        : tr("Fields of %1 shapes: %2").arg(shapes.size()).arg(label->name));
+    show();
 }
 
 void FieldsPanel::fill(QWidget *editor, const ClassField &field, const QVector<AnnoShape> &shapes)

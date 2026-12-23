@@ -109,6 +109,33 @@ static void testFields(PicAnnotate &w, const QString &tmp)
     CHECK(w.project.tracks().track(track)->keyframeCount() == 2);
     CHECK(w.project.tracks().track(track)->shapeAt(0)->attributes().value("colour") == "red"
           && w.project.tracks().track(track)->shapeAt(4)->attributes().value("colour") == "red");
+    // The same through the panel, as a user does it: the program crashed there once.
+    w.ui->graphicsView->selectShapes({0});
+    CHECK(!w.fieldsPanel->isHidden());
+    choose("colour", 2);
+    CHECK(w.project.tracks().track(track)->shapeAt(4)->attributes().value("colour") == "blue");
+    CHECK(w.ui->graphicsView->selectedShapeIndices() == QVector<int>{0} && !w.fieldsPanel->isHidden() && box("colour")->currentIndex() == 2);
+    // With the list open and real keys: they go to the list's own window, which must not be
+    // deleted while it is still busy with them.
+    for (int round = 0; round < 3; ++round) {
+        w.ui->graphicsView->selectShapes({0});
+        QComboBox *open = box("colour");
+        const QString before = open->currentText();
+        open->showPopup();
+        QApplication::processEvents();
+        QWindow *list = open->view()->window()->windowHandle();
+        CHECK(list);
+        QTest::keyClick(list, before == "blue" ? Qt::Key_Up : Qt::Key_Down);
+        QTest::keyClick(list, Qt::Key_Return);
+        QTest::qWait(30);
+        CHECK(box("colour") && box("colour")->currentText() != before && !box("colour")->currentText().isEmpty());
+    }
+    write("plate", "T 1");
+    CHECK(w.project.tracks().track(track)->shapeAt(0)->attributes().value("plate") == "T 1");
+    action(w, "actionReview")->trigger();
+    QApplication::processEvents();
+    action(w, "actionReview")->trigger();
+    w.onFrameRequested(2);
     w.setShapeField(2, {0}, "braking", true);
     CHECK(w.project.tracks().track(track)->keyframeCount() == 3);
     CHECK(!w.project.tracks().track(track)->shapeAt(1)->attributes().contains("braking")
