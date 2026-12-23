@@ -1,0 +1,49 @@
+# SAM 3 needs more memory than a laptop has to spare, so what the app does with it is
+# tried here. The model is Meta's, under the SAM License; nothing of it is stored in the
+# repository, and nothing of it is passed on from here.
+name: Heavy models
+
+on:
+  push:
+    branches: ["feat/**"]
+    paths: ["tests/heavy/**", "ai/sam3*", ".github/workflows/heavy-models.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: heavy-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      matrix:
+        which: [light, full]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -q onnxruntime==1.23.2 numpy pillow
+      - name: The model
+        run: |
+          mkdir -p sam3 && cd sam3
+          get() { curl -sSfL --retry 3 -O "https://huggingface.co/$1"; }
+          get openai/clip-vit-base-patch32/resolve/main/vocab.json
+          if [ "${{ matrix.which }}" = light ]; then
+            from=danilobukvic/sam3-text-onnx/resolve/fe8f8e123bfa42d4e57d14fa2f4928a4c60f4665
+            for f in vision_encoder_int4.onnx vision_encoder_int4.onnx.data text_encoder_int4.onnx text_encoder_int4.onnx.data decoder_int4.onnx; do get "$from/$f"; done
+          else
+            from=wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461
+            for f in vision_fp16.onnx vision_fp16.onnx.data text_fp16.onnx text_fp16.onnx.data detector.onnx detector.onnx.data; do get "$from/$f"; done
+          fi
+          ls -la
+          # A photograph of two cats that half the world tests with (COCO, 39769).
+          curl -sSfL -o ../cats.jpg http://images.cocodataset.org/val2017/000000039769.jpg
+      - name: What it answers
+        run: python tests/heavy/sam3_look.py ${{ matrix.which }} sam3 cats.jpg "cat,remote control,blanket,elephant"

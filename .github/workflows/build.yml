@@ -9,7 +9,7 @@ on:
   push:
     branches: [master, "feat/**"]
     tags: ["v*"]
-    paths-ignore: ["docs/**", "*.md"]
+    paths-ignore: ["docs/**", "*.md", "tests/heavy/**", ".github/workflows/heavy-models.yml"]
   pull_request:
   workflow_dispatch:
 
