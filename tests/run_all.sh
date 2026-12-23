@@ -95,8 +95,8 @@ start() {
 }
 
 scripts() {
-    local python="${PYTHON:-}"
-    [ -n "$python" ] || for p in "$(dirname "$PROJECT")/PicAnnotate-models/venv/Scripts/python.exe" python3 python; do
+    local python=
+    for p in "${PYTHON:-python3}" "$(dirname "$PROJECT")/PicAnnotate-models/venv/Scripts/python.exe" python3 python; do
         "$p" -c 'import numpy, PIL, torch, jinja2' 2>/dev/null && { python="$p"; break; }
     done
     if [ -z "$python" ]; then

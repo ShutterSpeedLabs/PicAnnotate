@@ -195,6 +195,7 @@ HEADERS += \
     $$PWD/core/labelclass.h \
     $$PWD/core/labelschema.h \
     $$PWD/core/mediatexts.h \
+    $$PWD/core/naturalorder.h \
     $$PWD/core/project.h \
     $$PWD/core/questionwordings.h \
     $$PWD/core/skeletontemplate.h \

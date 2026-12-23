@@ -1,7 +1,8 @@
 #include "imagefoldersource.h"
+
+#include "naturalorder.h"
 #include "fileio.h"
 
-#include <QCollator>
 #include <QFileInfo>
 #include <QHash>
 #include <QImageReader>
@@ -27,16 +28,7 @@ QStringList ImageFolderSource::listFolder(const QString &path)
     dir.setNameFilters(supportedNameFilters());
     QStringList files = dir.entryList(QDir::Files, QDir::NoSort);
 
-    // Numeric-aware, case-insensitive: frame_2 before frame_10, as a file
-    // manager would show them. Ties fall back to the raw name so the order is
-    // total and stable across runs.
-    QCollator collator;
-    collator.setNumericMode(true);
-    collator.setCaseSensitivity(Qt::CaseInsensitive);
-    std::sort(files.begin(), files.end(), [&collator](const QString &a, const QString &b) {
-        const int order = collator.compare(a, b);
-        return order != 0 ? order < 0 : a < b;
-    });
+    NaturalOrder::sort(&files);
     return files;
 }
 

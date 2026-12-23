@@ -9,6 +9,7 @@
 #include "io/splitplanner.h"
 #include "ai/onnxmetadata.h"
 #include "io/cocorle.h"
+#include "core/naturalorder.h"
 #include "io/yoloformat.h"
 
 #include <QCoreApplication>
@@ -71,6 +72,17 @@ static bool hasRectOn(const Project &p, const QString &file, const QRectF &rect)
 static void testNaturalOrderAndNameMapping(const QString &root)
 {
     std::printf("-- natural order, name mapping, orphans, relink\n");
+    // The same on every system and in every language.
+    QStringList names{"b.png", "a10.png", "A2.png", "a1.png", "a-1.png", "a01.png", "a.png", "a1b.png", "a_1.png", "Z.png",
+                      "a99999999999999999999999.png", "a100000000000000000000000.png"};
+    const QStringList wanted{"a-1.png", "a.png", "a_1.png", "a01.png", "a1.png", "a1b.png", "A2.png", "a10.png",
+                             "a99999999999999999999999.png", "a100000000000000000000000.png", "b.png", "Z.png"};
+    for (int turn = 0; turn < 12; ++turn) {
+        std::rotate(names.begin(), names.begin() + 5, names.end());
+        QStringList sorted = names;
+        NaturalOrder::sort(&sorted);
+        CHECK(sorted == wanted);
+    }
     const QString images = root + "/images";
     QDir().mkpath(images);
     for (const char *n : {"a1.png", "a2.png", "a10.png"})

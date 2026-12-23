@@ -1,8 +1,8 @@
 #include "folderscan.h"
 
+#include "../core/naturalorder.h"
 #include "../core/imagefoldersource.h"
 
-#include <QCollator>
 #include <QDir>
 #include <QDirIterator>
 #include <QFile>
@@ -162,13 +162,7 @@ JsonKind kindOf(const JsonShape &shape)
 
 QStringList naturallySorted(QStringList names)
 {
-    QCollator collator;
-    collator.setNumericMode(true);
-    collator.setCaseSensitivity(Qt::CaseInsensitive);
-    std::sort(names.begin(), names.end(), [&](const QString &a, const QString &b) {
-        const int order = collator.compare(a, b);
-        return order != 0 ? order < 0 : a < b;
-    });
+    NaturalOrder::sort(&names);
     return names;
 }
 
