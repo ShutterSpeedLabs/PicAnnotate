@@ -55,6 +55,20 @@ track but never start one, so an object that is half hidden keeps its track.
   into the same track within a second.
 - Objects that have a track already are left out: run it again after correcting some.
 
+How good it is depends on what the detector sees. Measured on four of FLIR's street videos
+(the first 60 frames of each) against FLIR's own tracks of people and vehicles, with the
+smallest detector, D-FINE S:
+
+| Video | FLIR's tracks | Tracks found | FLIR's boxes found | Boxes that FLIR does not have | Changes to another object |
+|---|---|---|---|---|---|
+| `FkqC...` | 7 | 6 | 58% of 420 | 74 | 0 |
+| `RMxN...` | 30 | 27 | 71% of 1,309 | 324 | 25 |
+| `dvZB...`, against the sun | 11 | 1 | 2% of 490 | 0 | 0 |
+| `YnfP...`, glare at night | 1 | 2 | 0% of 60 | 87 | 0 |
+
+So it is a first pass that wants checking, and on hard videos it finds next to nothing. The
+larger detectors have not been measured.
+
 ## Detectors
 
 | | Licence | Size |
