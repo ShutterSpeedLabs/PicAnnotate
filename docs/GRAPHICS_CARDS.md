@@ -121,5 +121,9 @@ qmake PicAnnotate.pro ONNXRUNTIME_DIR=../PicAnnotate-deps/onnxruntime ONNXRUNTIM
 - The processor on Windows, on Ubuntu 22.04 and on macOS 26 with an Apple chip (GitHub's
   computers). All tests pass there, and the installers are made there.
 
-**Not yet:** NVIDIA, AMD, Intel Arc and Apple graphics, CUDA, and Linux and Mac outside
+- Metal, on GitHub's virtual M1 chip: the processor's results, 5 times as fast.
+- Vulkan on Linux, on GitHub without a card, where the processor plays the card: the right
+  results. That is very slow and says nothing about speed.
+
+**Not yet:** real NVIDIA, AMD, Intel Arc and Apple graphics, CUDA, and Linux and Mac outside
 GitHub's computers. Nobody has installed the program from its installers yet.
