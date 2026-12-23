@@ -89,6 +89,10 @@ public:
     // faster maths, which moves results by far less than that; wrong results are
     // off by about the whole range.
     static bool sameResults(const QVector<Tensor> &a, const QVector<Tensor> &b);
+    // The same for detectors that give a list of candidates, `logits` [1, N, classes] and
+    // `boxes` [1, N, 4]: their order hangs on the last digits of scores that are nearly
+    // equal, so it is what they found that has to agree and not the order.
+    static bool sameObjects(const Tensor &logitsA, const Tensor &boxesA, const Tensor &logitsB, const Tensor &boxesB);
 
     // Number of threads used for CPU inference. 0 lets ORT decide. Set before
     // load(); changing it afterwards has no effect until the next load.

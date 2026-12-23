@@ -431,6 +431,69 @@ bool OnnxSession::sameResults(const QVector<Tensor> &a, const QVector<Tensor> &b
     return true;
 }
 
+bool OnnxSession::sameObjects(const Tensor &logitsA, const Tensor &boxesA, const Tensor &logitsB, const Tensor &boxesB)
+{
+    if (logitsA.rank() != 3 || logitsA.shape != logitsB.shape || boxesA.shape != boxesB.shape || boxesA.rank() != 3
+        || boxesA.dim(1) != logitsA.dim(1) || boxesA.dim(2) != 4 || !logitsA.isValid() || !logitsB.isValid()
+        || !boxesA.isValid() || !boxesB.isValid())
+        return false;
+    const int count = int(logitsA.dim(1)), classes = int(logitsA.dim(2));
+    const auto chance = [](float logit) { return 1.0f / (1.0f + std::exp(-logit)); };   // 0 for minus infinity
+    // The surest candidates of one side, the surest first.
+    struct Candidate { int index; float score; };
+    const auto surest = [&](const Tensor &logits) {
+        std::vector<Candidate> all;
+        for (int i = 0; i < count; ++i) {
+            const float *row = logits.f32.data() + size_t(i) * classes;
+            float best = 0.0f;
+            for (int c = 0; c < classes; ++c) {
+                const float score = chance(row[c]);
+                if (std::isnan(score))
+                    return std::vector<Candidate>();
+                best = std::max(best, score);
+            }
+            all.push_back({i, best});
+        }
+        std::sort(all.begin(), all.end(), [](const Candidate &x, const Candidate &y) { return x.score > y.score; });
+        return all;
+    };
+    const std::vector<Candidate> a = surest(logitsA), b = surest(logitsB);
+    if (a.empty() || b.empty())
+        return false;   // something was not a number
+    // Whether the other side has the same thing in the same place, wherever in its list.
+    const auto isThere = [&](int one, const Tensor &logits, const Tensor &boxes, const Tensor &otherLogits, const Tensor &otherBoxes) {
+        const float *row = logits.f32.data() + size_t(one) * classes, *box = boxes.f32.data() + size_t(one) * 4;
+        for (int i = 0; i < count; ++i) {
+            const float *otherRow = otherLogits.f32.data() + size_t(i) * classes, *otherBox = otherBoxes.f32.data() + size_t(i) * 4;
+            bool same = true;
+            for (int k = 0; same && k < 4; ++k)
+                same = std::fabs(box[k] - otherBox[k]) <= 0.02f;      // parts of the image
+            for (int c = 0; same && c < classes; ++c)
+                same = std::fabs(chance(row[c]) - chance(otherRow[c])) <= 0.1f;
+            if (same)
+                return true;
+        }
+        return false;
+    };
+    // All that a user would see, or the five surest where there is nothing to see. One of
+    // ten may differ: a candidate at the edge of the list can fall off it.
+    const auto agrees = [&](const std::vector<Candidate> &list, const Tensor &logits, const Tensor &boxes, const Tensor &otherLogits,
+                            const Tensor &otherBoxes) {
+        int looked = 0, missing = 0;
+        for (const Candidate &one : list) {
+            if (looked >= 100 || (looked >= 5 && one.score < 0.3f))
+                break;
+            ++looked;
+            const bool there = isThere(one.index, logits, boxes, otherLogits, otherBoxes);
+            if (!there && looked == 1 && one.score >= 0.3f)
+                return false;   // the surest of all has to be there
+            missing += there ? 0 : 1;
+        }
+        return missing <= std::max(1, looked / 10);
+    };
+    return agrees(a, logitsA, boxesA, logitsB, boxesB) && agrees(b, logitsB, boxesB, logitsA, boxesA);
+}
+
 OnnxSession::OnnxSession()
     : d(std::make_unique<Private>())
 {
@@ -719,7 +782,11 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
             *error = gpuError;
         return false;
     }
-    if (gpuOk && sameResults(gpu, reference)) {
+    const QStringList names = wantedOutputs.isEmpty() ? d->outputNames : wantedOutputs;
+    const int logits = int(names.indexOf(QLatin1String("logits"))), boxes = int(names.indexOf(QLatin1String("pred_boxes")));
+    const bool findsObjects = names.size() == 2 && logits >= 0 && boxes >= 0 && gpu.size() == 2 && reference.size() == 2;
+    if (gpuOk && (findsObjects ? sameObjects(gpu.at(logits), gpu.at(boxes), reference.at(logits), reference.at(boxes))
+                               : sameResults(gpu, reference))) {
         *outputs = std::move(gpu);
         return true;
     }

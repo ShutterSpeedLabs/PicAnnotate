@@ -195,6 +195,43 @@ static void testSameResults()
     CHECK(!OnnxSession::sameResults(one({1, 2, kNone}), one({1, 2, 0})) && !OnnxSession::sameResults(one({1, 2, 0}), one({1, 2, kNone})));
     CHECK(!OnnxSession::sameResults(one({1, std::numeric_limits<float>::quiet_NaN()}), one({1, 2})));
     CHECK(!OnnxSession::sameResults({Tensor::fromInt64s({1}, {3})}, {Tensor::fromInt64s({1}, {4})}));
+
+    // Lists of candidates: another order is the same, another place or class is not.
+    std::mt19937 random(3);
+    std::uniform_real_distribution<float> number(0.1f, 0.9f);
+    constexpr int kCount = 40, kClasses = 6;
+    std::vector<float> logits, boxes;
+    for (int i = 0; i < kCount; ++i) {
+        for (int c = 0; c < kClasses; ++c)
+            logits.push_back(c == 5 ? kNone : i < 8 && c == i % 5 ? 2.0f + 0.001f * float(i % 2) : -4.0f);
+        for (int k = 0; k < 4; ++k)
+            boxes.push_back(number(random));
+    }
+    const auto as = [&](const std::vector<float> &l, const std::vector<float> &b) {
+        return OnnxSession::sameObjects(Tensor::fromFloats({1, kCount, kClasses}, logits), Tensor::fromFloats({1, kCount, 4}, boxes),
+                                        Tensor::fromFloats({1, kCount, kClasses}, l), Tensor::fromFloats({1, kCount, 4}, b));
+    };
+    CHECK(as(logits, boxes));
+    std::vector<float> swappedLogits = logits, swappedBoxes = boxes;
+    for (int i = 0; i + 1 < kCount; i += 2) {
+        std::swap_ranges(swappedLogits.begin() + i * kClasses, swappedLogits.begin() + (i + 1) * kClasses, swappedLogits.begin() + (i + 1) * kClasses);
+        std::swap_ranges(swappedBoxes.begin() + i * 4, swappedBoxes.begin() + (i + 1) * 4, swappedBoxes.begin() + (i + 1) * 4);
+    }
+    CHECK(as(swappedLogits, swappedBoxes));
+    CHECK(!OnnxSession::sameResults({Tensor::fromFloats({1, kCount, 4}, boxes)}, {Tensor::fromFloats({1, kCount, 4}, swappedBoxes)}));
+    std::vector<float> moved = boxes;
+    for (float &value : moved)
+        value += 0.05f;
+    CHECK(!as(logits, moved));
+    std::vector<float> otherClass = logits;
+    for (int i = 0; i < 8; ++i)
+        std::swap(otherClass[size_t(i * kClasses + i % 5)], otherClass[size_t(i * kClasses + (i + 1) % 5)]);
+    CHECK(!as(otherClass, boxes));
+    std::vector<float> unsure(logits.size(), -5.0f);
+    CHECK(!as(unsure, boxes));
+    std::vector<float> broken = logits;
+    broken[3] = std::numeric_limits<float>::quiet_NaN();
+    CHECK(!as(broken, boxes));
 }
 
 static void testSam2(ExecutionProvider provider = ExecutionProvider::Cpu)
@@ -651,7 +688,7 @@ static void testFlirTracks()
     for (const QJsonValue &c : coco["categories"].toArray())
         names.insert(c["id"].toInt(), c["name"].toString());
     ModelManager::instance().use(detectorHere());
-    for (const char *video : {"FkqCGijjAKpABetZZ", "dvZBYnphN2BwdMKBc"}) {
+    for (const char *video : {"FkqCGijjAKpABetZZ", "YnfPeH8i2uBWmsSd2", "RMxN6a4CcCeLGu4tA"}) {
         QMap<QString, int> images;   // sorted by name, which is by time
         for (const QJsonValue &i : coco["images"].toArray()) {
             if (i["file_name"].toString().contains(video))
