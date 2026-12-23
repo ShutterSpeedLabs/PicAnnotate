@@ -156,6 +156,8 @@ jobs:
           else
             export LD_LIBRARY_PATH="$QT_DIR/lib:$OPENCV_DIR/lib"
           fi
+          # All mistakes at once, not only the first.
+          export MAKEFLAGS=-k
           bash tests/run_all.sh
       - name: What the failed tests said
         if: failure()

@@ -293,6 +293,10 @@ FORMS += \
 
 win32: LIBS += -ldwmapi
 
+# Qt 6.11.0 uses an instruction of Apple's chips whose header it does not include, which
+# compilers since Xcode 26 no longer forgive.
+macx: QMAKE_CXXFLAGS += -include arm_acle.h
+
 win32-g++ {
     # MinGW cannot link the MSVC OpenCV below (different C++ ABI); it needs an
     # OpenCV built with the same compiler. docs/BUILDING_MINGW.md shows how to
