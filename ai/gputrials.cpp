@@ -85,6 +85,8 @@ Tensor sampleInput(const QString &name, const QVector<qint64> &declared)
 // there, which takes seconds.
 constexpr double kClearlyFaster = 1.25;
 constexpr int kRounds = 5;
+// So much slower, and further rounds cannot change the answer: they only take time.
+constexpr double kHopelesslySlower = 4.0;
 
 // One run in milliseconds; below zero with `error` set when it failed.
 double timed(OnnxSession &session, const QVector<NamedTensor> &inputs, QString *error)
@@ -271,6 +273,15 @@ int GpuTrials::run(ExecutionProvider provider)
         return 0;
     };
 
+    // What it is doing, for whoever runs this by hand: a trial that is cut off then shows
+    // where. The answer alone goes to the standard output.
+    QElapsedTimer sinceStart;
+    sinceStart.start();
+    const auto progress = [&sinceStart](const QString &id, const QString &what) {
+        std::fprintf(stderr, "%7.1f s  %s: %s\n", double(sinceStart.elapsed()) / 1000.0, qPrintable(id), qPrintable(what));
+        std::fflush(stderr);
+    };
+
     double processor = 0.0, card = 0.0;
     int tried = 0;
     // From small to large, so that a bad driver is found out early.
@@ -285,6 +296,7 @@ int GpuTrials::run(ExecutionProvider provider)
         OnnxSession onCard, onProcessor;
         if (!onProcessor.load(path, ExecutionProvider::Cpu, &error))
             continue;   // the model's fault, not the card's
+        progress(id, QStringLiteral("loading it onto the card"));
         if (!onCard.load(path, provider, &error))
             return tell(error);
         if (onCard.activeProvider() != provider)
@@ -296,6 +308,7 @@ int GpuTrials::run(ExecutionProvider provider)
             inputs.append({names.at(i), sampleInput(names.at(i), shapes.at(i))});
         if (timed(onProcessor, inputs, &error) < 0.0)
             continue;
+        progress(id, QStringLiteral("first run on the card"));
         // The first run on the card is compared with the processor's.
         if (timed(onCard, inputs, &error) < 0.0)
             return tell(error);
@@ -311,7 +324,11 @@ int GpuTrials::run(ExecutionProvider provider)
                 return tell(error);
             bestOnProcessor = round == 0 ? a : std::min(bestOnProcessor, a);
             bestOnCard = round == 0 ? b : std::min(bestOnCard, b);
+            if (round > 0 && bestOnCard > kHopelesslySlower * bestOnProcessor)
+                break;
         }
+        progress(id, QStringLiteral("%1 ms on the card, %2 ms on the processor")
+                         .arg(bestOnCard, 0, 'f', 1).arg(bestOnProcessor, 0, 'f', 1));
         processor += bestOnProcessor;
         card += bestOnCard;
         ++tried;

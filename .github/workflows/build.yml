@@ -204,6 +204,7 @@ jobs:
       # Not a real card, but the real way to one: Metal on a virtual Apple chip, Vulkan
       # worked out by the processor. Only to be read: it says little about speed.
       - name: The part for graphics cards, where there is something like one
+        id: card
         continue-on-error: true
         timeout-minutes: 8
         run: |
@@ -218,6 +219,11 @@ jobs:
           # ONNX Runtime would keep what it wants to report in a file of this name.
           stored="$(find "$HOME" -name 'onnxruntime.db*' -newer "$RUNNER_TEMP/before" 2> /dev/null || true)"
           echo "usage data stored: ${stored:-none}"
+
+      # A step that may fail is shown as passed, also when it was cut off after its 8 minutes.
+      - name: That part was not tried to its end
+        if: steps.card.outcome != 'success'
+        run: echo "::warning title=Graphics cards, $RUNNER_OS::The trial of the part for graphics cards failed or was cut off. See the step before this one."
 
       # 1 GB from Microsoft and NVIDIA, as "Get CUDA" in Preferences fetches it. There is no
       # card here, and the program has to find out just that: everything else is there.
