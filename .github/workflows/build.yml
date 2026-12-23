@@ -190,6 +190,20 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+      # Not a real card, but the real way to one: Metal on a virtual Apple chip, Vulkan
+      # worked out by the processor. Only to be read: it says little about speed.
+      - name: The part for graphics cards, where there is something like one
+        continue-on-error: true
+        timeout-minutes: 8
+        run: |
+          case "$RUNNER_OS" in
+            Windows) program=build/package/release/PicAnnotate.exe ;;
+            macOS) program=build/package/PicAnnotate.app/Contents/MacOS/PicAnnotate ;;
+            *) sudo apt-get install -y -q mesa-vulkan-drivers > /dev/null
+               program=build/package/AppDir/usr/bin/PicAnnotate ;;
+          esac
+          "$program" --try-gpu webgpu
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build

@@ -111,7 +111,8 @@ qmake PicAnnotate.pro ONNXRUNTIME_DIR=../PicAnnotate-deps/onnxruntime ONNXRUNTIM
 - Windows with Intel Iris Xe graphics (driver 32.0.101.7095 of November 2026): YOLO,
   MobileSAM and the text reader give the processor's results, about 1.3 times as fast (1.15
   to 1.5 in three trials on battery). The driver of May 2022 froze the screen with DirectML.
-- The processor on Windows and on Ubuntu 22.04 (GitHub's computers).
+- The processor on Windows, on Ubuntu 22.04 and on macOS 26 with an Apple chip (GitHub's
+  computers). All tests pass there, and the installers are made there.
 
 **Not yet:** NVIDIA, AMD, Intel Arc and Apple graphics, CUDA, and Linux and Mac outside
-GitHub's computers.
+GitHub's computers. Nobody has installed the program from its installers yet.

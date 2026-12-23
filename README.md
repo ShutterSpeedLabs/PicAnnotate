@@ -50,6 +50,25 @@ keyframes; and let models propose annotations for you to accept or correct.
 - **Safe with your work:** undo for every change, autosave with crash recovery,
   and a backup when an older project file is upgraded.
 
+## Installing
+
+The installers are made by [GitHub's builds](https://github.com/ShutterSpeedLabs/PicAnnotate/actions/workflows/build.yml):
+open the latest one with a green tick, and take your system's file from *Artifacts* at the
+bottom of the page (you must be signed in to GitHub).
+
+| System | File |
+|---|---|
+| Windows 10 and 11 | `PicAnnotate-...-windows-x64-setup.exe` |
+| Ubuntu 22.04 and later, Debian 12 and later | `picannotate_..._amd64.deb` |
+| Other Linux | `PicAnnotate-...-x86_64.AppImage`: make it executable and start it |
+| Mac with an Apple chip, macOS 14 and later | `PicAnnotate-...-mac-arm64.dmg` |
+
+They are not signed, so Windows and Mac warn the first time. Windows: *More info > Run
+anyway*. Mac: try to open it once, then *System Settings > Privacy & Security > Open Anyway*.
+
+The YOLO models are not included, because of their licence; add them in *AI > Model
+Manager* ([how](docs/AI_SETUP.md#3-exporting-the-models)).
+
 ## Building
 
 - [On Ubuntu](docs/WORKSTATION_UBUNTU.md), with or without a graphics card: one script
