@@ -133,19 +133,19 @@ Market direction in 2026: **SAM 3 concept prompts ("find all <text>" / "find all
 
 | ID | Feature | Seen in | Effort | Rec |
 |---|---|---|---|---|
-| F9 | **Embedding curation**: CLIP image tower (already loaded) or DINOv2 → similarity search ("find images like this"), near-duplicate removal, "most unique first" ordering for annotation priority. | FiftyOne, Encord, Labelbox | M | LATER |
+| F9 | **Embedding curation**: CLIP image tower (already loaded) or DINOv2 → similarity search ("find images like this"), near-duplicate removal, "most unique first" ordering for annotation priority. | FiftyOne, Encord, Labelbox | M | **DONE** 2026-12-23 ([how](FINDING_AND_REVIEW.md#similar-images)); near-duplicates are in the dataset check |
 | F10 | **Exemplar "find similar"**: draw one box, find all look-alikes (SAM 3 exemplars, or YOLOE visual prompt — AGPL). | T-Rex Label, Roboflow, Encord | M | LATER |
-| F11 | **SAM 2.1 video propagation**: mask/polygon tracked forward/backward with memory, re-prompt on drift. | CVAT, Label Studio, Supervisely | L | LATER |
-| F12 | **Raster mask layer**: brush/eraser/magic-wand, polygon union/subtract/simplify, ellipse/circle shape. | CVAT, X-AnyLabeling | M | LATER |
+| F11 | **SAM 2.1 video propagation**: mask/polygon tracked forward/backward with memory, re-prompt on drift. | CVAT, Label Studio, Supervisely | L | **DONE** 2026-12-23, also with EdgeTAM and SAM 3 ([how](FINDING_AND_REVIEW.md#follow-with-sam)) |
+| F12 | **Raster mask layer**: brush/eraser/magic-wand, polygon union/subtract/simplify, ellipse/circle shape. | CVAT, X-AnyLabeling | M | **DONE** 2026-12-23; what is painted is kept as polygons, by decision ([how](FINDING_AND_REVIEW.md#brush-eraser-and-magic-wand)) |
 | F13 | **Model zoo**: RF-DETR / D-FINE (Apache-2.0), YOLO26 NMS-free, YOLO pose/OBB/classify heads, tiled (SAHI) inference for small objects, "bring your own ONNX" YAML config. | X-AnyLabeling | M | LATER (D-FINE: done) |
-| F14 | **Model-vs-label disagreement view** (FP/FN/low-IoU "mistakenness" list) to find label errors. | FiftyOne, Encord | M | LATER |
-| F15 | **Persist predictions** in the project so a long batch run survives a restart. | Encord, Roboflow | S | LATER |
+| F14 | **Model-vs-label disagreement view** (FP/FN/low-IoU "mistakenness" list) to find label errors. | FiftyOne, Encord | M | **DONE** 2026-12-23 ([how](FINDING_AND_REVIEW.md#label-mistakes)) |
+| F15 | **Persist predictions** in the project so a long batch run survives a restart. | Encord, Roboflow | S | **DONE** 2026-12-23 ([how](FINDING_AND_REVIEW.md#predictions-stay)) |
 
 ### Tier 3 — optional / niche
 
 | ID | Feature | Rec |
 |---|---|---|
-| F16 | SAM 3 / 3.1 text-concept segmentation (best quality, but ~heavy on CPU and custom Meta licence — offer as optional download). | OPTIONAL |
+| F16 | SAM 3 / 3.1 text-concept segmentation (best quality, but ~heavy on CPU and custom Meta licence — offer as optional download). | **DONE** 2026-12-23 for finding by text, clicks and videos, as an optional download |
 | F17 | Florence-2 (MIT): captions, OCR, region proposals; PP-OCR for text annotation. | OPTIONAL |
 | F18 | Temporal events / frame-range classification for video. | OPTIONAL |
 | F19 | Two-annotator comparison: IoU matching, agreement score, confusion matrix. | OPTIONAL |

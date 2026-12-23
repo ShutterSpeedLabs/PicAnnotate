@@ -1,7 +1,7 @@
 #ifndef PREDICTIONSTORE_H
 #define PREDICTIONSTORE_H
 
-#include "prediction.h"
+#include "../core/prediction.h"
 
 #include <QList>
 #include <QMap>
@@ -15,8 +15,8 @@
 // stack. Once accepted they leave here and become annotations, which is the only
 // path by which a model can affect the saved project.
 //
-// Not persisted. A prediction that survives a restart would be indistinguishable
-// from work, and the model can always be re-run.
+// Kept in the project file, in a section of its own (ProjectPredictions), when the user's
+// settings say so: a run over ten thousand images takes a night.
 class PredictionStore : public QObject
 {
     Q_OBJECT
@@ -42,6 +42,18 @@ public:
     void clearFrame(int frame);
     void clearAll();
 
+    // `by` is AutoAnnotator::runKey(): the model and how it was asked.
+    void noteLookedAt(int frame, const QString &by);
+    QSet<int> lookedAt(const QString &by) const;
+
+    // What goes into the project file, and back from it. Cheap: the containers share.
+    ProjectPredictions everything() const { return {m_byFrame, m_lookedAt}; }
+    void restore(const ProjectPredictions &saved);
+
+    // Whether something changed since the project was opened or saved.
+    bool isModified() const { return m_modified; }
+    void setSaved();
+
     bool isEmpty() const { return m_byFrame.isEmpty(); }
     int totalCount() const;
     int visibleCount(int frame) const;
@@ -61,9 +73,17 @@ signals:
     // Everything went away at once — cheaper for listeners than one signal per
     // frame after a batch run over a long video.
     void storeCleared();
+    void storeRestored();
+
+    // Once, when the first thing changes after a save.
+    void modifiedChanged();
 
 private:
+    void markModified();
+
     QMap<int, QVector<Prediction>> m_byFrame;
+    QMap<QString, QSet<int>> m_lookedAt;
+    bool m_modified = false;
     double m_scoreThreshold = 0.25;
     int m_nextId = 0;
 };

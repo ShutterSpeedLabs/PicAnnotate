@@ -313,6 +313,12 @@ void FrameFilterProxy::setStatusFilter(StatusFilter filter)
     refilter();
 }
 
+void FrameFilterProxy::setListed(const QSet<int> &frames)
+{
+    m_listed = frames;
+    refilter();
+}
+
 void FrameFilterProxy::setClassFilter(int labelId)
 {
     m_classId = labelId;
@@ -379,6 +385,10 @@ bool FrameFilterProxy::filterAcceptsRow(int sourceRow, const QModelIndex &) cons
         break;
     case StatusFilter::TextToReview:
         if (!model->hasDraftText(sourceRow))
+            return false;
+        break;
+    case StatusFilter::Listed:
+        if (!m_listed.contains(sourceRow))
             return false;
         break;
     }
@@ -475,8 +485,32 @@ int FrameListPanel::frameAt(const QModelIndex &proxyIndex) const
     return m_proxy->mapToSource(proxyIndex).row();
 }
 
+void FrameListPanel::showOnly(const QList<int> &frames, const QString &title)
+{
+    m_proxy->setListed(QSet<int>(frames.cbegin(), frames.cend()));
+    const int listed = static_cast<int>(FrameFilterProxy::StatusFilter::Listed);
+    const QString text = tr("%1 (%2)").arg(title).arg(frames.size());
+    int index = m_statusFilter->findData(listed);
+    if (index < 0) {
+        m_statusFilter->addItem(text, listed);
+        index = m_statusFilter->count() - 1;
+    } else {
+        m_statusFilter->setItemText(index, text);
+    }
+    m_nameFilter->clear();
+    m_classFilter->setCurrentIndex(0);
+    m_statusFilter->setCurrentIndex(index);
+}
+
 void FrameListPanel::resetSource()
 {
+    // A list of frames of the source before means nothing now.
+    const int listed = m_statusFilter->findData(static_cast<int>(FrameFilterProxy::StatusFilter::Listed));
+    if (listed >= 0) {
+        if (m_statusFilter->currentIndex() == listed)
+            m_statusFilter->setCurrentIndex(0);
+        m_statusFilter->removeItem(listed);
+    }
     m_model->reset();
     refreshClasses();
 }

@@ -1,9 +1,16 @@
 #ifndef PREDICTION_H
 #define PREDICTION_H
 
-#include "../core/annoshape.h"
+#include "annoshape.h"
 
+#include <QMap>
+#include <QSet>
 #include <QString>
+#include <QVector>
+
+#include <functional>
+
+class QJsonObject;
 
 // One model output waiting for a human decision.
 //
@@ -37,6 +44,26 @@ struct Prediction
     // The shape this becomes when accepted, tagged with its provenance so the
     // dataset can still be audited for how much a human actually drew.
     AnnoShape toShape(int resolvedLabelId) const;
+
+    QJsonObject toJson() const;
+    static Prediction fromJson(const QJsonObject &json);
+};
+
+// The predictions of a whole project as its file holds them: a section of their own, so
+// that what a model said is never taken for what a person drew.
+struct ProjectPredictions
+{
+    QMap<int, QVector<Prediction>> frames;
+
+    // The frames that a run has looked at, those where it found nothing too, by what
+    // looked (AutoAnnotator::runKey()). A run that was stopped goes on from here.
+    QMap<QString, QSet<int>> lookedAt;
+
+    bool isEmpty() const { return frames.isEmpty() && lookedAt.isEmpty(); }
+
+    QJsonObject toJson() const;
+    // `mapFrame` gives a saved frame's number now, or -1 when its image is gone.
+    static ProjectPredictions fromJson(const QJsonObject &json, const std::function<int(int)> &mapFrame);
 };
 
 #endif // PREDICTION_H

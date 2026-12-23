@@ -90,6 +90,14 @@ public:
     // off by about the whole range.
     // `difference` says how far off they are when they do not agree.
     static bool sameResults(const QVector<Tensor> &a, const QVector<Tensor> &b, QString *difference = nullptr);
+    // For encoders, whose outputs are millions of numbers that another network reads: a few
+    // that are off do not matter there, and in half precision a few always are. Each output
+    // may be off by `limit` as a whole, as a part of its length.
+    static bool closeOverall(const QVector<Tensor> &a, const QVector<Tensor> &b, double limit = 0.06);
+    // How the first run on a card is compared with the processor's: sameResults() unless
+    // something else is set, before load().
+    using Comparison = std::function<bool(const QVector<Tensor> &card, const QVector<Tensor> &processor)>;
+    void setComparison(const Comparison &comparison);
     // The same for detectors that give a list of candidates, `logits` [1, N, classes] and
     // `boxes` [1, N, 4]: their order hangs on the last digits of scores that are nearly
     // equal, so it is what they found that has to agree and not the order.

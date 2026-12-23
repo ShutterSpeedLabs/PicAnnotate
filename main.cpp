@@ -90,7 +90,9 @@ int getModels(const QStringList &wanted)
             ModelDownload *download = manager.startDownload(missing, &error);
             bool ok = false;
             if (download) {
-                std::printf("%s: %lld MB\n", qPrintable(missing), (long long)(manager.registry().model(missing)->totalBytes() / 1000000));
+                const ModelSpec *spec = manager.registry().model(missing);
+                std::printf("%s: %lld MB, licence: %s %s\n", qPrintable(missing), (long long)(spec->totalBytes() / 1000000),
+                            qPrintable(spec->license), qPrintable(spec->licenseUrl));
                 std::fflush(stdout);
                 QEventLoop loop;
                 QObject::connect(download, &ModelDownload::finished, &loop, [&](bool worked, const QString &why) {

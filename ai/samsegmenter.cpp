@@ -101,6 +101,9 @@ bool SamSegmenter::load(const Config &config, QString *error)
     // session's own "same path" shortcut would miss a file replaced in place.
     unload();
 
+    m_encoder.setComparison([](const QVector<Tensor> &card, const QVector<Tensor> &processor) {
+        return OnnxSession::sameResults(card, processor) || OnnxSession::closeOverall(card, processor);
+    });
     if (!m_encoder.load(config.encoderPath, config.provider, error))
         return false;
     if (!m_decoder.load(config.decoderPath, config.provider, error)) {
@@ -115,7 +118,7 @@ bool SamSegmenter::load(const Config &config, QString *error)
         // Here a wrong pair is certain, so it is said and not tried.
         unload();
         if (error) {
-            *error = QObject::tr("The two selected models do not belong together: one is of SAM 2.1 and the other of the "
+            *error = QObject::tr("The two selected models do not belong together: one is of SAM 2.1 or 3 and the other of the "
                                  "first SAM. Open the Model Manager and select both of the same kind.");
         }
         return false;
@@ -125,6 +128,9 @@ bool SamSegmenter::load(const Config &config, QString *error)
         unload();
         return false;
     }
+
+    const QVector<QVector<qint64>> shapes = m_encoder.inputShapes();
+    m_side = m_sam2 && !shapes.isEmpty() && shapes.first().size() == 4 && shapes.first().at(3) == 1008 ? 1008 : kEncoderSize;
 
     m_encoderId = config.encoderId;
     m_decoderId = config.decoderId;
@@ -204,10 +210,13 @@ bool SamSegmenter::setImage(const cv::Mat &bgrImage, QString *error)
 
     if (m_sam2) {
         cv::Mat stretched;
-        cv::resize(bgrImage, stretched, cv::Size(kEncoderSize, kEncoderSize), 0, 0,
-                   bgrImage.cols > kEncoderSize && bgrImage.rows > kEncoderSize ? cv::INTER_AREA : cv::INTER_LINEAR);
+        cv::resize(bgrImage, stretched, cv::Size(m_side, m_side), 0, 0,
+                   bgrImage.cols > m_side && bgrImage.rows > m_side ? cv::INTER_AREA : cv::INTER_LINEAR);
+        const cv::Scalar middle(127.5, 127.5, 127.5);
+        const bool third = m_side != kEncoderSize;
         const Tensor pixels = ImageBlob::toNchwFloat(stretched, /*swapRedBlue=*/true, /*scaleDivisor=*/1.0,
-                                                     cv::Scalar(kMeanR, kMeanG, kMeanB), cv::Scalar(kStdR, kStdG, kStdB));
+                                                     third ? middle : cv::Scalar(kMeanR, kMeanG, kMeanB),
+                                                     third ? middle : cv::Scalar(kStdR, kStdG, kStdB));
         QVector<Tensor> outputs;
         const QStringList names{QStringLiteral("image_embeddings.0"), QStringLiteral("image_embeddings.1"),
                                 QStringLiteral("image_embeddings.2")};
@@ -395,8 +404,8 @@ std::optional<SamSegmenter::Result> SamSegmenter::segmentSam2(const Prompt &prom
     std::vector<float> coords;
     std::vector<qint64> labels;
     const auto append = [&](const QPointF &point, qint64 label) {
-        coords.push_back(float(point.x() * kEncoderSize / m_sourceSize.width()));
-        coords.push_back(float(point.y() * kEncoderSize / m_sourceSize.height()));
+        coords.push_back(float(point.x() * m_side / m_sourceSize.width()));
+        coords.push_back(float(point.y() * m_side / m_sourceSize.height()));
         labels.push_back(label);
     };
     // The order it was trained with: the box first, and an empty point where there is none.

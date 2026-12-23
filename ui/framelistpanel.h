@@ -2,6 +2,7 @@
 #define FRAMELISTPANEL_H
 
 #include <QAbstractListModel>
+#include <QSet>
 #include <QSortFilterProxyModel>
 #include <QWidget>
 
@@ -59,7 +60,8 @@ class FrameFilterProxy : public QSortFilterProxyModel
     Q_OBJECT
 public:
     enum class StatusFilter {
-        All, NotStarted, InProgress, Done, HasPredictions, BoxesNotComplete, TextToReview, NotChecked, NeedsFix, Checked
+        All, NotStarted, InProgress, Done, HasPredictions, BoxesNotComplete, TextToReview, NotChecked, NeedsFix, Checked,
+        Listed   // those of setListed()
     };
 
     explicit FrameFilterProxy(QObject *parent = nullptr);
@@ -67,6 +69,7 @@ public:
     void setNameFilter(const QString &text);
     void setStatusFilter(StatusFilter filter);
     void setClassFilter(int labelId);   // -1: any
+    void setListed(const QSet<int> &frames);
 
     bool isFiltering() const;
 
@@ -78,6 +81,7 @@ private:
 
     QString m_name;
     StatusFilter m_status = StatusFilter::All;
+    QSet<int> m_listed;
     int m_classId = -1;
 };
 
@@ -95,6 +99,9 @@ public:
     void frameChanged(int frame);
     void allFramesChanged();
     void refreshClasses();
+
+    // Lists only these, until another entry is chosen above the list. `title` names them there.
+    void showOnly(const QList<int> &frames, const QString &title);
 
     // Highlights and scrolls to the frame on the canvas.
     void setCurrentFrame(int frame);

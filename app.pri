@@ -15,7 +15,9 @@ SOURCES += \
     $$PWD/picannotate.cpp \
     $$PWD/mainwindowactions.cpp \
     $$PWD/picannotate_ai.cpp \
+    $$PWD/picannotate_curate.cpp \
     $$PWD/picannotate_find.cpp \
+    $$PWD/picannotate_paint.cpp \
     $$PWD/picannotate_review.cpp \
     $$PWD/ai/autoannotator.cpp \
     $$PWD/ai/autotrackrun.cpp \
@@ -29,10 +31,14 @@ SOURCES += \
     $$PWD/ai/detrdetector.cpp \
     $$PWD/ai/draftprompts.cpp \
     $$PWD/ai/draftwriter.cpp \
+    $$PWD/ai/followrun.cpp \
     $$PWD/ai/gputrials.cpp \
     $$PWD/ai/graphicscards.cpp \
     $$PWD/ai/imageblob.cpp \
+    $$PWD/ai/imageindex.cpp \
     $$PWD/ai/inferencetypes.cpp \
+    $$PWD/ai/labelmistakes.cpp \
+    $$PWD/ai/maskoutline.cpp \
     $$PWD/ai/modeldownload.cpp \
     $$PWD/ai/modelmanager.cpp \
     $$PWD/ai/modelregistry.cpp \
@@ -44,8 +50,10 @@ SOURCES += \
     $$PWD/ai/paligemmamaskencoder.cpp \
     $$PWD/ai/predictioncontroller.cpp \
     $$PWD/ai/predictionstore.cpp \
+    $$PWD/ai/sam3detector.cpp \
     $$PWD/ai/samcontroller.cpp \
     $$PWD/ai/samsegmenter.cpp \
+    $$PWD/ai/samvideo.cpp \
     $$PWD/ai/tensor.cpp \
     $$PWD/ai/textdetector.cpp \
     $$PWD/ai/textreader.cpp \
@@ -66,6 +74,7 @@ SOURCES += \
     $$PWD/core/labelclass.cpp \
     $$PWD/core/labelschema.cpp \
     $$PWD/core/mediatexts.cpp \
+    $$PWD/core/prediction.cpp \
     $$PWD/core/project.cpp \
     $$PWD/core/questionwordings.cpp \
     $$PWD/core/skeletontemplate.cpp \
@@ -93,6 +102,7 @@ SOURCES += \
     $$PWD/io/labelmeformat.cpp \
     $$PWD/io/labelstudioformat.cpp \
     $$PWD/io/maskformat.cpp \
+    $$PWD/io/maskpaint.cpp \
     $$PWD/io/maskpolygons.cpp \
     $$PWD/io/modelanswers.cpp \
     $$PWD/io/motformat.cpp \
@@ -113,6 +123,7 @@ SOURCES += \
     $$PWD/mcp/mcpserver.cpp \
     $$PWD/mcp/mcpstdio.cpp \
     $$PWD/mcp/mcptools.cpp \
+    $$PWD/mcp/mcptools_curate.cpp \
     $$PWD/mcp/mcptools_drafts.cpp \
     $$PWD/mcp/mcptools_media.cpp \
     $$PWD/mcp/mcptools_models.cpp \
@@ -137,6 +148,7 @@ SOURCES += \
     $$PWD/ui/exportdatasetdialog.cpp \
     $$PWD/ui/fieldspanel.cpp \
     $$PWD/ui/findtracksdialog.cpp \
+    $$PWD/ui/followdialog.cpp \
     $$PWD/ui/framelistpanel.cpp \
     $$PWD/ui/framenavigator.cpp \
     $$PWD/ui/imageadjustpanel.cpp \
@@ -144,6 +156,7 @@ SOURCES += \
     $$PWD/ui/importdatasetdialog.cpp \
     $$PWD/ui/labelpanel.cpp \
     $$PWD/ui/mediapanel.cpp \
+    $$PWD/ui/mistakesdialog.cpp \
     $$PWD/ui/modelmanagerdialog.cpp \
     $$PWD/ui/multipointshapeitem.cpp \
     $$PWD/ui/outlinedialog.cpp \
@@ -156,6 +169,7 @@ SOURCES += \
     $$PWD/ui/runonwidget.cpp \
     $$PWD/ui/shapetablepanel.cpp \
     $$PWD/ui/shortcutsdialog.cpp \
+    $$PWD/ui/similardialog.cpp \
     $$PWD/ui/statusinfo.cpp \
     $$PWD/ui/textpanel.cpp \
     $$PWD/ui/theme.cpp \
@@ -180,10 +194,14 @@ HEADERS += \
     $$PWD/ai/detrdetector.h \
     $$PWD/ai/draftprompts.h \
     $$PWD/ai/draftwriter.h \
+    $$PWD/ai/followrun.h \
     $$PWD/ai/gputrials.h \
     $$PWD/ai/graphicscards.h \
     $$PWD/ai/imageblob.h \
+    $$PWD/ai/imageindex.h \
     $$PWD/ai/inferencetypes.h \
+    $$PWD/ai/labelmistakes.h \
+    $$PWD/ai/maskoutline.h \
     $$PWD/ai/modeldownload.h \
     $$PWD/ai/modelmanager.h \
     $$PWD/ai/modelregistry.h \
@@ -193,11 +211,12 @@ HEADERS += \
     $$PWD/ai/onnxsession.h \
     $$PWD/ai/outlinerun.h \
     $$PWD/ai/paligemmamaskencoder.h \
-    $$PWD/ai/prediction.h \
     $$PWD/ai/predictioncontroller.h \
     $$PWD/ai/predictionstore.h \
+    $$PWD/ai/sam3detector.h \
     $$PWD/ai/samcontroller.h \
     $$PWD/ai/samsegmenter.h \
+    $$PWD/ai/samvideo.h \
     $$PWD/ai/tensor.h \
     $$PWD/ai/textdetector.h \
     $$PWD/ai/textreader.h \
@@ -221,6 +240,7 @@ HEADERS += \
     $$PWD/core/labelschema.h \
     $$PWD/core/mediatexts.h \
     $$PWD/core/naturalorder.h \
+    $$PWD/core/prediction.h \
     $$PWD/core/project.h \
     $$PWD/core/questionwordings.h \
     $$PWD/core/skeletontemplate.h \
@@ -248,6 +268,7 @@ HEADERS += \
     $$PWD/io/labelmeformat.h \
     $$PWD/io/labelstudioformat.h \
     $$PWD/io/maskformat.h \
+    $$PWD/io/maskpaint.h \
     $$PWD/io/maskpolygons.h \
     $$PWD/io/modelanswers.h \
     $$PWD/io/motformat.h \
@@ -290,6 +311,7 @@ HEADERS += \
     $$PWD/ui/exportdatasetdialog.h \
     $$PWD/ui/fieldspanel.h \
     $$PWD/ui/findtracksdialog.h \
+    $$PWD/ui/followdialog.h \
     $$PWD/ui/framelistpanel.h \
     $$PWD/ui/framenavigator.h \
     $$PWD/ui/imageadjustpanel.h \
@@ -297,6 +319,7 @@ HEADERS += \
     $$PWD/ui/importdatasetdialog.h \
     $$PWD/ui/labelpanel.h \
     $$PWD/ui/mediapanel.h \
+    $$PWD/ui/mistakesdialog.h \
     $$PWD/ui/modelmanagerdialog.h \
     $$PWD/ui/multipointshapeitem.h \
     $$PWD/ui/outlinedialog.h \
@@ -309,6 +332,7 @@ HEADERS += \
     $$PWD/ui/runonwidget.h \
     $$PWD/ui/shapetablepanel.h \
     $$PWD/ui/shortcutsdialog.h \
+    $$PWD/ui/similardialog.h \
     $$PWD/ui/statusinfo.h \
     $$PWD/ui/textpanel.h \
     $$PWD/ui/theme.h \

@@ -5,6 +5,7 @@
 #include "ai/autoannotator.h"
 #include "ai/chatserver.h"
 #include "ai/draftwriter.h"
+#include "ai/followrun.h"
 #include "ai/gputrials.h"
 #include "ai/modelmanager.h"
 #include "ai/predictionstore.h"
@@ -237,6 +238,7 @@ void PicAnnotate::openTrainWindow()
             // and the chat model leaves its memory.
             draftWriter->stop();
             autoAnnotator->release();
+            followRun->release();
             const ChatServer::Settings settings = ChatServer::Settings::saved();
             const QString host = QUrl(settings.url).host();
             if (settings.model.isEmpty() || (host != QLatin1String("localhost") && !host.startsWith(QLatin1String("127.")))) {

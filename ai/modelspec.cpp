@@ -27,6 +27,7 @@ const TaskName kTaskNames[] = {
     {ModelTask::TextDetection,  "text-detection"},
     {ModelTask::TextFinder,     "text-finder"},
     {ModelTask::TextReader,     "text-reader"},
+    {ModelTask::SamVideo,       "sam-video"},
 };
 
 } // namespace
@@ -54,6 +55,7 @@ QString modelTaskDisplayName(ModelTask task)
     case ModelTask::TextDetection:  return QObject::tr("Finding by text");
     case ModelTask::TextFinder:     return QObject::tr("Text reader: finds lines");
     case ModelTask::TextReader:     return QObject::tr("Text reader: reads lines");
+    case ModelTask::SamVideo:       return QObject::tr("Following in a video");
     case ModelTask::Unknown:        break;
     }
     return QObject::tr("Unknown");
@@ -164,6 +166,8 @@ QJsonObject ModelSpec::toJson() const
                 e.insert(QStringLiteral("gitBlobSha1"), extra.gitBlobSha1);
             if (extra.bytes > 0)
                 e.insert(QStringLiteral("bytes"), static_cast<double>(extra.bytes));
+            if (extra.offset >= 0)
+                e.insert(QStringLiteral("offset"), static_cast<double>(extra.offset));
             extras.append(e);
         }
         obj.insert(QStringLiteral("extraFiles"), extras);
@@ -205,6 +209,7 @@ ModelSpec ModelSpec::fromJson(const QJsonObject &obj)
         extra.sha256 = e.value(QStringLiteral("sha256")).toString().trimmed().toLower();
         extra.gitBlobSha1 = e.value(QStringLiteral("gitBlobSha1")).toString().trimmed().toLower();
         extra.bytes = static_cast<qint64>(e.value(QStringLiteral("bytes")).toDouble());
+        extra.offset = static_cast<qint64>(e.value(QStringLiteral("offset")).toDouble(-1));
         // A bare name only: an extra may not write outside the model folder.
         if (!extra.url.isEmpty() && !extra.fileName.isEmpty()
             && extra.fileName == QFileInfo(extra.fileName).fileName()) {

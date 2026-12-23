@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -245,6 +246,16 @@ bool runSession(Ort::Session &session, const QStringList &defaultOutputs,
         std::vector<std::string> inputNameStore;
         std::vector<const char *> inputNamePtrs;
         std::vector<Ort::Value> inputValues;
+        // Yes and no: whole numbers here, one byte each where a graph wants them so.
+        std::vector<std::unique_ptr<bool[]>> flags;
+        const auto wantsFlags = [&session](const QString &name) {
+            Ort::AllocatorWithDefaultOptions allocator;
+            for (size_t i = 0; i < session.GetInputCount(); ++i) {
+                if (name == QString::fromUtf8(session.GetInputNameAllocated(i, allocator).get()))
+                    return session.GetInputTypeInfo(i).GetTensorTypeAndShapeInfo().GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL;
+            }
+            return false;
+        };
         inputNameStore.reserve(inputs.size());
         inputNamePtrs.reserve(inputs.size());
         inputValues.reserve(inputs.size());
@@ -280,6 +291,13 @@ bool runSession(Ort::Session &session, const QStringList &defaultOutputs,
                     shape.data(), shape.size()));
                 break;
             case Tensor::Type::Int64:
+                if (wantsFlags(named.name)) {
+                    flags.push_back(std::make_unique<bool[]>(t.i64.size()));
+                    std::transform(t.i64.begin(), t.i64.end(), flags.back().get(), [](qint64 v) { return v != 0; });
+                    inputValues.push_back(Ort::Value::CreateTensor<bool>(memoryInfo, flags.back().get(), t.i64.size(), shape.data(),
+                                                                         shape.size()));
+                    break;
+                }
                 inputValues.push_back(Ort::Value::CreateTensor<int64_t>(
                     memoryInfo, reinterpret_cast<int64_t *>(const_cast<qint64 *>(t.i64.data())),
                     t.i64.size(), shape.data(), shape.size()));
@@ -379,6 +397,7 @@ struct OnnxSession::Private
     ExecutionProvider active = ExecutionProvider::Cpu;
     int intraOpThreads = 0;
     Patch patch;
+    Comparison comparison;
     bool loaded = false;
     // The card's first run has been compared with the CPU's (see run()).
     bool gpuChecked = false;
@@ -608,6 +627,30 @@ void OnnxSession::setPatch(const Patch &patch)
     d->patch = patch;
 }
 
+void OnnxSession::setComparison(const Comparison &comparison)
+{
+    d->comparison = comparison;
+}
+
+bool OnnxSession::closeOverall(const QVector<Tensor> &a, const QVector<Tensor> &b, double limit)
+{
+    if (a.size() != b.size())
+        return false;
+    for (int i = 0; i < a.size(); ++i) {
+        const Tensor &x = a.at(i), &y = b.at(i);
+        if (x.shape != y.shape || x.f32.size() != y.f32.size() || x.i64 != y.i64)
+            return false;
+        double off = 0.0, all = 0.0;
+        for (size_t k = 0; k < y.f32.size(); ++k) {
+            off += std::pow(double(x.f32[k]) - double(y.f32[k]), 2);
+            all += double(y.f32[k]) * double(y.f32[k]);
+        }
+        if (!(std::sqrt(off) <= limit * std::sqrt(all) + 1e-6))   // not a number is not close
+            return false;
+    }
+    return true;
+}
+
 int OnnxSession::intraOpThreads() const
 {
     return d->intraOpThreads;
@@ -795,7 +838,8 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
     const int logits = int(names.indexOf(QLatin1String("logits"))), boxes = int(names.indexOf(QLatin1String("pred_boxes")));
     QString difference;
     const bool findsObjects = names.size() == 2 && logits >= 0 && boxes >= 0 && gpu.size() == 2 && reference.size() == 2;
-    if (gpuOk && (findsObjects ? sameObjects(gpu.at(logits), gpu.at(boxes), reference.at(logits), reference.at(boxes))
+    if (gpuOk && (d->comparison ? d->comparison(gpu, reference)
+                  : findsObjects ? sameObjects(gpu.at(logits), gpu.at(boxes), reference.at(logits), reference.at(boxes))
                                : sameResults(gpu, reference, &difference))) {
         *outputs = std::move(gpu);
         return true;

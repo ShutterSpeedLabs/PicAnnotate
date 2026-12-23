@@ -16,18 +16,21 @@ keyframes; and let models propose annotations for you to accept or correct.
 ## Features
 
 - **Shapes:** boxes (including rotated), polygons, polylines, keypoints and
-  skeletons with templates, each with a class, attributes and optional text.
+  skeletons with templates, each with a class, attributes and optional text. Outlines can be
+  painted with a [brush, eraser and magic wand](docs/FINDING_AND_REVIEW.md#brush-eraser-and-magic-wand).
 - **Video:** tracks with keyframes and interpolation, occlusion and
   outside-of-frame states, and NanoTrack object tracking.
 - **Model assistance:** detection (D-FINE, YOLO), finding whatever you write, outlines by
-  clicking or for all boxes at once (MobileSAM, SAM 2.1), whole tracks found in a video,
-  CLIP classification and a text reader for Hindi and English, on the processor or on the
+  clicking or for all boxes at once (MobileSAM, SAM 2.1, SAM 3), whole tracks found in a
+  video, objects followed with SAM through hiding and back, CLIP classification and a text reader for Hindi and English, on the processor or on the
   graphics card of any maker: NVIDIA, Intel, AMD or Apple
   ([how](docs/GRAPHICS_CARDS.md)). [Finding objects](docs/FINDING_AND_REVIEW.md). The models can be compiled
   into the executable ([building](docs/BUILDING_MINGW.md)); others are added
   from AI > Model Manager.
 - **Fields and review:** say more about each object, such as its colour or whether it is
   damaged, and check what is done before it is exported ([how](docs/FINDING_AND_REVIEW.md#fields)).
+- **Better datasets:** find likely [mistakes in the labels](docs/FINDING_AND_REVIEW.md#label-mistakes),
+  [similar images](docs/FINDING_AND_REVIEW.md#similar-images), and the images worth labelling first.
 - **AI agents:** a built-in Model Context Protocol server lets Claude and other
   agents do everything the window does, inside the folders you allow
   ([how to connect](docs/AGENTS_MCP.md)).
@@ -101,5 +104,5 @@ Its sources are in [`resources/brand`](resources/brand):
 
 What the installers contain, and under which licences: [the list](docs/THIRD_PARTY.md).
 
-Toolbar icons are from [Lucide](https://lucide.dev), under the ISC licence
+Most toolbar icons are from [Lucide](https://lucide.dev), under the ISC licence
 ([`resources/icons/LICENSE-lucide.txt`](resources/icons/LICENSE-lucide.txt)).

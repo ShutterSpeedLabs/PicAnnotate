@@ -23,6 +23,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     : QDialog(parent)
     , m_autoSaveCheck(new QCheckBox(tr("Save automatically while annotating"), this))
     , m_autoSaveInterval(new QSpinBox(this))
+    , m_keepPredictions(new QCheckBox(tr("Save predictions in the project file"), this))
     , m_showShapes(new QCheckBox(tr("Draw annotation shapes"), this))
     , m_showLabels(new QCheckBox(tr("Draw class names on shapes"), this))
     , m_showKeypointNames(new QCheckBox(tr("Draw keypoint names on skeletons"), this))
@@ -102,6 +103,9 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     }
     detectionForm->addRow(tr("Confidence threshold:"), m_confidence);
     detectionForm->addRow(tr("NMS threshold:"), m_nms);
+    m_keepPredictions->setToolTip(tr("What models found and you have not accepted yet is there again when you open the "
+                                     "project. Exports never contain it."));
+    detectionForm->addRow(m_keepPredictions);
 
 
     // Of its own, over the whole width: it has something to tell.
@@ -155,6 +159,7 @@ void PreferencesDialog::load()
 
     m_confidence->setValue(AppSettings::detectorConfidence());
     m_nms->setValue(AppSettings::detectorNmsThreshold());
+    m_keepPredictions->setChecked(AppSettings::keepPredictions());
 
     m_runOn->setChoice(ModelManager::instance().providerChoice());
 }
@@ -163,6 +168,7 @@ void PreferencesDialog::accept()
 {
     AppSettings::setAutoSaveEnabled(m_autoSaveCheck->isChecked());
     AppSettings::setAutoSaveIntervalMinutes(m_autoSaveInterval->value());
+    AppSettings::setKeepPredictions(m_keepPredictions->isChecked());
 
     AppSettings::setShowShapes(m_showShapes->isChecked());
     AppSettings::setShowShapeLabels(m_showLabels->isChecked());

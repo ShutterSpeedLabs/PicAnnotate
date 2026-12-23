@@ -66,6 +66,7 @@ McpTools::McpTools(PicAnnotate *window, McpServer *server, bool headless, QObjec
     addShapeTools();
     addTrackTools();
     addModelTools();
+    addCurateTools();
     addDraftTools();
     addMediaTools();
     addWindowTools();
@@ -292,10 +293,10 @@ void McpTools::showFrame(int frame)
         w->displayCurrentFrame();
 }
 
-void McpTools::afterSourceOpened(const QString &projectPath)
+void McpTools::afterSourceOpened(const QString &projectPath, const ProjectPredictions &predictions)
 {
     w->currentProjectPath = projectPath;
-    w->onSourceOpened();
+    w->onSourceOpened(predictions);
 }
 
 QString McpTools::shapeRef(const AnnoShape &shape) const

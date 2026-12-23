@@ -58,6 +58,8 @@ void registerMainWindowActions(ActionRegistry *r, Ui::PicAnnotate *ui, const Cod
     r->add(extra.repeatPrevious, edit, {key(Qt::CTRL | Qt::Key_R)});
     r->add(extra.deleteSelected, edit, {key(Qt::Key_Delete)});
     r->add(extra.convertBoxPolygons, edit, {});
+    for (QAction *action : extra.outlines)
+        r->add(action, edit, {});
     r->add(ui->actionClear_Frame_Annotations, edit, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_Delete)},
            QStringLiteral("trash-2"));
     r->add(ui->actionAuto_Save, edit, {});
@@ -69,6 +71,10 @@ void registerMainWindowActions(ActionRegistry *r, Ui::PicAnnotate *ui, const Cod
     r->add(ui->actionRectBox, tools, {key(Qt::Key_R)}, QStringLiteral("rectangle-horizontal"));
     r->add(ui->actionSquare, tools, {key(Qt::SHIFT | Qt::Key_R)}, QStringLiteral("square"));
     r->add(ui->actionPolygone, tools, {key(Qt::Key_P)}, QStringLiteral("pentagon"));
+    r->add(extra.ellipse, tools, {key(Qt::Key_U)}, QStringLiteral("ellipse"));
+    r->add(extra.brush, tools, {key(Qt::Key_B)}, QStringLiteral("brush"));
+    r->add(extra.eraser, tools, {key(Qt::Key_E)}, QStringLiteral("eraser"));
+    r->add(extra.wand, tools, {key(Qt::Key_W)}, QStringLiteral("wand"));
     r->add(ui->actionPolyline, tools, {key(Qt::Key_L)}, QStringLiteral("spline"));
     r->add(ui->actionKeypoint, tools, {key(Qt::Key_K)}, QStringLiteral("circle-dot"));
     r->add(ui->actionSketlton, tools, {key(Qt::Key_O)}, QStringLiteral("person-standing"));
@@ -116,6 +122,8 @@ void registerMainWindowActions(ActionRegistry *r, Ui::PicAnnotate *ui, const Cod
     r->add(ui->actionClassify_Unlabelled, ai, {});
     r->add(ui->actionAccept_All_Predictions, ai, {});
     r->add(ui->actionClear_Predictions, ai, {});
+    for (QAction *action : extra.curate)
+        r->add(action, ai, {});
     r->add(extra.writeDrafts, ai, {key(Qt::CTRL | Qt::SHIFT | Qt::Key_T)});
     r->add(extra.nextDraft, ai, {key(Qt::Key_N)});
     r->add(extra.acceptDrafts, ai, {key(Qt::SHIFT | Qt::Key_Y)});

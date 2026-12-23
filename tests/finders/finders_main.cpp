@@ -759,6 +759,8 @@ static void testFlirTracks()
     }
 }
 
+#include "following.inc"
+
 int main(int argc, char **argv)
 {
     OnnxSession::forbidTelemetry();
@@ -779,6 +781,11 @@ int main(int argc, char **argv)
     if (want("runs")) testRuns();
     if (want("tracks")) testAutoTracks();
     if (want("text")) testFindByText();
+    if (want("outline")) testMaskOutline();
+    if (want("follow")) testSamVideo();
+    if (want("followrun")) testFollowRun();
+    if (want("sam3")) testSam3();
+    if (wanted.value(0) == QLatin1String("follow-folder")) followFolder(wanted.value(1), wanted.value(2));
     if (wanted.contains("flirtracks")) testFlirTracks();
     // On a graphics card only when asked for: an old driver may freeze the screen.
     for (const ExecutionProvider provider : {ExecutionProvider::WebGpu, ExecutionProvider::Cuda}) {
@@ -786,6 +793,8 @@ int main(int argc, char **argv)
         if (wanted.contains("sam2" + card)) testSam2(provider);
         if (wanted.contains("dfine" + card)) testDfine(provider);
         if (wanted.contains("text" + card)) testFindByText(provider);
+        if (wanted.contains("follow" + card)) testSamVideo(provider);
+        if (wanted.contains("sam3" + card)) testSam3(provider);
     }
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

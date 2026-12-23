@@ -574,6 +574,278 @@
       "companion": "ppocrv5-text-finder",
       "license": "Apache-2.0",
       "licenseUrl": "https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE"
+    },
+    {
+      "id": "edgetam-video",
+      "displayName": "EdgeTAM — follows in a video",
+      "description": "Follows outlines through a video, and finds an object again that was hidden. Meta's small model for this: about a second a frame on a processor (65 MB).",
+      "task": "sam-video",
+      "family": "sam-video",
+      "runtime": "onnxruntime",
+      "fileName": "edgetam-video/vision_encoder.onnx",
+      "url": "https://huggingface.co/jax-image-tools/edgetam-video-onnx/resolve/8ca3d3e4169938e65b552cdf14542fde25e8badb/vision_encoder.onnx",
+      "sha256": "57fe1a2b3d500813fe4987c4209b856920f187ab0b7723d81586b607ea2cffc1",
+      "bytes": 19826101,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/jax-image-tools/edgetam-video-onnx/resolve/8ca3d3e4169938e65b552cdf14542fde25e8badb/mask_decoder.onnx",
+          "fileName": "mask_decoder.onnx",
+          "sha256": "ee24ee1cae6ecc71889912c1893e08b09f645bb63875108ccd180f7218a3647d",
+          "bytes": 17800677
+        },
+        {
+          "url": "https://huggingface.co/jax-image-tools/edgetam-video-onnx/resolve/8ca3d3e4169938e65b552cdf14542fde25e8badb/memory_attention.onnx",
+          "fileName": "memory_attention.onnx",
+          "sha256": "6477d775639905945949508c08a2c652d01e5933c0eb00a02225ae5f6aa1602c",
+          "bytes": 20914958
+        },
+        {
+          "url": "https://huggingface.co/jax-image-tools/edgetam-video-onnx/resolve/8ca3d3e4169938e65b552cdf14542fde25e8badb/memory_encoder.onnx",
+          "fileName": "memory_encoder.onnx",
+          "sha256": "035b30f8fb1f7c99211ada6eb9d72f0819de819ef94310b14e8147dc97f120ec",
+          "bytes": 6692568
+        },
+        {
+          "url": "https://huggingface.co/yonigozlan/EdgeTAM-hf/resolve/c266ce53b3fc00f0f495b583f6a116c4e57f53bb/model.safetensors",
+          "fileName": "memory_tables.bin",
+          "sha256": "efe0bcea55e29be06f2bf6d357ac47aecf844c84172405ac24d7b04d6a67d838",
+          "bytes": 2816,
+          "offset": 34384200
+        }
+      ],
+      "inputWidth": 1024,
+      "inputHeight": 1024,
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/facebookresearch/EdgeTAM/blob/main/LICENSE"
+    },
+    {
+      "id": "sam2.1-tiny-video",
+      "displayName": "SAM 2.1 tiny — follows in a video",
+      "description": "Closer outlines than EdgeTAM's, some seconds a frame on a processor (166 MB). For a graphics card.",
+      "task": "sam-video",
+      "family": "sam-video",
+      "runtime": "onnxruntime",
+      "fileName": "sam2.1-tiny-video/vision_encoder.onnx",
+      "url": "https://huggingface.co/jax-image-tools/sam21-tiny-video-onnx/resolve/3cb090d9d0b4c897281fdcac7765c0f3a888c49f/vision_encoder.onnx",
+      "sha256": "98311f41182f40c57cac2522180fff34b53931ce981412ddd8643ec27fb830e3",
+      "bytes": 109497134,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/jax-image-tools/sam21-tiny-video-onnx/resolve/3cb090d9d0b4c897281fdcac7765c0f3a888c49f/mask_decoder.onnx",
+          "fileName": "mask_decoder.onnx",
+          "sha256": "6e75023b52586314ab1dcf5a49fb9731a983ffe2b7b2a419bd42cd2b2e77effa",
+          "bytes": 17800545
+        },
+        {
+          "url": "https://huggingface.co/jax-image-tools/sam21-tiny-video-onnx/resolve/3cb090d9d0b4c897281fdcac7765c0f3a888c49f/memory_attention.onnx",
+          "fileName": "memory_attention.onnx",
+          "sha256": "afd5045a8fe48628d4da49a82b77351a43f7554f1f101a5052ab74aae69e3737",
+          "bytes": 32364264
+        },
+        {
+          "url": "https://huggingface.co/jax-image-tools/sam21-tiny-video-onnx/resolve/3cb090d9d0b4c897281fdcac7765c0f3a888c49f/memory_encoder.onnx",
+          "fileName": "memory_encoder.onnx",
+          "sha256": "3a97e8ba25180b39e938ab52a0c4d085007b25f3e919f5672d4ecbcdd2ab9ee3",
+          "bytes": 5586836
+        },
+        {
+          "url": "https://huggingface.co/facebook/sam2.1-hiera-tiny/resolve/de431c4043854a71d8101e17995dfe596bf101a5/model.safetensors",
+          "fileName": "memory_tables.bin",
+          "sha256": "1e3dbbd43088a52bc43d20637fba81016decadfd4980140e137493a2a2cc0926",
+          "bytes": 887344,
+          "offset": 46144176
+        }
+      ],
+      "inputWidth": 1024,
+      "inputHeight": 1024,
+      "license": "Apache-2.0",
+      "licenseUrl": "https://github.com/facebookresearch/sam2/blob/main/LICENSE"
+    },
+    {
+      "id": "sam3-video",
+      "displayName": "SAM 3 — follows in a video",
+      "description": "The best at telling similar objects apart, for a strong graphics card (1.9 GB). Meta's own licence: free, also for products, but not for military, weapons, nuclear or spying use.",
+      "task": "sam-video",
+      "family": "sam-video",
+      "runtime": "onnxruntime",
+      "fileName": "sam3-video/vision_encoder.onnx",
+      "url": "https://huggingface.co/jax-image-tools/sam3-video-onnx/resolve/e942689a73d942f83c69b5965881cb3a0f6153ba/vision_encoder.onnx",
+      "sha256": "d293d368e1577b0cc24fac8ca7ce36867c8bfb5af7d1d9b64fdec1d29f366a3a",
+      "bytes": 1817780095,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/jax-image-tools/sam3-video-onnx/resolve/e942689a73d942f83c69b5965881cb3a0f6153ba/mask_decoder.onnx",
+          "fileName": "mask_decoder.onnx",
+          "sha256": "4dff9a588828eeceba4285be85fb9c2a0306447ad642d02b1d8f6bfff1f19af9",
+          "bytes": 17809322
+        },
+        {
+          "url": "https://huggingface.co/jax-image-tools/sam3-video-onnx/resolve/e942689a73d942f83c69b5965881cb3a0f6153ba/memory_attention.onnx",
+          "fileName": "memory_attention.onnx",
+          "sha256": "8b24dc20acbb485b81f0e67ed0980b747aaa836707ccff4567a87e59c0ca1c24",
+          "bytes": 34592488
+        },
+        {
+          "url": "https://huggingface.co/jax-image-tools/sam3-video-onnx/resolve/e942689a73d942f83c69b5965881cb3a0f6153ba/memory_encoder.onnx",
+          "fileName": "memory_encoder.onnx",
+          "sha256": "78146118c2f91073489926bb587a81f129c391b2e0d1dba3aede6fbaa699498f",
+          "bytes": 5587704
+        },
+        {
+          "url": "https://huggingface.co/AEmotionStudio/sam3/resolve/5eac5d508135b2f19adc3ef095efb7d393236f75/sam3.safetensors",
+          "fileName": "memory_tables.bin",
+          "bytes": 860416,
+          "offset": 3408424660
+        }
+      ],
+      "inputWidth": 1008,
+      "inputHeight": 1008,
+      "license": "SAM License (Meta)",
+      "licenseUrl": "https://github.com/facebookresearch/sam3/blob/main/LICENSE"
+    },
+    {
+      "id": "sam3-light",
+      "displayName": "SAM 3 (light) — finds by text, with outlines",
+      "description": "Finds what you write and draws its outline, better than Grounding DINO. On a processor half a minute an image, and it needs 6 GB of free memory (770 MB). Meta's own licence: free, also for products, but not for military, weapons, nuclear or spying use.",
+      "task": "text-detection",
+      "family": "sam3",
+      "runtime": "onnxruntime",
+      "fileName": "sam3-light/vision_encoder_int4.onnx",
+      "url": "https://huggingface.co/danilobukvic/sam3-text-onnx/resolve/fe8f8e123bfa42d4e57d14fa2f4928a4c60f4665/vision_encoder_int4.onnx",
+      "sha256": "88edb4602b7e7b2aa282543dea0b25a253bb13d5d7d5debbd19c2fb5e7941ae7",
+      "bytes": 5831710,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/danilobukvic/sam3-text-onnx/resolve/fe8f8e123bfa42d4e57d14fa2f4928a4c60f4665/vision_encoder_int4.onnx.data",
+          "fileName": "vision_encoder_int4.onnx.data",
+          "sha256": "b89c9156064e926761f29be3f87b160fd34f4c93f1de46593295d155621829a2",
+          "bytes": 292836352
+        },
+        {
+          "url": "https://huggingface.co/danilobukvic/sam3-text-onnx/resolve/fe8f8e123bfa42d4e57d14fa2f4928a4c60f4665/text_encoder_int4.onnx",
+          "fileName": "text_encoder_int4.onnx",
+          "sha256": "92f824a1841b787dc8dafa8cb8e8dce0c874f8d2d629f6b1c8de88399ede3806",
+          "bytes": 2824922
+        },
+        {
+          "url": "https://huggingface.co/danilobukvic/sam3-text-onnx/resolve/fe8f8e123bfa42d4e57d14fa2f4928a4c60f4665/text_encoder_int4.onnx.data",
+          "fileName": "text_encoder_int4.onnx.data",
+          "sha256": "fcf5adcd6ad7b5155409367efde4ee981a5482fd5700191499a666ba4b637db5",
+          "bytes": 364364800
+        },
+        {
+          "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/detector.onnx",
+          "fileName": "detector.onnx",
+          "sha256": "f90162580a07b018fd2af7db3960b24435d0802b073078b3f8e55e23c1fa9979",
+          "bytes": 2690377
+        },
+        {
+          "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/detector.onnx.data",
+          "fileName": "detector.onnx.data",
+          "sha256": "9d34bac595f6feffb3f01116aebf01c343e87e711a4852557b440af0d5d0dae7",
+          "bytes": 101799296
+        }
+      ],
+      "inputWidth": 1008,
+      "inputHeight": 1008,
+      "license": "SAM License (Meta)",
+      "licenseUrl": "https://github.com/facebookresearch/sam3/blob/main/LICENSE"
+    },
+    {
+      "id": "sam3",
+      "displayName": "SAM 3 (full) — finds by text, with outlines",
+      "description": "The same at half precision, for a strong graphics card with 8 GB or more (1.7 GB). Meta's own licence: free, also for products, but not for military, weapons, nuclear or spying use.",
+      "task": "text-detection",
+      "family": "sam3",
+      "runtime": "onnxruntime",
+      "fileName": "sam3/vision_fp16.onnx",
+      "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/vision_fp16.onnx",
+      "sha256": "e47a46c3facb14675eaafb2841c592897f84d09e80b6e805d4ec3f0eb1084220",
+      "bytes": 5780933,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/vision_fp16.onnx.data",
+          "fileName": "vision_fp16.onnx.data",
+          "sha256": "e7fea269dbebea013537810b1a05affa677b3f5053ef6a93c131726e1ce0608e",
+          "bytes": 921428992
+        },
+        {
+          "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/text_fp16.onnx",
+          "fileName": "text_fp16.onnx",
+          "sha256": "bc4c4cc5976e2eba35afb2f7f599005dc26fba149d3accfacbb103273f30bb2d",
+          "bytes": 2261534
+        },
+        {
+          "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/text_fp16.onnx.data",
+          "fileName": "text_fp16.onnx.data",
+          "sha256": "57b5e29bd7010dd8888549f49de2524c2437cefc7b9d40841171f194ac651ed0",
+          "bytes": 706401280
+        },
+        {
+          "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/detector.onnx",
+          "fileName": "detector.onnx",
+          "sha256": "f90162580a07b018fd2af7db3960b24435d0802b073078b3f8e55e23c1fa9979",
+          "bytes": 2690377
+        },
+        {
+          "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/detector.onnx.data",
+          "fileName": "detector.onnx.data",
+          "sha256": "9d34bac595f6feffb3f01116aebf01c343e87e711a4852557b440af0d5d0dae7",
+          "bytes": 101799296
+        }
+      ],
+      "inputWidth": 1008,
+      "inputHeight": 1008,
+      "license": "SAM License (Meta)",
+      "licenseUrl": "https://github.com/facebookresearch/sam3/blob/main/LICENSE"
+    },
+    {
+      "id": "sam3-encoder",
+      "displayName": "SAM 3 — image encoder",
+      "description": "The closest outlines from clicks and boxes, for a strong graphics card (927 MB, shared with finding by text). Meta's own licence: free, also for products, but not for military, weapons, nuclear or spying use.",
+      "task": "sam-encoder",
+      "family": "sam3",
+      "runtime": "onnxruntime",
+      "fileName": "sam3/vision_fp16.onnx",
+      "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/vision_fp16.onnx",
+      "sha256": "e47a46c3facb14675eaafb2841c592897f84d09e80b6e805d4ec3f0eb1084220",
+      "bytes": 5780933,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/vision_fp16.onnx.data",
+          "fileName": "vision_fp16.onnx.data",
+          "sha256": "e7fea269dbebea013537810b1a05affa677b3f5053ef6a93c131726e1ce0608e",
+          "bytes": 921428992
+        }
+      ],
+      "inputWidth": 1008,
+      "inputHeight": 1008,
+      "companion": "sam3-decoder",
+      "license": "SAM License (Meta)",
+      "licenseUrl": "https://github.com/facebookresearch/sam3/blob/main/LICENSE"
+    },
+    {
+      "id": "sam3-decoder",
+      "displayName": "SAM 3 — mask decoder",
+      "description": "Goes with the image encoder of the same name (21 MB). The part that runs on every click.",
+      "task": "sam-decoder",
+      "family": "sam3",
+      "runtime": "onnxruntime",
+      "fileName": "sam3/prompt_encoder_mask_decoder.onnx",
+      "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/prompt_encoder_mask_decoder.onnx",
+      "sha256": "4f9ac85291d634ae36a21ce940e3c09671cc05b6511966e5d3d96988b12b95f8",
+      "bytes": 213114,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461/prompt_encoder_mask_decoder.onnx_data",
+          "fileName": "prompt_encoder_mask_decoder.onnx_data",
+          "sha256": "2d870726d484cb496760fd139c21f115cf1b945c6b69583489faa2ac79f1d2ae",
+          "bytes": 22072320
+        }
+      ],
+      "companion": "sam3-encoder",
+      "license": "SAM License (Meta)",
+      "licenseUrl": "https://github.com/facebookresearch/sam3/blob/main/LICENSE"
     }
   ]
 }

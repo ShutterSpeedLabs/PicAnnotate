@@ -2,6 +2,7 @@
 
 #include "detrdetector.h"
 #include "imageblob.h"
+#include "sam3detector.h"
 #include "textdetector.h"
 #include "yolodetector.h"
 
@@ -13,6 +14,8 @@ std::unique_ptr<Detector> Detector::forModel(const ModelSpec &spec)
 {
     if (spec.family == QLatin1String("grounding-dino"))
         return std::make_unique<TextDetector>();
+    if (spec.family == QLatin1String("sam3"))
+        return std::make_unique<Sam3Detector>();
     if (spec.family == QLatin1String("detr"))
         return std::make_unique<DetrDetector>();
     return std::make_unique<YoloDetector>();

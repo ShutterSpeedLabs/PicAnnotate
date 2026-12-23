@@ -46,6 +46,8 @@ jobs:
     env:
       PICANNOTATE_PRETEND_CARD: nvidia
       PICANNOTATE_HOME: /mnt/picannotate
+      # The processor plays the card, thirty times slower than it is by itself.
+      PICANNOTATE_TEST_FEW_FRAMES: 1
     steps:
       - uses: actions/checkout@v7
       - name: Room on the disk

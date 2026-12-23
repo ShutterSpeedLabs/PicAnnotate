@@ -68,7 +68,8 @@ def git_blob_sha1_of(path):
     return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
 
 
-def download(url, dest, sha256=None, blob_sha1=None):
+def download(url, dest, sha256=None, blob_sha1=None, offset=None, size=None):
+    """With `offset`, only the `size` bytes from there on: a small part of a large file."""
     dest = Path(dest)
     if dest.exists() and ((sha256 and sha256_of(dest) == sha256)
                           or (blob_sha1 and git_blob_sha1_of(dest) == blob_sha1)):
@@ -77,8 +78,14 @@ def download(url, dest, sha256=None, blob_sha1=None):
     print(f"  downloading {dest.name}")
     tmp = dest.with_suffix(dest.suffix + ".part")
     request = urllib.request.Request(url, headers={"User-Agent": "picannotate-bundle"})
+    if offset is not None:
+        request.add_header("Range", f"bytes={offset}-{offset + size - 1}")
     with urllib.request.urlopen(request) as response, open(tmp, "wb") as out:
+        if offset is not None and response.status != 206:
+            sys.exit(f"{dest.name}: the server does not send parts of files")
         shutil.copyfileobj(response, out, 1 << 20)
+    if offset is not None and not sha256:
+        print(f"  no hash is known for {dest.name}; it is {sha256_of(tmp)}")
     if sha256 and sha256_of(tmp) != sha256:
         tmp.unlink()
         sys.exit(f"{dest.name}: SHA-256 does not match the catalogue")
@@ -102,7 +109,7 @@ def gather_downloads(out, title, model_ids):
         download(spec["url"], target, sha256=spec["sha256"])
         for extra in spec.get("extraFiles", []):
             download(extra["url"], target.parent / extra["fileName"], sha256=extra.get("sha256"),
-                     blob_sha1=extra.get("gitBlobSha1"))
+                     blob_sha1=extra.get("gitBlobSha1"), offset=extra.get("offset"), size=extra.get("bytes"))
 
 
 def gather_yolo(out, work):

@@ -60,6 +60,7 @@ private:
     void addShapeTools();
     void addTrackTools();
     void addModelTools();
+    void addCurateTools();   // wrong labels, similar images, outlines, following
     void addDraftTools();
     void addMediaTools();
     void addWindowTools();
@@ -92,7 +93,7 @@ private:
     int frameFrom(const QJsonObject &args, QString *error,
                   const QString &key = QStringLiteral("frame")) const;   // 0-based, -1 on error
     void showFrame(int frame);
-    void afterSourceOpened(const QString &projectPath);
+    void afterSourceOpened(const QString &projectPath, const ProjectPredictions &predictions = {});
     QString shapeRef(const AnnoShape &shape) const;
     int findShape(int frame, const QString &ref) const;
     QJsonObject shapeJson(const AnnoShape &shape, int number) const;

@@ -32,6 +32,7 @@ public slots:
 signals:
     void startTrackingRequested();
     void stopTrackingRequested();
+    void followRequested();   // with SAM
 
     void trackSelected(int trackId);
     void frameRequested(int frameIndex);
@@ -56,6 +57,7 @@ private:
 
     QPushButton *m_startButton;
     QPushButton *m_stopButton;
+    QPushButton *m_followButton;
     QLabel *m_statusLabel;
 
     QListWidget *m_trackList;

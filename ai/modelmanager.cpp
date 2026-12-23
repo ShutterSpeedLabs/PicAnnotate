@@ -49,10 +49,8 @@ QStringList ModelManager::searchPaths() const
     // executable (tools/bundle_models.py), so a file on disk with the same name
     // always overrides the built-in copy.
     QStringList paths{programDirectory(), downloadDirectory()};
-    // A folder that several people or programs share.
-    const QString shared = qEnvironmentVariable("PICANNOTATE_MODELS");
-    if (!shared.isEmpty())
-        paths.append(shared);
+    // Folders that several people or programs share, separated as in PATH.
+    paths += qEnvironmentVariable("PICANNOTATE_MODELS").split(QDir::listSeparator(), Qt::SkipEmptyParts);
     return paths << BundledModels::directory();
 }
 
@@ -175,7 +173,7 @@ bool ModelManager::isUsable(const QString &modelId, QString *reason) const
     // Weights in a file of their own: without them the model cannot be loaded.
     const QString path = localPath(modelId);
     for (const ModelSpec::ExtraFile &extra : spec->extraFiles) {
-        if (extra.fileName.endsWith(QLatin1String("_data")) && !BundledModels::isEmbedded(path)
+        if ((extra.fileName.endsWith(QLatin1String("_data")) || spec->needsAllFiles()) && !BundledModels::isEmbedded(path)
             && !QFileInfo::exists(QFileInfo(path).dir().filePath(extra.fileName))) {
             if (reason)
                 *reason = tr("%1 lacks its file %2. Download it again.").arg(spec->displayName, extra.fileName);

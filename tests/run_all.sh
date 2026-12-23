@@ -14,7 +14,8 @@
 # Where things are, if not in the usual places:
 #   QT_DIR           Qt for this compiler, e.g. ~/Qt/6.11.0/gcc_64
 #   ONNXRUNTIME_DIR  the unpacked ONNX Runtime
-#   PICANNOTATE_MODELS  a folder with models that are not built in: D-FINE, SAM 2.1, ...
+#   PICANNOTATE_MODELS  folders with models that are not built in, separated as in PATH: D-FINE, SAM 2.1, ...
+#   PICANNOTATE_CATS    COCO's photograph 000000039769.jpg, for the tests of SAM 3
 #   PICANNOTATE_FLIR the FLIR ADAS v2 dataset, for the checks on real images
 #   PYTHON           a Python with numpy, pillow, torch and jinja2, for the training scripts
 set -u
@@ -124,7 +125,7 @@ for name in $wanted; do
             start inference "yolo-$card" "sam-$card"; mv "$LOGS/inference.log" "$LOGS/$name.log" ;;
         finders-webgpu|finders-cuda)
             card="${name#finders-}"
-            start finders "sam2-$card" "dfine-$card" "text-$card"; mv "$LOGS/finders.log" "$LOGS/$name.log" ;;
+            start finders "sam2-$card" "dfine-$card" "text-$card" "follow-$card" "sam3-$card"; mv "$LOGS/finders.log" "$LOGS/$name.log" ;;
         drafts-webgpu|drafts-cuda)
             start drafts "reader-${name#drafts-}"; mv "$LOGS/drafts.log" "$LOGS/$name.log" ;;
         scripts) scripts ;;

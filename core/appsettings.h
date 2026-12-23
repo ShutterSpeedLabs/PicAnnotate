@@ -23,6 +23,10 @@ inline constexpr int kMinAutoSaveMinutes = 1;
 inline constexpr int kMaxAutoSaveMinutes = 120;
 inline constexpr int kDefaultAutoSaveMinutes = 5;
 
+// Save what models found and nobody has accepted yet in the project file too.
+bool keepPredictions();
+void setKeepPredictions(bool keep);
+
 // ---- canvas display -------------------------------------------------------
 //
 // All three default to the behaviour the application had before they existed,

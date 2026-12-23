@@ -82,7 +82,7 @@ the Model Manager's details pane). Either name your file to match or pin it with
 
 ### What can be downloaded, and what cannot
 
-D-FINE, SAM 2.1, Grounding DINO, CLIP and the text reader have a *Download* button. They come
+D-FINE, SAM 2.1, SAM 3, EdgeTAM, Grounding DINO, CLIP and the text reader have a *Download* button. They come
 from fixed versions on Hugging Face and are compared with the checksums in
 `resources/ai/models.json`. `PicAnnotate --get-model dfine-x sam2.1-large-encoder` does the
 same from a command line, with the other half where a model has one, and selects them.

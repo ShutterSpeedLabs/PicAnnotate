@@ -56,6 +56,7 @@ private:
         QString sha256;
         QString gitBlobSha1;
         qint64 bytes = 0;
+        qint64 offset = -1;   // see ModelSpec::ExtraFile
     };
 
     void startItem();

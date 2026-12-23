@@ -8,6 +8,7 @@ namespace {
 
 const char *kAutoSaveEnabled = "ui/autoSaveEnabled";
 const char *kAutoSaveMinutes = "ui/autoSaveIntervalMinutes";
+const char *kKeepPredictions = "ai/keepPredictions";
 const char *kShowShapes = "ui/showShapes";
 const char *kShowShapeLabels = "ui/showShapeLabels";
 const char *kShowKeypointNames = "ui/showKeypointNames";
@@ -147,6 +148,16 @@ bool autoSaveEnabled()
 void setAutoSaveEnabled(bool enabled)
 {
     writeBool(kAutoSaveEnabled, enabled);
+}
+
+bool keepPredictions()
+{
+    return readBool(kKeepPredictions, true);
+}
+
+void setKeepPredictions(bool keep)
+{
+    writeBool(kKeepPredictions, keep);
 }
 
 int autoSaveIntervalMinutes()

@@ -30,6 +30,8 @@
 //   decoder  in   those, input_points [1, 1, N, 2], input_labels [1, 1, N] (int64) and
 //                 input_boxes [1, 0, 4]: a box goes in as its two corners, as in SAM
 //            out  pred_masks [1, 1, 3, 256, 256], iou_scores [1, 1, 3]
+//
+// So does SAM 3 with an image of 1008 pixels whose values go from -1 to 1.
 class SamSegmenter
 {
 public:
@@ -155,7 +157,8 @@ private:
     QString m_decoderId;
     QString m_configKey;
 
-    bool m_sam2 = false;
+    bool m_sam2 = false;               // or SAM 3, which is asked the same way
+    int m_side = kEncoderSize;         // of the image that goes in: 1008 for SAM 3
     QVector<NamedTensor> m_features;   // SAM 2.1's three embeddings
 
     // Cached embedding for the current image, plus the transform used to make

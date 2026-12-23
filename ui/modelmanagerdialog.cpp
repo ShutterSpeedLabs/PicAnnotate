@@ -38,6 +38,7 @@ const ModelTask kGroupedTasks[] = {
     ModelTask::TextDetection,
     ModelTask::SamEncoder,
     ModelTask::SamDecoder,
+    ModelTask::SamVideo,
     ModelTask::ClipImage,
     ModelTask::ClipText,
     ModelTask::Classification,
@@ -525,6 +526,9 @@ void ModelManagerDialog::onDownloadClicked()
         message += QStringLiteral("\nSize: about %1").arg(formatBytes(bytes));
     if (!spec->license.isEmpty())
         message += QStringLiteral("\nLicence: %1").arg(spec->license);
+    if (spec->license.startsWith(QLatin1String("SAM License")))
+        message += tr("\n%1\nWhoever downloads or uses the model agrees to it. It does not allow use for military, weapons, "
+                      "nuclear or espionage purposes.").arg(spec->licenseUrl);
     message += spec->sha256.isEmpty()
                    ? QStringLiteral("\n\nNo checksum is recorded for this entry, so the "
                                     "download cannot be verified.")

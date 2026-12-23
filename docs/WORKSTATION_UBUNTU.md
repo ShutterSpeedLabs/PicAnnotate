@@ -42,7 +42,7 @@ program.
 | `qt`, `opencv`, `onnx` | Qt 6.11.0, OpenCV 4.14 (compiled there) and ONNX Runtime 1.32 with its parts for graphics cards |
 | `training` | Python with PyTorch for your card and the training packages |
 | `build`, `app` | PicAnnotate, and the folder that is ready to run |
-| `models` | the strong models for your card, 1.9 GB: D-FINE X, SAM 2.1 large, Grounding DINO |
+| `models` | the strong models for your card, 2.2 GB: D-FINE X, SAM 2.1, Grounding DINO and EdgeTAM; it asks about SAM 3 (3.7 GB), which has [a licence of its own](FINDING_AND_REVIEW.md#find-by-text) |
 | `tests` | the program's own tests, on the processor and on the card |
 | `ollama` | the AI server for drafts and a model for it |
 | `try` | each training script for ten steps |

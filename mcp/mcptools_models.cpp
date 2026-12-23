@@ -81,6 +81,8 @@ void McpTools::addModelTools()
                               "the task text-detection, see list_models. A few seconds a frame without a graphics card.",
                               str("Words"), 1, 100)},
                 {"min_score", num("Leave out results below this confidence (default: the app's setting).", 0.01, 1)},
+                {"only_new", yes("Skip frames that the same model has looked at already, for the same things: to go on "
+                                 "with a run that was stopped.")},
                 {"accept", yes("Turn the results into shapes straight away.")}, wait()}),
         NeedBoth, false, false, Handler([this, predictionsJson](const QJsonObject &args, const McpDone &done) {
             QList<int> list;
@@ -115,6 +117,17 @@ void McpTools::addModelTools()
             if (args.contains("min_score")) {
                 w->autoAnnotator->detectorOptions().confidenceThreshold = float(args.value("min_score").toDouble());
                 w->predictionStore->setScoreThreshold(args.value("min_score").toDouble());
+            }
+            if (args.value("only_new").toBool()) {
+                const QSet<int> looked = w->predictionStore->lookedAt(w->autoAnnotator->runKey());
+                list.removeIf([&looked](int f) { return looked.contains(f); });
+                if (list.isEmpty()) {
+                    w->autoAnnotator->setTask(before);
+                    w->autoAnnotator->setMakesOutlines(outlinesBefore);
+                    w->autoAnnotator->detectorOptions().confidenceThreshold = threshold;
+                    done(McpResult::ok({{"frames_processed", 0}, {"note", "The model has looked at all of these frames already."}}));
+                    return;
+                }
             }
             const auto job = startJob("detection", int(list.size()));
             auto links = std::make_shared<QList<QMetaObject::Connection>>();
@@ -604,6 +617,8 @@ void McpTools::addWindowTools()
          [](const QJsonValue &v) { AppSettings::setAutoSaveEnabled(v.toBool()); }},
         {"autosave_minutes", whole("Minutes between recovery copies.", 1, 60), [] { return AppSettings::autoSaveIntervalMinutes(); },
          [](const QJsonValue &v) { AppSettings::setAutoSaveIntervalMinutes(v.toInt()); }},
+        {"keep_predictions", yes("Save what models found and nobody has accepted in the project file."), [] { return AppSettings::keepPredictions(); },
+         [](const QJsonValue &v) { AppSettings::setKeepPredictions(v.toBool()); }},
         {"show_shapes", yes("Draw shapes on the canvas."), [] { return AppSettings::showShapes(); },
          [](const QJsonValue &v) { AppSettings::setShowShapes(v.toBool()); }},
         {"show_class_names", yes("Draw class names on shapes."), [] { return AppSettings::showShapeLabels(); },

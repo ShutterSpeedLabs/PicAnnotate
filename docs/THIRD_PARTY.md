@@ -24,5 +24,6 @@ needs, under the terms for distributable code of Visual Studio.
 The GCC runtime libraries in the Windows installer are under the GPL-3.0 with the GCC
 Runtime Library Exception.
 
-Models that you add yourself have licences of their own. YOLO by Ultralytics is
+Models that you add yourself have licences of their own. SAM 3 is under Meta's SAM License,
+which does not allow military, weapons, nuclear or espionage use. YOLO by Ultralytics is
 AGPL-3.0, and PaliGemma and Gemma have Google's terms; neither is in the installers.

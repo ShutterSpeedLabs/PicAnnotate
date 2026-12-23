@@ -20,7 +20,7 @@ ModelDownload::ModelDownload(const ModelSpec &spec, const QString &destinationPa
     const QDir folder = QFileInfo(destinationPath).absoluteDir();
     for (const ModelSpec::ExtraFile &extra : spec.extraFiles)
         m_items.append({extra.url, folder.filePath(extra.fileName), extra.sha256,
-                        extra.gitBlobSha1, extra.bytes});
+                        extra.gitBlobSha1, extra.bytes, extra.offset});
 }
 
 ModelDownload::~ModelDownload()
@@ -78,6 +78,8 @@ void ModelDownload::startItem()
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                          QNetworkRequest::NoLessSafeRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("PicAnnotate"));
+    if (item.offset >= 0 && item.bytes > 0)
+        request.setRawHeader("Range", "bytes=" + QByteArray::number(item.offset) + '-' + QByteArray::number(item.offset + item.bytes - 1));
 
     m_reply = m_network->get(request);
     m_reply->setParent(this);
@@ -121,6 +123,13 @@ void ModelDownload::onReadyRead()
     m_hash.addData(chunk);
     m_gitHash.addData(chunk);
     m_received += chunk.size();
+    // A server that does not know parts would send all of it, gigabytes for a few numbers.
+    const Item &item = m_items.at(m_current);
+    if (item.offset >= 0 && m_received > item.bytes) {
+        fail(tr("The server sent another part of %1 than was asked for.").arg(QFileInfo(item.path).fileName()));
+        if (m_reply)
+            m_reply->abort();
+    }
 }
 
 void ModelDownload::onDownloadProgress(qint64 received, qint64 total)
@@ -191,6 +200,12 @@ void ModelDownload::onReplyFinished()
         const QString reason = m_cancelled ? tr("Download cancelled.")
                                            : m_reply->errorString();
         fail(reason);
+        return;
+    }
+
+    const Item &item = m_items.at(m_current);
+    if (item.offset >= 0 && m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 206) {
+        fail(tr("The server sent another part of %1 than was asked for.").arg(QFileInfo(item.path).fileName()));
         return;
     }
 

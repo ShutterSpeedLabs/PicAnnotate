@@ -19,6 +19,7 @@ TrackPanel::TrackPanel(QWidget *parent)
     : QWidget(parent)
     , m_startButton(new QPushButton("Track Selected Shape", this))
     , m_stopButton(new QPushButton("Stop Tracking", this))
+    , m_followButton(new QPushButton(tr("Follow with SAM..."), this))
     , m_statusLabel(new QLabel("Idle", this))
     , m_trackList(new QListWidget(this))
     , m_prevKeyframeButton(new QPushButton("< Key", this))
@@ -54,6 +55,8 @@ TrackPanel::TrackPanel(QWidget *parent)
     contentLayout->setContentsMargins(0, 0, 0, 0);
     contentLayout->addWidget(m_startButton);
     contentLayout->addWidget(m_stopButton);
+    m_followButton->setToolTip(tr("Slower and much better than tracking a box: outlines, several objects at once, and hidden ones are found again"));
+    contentLayout->addWidget(m_followButton);
     contentLayout->addWidget(m_statusLabel);
     contentLayout->addWidget(new QLabel(QStringLiteral("Tracks"), content));
     contentLayout->addWidget(m_trackList, 1);
@@ -73,6 +76,7 @@ TrackPanel::TrackPanel(QWidget *parent)
 
     connect(m_startButton, &QPushButton::clicked, this, &TrackPanel::startTrackingRequested);
     connect(m_stopButton, &QPushButton::clicked, this, &TrackPanel::stopTrackingRequested);
+    connect(m_followButton, &QPushButton::clicked, this, &TrackPanel::followRequested);
     connect(m_trackList, &QListWidget::itemSelectionChanged, this, &TrackPanel::onSelectionChanged);
     connect(m_prevKeyframeButton, &QPushButton::clicked, this, &TrackPanel::onPreviousKeyframeClicked);
     connect(m_nextKeyframeButton, &QPushButton::clicked, this, &TrackPanel::onNextKeyframeClicked);
@@ -94,6 +98,7 @@ void TrackPanel::setStatusText(const QString &text)
 void TrackPanel::setTrackingActive(bool active)
 {
     m_startButton->setEnabled(!active);
+    m_followButton->setEnabled(!active);
     m_stopButton->setEnabled(active);
 }
 

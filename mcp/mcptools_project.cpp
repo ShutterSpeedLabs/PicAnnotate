@@ -258,6 +258,7 @@ void McpTools::addProjectTools()
             static const QStringList kVideo{"mp4", "avi", "mov", "mkv", "webm", "m4v", "wmv"};
             const QString suffix = info.suffix().toLower();
             QString projectPath;
+            ProjectPredictions predictions;
             QStringList notes;
             bool ok = false;
             if (info.isDir() && args.value("labels").toString() != QLatin1String("none")) {
@@ -281,6 +282,7 @@ void McpTools::addProjectTools()
                 ok = result.ok;
                 error = result.error;
                 notes = result.warnings;
+                predictions = result.predictions;
                 if (!ok && result.sourceMissing)
                     error += QString(" It was recorded at \"%1\". Pass source_path with where it is "
                                      "now.").arg(result.recordedPath);
@@ -292,7 +294,7 @@ void McpTools::addProjectTools()
             }
             if (!ok)
                 return McpResult::fail(error.isEmpty() ? QString("\"%1\" could not be opened.").arg(given) : error);
-            afterSourceOpened(projectPath);
+            afterSourceOpened(projectPath, predictions);
             QJsonObject out = stateJson();
             if (!notes.isEmpty())
                 out.insert("notes", QJsonArray::fromStringList(notes));

@@ -11,6 +11,7 @@
 
 #include <functional>
 #include <memory>
+#include <utility>
 
 #include "ai/modelspec.h"
 #include "core/annoshape.h"
@@ -29,6 +30,13 @@ class ActionRegistry;
 class AnnotationController;
 class AutoAnnotator;
 class AutoTrackRun;
+class FollowRun;
+class LabelMistakeRun;
+class QSpinBox;
+class MistakesDialog;
+class SimilarDialog;
+class SimilarImages;
+struct LabelMistake;
 class ClipController;
 class LabelPanel;
 class FrameListPanel;
@@ -160,6 +168,8 @@ private slots:
     void onRunModelOnFrameRequested();
     void onRunModelOnAllFramesRequested();
     // With what the Predictions panel says.
+    // Sets the runner up as the Predictions panel says.
+    void prepareModelRun();
     void runModelOn(const QList<int> &frames);
     void onPredictionRunFinished(int framesProcessed, int totalDetections, const QString &error);
     void onPredictionsChangedForFrame(int frameIndex);
@@ -201,6 +211,7 @@ private:
     bool promptForPathAndSave();
 
     bool hasUnsavedChanges() const;
+    bool hasUnsavedPredictions() const;
 
     // Returns true when it is safe to throw the current annotations away, having
     // offered to save them first. False means the caller must abort.
@@ -321,6 +332,54 @@ private:
     void closeRunProgress();
     OutlineRun *outlineRun = nullptr;
     AutoTrackRun *autoTrackRun = nullptr;
+    void followShapes();
+    FollowRun *followRun = nullptr;
+
+    // ---- painting (picannotate_paint.cpp) --------------------------------------
+    using Rings = QVector<QVector<QPointF>>;
+    void setupPaintCommands();
+    // Does `change` to the selected outline, or makes a new one with it.
+    void paint(const std::function<Rings(const Rings &)> &change, bool erase, const QVector<QPointF> &path, const QString &text);
+    // The selected outlines as objects: each the indices of its parts.
+    QList<QVector<int>> selectedOutlines(bool *locked = nullptr) const;
+    Rings ringsOf(const QVector<int> &parts) const;
+    // Gives the object `parts` these outlines, or adds a new one of class `labelId` when
+    // there are none. Its shapes stay selected; returns their ids.
+    QStringList setOutline(const QVector<int> &parts, const Rings &rings, int labelId, const QString &text);
+    static QString freeObjectGroup(const QVector<AnnoShape> &shapes);
+    bool isShapeLocked(const AnnoShape &shape) const;
+    void selectShapesById(const QStringList &ids);
+    bool outlinesFor(const QString &title, int least, QList<QVector<int>> *objects);
+    void joinOutlines();
+    bool cutOutlines();   // false when nothing would be left
+    void fillOutlines();
+    void simplifyOutlines();
+    // Points before and after.
+    std::pair<int, int> simplifySelected(double tolerance);
+    QList<QAction *> paintTools;
+    QSpinBox *brushSize = nullptr;
+
+    // ---- wrong labels, similar images (picannotate_curate.cpp) ----------------
+    void setupCurateCommands();
+    void findMistakes();
+    void showMistake(const LabelMistake &mistake);
+    // Puts the label right as the model sees it. False when it is not there any more.
+    bool correctMistake(const LabelMistake &mistake);
+    // The index of a shape by LabelMistakes::refOf(), or -1.
+    int shapeByRef(int frame, const QString &ref) const;
+    // Something drawn dashed on a frame that is no prediction of the store; -1 for none.
+    void setSuggestion(int frame, const Prediction &what);
+    void findSimilar();
+    // How many images did not have the class before. One undo step.
+    int giveImageClass(const QList<int> &frames, int classId);
+    QImage thumbnailOf(int frame, const QSize &size) const;
+    LabelMistakeRun *mistakeRun = nullptr;
+    SimilarImages *similarImages = nullptr;
+    QPointer<MistakesDialog> mistakesDialog;
+    QPointer<SimilarDialog> similarDialog;
+    QSet<QString> rightLabels;   // LabelMistake::key() of what the user found right
+    int suggestionFrame = -1;
+    Prediction suggestion;
     QPointer<QProgressDialog> runProgress;
     bool runsForAgent = false;   // an agent started it: no windows over it
 
@@ -379,7 +438,10 @@ private:
     // Open/import actions and the SAM tool, which must not run alongside a
     // tracking or batch-inference run.
     void setSourceActionsEnabled(bool enabled);
-    void onSourceOpened();
+    // `predictions`: those that were saved with the project, if that is what was opened.
+    void onSourceOpened(const ProjectPredictions &predictions = {});
+    // The project as a file at `filePath` is to hold it, with the predictions.
+    ProjectSnapshot snapshotFor(const QString &filePath) const;
 
     // Offered separately from onSourceOpened(): a dataset import or a wizard run
     // has just written the annotations itself and must not be second-guessed by

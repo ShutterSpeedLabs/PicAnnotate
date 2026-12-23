@@ -30,6 +30,7 @@ private:
 
     QCheckBox *m_autoSaveCheck;
     QSpinBox *m_autoSaveInterval;
+    QCheckBox *m_keepPredictions;
 
     QCheckBox *m_showShapes;
     QCheckBox *m_showLabels;

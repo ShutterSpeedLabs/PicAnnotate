@@ -7,6 +7,7 @@
 #
 #   bash tools/ubuntu/setup.sh              everything, asking before each large part
 #   bash tools/ubuntu/setup.sh --yes        without asking
+#   bash tools/ubuntu/setup.sh --sam3 models  SAM 3 too, whose licence you agree to with that
 #   bash tools/ubuntu/setup.sh build app    only these steps
 #
 # Steps, in this order. Each one can be run again; what is there already is kept.
@@ -47,10 +48,12 @@ LEAST_DRIVER=580        # of NVIDIA, for CUDA 13
 ALL_STEPS="look packages qt opencv onnx training build app models tests ollama try"
 
 yes=0
+sam3=0
 steps=()
 for argument in "$@"; do
     case "$argument" in
         --yes|-y) yes=1 ;;
+        --sam3) sam3=1 ;;
         -h|--help) sed -n '2,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) case " $ALL_STEPS " in
                *" $argument "*) steps+=("$argument") ;;
@@ -375,15 +378,36 @@ DESKTOP
 
 step_models() {
     [ -x "$APP/PicAnnotate" ] || { bad "run the step app first"; return 1; }
-    local size=0.4 models=(dfine-s sam2.1-tiny-encoder grounding-dino-tiny-int8)
-    [ "$(maker)" = none ] || { size=1.9; models=(dfine-x sam2.1-large-encoder grounding-dino-tiny); }
-    ask "Download $size GB of models: a detector (D-FINE), outlines (SAM 2.1) and finding by text (Grounding DINO)?" \
+    local size=0.5 models=(dfine-s sam2.1-tiny-encoder grounding-dino-tiny-int8 edgetam-video)
+    [ "$(maker)" = none ] || { size=2.2; models=(dfine-x sam2.1-large-encoder grounding-dino-tiny edgetam-video sam2.1-tiny-video); }
+    ask "Download $size GB of models: a detector (D-FINE), outlines and following in videos (SAM 2.1, EdgeTAM) and finding by text (Grounding DINO)?" \
         || { note "the strong models were not downloaded; AI > Model Manager has them too"; return 0; }
     echo "  downloading $size GB from Hugging Face ..."
     if log get-models env QT_QPA_PLATFORM=offscreen "$APP/PicAnnotate" --get-model "${models[@]}"; then
         good "ready and in use: ${models[*]}"
     else
         bad "not all models could be downloaded"
+    fi
+    [ "$(maker)" = none ] && return 0
+    # Never by --yes: this one has a licence that somebody has to agree to.
+    if [ "$sam3" = 0 ] && [ -t 0 ] && [ "$yes" = 0 ]; then
+        echo
+        echo "  SAM 3 finds by text, outlines and follows better than those (3.7 GB). It is under Meta's own"
+        echo "  SAM License: free, also for products, but not for military, weapons, nuclear or espionage use."
+        echo "  https://github.com/facebookresearch/sam3/blob/main/LICENSE"
+        local answer
+        read -r -p "  Type yes to agree to it and download SAM 3, or press Enter to leave it out: " answer
+        [ "$answer" = yes ] && sam3=1
+    fi
+    if [ "$sam3" = 1 ]; then
+        echo "  downloading SAM 3 ..."
+        if log get-models env QT_QPA_PLATFORM=offscreen "$APP/PicAnnotate" --get-model sam3 sam3-encoder sam3-video; then
+            good "ready and in use: SAM 3"
+        else
+            bad "SAM 3 could not be downloaded"
+        fi
+    else
+        note "SAM 3 was left out; bash tools/ubuntu/setup.sh --sam3 models adds it"
     fi
 }
 
@@ -394,6 +418,10 @@ step_tests() {
     # MobileSAM is exported with PyTorch on another computer; SAM 2.1 takes its place here.
     [ -e "$PROJECT/bundled-models/mobile-sam-encoder.onnx" ] || export PICANNOTATE_TEST_FEW_MODELS=1
     export LD_LIBRARY_PATH="$APP/lib:$OPENCV/lib:$ORT/lib:$QT/lib"
+    # SAM 3 is tried on a photograph of two cats that half the world tests with.
+    if [ -d "$PICANNOTATE_MODELS/sam3" ] && fetch http://images.cocodataset.org/val2017/000000039769.jpg "$DOWNLOADS/cats.jpg"; then
+        export PICANNOTATE_CATS="$DOWNLOADS/cats.jpg"
+    fi
     echo "  compiling and running the tests; about 10 minutes ..."
     if bash "$PROJECT/tests/run_all.sh" > "$LOGS/tests.log" 2>&1; then good "$(tail -1 "$LOGS/tests.log")"
     else bad "some of the tests"; tail -30 "$LOGS/tests.log" | sed 's/^/    /' | tee -a "$REPORT"; fi

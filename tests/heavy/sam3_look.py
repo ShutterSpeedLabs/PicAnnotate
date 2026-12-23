@@ -43,7 +43,7 @@ width, height = picture.size
 pixels = np.asarray(picture.resize((SIDE, SIDE), Image.BILINEAR), np.float32) / 255
 pixels = ((pixels - 0.5) / 0.5).transpose(2, 0, 1)[None]
 names = {
-    "light": ("vision_encoder_int4.onnx", "text_encoder_int4.onnx", "decoder_int4.onnx"),
+    "light": ("vision_encoder_int4.onnx", "text_encoder_int4.onnx", "detector.onnx"),
     "full": ("vision_fp16.onnx", "text_fp16.onnx", "detector.onnx"),
 }[which]
 vision = session(names[0])
@@ -59,18 +59,15 @@ for phrase in phrases:
     began = time.time()
     features = text.run(None, {"input_ids": ids, "attention_mask": mask})[0]
     middle = time.time()
-    if which == "light":
-        given = {"fpn_hidden_state_0": seen["fpn_hidden_state_0"], "fpn_hidden_state_1": seen["fpn_hidden_state_1"],
-                 "fpn_hidden_state_2": seen["fpn_hidden_state_2"], "fpn_position_encoding_2": seen["fpn_position_encoding_2"],
-                 "text_features": features, "attention_mask": mask}
-    else:
-        given = {"features_288": seen["features_288"], "features_144": seen["features_144"], "features_72": seen["features_72"],
-                 "text_features": features, "text_mask": mask}
-        wanted = {v.name: v.type for v in decoder.get_inputs()}
-        given = {k: (v.astype(bool) if "bool" in wanted.get(k, "") else v) for k, v in given.items() if k in wanted}
+    # The light encoders call the same three maps by other names. Their own decoder does not
+    # say whether there is any such thing in the image, so the detector of the others is used.
+    maps = ["fpn_hidden_state_0", "fpn_hidden_state_1", "fpn_hidden_state_2"] if which == "light" else \
+           ["features_288", "features_144", "features_72"]
+    given = {"features_288": seen[maps[0]], "features_144": seen[maps[1]], "features_72": seen[maps[2]],
+             "text_features": features, "text_mask": mask}
     out = dict(zip([v.name for v in decoder.get_outputs()], decoder.run(None, given)))
     scores = sigmoid(out["pred_logits"].reshape(-1))
-    presence = float(sigmoid(out["presence_logits"].reshape(-1)[0])) if "presence_logits" in out else 1.0
+    presence = float(sigmoid(out["presence_logits"].reshape(-1)[0]))
     print(f"== {phrase}: ids {ids[0][:6]}, text {middle - began:.2f} s, decoder {time.time() - middle:.2f} s, presence {presence:.3f}, "
           f"text features {np.abs(features).mean():.4f}, peak {peak():.1f} GB")
     masks = out["pred_masks"].reshape(-1, *out["pred_masks"].shape[-2:])

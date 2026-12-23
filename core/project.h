@@ -7,6 +7,7 @@
 #include "frameannotations.h"
 #include "labelschema.h"
 #include "mediatexts.h"
+#include "prediction.h"
 #include "questionwordings.h"
 #include "tracktimeline.h"
 
@@ -58,6 +59,9 @@ struct ProjectSnapshot
     QMap<int, FrameAnnotations> frames;
     QJsonObject orphanFrames;
     DatasetSplit split;
+    // What models found and nobody has accepted yet. The project itself does not have
+    // them: whoever saves puts them in, and takes them from ProjectLoadResult.
+    ProjectPredictions predictions;
 };
 
 struct ProjectLoadResult
@@ -69,6 +73,7 @@ struct ProjectLoadResult
     QString error;
     QStringList warnings;    // remapping, orphaned frames, count mismatches
     int formatVersion = 0;
+    ProjectPredictions predictions;
 };
 
 // What a resolved shape index on a frame actually points at. Shapes shown on a
@@ -238,7 +243,8 @@ public:
 private:
     void resetAnnotations();
     void stampImageSize(int index);
-    void applyAnnotationsFromJson(const QJsonObject &root, QStringList *warnings = nullptr);
+    void applyAnnotationsFromJson(const QJsonObject &root, QStringList *warnings = nullptr,
+                                  ProjectPredictions *predictions = nullptr);
 
     // Pre-v3 projects stored a tracked object as a separate shape on every frame.
     // Folds those into real tracks, one keyframe per frame, which is lossless.

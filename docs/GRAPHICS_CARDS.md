@@ -15,8 +15,8 @@ macOS 14 or later. Intel Macs are left out: ONNX Runtime no longer supports them
 
 ## What runs on the card
 
-- **The detectors (YOLO, D-FINE), MobileSAM and SAM 2.1, Grounding DINO at full precision, and
-  the text reader.** CLIP's built-in models and the light Grounding DINO are made for the
+- **The detectors (YOLO, D-FINE), MobileSAM, SAM 2.1, SAM 3 and EdgeTAM, Grounding DINO at full
+  precision, and the text reader.** CLIP's built-in models and the light Grounding DINO are made for the
   processor and stay there.
 - **Drafts** by an AI model: Ollama uses the card itself, whoever made it.
 - **Training:** see below.

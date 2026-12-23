@@ -12,6 +12,10 @@
         <file alias="cuda.json">resources/ai/cuda.json</file>
     </qresource>
     <qresource prefix="/icons">
+        <file alias="brush.svg">resources/icons/brush.svg</file>
+        <file alias="ellipse.svg">resources/icons/ellipse.svg</file>
+        <file alias="eraser.svg">resources/icons/eraser.svg</file>
+        <file alias="wand.svg">resources/icons/wand.svg</file>
         <file alias="chevron-left.svg">resources/icons/chevron-left.svg</file>
         <file alias="chevron-right.svg">resources/icons/chevron-right.svg</file>
         <file alias="circle-check.svg">resources/icons/circle-check.svg</file>

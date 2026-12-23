@@ -35,6 +35,12 @@ struct CodeActions
     QAction *imageAdjust = nullptr;
     QAction *train = nullptr;
     QAction *compare = nullptr;
+    QAction *ellipse = nullptr;
+    QAction *brush = nullptr;
+    QAction *eraser = nullptr;
+    QAction *wand = nullptr;
+    QList<QAction *> outlines;   // Join, Cut Out, Fill Holes, Simplify
+    QList<QAction *> curate;     // Find Label Mistakes, Find Similar Images, Follow with SAM
     QAction *writeDrafts = nullptr;
     QAction *nextDraft = nullptr;
     QAction *acceptDrafts = nullptr;

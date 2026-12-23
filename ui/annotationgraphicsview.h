@@ -3,7 +3,7 @@
 
 #include <QGraphicsView>
 
-#include "../ai/prediction.h"
+#include "../core/prediction.h"
 #include "../core/annoshape.h"
 #include "../core/appsettings.h"
 #include "../core/labelschema.h"
@@ -33,7 +33,14 @@ public:
         // Click-to-segment. Unlike the others this mode does not produce a shape
         // directly: it accumulates a prompt, something else turns that into a
         // mask, and the result is committed explicitly.
-        Sam
+        Sam,
+
+        // Painting. A stroke or a picked region is reported, and the window makes of it
+        // what the selection says: more or less of the selected outline, or a new one.
+        Ellipse,
+        Brush,
+        Eraser,
+        Wand
     };
 
     explicit AnnotationGraphicsView(QWidget *parent = nullptr);
@@ -98,6 +105,14 @@ public:
     void setCrosshairVisible(bool visible);
 
     void setDrawMode(DrawMode mode);
+    bool isPainting() const
+    {
+        return m_drawMode == DrawMode::Brush || m_drawMode == DrawMode::Eraser || m_drawMode == DrawMode::Wand;
+    }
+
+    // In pixels of the image.
+    double brushRadius() const { return m_brushRadius; }
+    void setBrushRadius(double radius);
     DrawMode drawMode() const { return m_drawMode; }
 
     // Label whose keypoint template new skeletons are placed from, so a skeleton
@@ -127,6 +142,7 @@ public:
     // Shapes the canvas should not draw (hidden in the shapes table, or of a
     // hidden class). Hidden shapes cannot be clicked either.
     void setHiddenShapeIndices(const QSet<int> &shapeIndices);
+    bool isShapeShown(int shapeIndex) const { return m_shapesVisible && !m_hiddenShapeIndices.contains(shapeIndex); }
 
     // Every selected shape, ascending.
     QVector<int> selectedShapeIndices() const;
@@ -150,6 +166,13 @@ signals:
     void shapeVisibilityChanged(int shapeIndex, const QVector<int> &visibility);
     // The canvas selection changed (click, rubber band, Ctrl+A ...).
     void selectionChanged(const QVector<int> &shapeIndices);
+
+    // A stroke of the brush in image pixels; `erase` for the eraser, or for the brush with
+    // the right button or Alt.
+    void strokePainted(const QVector<QPointF> &path, double radius, bool erase);
+    // What the magic wand took: the region that looks like the point that was clicked.
+    void regionPicked(const QVector<QVector<QPointF>> &rings, bool takeAway, const QPointF &at);
+    void brushRadiusChanged(double radius);
 
     // Delete pressed with these shapes selected, ascending.
     void deleteRequested(const QVector<int> &shapeIndices);
@@ -226,6 +249,16 @@ private:
     void clearPredictionItems();
     void rebuildPredictionItems();
 
+    // ---- painting -----------------------------------------------------------
+    bool handlePaintPress(QMouseEvent *event);
+    void movePaint(const QPoint &viewportPos);
+    bool finishPaint();
+    void cancelPaint();
+    void showPaint();
+    void pickRegion(int tolerance);
+    void placeBrushCursor(const QPoint &viewportPos);
+    void hideBrushCursor();
+
     // ---- SAM prompting ------------------------------------------------------
     bool handleSamPress(QMouseEvent *event);
     bool handleSamRelease(QMouseEvent *event);
@@ -270,6 +303,16 @@ private:
     QPointF m_samPressPos;
     bool m_samPressWasNegative = false;
     bool m_samDragging = false;
+
+    // ---- painting -----------------------------------------------------------
+    double m_brushRadius = 12.0;
+    QVector<QPointF> m_paintPath;                  // of the stroke in progress
+    QVector<QVector<QPointF>> m_pickedRegion;      // of the wand
+    QPoint m_paintPressPos;
+    bool m_paintErases = false;
+    QGraphicsPathItem *m_paintItem = nullptr;      // the stroke, region or ellipse so far
+    QGraphicsEllipseItem *m_brushCursor = nullptr;
+    static constexpr int kWandTolerance = 24;
 
     DrawMode m_drawMode = DrawMode::None;
     QGraphicsRectItem *m_rubberBand = nullptr;

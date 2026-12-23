@@ -61,11 +61,11 @@ let PicAnnotate through its firewall.
 | Project | `get_state`, `inspect_folder`, `open_source`, `save_project`, `import_dataset`, `check_dataset`, `export_dataset`, `create_dataset`, `undo`, `redo` |
 | Frames | `get_image`, `list_frames`, `go_to_frame`, `set_frame_status`, `set_boxes_complete`, `set_image_texts`, `set_image_classes` |
 | Classes | `edit_image_classes`, `add_class`, `edit_class`, `remove_class`, `list_question_wordings`, `set_question_wordings`, `list_skeletons`, `add_skeleton` |
-| Shapes | `get_annotations`, `add_shapes`, `edit_shapes`, `delete_shapes`, `copy_shapes`, `convert_box_polygons` |
-| Video | `list_tracks`, `find_tracks`, `track_object`, `edit_track` |
+| Shapes | `get_annotations`, `add_shapes`, `edit_shapes`, `edit_outlines`, `delete_shapes`, `copy_shapes`, `convert_box_polygons` |
+| Video | `list_tracks`, `find_tracks`, `follow_objects`, `track_object`, `edit_track` |
 | Clips and chats | `list_chats_and_events`, `set_chat`, `set_events`, `remove_chats_and_events` |
 | Texts by a local AI model | `list_ai_models`, `write_drafts`, `discard_drafts` |
-| Models | `run_detection`, `get_predictions`, `resolve_predictions`, `segment_object`, `boxes_to_outlines`, `classify_shapes`, `list_models`, `manage_model`, `training_status`, `compare_model_answers` |
+| Models | `run_detection`, `get_predictions`, `resolve_predictions`, `segment_object`, `boxes_to_outlines`, `classify_shapes`, `find_label_mistakes`, `find_similar_images`, `list_models`, `manage_model`, `training_status`, `compare_model_answers` |
 | Window and settings | `control_window`, `see_window`, `get_settings`, `change_settings`, `list_commands`, `run_command`, `set_shortcut` |
 | Long work | `job_status`, `cancel_job` |
 
@@ -83,7 +83,11 @@ its labels; `inspect_folder` says beforehand which datasets are in it.
 
 **Finding.** `run_detection` with `find: ["forklift", "yellow helmet"]` looks for anything that
 can be named, and with `task: outlines` SAM traces it. `boxes_to_outlines` does that for boxes
-that are there, and `find_tracks` finds and links the objects of a video.
+that are there, `find_tracks` finds and links the objects of a video, and `follow_objects`
+follows given ones with SAM. `run_detection` with `only_new` goes on with a run that was stopped.
+`find_label_mistakes` says where a model disagrees with the labels and changes nothing;
+`find_similar_images` also says which images are worth labelling first.
+`edit_outlines` paints, erases, joins and cuts polygons.
 [More](FINDING_AND_REVIEW.md).
 
 **Fields and review.** `edit_class` gives a class `fields`; `edit_shapes` sets their values in

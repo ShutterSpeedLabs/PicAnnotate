@@ -6,7 +6,12 @@ name: Heavy models
 on:
   push:
     branches: ["feat/**"]
-    paths: ["tests/heavy/**", "ai/sam3*", ".github/workflows/heavy-models.yml"]
+    paths:
+      - "tests/heavy/**"
+      - "tests/finders/following.inc"
+      - "ai/sam3*"
+      - "ai/samvideo*"
+      - ".github/workflows/heavy-models.yml"
   workflow_dispatch:
 
 concurrency:
@@ -16,7 +21,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  QT_VERSION: 6.11.0
+
 jobs:
+  # The models straight from ONNX Runtime: the numbers that the app is compared with.
   look:
     strategy:
       fail-fast: false
@@ -32,18 +41,74 @@ jobs:
       - run: pip install -q onnxruntime==1.23.2 numpy pillow
       - name: The model
         run: |
-          mkdir -p sam3 && cd sam3
-          get() { curl -sSfL --retry 3 -O "https://huggingface.co/$1"; }
-          get openai/clip-vit-base-patch32/resolve/main/vocab.json
-          if [ "${{ matrix.which }}" = light ]; then
-            from=danilobukvic/sam3-text-onnx/resolve/fe8f8e123bfa42d4e57d14fa2f4928a4c60f4665
-            for f in vision_encoder_int4.onnx vision_encoder_int4.onnx.data text_encoder_int4.onnx text_encoder_int4.onnx.data decoder_int4.onnx; do get "$from/$f"; done
-          else
-            from=wW-Ww/sam3-ONNX/resolve/73f31f4c0cd2cb7fbcb1bcc868b32deb9e1dd461
-            for f in vision_fp16.onnx vision_fp16.onnx.data text_fp16.onnx text_fp16.onnx.data detector.onnx detector.onnx.data; do get "$from/$f"; done
-          fi
-          ls -la
+          id=sam3; [ "${{ matrix.which }}" = full ] || id=sam3-light
+          python tools/bundle_models.py --out models --fetch "$id"
+          curl -sSfL -o "models/$id/vocab.json" https://huggingface.co/openai/clip-vit-base-patch32/resolve/main/vocab.json
           # A photograph of two cats that half the world tests with (COCO, 39769).
-          curl -sSfL -o ../cats.jpg http://images.cocodataset.org/val2017/000000039769.jpg
+          curl -sSfL -o cats.jpg http://images.cocodataset.org/val2017/000000039769.jpg
+          mv "models/$id" sam3
       - name: What it answers
         run: python tests/heavy/sam3_look.py ${{ matrix.which }} sam3 cats.jpg "cat,remote control,blanket,elephant"
+
+  # The app's own code with them. What it is built with comes from the cache that the
+  # workflow Build fills.
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - what: light
+            models: sam3-light
+            tests: sam3
+          - what: full
+            models: sam3 sam3-encoder sam3-decoder
+            tests: sam3
+          - what: video
+            models: sam3-video
+            tests: follow followrun
+          - what: video-small
+            models: sam2.1-tiny-video edgetam-video
+            tests: follow followrun
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Packages of the system
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-x11-0 libdbus-1-3 libfontconfig1 libvulkan1
+      - uses: actions/cache/restore@v6
+        with:
+          path: ~/kits
+          key: kits-1-linux-${{ env.QT_VERSION }}-${{ hashFiles('tools/package/opencv.sh', 'tools/get_runtime.py') }}
+          fail-on-cache-miss: true
+      - name: The test program
+        run: |
+          kits="$HOME/kits"
+          export QT_DIR="$kits/Qt/$QT_VERSION/gcc_64" OPENCV_DIR="$kits/opencv"
+          export PATH="$QT_DIR/bin:$PATH" PKG_CONFIG_PATH="$OPENCV_DIR/lib/pkgconfig"
+          mkdir -p build && cd build
+          qmake ../tests/tests.pro CONFIG+=release "ONNXRUNTIME_DIR=$kits/deps/onnxruntime" > /dev/null
+          make qmake_all > /dev/null
+          make -k -j4 -C applib > applib.log 2>&1 || { grep -E 'error' applib.log | head -30; exit 1; }
+          make -k -j4 -C finders > finders.log 2>&1 || { grep -E 'error|undefined' finders.log | head -30; exit 1; }
+      - name: The models
+        run: |
+          python tools/bundle_models.py --out models --fetch ${{ matrix.models }}
+          for f in vocab.json merges.txt; do
+            curl -sSfL -o "$f" "https://huggingface.co/openai/clip-vit-base-patch32/resolve/main/$f"
+            for d in models/sam3 models/sam3-light; do [ ! -d "$d" ] || cp "$f" "$d/"; done
+          done
+          curl -sSfL -o cats.jpg http://images.cocodataset.org/val2017/000000039769.jpg
+          df -h . | tail -1; free -g | head -2
+      - name: The tests
+        run: |
+          kits="$HOME/kits"
+          export LD_LIBRARY_PATH="$kits/Qt/$QT_VERSION/gcc_64/lib:$kits/opencv/lib:$kits/deps/onnxruntime/lib"
+          export PICANNOTATE_MODELS="$PWD/models" PICANNOTATE_CATS="$PWD/cats.jpg" QT_QPA_PLATFORM=offscreen
+          /usr/bin/time -v build/finders/test_finders ${{ matrix.tests }} 2> time.log; code=$?
+          grep -E 'Maximum resident|Elapsed' time.log; grep -v '^\s' time.log | head -20
+          exit $code

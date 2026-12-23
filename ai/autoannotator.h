@@ -76,6 +76,10 @@ public:
     ModelTask task() const { return m_task; }
     void setTask(ModelTask task);
 
+    // What a run would do now: the model, how sure it has to be, and what it looks for.
+    // The store remembers by this which frames were looked at.
+    QString runKey() const;
+
     // Replaces any predictions the frames already had. Both return false, with
     // a reason, when no usable model is selected.
     bool runOnFrame(int frameIndex, QString *error);
@@ -121,12 +125,14 @@ private:
     ModelTask m_task = ModelTask::Detection;
     DetectorOptions m_options;
     bool m_outlines = false;
+    bool m_dropOutlines = false;   // the model gives them, and boxes are wanted
     QString m_activeModelId;
     // Model id, file and class list the worker has loaded. A run reuses the
     // loaded graph only when this matches exactly, so replacing the file or
     // re-pinning the model reloads it.
     QString m_activeModelKey;
 
+    QString m_runKey;   // of the run in progress
     QList<int> m_queue;
     int m_sent = 0;     // how many of them went to the worker, or could not be read
     int m_done = 0;     // how many are finished

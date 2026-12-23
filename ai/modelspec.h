@@ -24,6 +24,7 @@ enum class ModelTask {
     TextDetection,  // image + words -> boxes around what the words name
     TextFinder,     // image -> where its lines of text are
     TextReader,     // line of text -> its letters
+    SamVideo,       // follows an outline through a video: a SAM with a memory
     Unknown
 };
 
@@ -73,7 +74,7 @@ struct ModelSpec
     ModelTask task = ModelTask::Unknown;
 
     // How the model wants to be asked, where a task has several kinds: "detr" (D-FINE),
-    // "grounding-dino" and "sam2". Empty for the first kind there was: YOLO, SAM.
+    // "grounding-dino", "sam2" and "sam3". Empty for the first kind there was: YOLO, SAM.
     QString family;
 
     ModelRuntime runtime = ModelRuntime::OnnxRuntime;
@@ -120,8 +121,14 @@ struct ModelSpec
         QString sha256;
         QString gitBlobSha1;
         qint64 bytes = 0;
+        // Only the `bytes` from here on, when what is wanted is a small part of a large
+        // file. -1 for all of it.
+        qint64 offset = -1;
     };
     QVector<ExtraFile> extraFiles;
+
+    // The model is in several files, each of which it needs to run.
+    bool needsAllFiles() const { return task == ModelTask::SamVideo || family == QLatin1String("sam3"); }
 
     bool isValid() const { return !id.isEmpty() && !fileName.isEmpty(); }
     bool isDownloadable() const { return !downloadUrl.isEmpty(); }

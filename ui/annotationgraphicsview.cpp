@@ -4,6 +4,8 @@
 #include "rectshapeitem.h"
 #include "theme.h"
 
+#include "../io/maskpaint.h"
+
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QCursor>
@@ -12,6 +14,7 @@
 #include <QGraphicsPixmapItem>
 #include <QGraphicsRectItem>
 #include <QGraphicsScene>
+#include <QGuiApplication>
 #include <QHash>
 #include <QGraphicsSimpleTextItem>
 #include <QKeyEvent>
@@ -283,6 +286,13 @@ void AnnotationGraphicsView::wheelEvent(QWheelEvent *event)
 {
     const bool ctrl = event->modifiers().testFlag(Qt::ControlModifier);
 
+    if (event->modifiers().testFlag(Qt::ShiftModifier) && (m_drawMode == DrawMode::Brush || m_drawMode == DrawMode::Eraser)) {
+        const QPoint angle = event->angleDelta();
+        setBrushRadius(m_brushRadius * std::pow(1.0015, angle.y() != 0 ? angle.y() : angle.x()));
+        event->accept();
+        return;
+    }
+
     if (ctrl || m_wheelAction == AppSettings::WheelAction::Zoom) {
         const QPoint angle = event->angleDelta();
         const int delta = angle.y() != 0 ? angle.y() : angle.x();
@@ -333,6 +343,8 @@ void AnnotationGraphicsView::leaveEvent(QEvent *event)
     m_cursorInViewport = false;
     if (m_crosshair)
         updateCrosshairStrips(m_cursorViewportPos, m_cursorViewportPos);
+    if (m_paintPath.isEmpty())
+        hideBrushCursor();
     emit cursorLeftCanvas();
     QGraphicsView::leaveEvent(event);
 }
@@ -664,6 +676,8 @@ void AnnotationGraphicsView::setDrawMode(DrawMode mode)
     // any other tool, and leaving the markers on screen would be misleading.
     if (m_drawMode == DrawMode::Sam && mode != DrawMode::Sam)
         clearSamPrompt();
+    cancelPaint();
+    hideBrushCursor();
 
     m_drawMode = mode;
     setDragMode(mode == DrawMode::None ? QGraphicsView::RubberBandDrag : QGraphicsView::NoDrag);
@@ -674,12 +688,168 @@ void AnnotationGraphicsView::setDrawMode(DrawMode mode)
 QRectF AnnotationGraphicsView::rubberBandRect(const QPointF &start, const QPointF &current) const
 {
     QRectF rect(start, clampToImage(current));
-    if (m_drawMode == DrawMode::Square) {
+    if (m_drawMode == DrawMode::Square
+        || (m_drawMode == DrawMode::Ellipse && QGuiApplication::keyboardModifiers().testFlag(Qt::ShiftModifier))) {
         const qreal side = qMax(qAbs(rect.width()), qAbs(rect.height()));
         rect.setWidth(rect.width() < 0 ? -side : side);
         rect.setHeight(rect.height() < 0 ? -side : side);
     }
     return rect.normalized();
+}
+
+// ---------------------------------------------------------------------------
+// Painting
+// ---------------------------------------------------------------------------
+
+void AnnotationGraphicsView::setBrushRadius(double radius)
+{
+    const double wanted = std::clamp(radius, 0.5, 500.0);
+    if (qFuzzyCompare(wanted, m_brushRadius))
+        return;
+    m_brushRadius = wanted;
+    if (m_brushCursor)
+        m_brushCursor->setRect(-wanted, -wanted, 2.0 * wanted, 2.0 * wanted);
+    emit brushRadiusChanged(wanted);
+}
+
+void AnnotationGraphicsView::placeBrushCursor(const QPoint &viewportPos)
+{
+    if (m_drawMode != DrawMode::Brush && m_drawMode != DrawMode::Eraser)
+        return;
+    if (!m_brushCursor) {
+        const QRectF circle(-m_brushRadius, -m_brushRadius, 2.0 * m_brushRadius, 2.0 * m_brushRadius);
+        m_brushCursor = new QGraphicsEllipseItem(circle);
+        // White dashes on black, to be seen on any image.
+        QPen dark(QColor(0, 0, 0, 170), 1.6);
+        dark.setCosmetic(true);
+        m_brushCursor->setPen(dark);
+        m_brushCursor->setZValue(3.0);
+        m_brushCursor->setAcceptedMouseButtons(Qt::NoButton);
+        m_scene->addItem(m_brushCursor);
+    }
+    m_brushCursor->setPos(mapToScene(viewportPos));
+    m_brushCursor->setVisible(true);
+}
+
+void AnnotationGraphicsView::hideBrushCursor()
+{
+    if (!m_brushCursor)
+        return;
+    m_scene->removeItem(m_brushCursor);
+    delete m_brushCursor;
+    m_brushCursor = nullptr;
+}
+
+bool AnnotationGraphicsView::handlePaintPress(QMouseEvent *event)
+{
+    if (event->button() != Qt::LeftButton && event->button() != Qt::RightButton)
+        return false;
+    if (!m_paintPath.isEmpty())
+        return true;   // the other button in the middle of a stroke
+    if (event->modifiers().testFlag(Qt::ControlModifier)) {
+        // Which outline to go on with, without a change of tools.
+        const QList<QGraphicsItem *> under = items(event->pos());
+        m_scene->clearSelection();
+        for (QGraphicsItem *item : under) {
+            QGraphicsItem *shape = item;
+            while (shape && !shape->flags().testFlag(QGraphicsItem::ItemIsSelectable))
+                shape = shape->parentItem();
+            if (shape) {
+                shape->setSelected(true);
+                break;
+            }
+        }
+        return true;
+    }
+    const bool other = event->button() == Qt::RightButton || event->modifiers().testFlag(Qt::AltModifier);
+    m_paintErases = (m_drawMode == DrawMode::Eraser) != other;
+    m_paintPressPos = event->pos();
+    m_paintPath = {mapToScene(event->pos())};
+    if (m_drawMode == DrawMode::Wand)
+        pickRegion(kWandTolerance);
+    showPaint();
+    return true;
+}
+
+void AnnotationGraphicsView::pickRegion(int tolerance)
+{
+    const QPointF at = m_paintPath.first();
+    m_pickedRegion = MaskPaint::alike(m_image, QPoint(int(std::floor(at.x())), int(std::floor(at.y()))), tolerance);
+}
+
+void AnnotationGraphicsView::movePaint(const QPoint &viewportPos)
+{
+    if (m_drawMode == DrawMode::Wand) {
+        // Pulled to the right it takes in more, to the left less.
+        pickRegion(std::clamp(kWandTolerance + (viewportPos.x() - m_paintPressPos.x()) / 3, 1, 200));
+    } else {
+        const QPointF point = mapToScene(viewportPos);
+        const QPointF step = point - m_paintPath.last();
+        if (std::hypot(step.x(), step.y()) < std::max(0.4, m_brushRadius / 10.0))
+            return;
+        m_paintPath.append(point);
+    }
+    showPaint();
+}
+
+void AnnotationGraphicsView::showPaint()
+{
+    if (!m_paintItem) {
+        m_paintItem = new QGraphicsPathItem;
+        m_paintItem->setZValue(2.0);
+        m_paintItem->setAcceptedMouseButtons(Qt::NoButton);
+        m_scene->addItem(m_paintItem);
+    }
+    const LabelClass *label = m_schema.findClass(m_activeLabelId);
+    QColor colour = m_paintErases ? QColor(20, 20, 20) : label ? label->color : QColor(0x4f, 0xc3, 0xf7);
+    colour.setAlpha(m_paintErases ? 150 : 130);
+    QPainterPath path;
+    if (m_drawMode == DrawMode::Wand) {
+        for (const QVector<QPointF> &ring : std::as_const(m_pickedRegion))
+            path.addPolygon(QPolygonF(ring));
+        QPen edge(m_paintErases ? QColor(Qt::black) : colour.lighter(), 1.5);
+        edge.setCosmetic(true);
+        m_paintItem->setPen(edge);
+        m_paintItem->setBrush(colour);
+    } else {
+        path.moveTo(m_paintPath.first());
+        for (int i = 1; i < m_paintPath.size(); ++i)
+            path.lineTo(m_paintPath.at(i));
+        if (m_paintPath.size() == 1)
+            path.lineTo(m_paintPath.first() + QPointF(0.01, 0.0));   // a point has no line to draw
+        m_paintItem->setPen(QPen(colour, 2.0 * m_brushRadius, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        m_paintItem->setBrush(Qt::NoBrush);
+    }
+    m_paintItem->setPath(path);
+}
+
+bool AnnotationGraphicsView::finishPaint()
+{
+    if (m_paintPath.isEmpty())
+        return false;
+    // Emptied before anybody is told: what they do comes back here.
+    const QVector<QPointF> path = m_paintPath;
+    const QVector<QVector<QPointF>> region = m_pickedRegion;
+    const bool erases = m_paintErases;
+    cancelPaint();
+    if (m_drawMode == DrawMode::Wand) {
+        if (!region.isEmpty())
+            emit regionPicked(region, erases, path.first());
+    } else {
+        emit strokePainted(path, m_brushRadius, erases);
+    }
+    return true;
+}
+
+void AnnotationGraphicsView::cancelPaint()
+{
+    m_paintPath.clear();
+    m_pickedRegion.clear();
+    if (m_paintItem) {
+        m_scene->removeItem(m_paintItem);
+        delete m_paintItem;
+        m_paintItem = nullptr;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -847,11 +1017,14 @@ void AnnotationGraphicsView::mousePressEvent(QMouseEvent *event)
         if (handleSamPress(event))
             return;
     }
+    if (isPainting() && handlePaintPress(event))
+        return;
 
     if (event->button() == Qt::LeftButton) {
         switch (m_drawMode) {
         case DrawMode::Rect:
         case DrawMode::Square:
+        case DrawMode::Ellipse:
             m_rubberBandStart = clampToImage(mapToScene(event->pos()));
             m_rubberBand = new QGraphicsRectItem(QRectF(m_rubberBandStart, QSizeF(0, 0)));
             m_rubberBand->setPen(QPen(Qt::yellow, 1, Qt::DashLine));
@@ -895,6 +1068,9 @@ void AnnotationGraphicsView::mousePressEvent(QMouseEvent *event)
             return;
         }
         case DrawMode::Sam:
+        case DrawMode::Brush:
+        case DrawMode::Eraser:
+        case DrawMode::Wand:
         case DrawMode::None:
             break;
         }
@@ -915,10 +1091,30 @@ void AnnotationGraphicsView::mouseMoveEvent(QMouseEvent *event)
         return;
     }
 
+    if (isPainting()) {
+        placeBrushCursor(event->pos());
+        if (!m_paintPath.isEmpty())
+            movePaint(event->pos());
+        event->accept();
+        return;
+    }
+
     if (m_rubberBand) {
         m_rubberBand->setRect(rubberBandRect(m_rubberBandStart, mapToScene(event->pos())));
         if (m_drawMode == DrawMode::Sam)
             m_samDragging = true;
+        if (m_drawMode == DrawMode::Ellipse) {
+            if (!m_paintItem) {
+                m_paintItem = new QGraphicsPathItem;
+                QPen pen(Qt::yellow, 1.0);
+                pen.setCosmetic(true);
+                m_paintItem->setPen(pen);
+                m_scene->addItem(m_paintItem);
+            }
+            QPainterPath path;
+            path.addEllipse(m_rubberBand->rect());
+            m_paintItem->setPath(path);
+        }
         return;
     }
     if (!m_pendingPoints.isEmpty()) {
@@ -952,14 +1148,25 @@ void AnnotationGraphicsView::mouseReleaseEvent(QMouseEvent *event)
             return;
     }
 
+    if (isPainting()) {
+        finishPaint();
+        event->accept();
+        return;
+    }
+
     if (m_rubberBand) {
         const QRectF finalRect = m_rubberBand->rect();
         m_scene->removeItem(m_rubberBand);
         delete m_rubberBand;
         m_rubberBand = nullptr;
+        cancelPaint();   // the ellipse in it
 
-        if (finalRect.width() > 3 && finalRect.height() > 3)
-            emit rectDrawn(finalRect);
+        if (finalRect.width() > 3 && finalRect.height() > 3) {
+            if (m_drawMode == DrawMode::Ellipse)
+                emit multiPointShapeDrawn(ShapeType::Polygon, MaskPaint::ellipse(finalRect));
+            else
+                emit rectDrawn(finalRect);
+        }
         return;
     }
     QGraphicsView::mouseReleaseEvent(event);
@@ -967,6 +1174,9 @@ void AnnotationGraphicsView::mouseReleaseEvent(QMouseEvent *event)
 
 void AnnotationGraphicsView::mouseDoubleClickEvent(QMouseEvent *event)
 {
+    // Two dabs one after another are two dabs.
+    if (isPainting() && handlePaintPress(event))
+        return;
     if ((m_drawMode == DrawMode::Polygon || m_drawMode == DrawMode::Polyline) && !m_pendingPoints.isEmpty()) {
         finishPendingShape();
         return;
@@ -1068,6 +1278,30 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
             rebuildSamItems();
             emitSamPrompt();
             return;
+        default:
+            break;
+        }
+    }
+
+    if (isPainting()) {
+        switch (event->key()) {
+        case Qt::Key_BracketLeft:
+            setBrushRadius(m_brushRadius / 1.15);
+            return;
+        case Qt::Key_BracketRight:
+            setBrushRadius(m_brushRadius * 1.15);
+            return;
+        case Qt::Key_Escape:
+            // The stroke first, then the outline that is being painted, then the tool.
+            if (!m_paintPath.isEmpty()) {
+                cancelPaint();
+                return;
+            }
+            if (!m_scene->selectedItems().isEmpty()) {
+                m_scene->clearSelection();
+                return;
+            }
+            break;
         default:
             break;
         }

@@ -1,24 +1,5 @@
 #include "predictionstore.h"
 
-AnnoShape Prediction::toShape(int resolvedLabelId) const
-{
-    AnnoShape shape = hasPolygon() ? AnnoShape::makePolygon(points, resolvedLabelId)
-                                   : AnnoShape::makeRect(box, resolvedLabelId);
-
-    shape.setSource(ShapeSource::Predicted);
-    shape.setAttribute(QLatin1String(kConfidenceAttribute), static_cast<double>(score));
-    if (!modelId.isEmpty())
-        shape.setAttribute(QLatin1String(kModelAttribute), modelId);
-
-    // Keep what the model called it even after the shape is bound to a project
-    // class. The two can legitimately differ once someone renames a class, and
-    // the original is the only record of what the model actually said.
-    if (!modelClassName.isEmpty())
-        shape.setAttribute(QStringLiteral("modelClass"), modelClassName);
-
-    return shape;
-}
-
 PredictionStore::PredictionStore(QObject *parent)
     : QObject(parent)
 {
@@ -39,6 +20,7 @@ void PredictionStore::setFramePredictions(int frame, const QVector<Prediction> &
     }
 
     m_byFrame.insert(frame, stored);
+    markModified();
     emit framePredictionsChanged(frame);
 }
 
@@ -84,6 +66,7 @@ bool PredictionStore::remove(int frame, const QString &id)
         predictions.remove(i);
         if (predictions.isEmpty())
             m_byFrame.erase(it);
+        markModified();
         emit framePredictionsChanged(frame);
         return true;
     }
@@ -92,17 +75,62 @@ bool PredictionStore::remove(int frame, const QString &id)
 
 void PredictionStore::clearFrame(int frame)
 {
-    if (m_byFrame.remove(frame) > 0)
+    if (m_byFrame.remove(frame) > 0) {
+        markModified();
         emit framePredictionsChanged(frame);
+    }
 }
 
 void PredictionStore::clearAll()
 {
-    if (m_byFrame.isEmpty())
+    if (m_byFrame.isEmpty() && m_lookedAt.isEmpty())
         return;
 
     m_byFrame.clear();
+    m_lookedAt.clear();
+    markModified();
     emit storeCleared();
+}
+
+void PredictionStore::noteLookedAt(int frame, const QString &by)
+{
+    QSet<int> &frames = m_lookedAt[by];
+    if (frames.contains(frame))
+        return;
+    frames.insert(frame);
+    markModified();
+}
+
+QSet<int> PredictionStore::lookedAt(const QString &by) const
+{
+    return m_lookedAt.value(by);
+}
+
+void PredictionStore::restore(const ProjectPredictions &saved)
+{
+    m_byFrame = saved.frames;
+    m_lookedAt = saved.lookedAt;
+    for (auto it = m_byFrame.begin(); it != m_byFrame.end(); ++it) {
+        for (Prediction &one : it.value()) {
+            if (one.id.isEmpty())
+                one.id = QStringLiteral("p%1_%2").arg(it.key()).arg(m_nextId++);
+        }
+    }
+    m_modified = false;
+    emit storeRestored();
+}
+
+void PredictionStore::markModified()
+{
+    if (m_modified)
+        return;
+    m_modified = true;
+    emit modifiedChanged();
+}
+
+void PredictionStore::setSaved()
+{
+    m_modified = false;
 }
 
 int PredictionStore::totalCount() const

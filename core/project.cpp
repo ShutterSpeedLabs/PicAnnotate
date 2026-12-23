@@ -722,6 +722,8 @@ bool Project::writeSnapshot(const ProjectSnapshot &snap, const QString &filePath
         root["orphanFrames"] = snap.orphanFrames;
     if (!snap.split.isEmpty())
         root["splits"] = splitToJson(snap.split);
+    if (!snap.predictions.isEmpty())
+        root["predictions"] = snap.predictions.toJson();
 
     // Projects from an older format are rewritten in the new one on first save;
     // keep the original once, so going back to an older build stays possible.
@@ -854,12 +856,12 @@ ProjectLoadResult Project::loadProject(const QString &filePath, const QString &s
                                    .arg(savedCount);
     }
 
-    applyAnnotationsFromJson(root, &result.warnings);
+    applyAnnotationsFromJson(root, &result.warnings, &result.predictions);
     result.ok = true;
     return result;
 }
 
-void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *warnings)
+void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *warnings, ProjectPredictions *predictions)
 {
     // Format 1 wrote the schema as a bare array of classes; format 2 wraps it in
     // an object so keypoint templates travel with it.
@@ -921,6 +923,13 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
         const int frame = mapFrame(saved);
         return frame < count ? frame : -1;
     });
+
+    if (predictions) {
+        *predictions = ProjectPredictions::fromJson(root["predictions"].toObject(), [&](int saved) {
+            const int frame = mapFrame(saved);
+            return frame < count ? frame : -1;
+        });
+    }
 
     int moved = 0;
     const QJsonObject frames = root["frames"].toObject();

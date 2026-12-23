@@ -89,6 +89,11 @@ public:
     // costs nothing at classify time because the average is precomputed.
     static QStringList promptTemplates();
 
+    // Where a whole image, or some words, point in the space they share: vectors of
+    // length 1. The words are averaged over promptTemplates().
+    std::optional<QVector<float>> embedImage(const cv::Mat &bgrCrop, QString *error);
+    std::optional<QVector<float>> embedClassName(const QString &name, QString *error);
+
     // How much context to include around a box, as a fraction of its size.
     double contextMargin() const { return m_contextMargin; }
     void setContextMargin(double margin);
@@ -102,12 +107,6 @@ private:
     bool loadTokenizer(const Config &config, QString *error);
 
     QString m_loadedKey;
-
-    // L2-normalised embedding for one crop.
-    std::optional<QVector<float>> embedImage(const cv::Mat &bgrCrop, QString *error);
-
-    // Averaged, L2-normalised embedding for one class name across the templates.
-    std::optional<QVector<float>> embedClassName(const QString &name, QString *error);
 
     OnnxSession m_imageEncoder;
     OnnxSession m_textEncoder;

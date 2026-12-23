@@ -7,6 +7,9 @@
 #include "ai/clipcontroller.h"
 #include "ai/modelmanager.h"
 #include "ai/paligemmamaskencoder.h"
+#include "ai/followrun.h"
+#include "ai/imageindex.h"
+#include "ai/labelmistakes.h"
 #include "ai/predictioncontroller.h"
 #include "ai/predictionstore.h"
 #include "ai/outlinerun.h"
@@ -41,7 +44,9 @@
 #include "ui/labelpanel.h"
 #include "ui/mediapanel.h"
 #include "ui/modelmanagerdialog.h"
+#include "ui/mistakesdialog.h"
 #include "ui/predictionpanel.h"
+#include "ui/similardialog.h"
 #include "ui/preferencesdialog.h"
 #include "ui/progressrunner.h"
 #include "ui/recentpaths.h"
@@ -73,6 +78,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPointer>
+#include <QPushButton>
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
@@ -464,6 +470,8 @@ PicAnnotate::PicAnnotate(QWidget *parent)
             this, &PicAnnotate::onPredictionsChangedForFrame);
     connect(predictionStore, &PredictionStore::storeCleared,
             this, &PicAnnotate::refreshPredictions);
+    connect(predictionStore, &PredictionStore::storeRestored, this, &PicAnnotate::refreshPredictions);
+    connect(predictionStore, &PredictionStore::modifiedChanged, this, &PicAnnotate::updateWindowModifiedState);
     connect(predictionStore, &PredictionStore::scoreThresholdChanged, this,
             [this](double) { refreshPredictions(); });
 
@@ -576,10 +584,14 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     connect(labelPanel, &LabelPanel::hiddenClassesChanged, this, [this] { refreshShapes(); });
     connect(predictionStore, &PredictionStore::storeCleared, framePanel,
             &FrameListPanel::allFramesChanged);
+    connect(predictionStore, &PredictionStore::storeRestored, framePanel,
+            &FrameListPanel::allFramesChanged);
 
     setupPanelsMenu();
     setupAiCommands();
     setupFindCommands();
+    setupCurateCommands();
+    setupPaintCommands();
     setupReviewCommands();
 
     // After every action exists: registers icons and default shortcuts, then
@@ -609,6 +621,14 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     codeActions.crosshair = findChild<QAction *>(QStringLiteral("actionCrosshair"));
     codeActions.imageAdjust = findChild<QAction *>(QStringLiteral("actionImage_Adjustments"));
     codeActions.train = findChild<QAction *>(QStringLiteral("actionTrain_Model"));
+    codeActions.ellipse = findChild<QAction *>(QStringLiteral("actionEllipse"));
+    codeActions.brush = findChild<QAction *>(QStringLiteral("actionBrush"));
+    codeActions.eraser = findChild<QAction *>(QStringLiteral("actionEraser"));
+    codeActions.wand = findChild<QAction *>(QStringLiteral("actionWand"));
+    for (const char *name : {"actionOutlines_Join", "actionOutlines_Cut", "actionOutlines_Fill", "actionOutlines_Simplify"})
+        codeActions.outlines.append(findChild<QAction *>(QLatin1String(name)));
+    for (const char *name : {"actionFind_Mistakes", "actionFind_Similar", "actionFollow_Shapes"})
+        codeActions.curate.append(findChild<QAction *>(QLatin1String(name)));
     codeActions.compare = findChild<QAction *>(QStringLiteral("actionCompare_Model"));
     codeActions.writeDrafts = findChild<QAction *>(QStringLiteral("actionWrite_Drafts"));
     codeActions.nextDraft = findChild<QAction *>(QStringLiteral("actionNext_Draft"));
@@ -884,7 +904,20 @@ bool PicAnnotate::hasUnsavedChanges() const
 {
     if (!project.hasSource())
         return false;
-    return unsavedOutsideUndo || !annotations->undoStack()->isClean();
+    return unsavedOutsideUndo || !annotations->undoStack()->isClean() || hasUnsavedPredictions();
+}
+
+bool PicAnnotate::hasUnsavedPredictions() const
+{
+    return predictionStore->isModified() && AppSettings::keepPredictions();
+}
+
+ProjectSnapshot PicAnnotate::snapshotFor(const QString &filePath) const
+{
+    ProjectSnapshot snapshot = project.snapshot(filePath);
+    if (AppSettings::keepPredictions())
+        snapshot.predictions = predictionStore->everything();
+    return snapshot;
 }
 
 bool PicAnnotate::saveProjectTo(const QString &filePath)
@@ -894,7 +927,7 @@ bool PicAnnotate::saveProjectTo(const QString &filePath)
     autoSavePool->waitForDone();
 
     QString error;
-    if (!project.save(filePath, &error)) {
+    if (!Project::writeSnapshot(snapshotFor(filePath), filePath, &error)) {
         QMessageBox::warning(this, "Save", error);
         return false;
     }
@@ -910,6 +943,7 @@ bool PicAnnotate::saveProjectTo(const QString &filePath)
     // here, the recovery copies are no longer needed, and the title's modified
     // marker clears through cleanChanged().
     annotations->undoStack()->setClean();
+    predictionStore->setSaved();
     unsavedOutsideUndo = false;
 
     if (!staleAutoSave.isEmpty() && QFileInfo::exists(staleAutoSave))
@@ -952,10 +986,12 @@ bool PicAnnotate::confirmDiscardChanges()
     if (!hasUnsavedChanges())
         return true;
 
+    const bool onlyPredictions = !unsavedOutsideUndo && annotations->undoStack()->isClean();
     const auto reply = QMessageBox::warning(
-        this, "Unsaved Annotations",
-        "This project has annotations that have not been saved.\n\n"
-        "Save them before continuing?",
+        this, onlyPredictions ? tr("Unsaved Predictions") : tr("Unsaved Annotations"),
+        onlyPredictions ? tr("What the model found has not been saved with the project.\n\nSave it before continuing?")
+                        : tr("This project has annotations that have not been saved.\n\n"
+                             "Save them before continuing?"),
         QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel,
         QMessageBox::Save);
 
@@ -1033,9 +1069,10 @@ void PicAnnotate::onAutoSaveTimeout()
     if (!project.hasSource() || !hasUnsavedChanges())
         return;
 
-    // A tracking or inference run writes a keyframe per frame; saving mid-run
-    // stalls it and the next tick would only save the same work again.
-    if (runInProgress)
+    // A tracking run writes a keyframe per frame; saving mid-run stalls it and the
+    // next tick would only save the same work again. A model that goes through all
+    // images is another matter: hours of it would be lost, and nothing waits for it.
+    if (runInProgress && !autoAnnotator->isRunning())
         return;
 
     const QString path = autoSavePath();
@@ -1054,7 +1091,7 @@ void PicAnnotate::onAutoSaveTimeout()
     if (autoSaveRunning)
         return;
     autoSaveRunning = true;
-    const ProjectSnapshot snapshot = project.snapshot(path);
+    const ProjectSnapshot snapshot = snapshotFor(path);
     QPointer<PicAnnotate> self(this);
     autoSavePool->start([snapshot, path, self] {
         QString error;
@@ -1110,13 +1147,13 @@ void PicAnnotate::offerRecoveryAfterOpen()
         return;
     }
 
-    QString error;
-    if (!project.load(path, &error)) {
-        QMessageBox::warning(this, "Recover Annotations", error);
+    const ProjectLoadResult recovered = project.loadProject(path);
+    if (!recovered.ok) {
+        QMessageBox::warning(this, "Recover Annotations", recovered.error);
         return;
     }
 
-    onSourceOpened();
+    onSourceOpened(recovered.predictions);
     // Recovered work is not in the project file yet. onSourceOpened() has just
     // cleared the undo history, so the flag is what keeps the prompt honest.
     unsavedOutsideUndo = true;
@@ -1177,9 +1214,13 @@ void PicAnnotate::refreshPredictions()
     predictionPanel->setCurrentFrame(frameIndex);
     predictionPanel->refresh();
 
-    ui->graphicsView->setPredictions(
-        frameIndex >= 0 ? predictionStore->visiblePredictions(frameIndex) : QVector<Prediction>(),
-        project.labelSchema());
+    QVector<Prediction> shown = frameIndex >= 0 ? predictionStore->visiblePredictions(frameIndex) : QVector<Prediction>();
+    const bool suggested = frameIndex >= 0 && frameIndex == suggestionFrame;
+    if (suggested)
+        shown.append(suggestion);
+    ui->graphicsView->setPredictions(shown, project.labelSchema());
+    if (suggested)
+        ui->graphicsView->setHighlightedPrediction(suggestion.id);
 }
 
 void PicAnnotate::onFrameAnnotationsChanged(int frameIndex)
@@ -1444,13 +1485,16 @@ void PicAnnotate::onTracksChanged()
     scheduleTimelineMarkers();
 }
 
-void PicAnnotate::onSourceOpened()
+void PicAnnotate::onSourceOpened(const ProjectPredictions &predictions)
 {
     // Work still running against the previous source would land on this one:
     // frame N of a new folder is a different image.
     autoAnnotator->abort();
     outlineRun->abort();
     autoTrackRun->abort();
+    mistakeRun->abort();
+    followRun->abort();
+    similarImages->abort();
     clipController->cancel();
     samController->onSourceChanged();
     if (checkDialog)
@@ -1458,6 +1502,12 @@ void PicAnnotate::onSourceOpened()
     draftWriter->stop();
     if (compareDialog)
         compareDialog->close();
+    if (mistakesDialog)
+        mistakesDialog->close();
+    if (similarDialog)
+        similarDialog->close();
+    rightLabels.clear();
+    suggestionFrame = -1;
 
     hiddenShapeKeys.clear();
     // What these panels show belongs to the previous source.
@@ -1475,7 +1525,7 @@ void PicAnnotate::onSourceOpened()
     annotations->clearHistory();
     // Predictions are indexed by frame number, so keeping them across a source
     // change would paint the old video's boxes onto the new one.
-    predictionStore->clearAll();
+    predictionStore->restore(predictions);
     ui->graphicsView->setActiveLabelId(labelPanel->currentLabelId());
     updateDrawToolsForLabel(labelPanel->currentLabelId());
 
@@ -1618,13 +1668,19 @@ void PicAnnotate::onRunModelOnFrameRequested()
     runModelOn({project.currentIndex()});
 }
 
-void PicAnnotate::runModelOn(const QList<int> &frames)
+void PicAnnotate::prepareModelRun()
 {
     const ModelTask task = predictionPanel->selectedTask();
     autoAnnotator->setTask(task);
     autoAnnotator->setMakesOutlines(predictionPanel->wantsOutlines());
     if (task == ModelTask::TextDetection)
         autoAnnotator->detectorOptions().phrases = phrasesToFind();
+}
+
+void PicAnnotate::runModelOn(const QList<int> &frames)
+{
+    prepareModelRun();
+    const ModelTask task = predictionPanel->selectedTask();
     QString error;
     if (!autoAnnotator->runOnFrames(frames, &error)) {
         const ModelManager &manager = ModelManager::instance();
@@ -1641,6 +1697,37 @@ void PicAnnotate::onRunModelOnAllFramesRequested()
     }
 
     const int frameCount = project.frameCount();
+    QList<int> frames;
+    frames.reserve(frameCount);
+    for (int i = 0; i < frameCount; ++i)
+        frames.append(i);
+
+    // A run that was stopped, or a folder that has grown: the rest is what is wanted.
+    prepareModelRun();
+    const QSet<int> looked = predictionStore->lookedAt(autoAnnotator->runKey());
+    if (!looked.isEmpty()) {
+        QList<int> left;
+        for (int frame : std::as_const(frames)) {
+            if (!looked.contains(frame))
+                left.append(frame);
+        }
+        QMessageBox box(QMessageBox::Question, tr("Run Model"),
+                        left.isEmpty() ? tr("This model has looked at all %1 images already.").arg(frameCount)
+                                       : tr("This model has looked at %1 of %2 images already.")
+                                             .arg(frameCount - left.size()).arg(frameCount),
+                        QMessageBox::Cancel, this);
+        box.setObjectName(QStringLiteral("goOnWithRun"));
+        box.setInformativeText(tr("Looking again replaces its results that you have not accepted yet."));
+        QPushButton *goOn = left.isEmpty() ? nullptr : box.addButton(tr("The %1 Left").arg(left.size()), QMessageBox::AcceptRole);
+        QPushButton *again = box.addButton(tr("All Again"), QMessageBox::DestructiveRole);
+        box.setDefaultButton(goOn ? goOn : qobject_cast<QPushButton *>(box.button(QMessageBox::Cancel)));
+        box.exec();
+        if (box.clickedButton() == again)
+            runModelOn(frames);
+        else if (goOn && box.clickedButton() == goOn)
+            runModelOn(left);
+        return;
+    }
 
     // On a long video this is minutes of CPU, so say how long the queue is
     // before starting rather than appearing to hang.
@@ -1655,11 +1742,6 @@ void PicAnnotate::onRunModelOnAllFramesRequested()
         if (reply != QMessageBox::Yes)
             return;
     }
-
-    QList<int> frames;
-    frames.reserve(frameCount);
-    for (int i = 0; i < frameCount; ++i)
-        frames.append(i);
 
     runModelOn(frames);
 }
@@ -1969,7 +2051,7 @@ bool PicAnnotate::openProjectFile(const QString &filePath)
     }
 
     currentProjectPath = filePath;
-    onSourceOpened();
+    onSourceOpened(result.predictions);
 
     // A relinked source is only remembered once the project is saved again, so
     // the window has to say there is something to save.
@@ -2885,7 +2967,7 @@ void PicAnnotate::updateDrawToolsForLabel(int labelId)
         ShapeType type;
     };
 
-    const ToolBinding bindings[] = {
+    QList<ToolBinding> bindings{
         {ui->actionRectBox, ShapeType::Rect},
         {ui->actionSquare, ShapeType::Rect},
         {ui->actionPolyline, ShapeType::Polyline},
@@ -2895,9 +2977,11 @@ void PicAnnotate::updateDrawToolsForLabel(int labelId)
         // SAM produces a polygon, so it follows the polygon permission.
         {ui->actionSAM_Segment, ShapeType::Polygon},
     };
+    for (QAction *tool : std::as_const(paintTools))
+        bindings.append({tool, ShapeType::Polygon});
 
     bool activeToolDisabled = false;
-    for (const ToolBinding &binding : bindings) {
+    for (const ToolBinding &binding : std::as_const(bindings)) {
         const bool enabled = allows(binding.type);
         binding.action->setEnabled(enabled);
         if (enabled) {

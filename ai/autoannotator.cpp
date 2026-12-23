@@ -133,6 +133,17 @@ bool AutoAnnotator::resolveModel(ModelSpec *spec, QString *path, QStringList *cl
     return true;
 }
 
+QString AutoAnnotator::runKey() const
+{
+    QStringList parts{modelTaskToString(m_task), ModelManager::instance().selectedModelId(m_task),
+                      QString::number(double(m_options.confidenceThreshold), 'f', 2)};
+    if (m_outlines)
+        parts << QStringLiteral("outlines");
+    if (m_task == ModelTask::TextDetection)
+        parts << m_options.phrases.join(QStringLiteral(", "));
+    return parts.join(QStringLiteral(" | "));
+}
+
 bool AutoAnnotator::runOnFrame(int frameIndex, QString *error)
 {
     return runOnFrames({frameIndex}, error);
@@ -167,12 +178,16 @@ bool AutoAnnotator::runOnFrames(const QList<int> &frames, QString *error)
     if (!resolveModel(&spec, &path, &classNames, error))
         return false;
     SamSegmenter::Config outlines;
-    if (m_outlines && !SamSegmenter::resolveConfig(&outlines, error))
+    // SAM 3 draws them itself.
+    const bool own = spec.family == QLatin1String("sam3");
+    if (m_outlines && !own && !SamSegmenter::resolveConfig(&outlines, error))
         return false;
+    m_dropOutlines = own && !m_outlines;
 
     ensureWorker();
 
     m_queue = frames;
+    m_runKey = runKey();
     m_sent = 0;
     m_done = 0;
     m_inFlight.clear();
@@ -279,7 +294,7 @@ void AutoAnnotator::onDetected(quint64 requestId, int frameIndex,
         prediction.modelClassName = detection.className;
         prediction.modelId = m_activeModelId;
 
-        if (detection.hasPolygon()) {
+        if (detection.hasPolygon() && !m_dropOutlines) {
             prediction.type = ShapeType::Polygon;
             prediction.points = detection.polygon;
         } else {
@@ -291,6 +306,7 @@ void AutoAnnotator::onDetected(quint64 requestId, int frameIndex,
     }
 
     m_store->setFramePredictions(frameIndex, predictions);
+    m_store->noteLookedAt(frameIndex, m_runKey);
     m_detectionCount += predictions.size();
 
     ++m_done;

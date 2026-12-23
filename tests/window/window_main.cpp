@@ -60,12 +60,14 @@
 #include "io/datasetimporter.h"
 #include "ui/welcomeoverlay.h"
 #include "ui/aboutdialog.h"
+#include <QStandardPaths>
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QPainter>
 #include <QPointer>
 #include "ui/branding.h"
 #include <QDockWidget>
+#include <QElapsedTimer>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QTreeWidget>
@@ -1008,6 +1010,9 @@ static void testClickThroughFindings(PicAnnotate &w, const QString &tempDir)
 #include "datasets.inc"
 #include "ai.inc"
 #include "review.inc"
+#include "curate.inc"
+#include "paint.inc"
+#include "follow.inc"
 
 int main(int argc, char **argv)
 {
@@ -1024,6 +1029,31 @@ int main(int argc, char **argv)
     QTemporaryDir data;
     makeFolder(data.path() + "/frames", 5);
 
+    // The models that the app has built in and this program has not: CLIP, for one.
+    if (QFileInfo::exists(TestPaths::project(QStringLiteral("bundled-models")))) {
+        const QByteArray before = qgetenv("PICANNOTATE_MODELS");
+        qputenv("PICANNOTATE_MODELS", (before.isEmpty() ? QByteArray() : before + QDir::listSeparator().toLatin1())
+                                          + TestPaths::project(QStringLiteral("bundled-models")).toUtf8());
+    }
+    // A message that no test expects would wait for ever.
+    QTimer watch;
+    QPointer<QWidget> asking;
+    QElapsedTimer since;
+    QObject::connect(&watch, &QTimer::timeout, &app, [&] {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (modal != asking) {
+            asking = modal;
+            since.start();
+        } else if (modal && since.elapsed() > 30000) {
+            const auto *box = qobject_cast<QMessageBox *>(modal);
+            std::printf("FAIL a window waits for an answer: %s: %s\n", qPrintable(modal->windowTitle()), box ? qPrintable(box->text()) : "");
+            ++g_failures;
+            asking = nullptr;
+            modal->close();
+        }
+    });
+    watch.start(1000);
+
     PicAnnotate w;
     w.show();
     QTest::qWaitForWindowExposed(&w);
@@ -1034,6 +1064,17 @@ int main(int argc, char **argv)
         testFindingWindows(w, data.path());
         if (!app.arguments().contains(QStringLiteral("quick")))
             testAgentFinds(w, data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (app.arguments().contains(QStringLiteral("curate"))) {
+        testKeptPredictions(w, data.path());
+        testMistakes(w, data.path());
+        testSimilar(w, data.path());
+        testMaskPaint();
+        testPaintTools(w, data.path());
+        testFollowWindow(w, data.path());
+        testAgentCurate(w, data.path());
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
     }
@@ -1066,6 +1107,13 @@ int main(int argc, char **argv)
     testReview(w, data.path());
     testFindingWindows(w, data.path());
     testAgentFinds(w, data.path());
+    testKeptPredictions(w, data.path());
+    testMistakes(w, data.path());
+    testSimilar(w, data.path());
+    testMaskPaint();
+    testPaintTools(w, data.path());
+    testFollowWindow(w, data.path());
+    testAgentCurate(w, data.path());
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

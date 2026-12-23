@@ -4,12 +4,14 @@
 
 #include "ai/autoannotator.h"
 #include "ai/autotrackrun.h"
+#include "ai/followrun.h"
 #include "ai/modelmanager.h"
 #include "ai/outlinerun.h"
 #include "ai/textdetector.h"
 #include "core/annotationcontroller.h"
 #include "ui/annotationgraphicsview.h"
 #include "ui/findtracksdialog.h"
+#include "ui/followdialog.h"
 #include "ui/modelmanagerdialog.h"
 #include "ui/outlinedialog.h"
 #include "ui/predictionpanel.h"
@@ -24,6 +26,7 @@ void PicAnnotate::setupFindCommands()
 {
     outlineRun = new OutlineRun(&project, annotations, this);
     autoTrackRun = new AutoTrackRun(&project, annotations, predictionController, this);
+    followRun = new FollowRun(&project, annotations, this);
 
     const auto command = [this](const QString &text, const char *name, const QString &tip, auto handler) {
         auto *action = new QAction(text, this);
@@ -39,9 +42,33 @@ void PicAnnotate::setupFindCommands()
             tr("Have SAM trace the objects in boxes that are there already"), [this] { makeOutlines(); });
     command(tr("Find Tracks..."), "actionFind_Tracks",
             tr("Find the objects of a video and follow each of them"), [this] { findTracks(); });
+    command(tr("Follow with SAM..."), "actionFollow_Shapes",
+            tr("Follow the selected boxes or outlines through the video"), [this] { followShapes(); });
+    connect(trackPanel, &TrackPanel::followRequested, this, &PicAnnotate::followShapes);
     ui->menuAI->insertSeparator(ui->actionClassify_Shape);
 
-    // Both block the window while they run: what they look at must not change.
+    connect(followRun, &FollowRun::started, this, [this](int frames) {
+        setModelRunUiActive(true);
+        showRunProgress(tr("Follow with SAM"), tr("Loading SAM..."), frames, [this] { followRun->cancel(); });
+    });
+    connect(followRun, &FollowRun::progress, this, [this](int done, int total, int visible) {
+        moveRunProgress(done, visible > 0 ? tr("Frame %1 of %2").arg(done).arg(total) : tr("Frame %1 of %2: out of sight").arg(done).arg(total));
+    });
+    connect(followRun, &FollowRun::finished, this, [this](int objects, int frames, const QString &error) {
+        closeRunProgress();
+        setModelRunUiActive(false);
+        displayCurrentFrame();
+        if (!error.isEmpty() && !runsForAgent) {
+            showModelProblem(tr("Follow with SAM"), error, ModelTask::SamVideo);
+            return;
+        }
+        const QString said = objects > 0 ? tr("%n object(s) followed over %1 frames.", nullptr, objects).arg(frames)
+                                         : tr("Nothing was followed: SAM lost sight of it at once.");
+        trackPanel->setStatusText(said);
+        statusBar()->showMessage(said, 10000);
+    });
+
+    // All of them block the window while they run: what they look at must not change.
     connect(outlineRun, &OutlineRun::started, this, [this](int frames) {
         setModelRunUiActive(true);
         showRunProgress(tr("Boxes to Outlines"), tr("Loading SAM..."), frames, [this] { outlineRun->cancel(); });
@@ -83,6 +110,54 @@ void PicAnnotate::setupFindCommands()
         trackPanel->setStatusText(said);
         statusBar()->showMessage(said, 10000);
     });
+}
+
+void PicAnnotate::followShapes()
+{
+    if (project.frameCount() < 2) {
+        QMessageBox::information(this, tr("Follow with SAM"), tr("Open a video, or a folder with the frames of one, first."));
+        return;
+    }
+    if (runInProgress)
+        return;
+    const QVector<AnnoShape> shapes = std::as_const(project).resolvedShapes(project.currentIndex());
+    QVector<int> chosen;
+    for (int index : ui->graphicsView->selectedShapeIndices()) {
+        if (FollowRun::canFollow(shapes.value(index)))
+            chosen.append(index);
+    }
+    if (chosen.isEmpty()) {
+        QMessageBox::information(this, tr("Follow with SAM"), tr("Select a box or an outline to follow first. It can be several."));
+        return;
+    }
+    const auto needed = [this] {
+        const ModelManager &manager = ModelManager::instance();
+        QString why;
+        if (manager.isUsable(manager.selectedModelId(ModelTask::SamVideo), &why))
+            return true;
+        showModelProblem(tr("Follow with SAM"), why, ModelTask::SamVideo);
+        return manager.isUsable(manager.selectedModelId(ModelTask::SamVideo));
+    };
+    if (!needed())
+        return;
+    // A model that was fetched meanwhile is in the list of the next one.
+    for (bool again = true; again;) {
+        again = false;
+        FollowDialog dialog(project, chosen, this);
+        connect(&dialog, &FollowDialog::modelsRequested, &dialog, [this, &dialog, &again] {
+            ModelManagerDialog models(&dialog);
+            models.showTask(ModelTask::SamVideo);
+            models.exec();
+            again = true;
+            dialog.reject();
+        });
+        if (dialog.exec() != QDialog::Accepted)
+            continue;
+        QString error;
+        if (!followRun->start(dialog.settings(), &error))
+            showModelProblem(tr("Follow with SAM"), error, ModelTask::SamVideo);
+        return;
+    }
 }
 
 void PicAnnotate::showRunProgress(const QString &title, const QString &text, int steps, const std::function<void()> &cancel)
