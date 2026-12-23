@@ -15,7 +15,7 @@ struct GpuTrial
         NotTried,      // or a card or its driver has changed since
         Interrupted,   // it began and never ended: the program or the computer went down
         Works,
-        Slower,        // right, but no faster than the processor
+        Slower,        // right, but not clearly faster than the processor
         Failed
     };
 

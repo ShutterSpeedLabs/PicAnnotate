@@ -81,22 +81,18 @@ Tensor sampleInput(const QString &name, const QVector<qint64> &declared)
     return Tensor::fromFloats(shape, std::move(values));
 }
 
-// The middle of three runs, after one that does not count: a card first builds its
-// programs. Below zero with `error` set when a run failed.
+// A card must be clearly faster to be worth it: each model first builds its programs
+// there, which takes seconds.
+constexpr double kClearlyFaster = 1.25;
+constexpr int kRounds = 5;
+
+// One run in milliseconds; below zero with `error` set when it failed.
 double timed(OnnxSession &session, const QVector<NamedTensor> &inputs, QString *error)
 {
-    QVector<double> times;
-    for (int i = 0; i < 4; ++i) {
-        QVector<Tensor> outputs;
-        QElapsedTimer timer;
-        timer.start();
-        if (!session.run(inputs, {}, &outputs, error))
-            return -1.0;
-        if (i > 0)
-            times.append(double(timer.nsecsElapsed()) / 1e6);
-    }
-    std::sort(times.begin(), times.end());
-    return times.at(1);
+    QVector<Tensor> outputs;
+    QElapsedTimer timer;
+    timer.start();
+    return session.run(inputs, {}, &outputs, error) ? double(timer.nsecsElapsed()) / 1e6 : -1.0;
 }
 
 } // namespace
@@ -156,7 +152,7 @@ QString GpuTrials::describe(ExecutionProvider provider, const GpuTrial &trial)
         return tr("%1: works, %2 times as fast as the processor.")
             .arg(name, QString::number(trial.processorMs / std::max(0.001, trial.cardMs), 'f', 1));
     case GpuTrial::State::Slower:
-        return tr("%1: works, but is no faster than the processor.").arg(name);
+        return tr("%1: works, but is not clearly faster than the processor, which automatic choice prefers then.").arg(name);
     case GpuTrial::State::Failed:
         return tr("%1: cannot be used. %2").arg(name, trial.reason);
     }
@@ -260,7 +256,7 @@ GpuTrial GpuTrials::fromOutput(const QByteArray &output, bool crashed)
     trial.processorMs = told.value(QLatin1String("processor_ms")).toDouble();
     trial.cardMs = told.value(QLatin1String("card_ms")).toDouble();
     if (told.value(QLatin1String("works")).toBool())
-        trial.state = trial.cardMs > 0.9 * trial.processorMs ? GpuTrial::State::Slower : GpuTrial::State::Works;
+        trial.state = trial.cardMs * kClearlyFaster > trial.processorMs ? GpuTrial::State::Slower : GpuTrial::State::Works;
     return trial;
 }
 
@@ -295,16 +291,26 @@ int GpuTrials::run(ExecutionProvider provider)
         const QVector<QVector<qint64>> shapes = onProcessor.inputShapes();
         for (int i = 0; i < names.size(); ++i)
             inputs.append({names.at(i), sampleInput(names.at(i), shapes.at(i))});
-        const double a = timed(onProcessor, inputs, &error);
-        if (a < 0.0)
+        if (timed(onProcessor, inputs, &error) < 0.0)
             continue;
-        const double b = timed(onCard, inputs, &error);   // the first run is compared with the processor's
-        if (b < 0.0)
+        // The first run on the card is compared with the processor's.
+        if (timed(onCard, inputs, &error) < 0.0)
             return tell(error);
         if (onCard.activeProvider() != provider)
             return tell(onCard.fallbackReason());
-        processor += a;
-        card += b;
+        // By turns, and the best of each: a laptop's processor is half as fast at one
+        // moment as at the next, and what is found out here is kept.
+        double bestOnProcessor = 0.0, bestOnCard = 0.0;
+        for (int round = 0; round < kRounds; ++round) {
+            const double a = timed(onProcessor, inputs, &error);
+            const double b = timed(onCard, inputs, &error);
+            if (a < 0.0 || b < 0.0)
+                return tell(error);
+            bestOnProcessor = round == 0 ? a : std::min(bestOnProcessor, a);
+            bestOnCard = round == 0 ? b : std::min(bestOnCard, b);
+        }
+        processor += bestOnProcessor;
+        card += bestOnCard;
         ++tried;
     }
     if (tried == 0)

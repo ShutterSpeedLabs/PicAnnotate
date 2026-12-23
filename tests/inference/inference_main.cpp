@@ -631,6 +631,8 @@ static void testGpuRules()
     const auto read = [](const char *text, bool crashed = false) { return GpuTrials::fromOutput(text, crashed); };
     CHECK(read("Dawn says hello\n{\"works\":true,\"processor_ms\":900,\"card_ms\":100}\n").state == State::Works);
     CHECK(read("{\"works\":true,\"processor_ms\":100,\"card_ms\":95}").state == State::Slower);
+    CHECK(read("{\"works\":true,\"processor_ms\":120,\"card_ms\":100}").state == State::Slower);   // by chance, perhaps
+    CHECK(read("{\"works\":true,\"processor_ms\":130,\"card_ms\":100}").state == State::Works);
     CHECK(read("{\"works\":false,\"reason\":\"no card\"}").reason == "no card");
     CHECK(read("", true).state == State::Failed && read("", true).reason.contains("driver"));
     CHECK(read("half a line {", false).state == State::Failed);

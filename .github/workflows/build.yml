@@ -74,7 +74,7 @@ jobs:
             aqt_arch: linux_gcc_64
             qt_folder: gcc_64
           - system: mac
-            os: macos-15
+            os: macos-26
             aqt_host: mac
             aqt_arch: clang_64
             qt_folder: macos

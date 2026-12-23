@@ -32,7 +32,8 @@ results are compared. So a bad driver ends that process and not your work. What 
 it is remembered until the card or its driver changes:
 
 - **works:** the card is used.
-- **works, but is no faster:** the processor is used, unless you choose the card.
+- **works, but is not clearly faster** (less than 1.25 times): the processor is used, unless
+  you choose the card. This is usual for graphics that are built into a laptop's processor.
 - **cannot be used:** the processor is used, and Preferences says why.
 - **the last trial did not come to its end:** the computer or the program went down with
   it. It is not tried again by itself.
@@ -105,5 +106,12 @@ qmake PicAnnotate.pro ONNXRUNTIME_DIR=../PicAnnotate-deps/onnxruntime ONNXRUNTIM
 - The installers leave out YOLO (AGPL-3.0) and PaliGemma's mask encoder (Gemma's terms):
   their licences ask for more than a notice.
 
-**Tried so far:** the processor on Windows. **Not yet:** any graphics card with this
-engine, and Linux and Mac outside GitHub's computers.
+**Tried so far:**
+
+- Windows with Intel Iris Xe graphics (driver 32.0.101.7095 of November 2026): YOLO,
+  MobileSAM and the text reader give the processor's results, about 1.3 times as fast (1.15
+  to 1.5 in three trials on battery). The driver of May 2022 froze the screen with DirectML.
+- The processor on Windows and on Ubuntu 22.04 (GitHub's computers).
+
+**Not yet:** NVIDIA, AMD, Intel Arc and Apple graphics, CUDA, and Linux and Mac outside
+GitHub's computers.
