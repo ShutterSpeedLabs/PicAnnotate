@@ -75,6 +75,13 @@ Intel (XPU), Apple (Metal), the processor. PyTorch must be the one for the card:
 4-bit training (QLoRA) works on NVIDIA, AMD and Intel, not on Apple. The large models need
 a card with much memory; without a card, training is only good for a trial.
 
+## No usage data
+
+ONNX Runtime 1.32 and its graphics parts report their use to Microsoft unless they are told
+not to. PicAnnotate tells them (`ORT_DISABLE_TELEMETRY`) before they start, and does the
+same for the libraries that training uses. The program itself collects nothing. Builds from
+before 23 December 2026, 13:30 Indian time (commits up to `ea9c8ec`), did not do this yet.
+
 ## For developers
 
 ONNX Runtime itself knows only the processor. Its parts for cards are libraries that the

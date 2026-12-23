@@ -12,8 +12,15 @@
 #include <QObject>
 
 #ifdef HAVE_ONNXRUNTIME
-
 #include <onnxruntime_cxx_api.h>
+#endif
+
+// After ONNX Runtime, which has some of the same names.
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
+#ifdef HAVE_ONNXRUNTIME
 
 #include <algorithm>
 #include <cmath>
@@ -27,7 +34,12 @@ namespace {
 Ort::Env &ortEnv()
 {
     // Its warnings are about how a model file could be tidier.
-    static Ort::Env env(ORT_LOGGING_LEVEL_ERROR, "PicAnnotate");
+    static Ort::Env env = [] {
+        OnnxSession::forbidTelemetry();
+        Ort::Env made(ORT_LOGGING_LEVEL_ERROR, "PicAnnotate");
+        made.DisableTelemetryEvents();   // what Windows itself collects heeds only this
+        return made;
+    }();
     return env;
 }
 
@@ -403,6 +415,16 @@ OnnxSession::OnnxSession()
 }
 
 OnnxSession::~OnnxSession() = default;
+
+void OnnxSession::forbidTelemetry()
+{
+    qputenv("ORT_DISABLE_TELEMETRY", "1");
+#ifdef Q_OS_WIN
+    // Libraries built with another compiler may keep a list of their own; this is the
+    // system's.
+    SetEnvironmentVariableW(L"ORT_DISABLE_TELEMETRY", L"1");
+#endif
+}
 
 QString OnnxSession::partPath(ExecutionProvider provider)
 {

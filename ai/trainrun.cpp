@@ -133,6 +133,9 @@ bool TrainRun::start(const Setup &setup, QString *error)
     environment.insert(QStringLiteral("TOKENIZERS_PARALLELISM"), QStringLiteral("false"));
     // Leaves fewer gaps in the card's memory when images differ in size.
     environment.insert(QStringLiteral("PYTORCH_CUDA_ALLOC_CONF"), QStringLiteral("expandable_segments:True"));
+    // Hugging Face's libraries report their use too, unless told not to.
+    environment.insert(QStringLiteral("HF_HUB_DISABLE_TELEMETRY"), QStringLiteral("1"));
+    environment.insert(QStringLiteral("DO_NOT_TRACK"), QStringLiteral("1"));
     // What PyTorch cannot do on an Apple chip's graphics yet, the processor does.
     environment.insert(QStringLiteral("PYTORCH_ENABLE_MPS_FALLBACK"), QStringLiteral("1"));
     process.setProcessEnvironment(environment);

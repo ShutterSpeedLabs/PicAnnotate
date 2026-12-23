@@ -55,6 +55,8 @@ int tellVersion()
 + */
 int main(int argc, char *argv[])
 {
+    OnnxSession::forbidTelemetry();
+
     // OpenCV logs at INFO by default here, so every plugin probe and every ONNX
     // node it parses lands in the console and buries the application's own
     // output. Warnings and above are the level worth reading. OPENCV_LOG_LEVEL

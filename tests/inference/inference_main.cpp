@@ -627,6 +627,11 @@ static void testGpuRules()
     CHECK(GraphicsCards::fingerprint({old}) != GraphicsCards::fingerprint({updated}));
     CHECK(executionProviderFromString("directml") == ExecutionProvider::WebGpu);   // settings of earlier versions
 
+    // Nothing about its use leaves the computer: the switch is on once a model was loaded.
+    qunsetenv("ORT_DISABLE_TELEMETRY");
+    OnnxSession::forbidTelemetry();
+    CHECK(qgetenv("ORT_DISABLE_TELEMETRY") == "1");
+
     // What the other process says.
     const auto read = [](const char *text, bool crashed = false) { return GpuTrials::fromOutput(text, crashed); };
     CHECK(read("Dawn says hello\n{\"works\":true,\"processor_ms\":900,\"card_ms\":100}\n").state == State::Works);

@@ -202,7 +202,11 @@ jobs:
             *) sudo apt-get install -y -q mesa-vulkan-drivers > /dev/null
                program=build/package/AppDir/usr/bin/PicAnnotate ;;
           esac
+          touch "$RUNNER_TEMP/before"
           "$program" --try-gpu webgpu
+          # ONNX Runtime would keep what it wants to report in a file of this name.
+          stored="$(find "$HOME" -name 'onnxruntime.db*' -newer "$RUNNER_TEMP/before" 2> /dev/null || true)"
+          echo "usage data stored: ${stored:-none}"
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

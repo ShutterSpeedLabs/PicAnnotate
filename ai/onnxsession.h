@@ -41,6 +41,11 @@ public:
     // first. Whether the computer has the card for it shows only when a model is
     // loaded.
     static QList<ExecutionProvider> availableProviders();
+    // ONNX Runtime and its parts report their use to Microsoft unless told not to before
+    // they start. PicAnnotate tells nobody anything. main() calls this first of all, and
+    // so does whatever starts ONNX Runtime.
+    static void forbidTelemetry();
+
     // The library of that part; empty when there is none.
     static QString partPath(ExecutionProvider provider);
 
