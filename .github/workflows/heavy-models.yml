@@ -50,6 +50,20 @@ jobs:
       - name: What it answers
         run: python tests/heavy/sam3_look.py ${{ matrix.which }} sam3 cats.jpg "cat,remote control,blanket,elephant"
 
+  # How much memory and time the ways of ONNX Runtime take. Only by hand.
+  memory:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[memory]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -q onnxruntime==1.32.0 numpy || pip install -q onnxruntime numpy
+      - run: python tools/bundle_models.py --out models --fetch sam3-light
+      - run: python tests/heavy/arena.py models/sam3-light/vision_encoder_int4.onnx
+
   # The app's own code with them. What it is built with comes from the cache that the
   # workflow Build fills.
   program:
