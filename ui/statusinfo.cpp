@@ -1,10 +1,12 @@
 #include "statusinfo.h"
 
 #include <QColor>
+#include <QEvent>
 #include <QFontMetrics>
 #include <QLabel>
 #include <QStatusBar>
 
+#include <algorithm>
 #include <cmath>
 
 StatusInfo::StatusInfo(QStatusBar *bar)
@@ -21,6 +23,36 @@ StatusInfo::StatusInfo(QStatusBar *bar)
                        QString());
     clearCursor();
     setShapeCount(0);
+    m_bar = bar;
+    bar->installEventFilter(this);
+}
+
+bool StatusInfo::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_bar && (event->type() == QEvent::Resize || event->type() == QEvent::LayoutRequest))
+        makeRoom();
+    return QObject::eventFilter(watched, event);
+}
+
+void StatusInfo::makeRoom()
+{
+    // What others say there (the computer that models run on, what they do) goes first; of
+    // the fields here the least important ones give way in a narrow window.
+    const QList<QLabel *> fields{m_pixel, m_image, m_cursor, m_shapes, m_zoom, m_model};
+    constexpr int kBetween = 6, kMessages = 170;
+    int needed = kMessages;
+    for (const QWidget *one : m_bar->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
+        const bool mine = std::any_of(fields.cbegin(), fields.cend(), [one](const QLabel *field) { return field == one; });
+        if (mine || !one->isHidden())
+            needed += std::clamp(one->sizeHint().width(), one->minimumWidth(), std::max(one->minimumWidth(), one->maximumWidth())) + kBetween;
+    }
+    for (QLabel *field : fields) {
+        const bool room = needed <= m_bar->width();
+        if (!room)
+            needed -= std::max(field->sizeHint().width(), field->minimumWidth()) + kBetween;
+        if (field->isHidden() == room)
+            field->setVisible(room);
+    }
 }
 
 QLabel *StatusInfo::addField(QStatusBar *bar, const QString &widest, const QString &toolTip)

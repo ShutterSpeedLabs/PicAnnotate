@@ -41,8 +41,14 @@ QString pathIn(const HelperCallPtr &call, const char *key = "path")
 
 QJsonArray about(const QString &name, const QFileInfo &info)
 {
+#ifdef Q_OS_WIN
+    const bool hidden = info.isHidden();
+#else
+    // While a folder is listed on a Mac, Qt does not say it of names with a dot.
+    const bool hidden = info.isHidden() || info.fileName().startsWith(QLatin1Char('.'));
+#endif
     return {name, info.isDir() ? 1 : 0, info.isDir() ? 0 : info.size(), info.lastModified().toMSecsSinceEpoch(),
-            (info.isReadable() ? 1 : 0) | (info.isWritable() ? 2 : 0) | (info.isSymLink() ? 4 : 0) | (info.isHidden() ? 8 : 0)};
+            (info.isReadable() ? 1 : 0) | (info.isWritable() ? 2 : 0) | (info.isSymLink() ? 4 : 0) | (hidden ? 8 : 0)};
 }
 
 // What there is now, so that the window need not ask for the folder again.

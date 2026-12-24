@@ -60,6 +60,12 @@ QString PlaceStatus::shortCard(const QString &name)
     return plain.isEmpty() ? first.simplified() : plain;
 }
 
+QSize PlaceStatus::sizeHint() const
+{
+    // Qt leaves out the small arrow of the menu.
+    return QSize(fontMetrics().horizontalAdvance(text()) + kAround, QToolButton::sizeHint().height());
+}
+
 QSize PlaceStatus::minimumSizeHint() const
 {
     return QSize(std::min(140, sizeHint().width()), QToolButton::minimumSizeHint().height());
@@ -76,7 +82,7 @@ void PlaceStatus::paintEvent(QPaintEvent *)
     QPainter painter(this);
     QStyleOptionToolButton option;
     initStyleOption(&option);
-    option.text = fontMetrics().elidedText(text(), Qt::ElideRight, width() - 26);
+    option.text = fontMetrics().elidedText(text(), Qt::ElideRight, width() - kAround + 1);
     style()->drawComplexControl(QStyle::CC_ToolButton, &option, &painter, this);
 }
 

@@ -23,6 +23,7 @@
 #include "ai/textreader.h"
 #include "ai/trainrun.h"
 #include "core/fileio.h"
+#include "core/activity.h"
 #include "core/project.h"
 #include "io/datasetdetector.h"
 #include "io/datasetrecipe.h"
@@ -51,6 +52,7 @@
 #include "trackers/cvimageconvert.h"
 #include "ui/computersdialog.h"
 #include "ui/filechooser.h"
+#include "ui/placestatus.h"
 #include "ui/thumbnails.h"
 
 #include <QApplication>
@@ -81,6 +83,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
+#include <QStatusBar>
 #include <QToolButton>
 #include <QTreeView>
 #include <QMenu>
@@ -1324,6 +1327,14 @@ static void testMainWindow(const QString &root)
     w.show();
     auto *button = w.findChild<QToolButton *>("placeButton");
     CHECK(button && button->isVisible() && button->text().contains("This computer") && button->text().contains(ComputerFacts::name()));
+    // Pictures of the bar in all its states, for people to look at.
+    const auto bar = [&w](const char *name) {
+        if (const QString shots = TestPaths::shots(); !shots.isEmpty()) {
+            QTest::qWait(150);
+            w.statusBar()->grab().save(shots + "/bar_" + name + ".png");
+        }
+    };
+    bar("here");
     McpHost host(&w, false);
     int id = 0;
     const auto call = [&](const QString &tool, const QJsonObject &args) {
@@ -1346,6 +1357,18 @@ static void testMainWindow(const QString &root)
     CHECK(call("list_models", {})["structuredContent"].toObject()["computer"].toString() == "Workstation");
     if (const QString shots = TestPaths::shots(); !shots.isEmpty())
         w.grab().save(shots + "/remote_window.png");
+    bar("there");
+    Activity::instance().say("test", "D-FINE, image 12 of 400");
+    auto *doing = w.findChild<ShortLabel *>("doingNow");
+    CHECK(doing->isVisible());
+    // Nothing of it is cut off, also in a window that is not wide.
+    w.resize(1000, 700);
+    CHECK(waitFor([&] { return doing->width() >= doing->sizeHint().width() && button->width() >= button->fontMetrics().horizontalAdvance(button->text()) + 28; }, 3000));
+    if (button->width() < button->sizeHint().width() || doing->width() < doing->sizeHint().width())
+        std::printf("     %d of %d and %d of %d in %d\n", doing->width(), doing->sizeHint().width(), button->width(), button->sizeHint().width(), w.statusBar()->width());
+    bar("working");
+    Activity::instance().say("test", QString());
+    CHECK(!w.findChild<ShortLabel *>("doingNow")->isVisible());
     // The menu offers both, and the one in use is ticked.
     emit button->menu()->aboutToShow();
     QStringList names, ticked;
@@ -1359,6 +1382,7 @@ static void testMainWindow(const QString &root)
     // The other computer goes away; the window says so, and comes back by itself.
     theLink()->disconnectNow();
     CHECK(waitFor([&] { return theLink()->state() != RemoteLink::State::Ready; }, 5000));
+    bar("gone");
     theLink()->connectNow();
     CHECK(waitFor([&] { return theLink()->state() == RemoteLink::State::Ready; }, 30000));
     // The training window says with which Python: there is one there, or how to get one.
