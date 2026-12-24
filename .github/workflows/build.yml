@@ -192,7 +192,7 @@ jobs:
         run: |
           set +e +o pipefail
           for log in build/tests/logs/*.log; do
-            if grep -qE '^FAIL|^exit [1-9]|error:' "$log"; then echo "== $log"; grep -E '^FAIL|error:|undefined' "$log" | head -40; echo "-- the end of it:"; tail -300 "$log" | cut -c1-300; fi
+            if grep -qE '^FAIL|^CRASH|^exit [1-9]|error:' "$log"; then echo "== $log"; grep -E '^FAIL|error:|undefined' "$log" | head -40; echo "-- the end of it:"; tail -300 "$log" | cut -c1-300; fi
           done
           # The Mac writes down where a program crashed, in every thread.
           for report in ~/Library/Logs/DiagnosticReports/test_*.ips; do

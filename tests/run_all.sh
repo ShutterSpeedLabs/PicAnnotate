@@ -152,6 +152,8 @@ for name in $wanted; do
     log="$LOGS/$name.log"
     line="$(grep -E '[0-9]+ checks, [0-9]+ failures' "$log" 2>/dev/null | tail -1)"
     code="$(grep -E '^exit ' "$log" 2>/dev/null | tail -1)"
+    # Windows goes on after some crashes of a thread that ends, and all checks may still pass.
+    grep -q '^CRASH' "$log" 2>/dev/null && code="a thread crashed"
     if [ -n "$line" ] && [ "$code" = "exit 0" ]; then
         total=$((total + $(echo "$line" | grep -oE '[0-9]+' | head -1)))
         printf '  %-15s %s\n' "$name" "$line"
@@ -160,7 +162,7 @@ for name in $wanted; do
     else
         bad=$((bad + 1))
         printf '  %-15s FAILED  %s %s\n' "$name" "${line:-no result}" "$code"
-        grep -E '^FAIL|not built|terminate|Assert|Traceback|Error' "$log" 2>/dev/null | head -8 | sed 's/^/      /'
+        grep -E '^FAIL|^CRASH|not built|terminate|Assert|Traceback|Error' "$log" 2>/dev/null | head -8 | sed 's/^/      /'
     fi
 done
 echo

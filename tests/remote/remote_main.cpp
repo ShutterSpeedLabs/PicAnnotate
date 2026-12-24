@@ -1136,11 +1136,12 @@ static void testEncryption(const QString &root)
     QSslServer server;
     server.setSslConfiguration(mine);
     CHECK(!own.isNull() && server.listen(QHostAddress::LocalHost));
-    QObject::connect(&server, &QTcpServer::newConnection, &server, [&server] {
+    // newConnection() comes before the two have agreed, when there is nothing to take yet.
+    QObject::connect(&server, &QTcpServer::pendingConnectionAvailable, &server, [&server] {
         while (QTcpSocket *socket = server.nextPendingConnection()) {
             const auto answer = [socket] { socket->write(socket->readAll()); };
             QObject::connect(socket, &QTcpSocket::readyRead, socket, answer);
-            // It is told of only when the two have agreed, and by then something may have come.
+            // By the time that it is told of, something may have come.
             if (socket->bytesAvailable() > 0)
                 answer();
         }

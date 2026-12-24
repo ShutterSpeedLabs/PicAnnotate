@@ -3,6 +3,8 @@
 #include "remotemodel.h"
 #include "workplace.h"
 
+#include "../io/parallelfor.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -21,8 +23,6 @@
 #include <algorithm>
 #include <atomic>
 #include <deque>
-#include <thread>
-#include <vector>
 
 namespace {
 
@@ -195,26 +195,15 @@ void RemoteTraining::start(const QString &computer, const Setup &setup)
         for (const ToSend &one : std::as_const(all))
             bytes += one.size;
         // Fingerprints take the processor more than the disk: some threads share them.
-        {
-            std::atomic<qsizetype> next{0};
-            std::atomic<qint64> looked{0};
-            const auto look = [&] {
-                for (qsizetype i = next++; i < all.size() && !shared->cancelled; i = next++) {
-                    ToSend &one = all[i];
-                    one.sha256 = sha256OfFile(one.path);
-                    const qint64 now = looked += one.size;
-                    if (now / (64 << 20) != (now - one.size) / (64 << 20))
-                        tell(tr("Looking through the dataset: %1 of %2 MB").arg(now / 1000000).arg(bytes / 1000000));
-                }
-            };
-            all.detach();
-            std::vector<std::thread> others;
-            for (int i = 1; i < std::clamp(QThread::idealThreadCount() / 2, 1, 4); ++i)
-                others.emplace_back(look);
-            look();
-            for (std::thread &one : others)
-                one.join();
-        }
+        std::atomic<qint64> looked{0};
+        ToSend *each = all.data();
+        parallelFor(int(all.size()), [&](int i) {
+            each[i].sha256 = sha256OfFile(each[i].path);
+            looked += each[i].size;
+        }, [&](int, int) {
+            tell(tr("Looking through the dataset: %1 of %2 MB").arg(looked / 1000000).arg(bytes / 1000000));
+            return !shared->cancelled;
+        });
         if (shared->cancelled)
             return;
         for (const ToSend &one : std::as_const(all)) {
