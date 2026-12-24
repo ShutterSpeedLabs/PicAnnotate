@@ -192,9 +192,10 @@ std::unique_ptr<Ort::Session> createSession(const QString &modelPath, ExecutionP
         options.SetIntraOpNumThreads(intraOpThreads);
     if (bytesOf(modelPath) > 250LL * 1000 * 1000) {
         // Memory that was used once is kept for the next time, which makes small models
-        // faster. A large one would hold on to gigabytes: SAM 3 to three of them.
+        // faster. A large one gains nothing by it and holds on to gigabytes: SAM 3's light
+        // encoder takes 5.7 GB so instead of 10.4, and 0.6 instead of 10.6 between two
+        // images (tests/heavy/arena.py).
         options.DisableCpuMemArena();
-        options.DisableMemPattern();
     }
     *active = applyProvider(options, requested, plain, why);
 
