@@ -5,6 +5,8 @@
 #include "ai/autoannotator.h"
 #include "ai/autotrackrun.h"
 #include "ai/detrdetector.h"
+#include "ai/rfdetrdetector.h"
+#include "ai/exampledetector.h"
 #include "ai/modelmanager.h"
 #include "ai/onnxpatch.h"
 #include "ai/onnxsession.h"
@@ -279,6 +281,44 @@ static void testSam2(ExecutionProvider provider = ExecutionProvider::Cpu)
         config.decoderPath = manager.localPath("mobile-sam-decoder");
         CHECK(!sam.load(config, &error) && !error.isEmpty() && !sam.isReady());
     }
+}
+
+// The ready RF-DETR models. Whether the picture has to be brought to ImageNet's mean first is
+// said nowhere: the surer answer of the two ways tells.
+static void testReadyRfDetr(ExecutionProvider provider = ExecutionProvider::Cpu)
+{
+    const QString id = firstHere({"rfdetr-nano", "rfdetr-small", "rfdetr-medium"});
+    std::printf("-- %s (%s)\n", qPrintable(id), qPrintable(executionProviderDisplayName(provider)));
+    if (id.isEmpty())
+        return;
+    const ModelManager &manager = ModelManager::instance();
+    const ModelSpec spec = *manager.registry().model(id);
+    const std::unique_ptr<Detector> detector = Detector::forModel(spec);
+    CHECK(dynamic_cast<RfDetrDetector *>(detector.get()));
+    QString error;
+    detector->setProvider(provider);
+    CHECK(detector->load(spec, manager.localPath(spec.id), manager.registry().classNamesFor(spec), &error));
+    QRectF ball, box;
+    DetectorOptions options;
+    options.confidenceThreshold = 0.3f;
+    const cv::Mat picture = table(&ball, &box);
+    const auto drawn = detector->detect(picture, options, &error);
+    CHECK(error.isEmpty() && detector->activeProvider() == provider);
+    for (const Detection &d : drawn)
+        std::printf("     on the drawing: %s %.2f, at %.2f\n", qPrintable(d.className), d.score, iou(d.box, ball));
+    CHECK(std::any_of(drawn.cbegin(), drawn.cend(), [&](const Detection &d) { return iou(d.box, ball) > 0.8; }));
+    // As if it wanted the plain picture, undone beforehand.
+    cv::Mat plain;
+    picture.convertTo(plain, CV_32FC3, 1.0 / 255.0);
+    cv::multiply(plain, cv::Scalar(0.225, 0.224, 0.229), plain);
+    cv::add(plain, cv::Scalar(0.406, 0.456, 0.485), plain);
+    plain.convertTo(plain, CV_8UC3, 255.0);
+    float best = 0, other = 0;
+    options.confidenceThreshold = 0.02f;
+    for (const Detection &d : detector->detect(picture, options, &error)) if (iou(d.box, ball) > 0.7) best = std::max(best, d.score);
+    for (const Detection &d : detector->detect(plain, options, &error)) if (iou(d.box, ball) > 0.7) other = std::max(other, d.score);
+    std::printf("     the ball: %.2f as it is read, %.2f without ImageNet's mean\n", best, other);
+    CHECK(best >= other);
 }
 
 static void testDfine(ExecutionProvider provider = ExecutionProvider::Cpu)
@@ -761,6 +801,103 @@ static void testFlirTracks()
 
 #include "following.inc"
 
+// More of what is shown, with OWLv2.
+static void testAlike()
+{
+    std::printf("-- more like this one\n");
+    const QString id = firstHere({"owlv2-base-int8", "owlv2-base"});
+    if (id.isEmpty())
+        return;
+    // Four red balls and three green boxes on a table, and one ball on a second image.
+    cv::Mat image(700, 1000, CV_8UC3, cv::Scalar(150, 170, 190));
+    cv::rectangle(image, cv::Rect(0, 350, 1000, 350), cv::Scalar(70, 100, 140), cv::FILLED);
+    cv::Mat second = image.clone();
+    QVector<QRectF> balls, boxes;
+    const auto ball = [](cv::Mat &on, int x, int y, int r) {
+        cv::circle(on, {x, y}, r, cv::Scalar(40, 30, 200), cv::FILLED, cv::LINE_AA);
+        cv::circle(on, {x - r / 3, y - r / 3}, r / 5, cv::Scalar(150, 140, 240), cv::FILLED, cv::LINE_AA);
+        return QRectF(x - r, y - r, 2 * r, 2 * r);
+    };
+    for (const auto &[x, y, r] : {std::tuple(150, 330, 80), std::tuple(420, 520, 70), std::tuple(700, 300, 60), std::tuple(880, 560, 75)})
+        balls.append(ball(image, x, y, r));
+    for (const cv::Rect &box : {cv::Rect(270, 240, 110, 140), cv::Rect(560, 480, 130, 110), cv::Rect(100, 520, 120, 100)}) {
+        cv::rectangle(image, box, cv::Scalar(60, 150, 50), cv::FILLED);
+        cv::rectangle(image, box, cv::Scalar(30, 90, 25), 4);
+        boxes.append(QRectF(box.x, box.y, box.width, box.height));
+    }
+    const QRectF alone = ball(second, 500, 400, 85);
+
+    const ModelManager &manager = ModelManager::instance();
+    ExampleDetector detector;
+    QString error;
+    QElapsedTimer timer;
+    timer.start();
+    CHECK(detector.load(*manager.registry().model(id), manager.localPath(id), {}, &error));
+    std::printf("   loaded in %.1f s %s\n", timer.elapsed() / 1000.0, qPrintable(error));
+    DetectorOptions options;
+    options.confidenceThreshold = 0.35f;
+    CHECK(detector.detect(image, options, &error).isEmpty() && error.contains("example"));
+    DetectionExample example;
+    example.image = image;
+    example.box = balls[0];
+    example.className = "ball";
+    options.examples = {example};
+    timer.restart();
+    error.clear();
+    const auto count = [](const QVector<Detection> &found, const QVector<QRectF> &wanted) {
+        int hits = 0;
+        for (const QRectF &box : wanted)
+            hits += std::any_of(found.begin(), found.end(), [&box](const Detection &one) { return iou(one.box, box) > 0.6; }) ? 1 : 0;
+        return hits;
+    };
+    QVector<Detection> found = detector.detect(image, options, &error);
+    std::printf("   %d found in %.1f s: %d of 4 balls, %d of 3 boxes. %s\n", int(found.size()), timer.elapsed() / 1000.0, count(found, balls), count(found, boxes),
+                qPrintable(detector.warning()));
+    for (const Detection &one : found.mid(0, 8))
+        std::printf("     %.2f at %.0f %.0f, %.0f x %.0f\n", double(one.score), one.box.x(), one.box.y(), one.box.width(), one.box.height());
+    CHECK(error.isEmpty() && count(found, balls) == 4 && count(found, boxes) == 0 && !found.isEmpty() && found[0].score > 0.95f && found[0].className == "ball");
+    options.confidenceThreshold = 0.05f;
+    found = detector.detect(second, options, &error);
+    for (const Detection &one : found.mid(0, 5))
+        std::printf("     alone on another image: %.2f at %.0f %.0f, %.0f x %.0f, right by %.2f\n", double(one.score), one.box.x(), one.box.y(), one.box.width(), one.box.height(), iou(one.box, alone));
+    CHECK(!found.isEmpty() && iou(found[0].box, alone) > 0.6);
+    // Boxes are no balls even when the bar is low, once that is said.
+    DetectionExample counter = example;
+    counter.box = boxes[0];
+    counter.counter = true;
+    options.examples = {example, counter};
+    options.confidenceThreshold = 0.1f;
+    found = detector.detect(image, options, &error);
+    CHECK(count(found, balls) == 4 && count(found, boxes) == 0);
+
+    // As the app does it: what is labelled already is not found again.
+    QTemporaryDir folder;
+    CHECK(cv::imwrite(folder.filePath("a.png").toStdString(), image) && cv::imwrite(folder.filePath("b.png").toStdString(), second));
+    Project project;
+    CHECK(project.openFolder(folder.path(), &error));
+    FrameAnnotations labelled;
+    labelled.addShape(AnnoShape::makeRect(balls[0], project.labelSchema().addClass("ball", Qt::red)));
+    project.setAnnotations(0, labelled);
+    PredictionStore store;
+    AutoAnnotator annotator(&project, &store);
+    annotator.setTask(ModelTask::ExampleDetection);
+    CHECK(!annotator.runOnFrames({0, 1}, &error) && error.contains("example"));
+    annotator.detectorOptions().examples = {example};
+    annotator.detectorOptions().confidenceThreshold = 0.2f;
+    QEventLoop loop;
+    QString problem = "not run";
+    QObject::connect(&annotator, &AutoAnnotator::finished, &loop, [&](int, int, const QString &why) {
+        problem = why;
+        loop.quit();
+    });
+    QTimer::singleShot(170000, &loop, &QEventLoop::quit);
+    CHECK(annotator.runOnFrames({0, 1}, &error));
+    loop.exec();
+    CHECK(problem.isEmpty() && store.allPredictions(0).size() >= 3 && !store.allPredictions(1).isEmpty());
+    for (const Prediction &one : store.allPredictions(0))
+        CHECK(iou(one.box, balls[0]) < 0.5 && one.modelClassName == "ball");
+}
+
 int main(int argc, char **argv)
 {
     OnnxSession::forbidTelemetry();
@@ -778,12 +915,14 @@ int main(int argc, char **argv)
     if (want("linking")) testLinking();
     if (want("sam2")) testSam2();
     if (want("dfine")) testDfine();
+    if (want("rfdetr")) testReadyRfDetr();
     if (want("runs")) testRuns();
     if (want("tracks")) testAutoTracks();
     if (want("text")) testFindByText();
     if (want("outline")) testMaskOutline();
     if (want("follow")) testSamVideo();
     if (want("followrun")) testFollowRun();
+    if (want("alike")) testAlike();
     if (want("sam3")) testSam3();
     if (wanted.value(0) == QLatin1String("follow-folder")) followFolder(wanted.value(1), wanted.value(2));
     if (wanted.contains("flirtracks")) testFlirTracks();
@@ -792,6 +931,7 @@ int main(int argc, char **argv)
         const QString card = QLatin1Char('-') + executionProviderToString(provider);
         if (wanted.contains("sam2" + card)) testSam2(provider);
         if (wanted.contains("dfine" + card)) testDfine(provider);
+        if (wanted.contains("rfdetr" + card)) testReadyRfDetr(provider);
         if (wanted.contains("text" + card)) testFindByText(provider);
         if (wanted.contains("follow" + card)) testSamVideo(provider);
         if (wanted.contains("sam3" + card)) testSam3(provider);

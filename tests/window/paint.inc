@@ -155,7 +155,8 @@ static void testPaintTools(PicAnnotate &w, const QString &tmp)
     action(w, "actionEllipse")->trigger();
     CHECK(view->drawMode() == AnnotationGraphicsView::DrawMode::Ellipse);
     drag({{100, 100}, {200, 150}, {300, 200}});
-    CHECK(shapes().size() == 1 && shapes()[0].type() == ShapeType::Polygon && std::fabs(area(0) - M_PI * 100 * 50) < 400);
+    CHECK(shapes().size() == 1 && shapes()[0].type() == ShapeType::Ellipse
+          && std::fabs(MaskPaint::areaOf({shapes()[0].outline()}) - M_PI * 100 * 50) < 400);
     w.annotations->undoStack()->undo();
 
     // A new outline, more of it, a hole, and away again: each is one step.

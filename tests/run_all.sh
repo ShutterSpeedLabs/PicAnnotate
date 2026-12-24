@@ -24,7 +24,7 @@ PROJECT="$(dirname "$HERE")"
 BUILD="${PICANNOTATE_TEST_BUILD:-$PROJECT/build/tests}"
 LOGS="$BUILD/logs"
 OUT="$BUILD/out"
-ALL="core roundtrip export questions models datasets canvas window readahead drafts training inference finders scripts"
+ALL="core quality roundtrip export questions models datasets canvas window readahead drafts training inference finders scripts coco"
 
 build=1
 if [ "${1:-}" = "--no-build" ]; then build=0; shift; fi
@@ -85,7 +85,7 @@ start() {
     local name="$1"; shift
     local program="$BUILD/$name/${SUB}test_$name$EXE"
     if [ ! -x "$program" ]; then echo "not built: $program" > "$LOGS/$name.log"; return; fi
-    if [ "$windows" = 1 ] && { [ "$name" = inference ] || [ "$name" = drafts ] || [ "$name" = window ] || [ "$name" = finders ]; }; then
+    if [ "$windows" = 1 ] && { [ "$name" = inference ] || [ "$name" = training ] || [ "$name" = drafts ] || [ "$name" = window ] || [ "$name" = finders ]; }; then
         # System32 has an onnxruntime.dll of its own, which would be found first. Not
         # cp -u: one of another version may be there, and newer by its date.
         cp "$ONNXRUNTIME_DIR"/lib/*.dll "$(dirname "$program")/"
@@ -109,11 +109,23 @@ scripts() {
     echo "exit $?" >> "$LOGS/scripts.log"
 }
 
+# The scores of detectors, against the program that everybody compares with.
+coco() {
+    local python= quality="$BUILD/quality/${SUB}test_quality$EXE"
+    for p in "${PYTHON:-python3}" python3 python; do
+        "$p" -c 'import pycocotools' 2>/dev/null && { python="$p"; break; }
+    done
+    if [ -z "$python" ]; then echo "left out: no Python with pycocotools (set PYTHON)" > "$LOGS/coco.log"; return; fi
+    rm -rf "${OUT:?}/coco" && mkdir -p "$OUT/coco"
+    { "$quality" scores "$(native "$OUT/coco")" && "$python" "$(native "$HERE/scripts/check_scores.py")" "$(native "$OUT/coco")"; } > "$LOGS/coco.log" 2>&1
+    echo "exit $?" >> "$LOGS/coco.log"
+}
+
 # The quick ones side by side; those that use every core or need others' files after.
 for name in $wanted; do
     case "$name" in
         export|questions|models) start "$name" "$(native "$OUT/$name")" & ;;
-        core|roundtrip|datasets|canvas|readahead) start "$name" & ;;
+        core|quality|roundtrip|datasets|canvas|readahead) start "$name" & ;;
     esac
 done
 wait
@@ -129,6 +141,7 @@ for name in $wanted; do
         drafts-webgpu|drafts-cuda)
             start drafts "reader-${name#drafts-}"; mv "$LOGS/drafts.log" "$LOGS/$name.log" ;;
         scripts) scripts ;;
+        coco) coco ;;
     esac
 done
 

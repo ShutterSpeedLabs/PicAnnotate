@@ -651,6 +651,8 @@ say(event="done", scores=[{"task": "detect_all", "samples": 2, "unread": 1, "pre
     CHECK(wait(dummy, [&] { return told; }));
 }
 
+#include "detectors.inc"
+
 // Small datasets of every kind of sample for tests/scripts/try_training.py.
 static void makeData(const QString &root)
 {
@@ -692,6 +694,7 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName("PicAnnotateTest");
     QCoreApplication::setApplicationName("training");
+    QStandardPaths::setTestModeEnabled(true);   // models that are taken in go elsewhere
     QSettings().clear();
     QTemporaryDir dir;
     const QStringList wanted = app.arguments().mid(1);
@@ -704,6 +707,9 @@ int main(int argc, char **argv)
     if (want("talks")) testTalks(dir.path());
     if (want("compare")) testCompare(dir.path());
     if (want("run")) testRun(dir.path());
+    if (want("dataset")) testDetectorDataset(dir.path());
+    if (want("trained")) testTrainedModels(dir.path());
+    if (want("classes")) testClassTraining(dir.path());
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

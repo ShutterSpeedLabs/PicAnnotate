@@ -62,10 +62,10 @@ static void testDraftsWindow(PicAnnotate &w, const QString &tmp)
     action(w, "actionWrite_Drafts")->trigger();
     DraftsDialog *d = w.draftsDialog;
     CHECK(d && d->isVisible());
-    d->m_url->setText(QStringLiteral("http://127.0.0.1:%1/v1").arg(server->serverPort()));
-    press(d, "Connect");
-    CHECK(QTest::qWaitFor([d] { return d->m_model->count() == 2; }, 5000));
-    d->m_model->setCurrentText("seer:4b");
+    d->m_chooser->m_url->setText(QStringLiteral("http://127.0.0.1:%1/v1").arg(server->serverPort()));
+    d->m_chooser->askForModels();
+    CHECK(QTest::qWaitFor([d] { return d->m_chooser->m_model->count() == 2; }, 5000));
+    d->m_chooser->m_model->setCurrentText("seer:4b");
     d->m_captions->setChecked(true);
     d->m_questions->setChecked(true);
     d->m_phrases->setChecked(false);

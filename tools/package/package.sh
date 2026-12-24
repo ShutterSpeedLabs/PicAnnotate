@@ -101,9 +101,11 @@ linux() {
     cp "$PROJECT/tools/linux/picannotate.desktop" "$app/usr/share/applications/"
     cp "$PROJECT/resources/brand/picannotate.svg" "$app/usr/share/icons/hicolor/scalable/apps/"
     for group in platforms platforminputcontexts xcbglintegrations egldeviceintegrations imageformats iconengines styles \
-                 platformthemes tls wayland-shell-integration wayland-decoration-client wayland-graphics-integration-client; do
+                 platformthemes tls multimedia wayland-shell-integration wayland-decoration-client wayland-graphics-integration-client; do
         [ -d "$QT_DIR/plugins/$group" ] && cp -R "$QT_DIR/plugins/$group" "$app/usr/plugins/"
     done
+    # Sound goes through FFmpeg, which comes with Qt; the other way would need GStreamer.
+    rm -f "$app"/usr/plugins/multimedia/*gstreamer*
     printf '[Paths]\nPrefix=..\nLibraries=lib\nPlugins=plugins\n' > "$app/usr/bin/qt.conf"
     for plugin in "$app"/usr/plugins/*/; do only+=(--deploy-deps-only "$plugin"); done
     # Copies the libraries that not every Linux has, and tells each file where they are.
@@ -135,7 +137,7 @@ Version: $VERSION
 Architecture: amd64
 Maintainer: ShutterSpeed Labs <noreply@github.com>
 Installed-Size: $(du -sk "$deb/opt" | cut -f1)
-Depends: libc6 (>= 2.35), libstdc++6, libgl1, libegl1, libfontconfig1, libfreetype6, libdbus-1-3, libx11-6, libx11-xcb1, libxcb1, libglib2.0-0t64 | libglib2.0-0
+Depends: libc6 (>= 2.35), libstdc++6, libgl1, libegl1, libfontconfig1, libfreetype6, libdbus-1-3, libx11-6, libx11-xcb1, libxcb1, libglib2.0-0t64 | libglib2.0-0, libpulse0
 Recommends: libvulkan1, mesa-vulkan-drivers, fonts-noto-core
 Section: graphics
 Priority: optional
