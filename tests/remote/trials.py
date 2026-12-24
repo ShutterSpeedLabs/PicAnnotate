@@ -117,6 +117,9 @@ def survivors():
         task = WORK / "task.cmd"
         ways["a task of the person at the screen"] = 'schtasks /Create /F /TN PicAnnotateTrial /SC ONCE /ST 00:00 /SD 01/01/2035 /IT /TR "{1}" && schtasks /Run /TN PicAnnotateTrial'
         ways["a task without a person"] = 'schtasks /Create /F /TN PicAnnotateTrial2 /SC ONCE /ST 00:00 /SD 01/01/2035 /TR "{1}" && schtasks /Run /TN PicAnnotateTrial2'
+        # As the program does it: without a limit of time, and also when a laptop runs on its battery.
+        ways["a task described in a file"] = 'schtasks /Create /F /TN PicAnnotateTrial3 /XML "{2}" && schtasks /Run /TN PicAnnotateTrial3'
+        ways["the same, while the file is open"] = 'schtasks /Create /F /TN PicAnnotateTrial4 /XML "{3}" && schtasks /Run /TN PicAnnotateTrial4'
         ways["through WMI"] = 'powershell -NoProfile -Command "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{CommandLine=\'{1}\'}} | Select-Object -ExpandProperty ReturnValue"'
     else:
         ways["nohup"] = f"nohup {quoted} '{{0}}' > /dev/null 2>&1 < /dev/null &"
@@ -134,7 +137,19 @@ def survivors():
         if WINDOWS:
             batch = WORK / f"run{number}.cmd"
             batch.write_text(f'@"{PYTHON}" "{BEATS}" "{file}"\n', encoding="utf-8")
-            filled = command.format(file, batch)
+            described = []
+            who = subprocess.run(["whoami"], capture_output=True, text=True).stdout.strip()
+            for index in range(2):
+                task = WORK / f"task{number}-{index}.xml"
+                task.write_bytes(b"\xff\xfe" + (
+                    '<?xml version="1.0" encoding="UTF-16"?>\r\n<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">'
+                    f'<Principals><Principal id="Author"><UserId>{who}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>'
+                    '<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>'
+                    '<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowStartOnDemand>true</AllowStartOnDemand><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>5</Priority></Settings>'
+                    f'<Actions Context="Author"><Exec><Command>{PYTHON}</Command><Arguments>"{BEATS}" "{file}"</Arguments></Exec></Actions></Task>\r\n').encode("utf-16-le"))
+                described.append(task)
+            filled = command.format(file, batch, *described)
+            held_open = open(described[1], "r+b") if "{3}" in command else None
         elif MAC:
             for index, label in ((2, "picannotate.trial"), (3, "picannotate.trial2")):
                 plist = WORK / f"{label}.plist"
