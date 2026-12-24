@@ -5,6 +5,7 @@
 
 #include "../core/project.h"
 #include "../remote/remotedisk.h"
+#include "../core/fileio.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -95,7 +96,7 @@ bool run(const Project &project, const ExportOptions &options, const QList<int> 
 
 bool writeFile(const QString &path, const QByteArray &content, IoReport *report)
 {
-    QDir().mkpath(QFileInfo(path).absolutePath());
+    FileIO::makePath(QFileInfo(path).absolutePath());
     SaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(content) != content.size() || !file.commit()) {
         report->fail(QStringLiteral("Could not write %1: %2").arg(path, file.errorString()));

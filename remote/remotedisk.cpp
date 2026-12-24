@@ -3,6 +3,8 @@
 #include "codec.h"
 #include "workplace.h"
 
+#include "../core/fileio.h"
+
 #include <QtCore/private/qabstractfileengine_p.h>
 
 #include <QCoreApplication>
@@ -174,10 +176,11 @@ QString tidy(const QString &path)
     const qsizetype colon = colonOf(path);
     if (colon < 0)
         return path;
-    QString native = QDir::cleanPath(QLatin1Char('/') + QString(path.mid(colon + 1)).replace(QLatin1Char('\\'), QLatin1Char('/')));
+    QString native = QLatin1Char('/') + QString(path.mid(colon + 1)).replace(QLatin1Char('\\'), QLatin1Char('/'));
+    // Two at the beginning would be a computer of its own to Windows.
     while (native.startsWith(QLatin1String("//")))
         native.remove(0, 1);
-    return path.left(colon + 1) + native;
+    return path.left(colon + 1) + QDir::cleanPath(native);
 }
 
 void changed(const QString &path, const std::optional<RemoteDisk::Entry> &entry)
@@ -878,7 +881,7 @@ bool RemoteDisk::copyInto(const QStringList &from, const QString &folder, const 
         }
     }
     for (const QString &one : std::as_const(folders)) {
-        if (!QDir().mkpath(one)) {
+        if (!FileIO::makePath(one)) {
             *error = tr("The folder %1 could not be made.").arg(shown(one));
             return false;
         }
@@ -970,6 +973,8 @@ public:
     bool open(QIODevice::OpenMode mode, std::optional<QFile::Permissions>) override
     {
         QString why;
+        if (std::exchange(m_stay, false))
+            return refuse(QFile::RenameError, tr("%1 could not be renamed.").arg(RemoteDisk::shown(m_path)));
         const std::optional<RemoteDisk::Entry> entry = RemoteDisk::stat(m_path, &why);
         if (entry && entry->folder)
             return refuse(QFile::OpenError, tr("%1 is a folder.").arg(RemoteDisk::shown(m_path)));
@@ -1104,11 +1109,14 @@ public:
     bool remove() override { return change([this](QString *why) { return RemoteDisk::remove(m_path, false, false, why); }, QFile::RemoveError); }
     bool copy(const QString &to) override
     {
-        return RemoteDisk::isRemote(to) && change([this, &to](QString *why) { return RemoteDisk::copyFile(m_path, to, false, why); }, QFile::CopyError);
+        return !m_stay && RemoteDisk::isRemote(to) && change([this, &to](QString *why) { return RemoteDisk::copyFile(m_path, to, false, why); }, QFile::CopyError);
     }
     bool rename(const QString &to) override
     {
-        return RemoteDisk::sameComputer(m_path, to) && change([this, &to](QString *why) { return RemoteDisk::rename(m_path, to, why); }, QFile::RenameError);
+        // Refused, QFile copies the file over the one that is there and deletes this one: it
+        // does not find out about files of other computers. So it gets nothing to copy.
+        m_stay = !RemoteDisk::sameComputer(m_path, to) || !change([this, &to](QString *why) { return RemoteDisk::rename(m_path, to, why); }, QFile::RenameError);
+        return !m_stay;
     }
     bool renameOverwrite(const QString &to) override
     {
@@ -1205,6 +1213,7 @@ private:
     QString m_path;
     std::unique_ptr<QFile> m_file;
     bool m_writing = false;
+    bool m_stay = false;        // renaming was refused just now
     QIODevice::OpenMode m_mode;
     // One that is too large to be fetched as a whole.
     bool m_inParts = false;

@@ -15,6 +15,7 @@
 #include "ui/computersdialog.h"
 #include "ui/placestatus.h"
 #include "ui/recentpaths.h"
+#include "core/fileio.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -22,6 +23,7 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStatusBar>
 #include <QThreadPool>
@@ -55,12 +57,14 @@ bool writeCopy(const ProjectSnapshot &snapshot, QString *path, const QString &st
         for (const RemoteDisk::Entry &one : *list)
             there.insert(one.name.toLower(), stampOf(one.size, one.modified));
     } else {
-        if (!QDir().mkpath(folder))
+        if (!FileIO::makePath(folder))
             return false;
         for (const QFileInfo &one : QDir(folder).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot))
             there.insert(one.fileName().toLower(), stampOf(one.size(), one.lastModified().toMSecsSinceEpoch()));
     }
-    const QString base = QFileInfo(name).completeBaseName();
+    // "labels (2).json" is followed by "labels (3).json".
+    static const QRegularExpression number(QStringLiteral(" \\(\\d+\\)$"));
+    const QString base = QFileInfo(name).completeBaseName().remove(number);
     QString chosen = name;
     if (there.contains(name.toLower()) && (stamp.isEmpty() || there.value(name.toLower()) != stamp)) {
         for (int i = 2; there.contains(chosen.toLower()); ++i)
@@ -77,7 +81,7 @@ QString PicAnnotate::ownProjectPath() const
     const QString source = project.sourcePath();
     const QString name = source.section(QLatin1Char('/'), -1);
     const QString folder = RecentPaths::ownFolder(QStringLiteral("PicAnnotate projects")) + QLatin1Char('/') + source.section(QLatin1Char(':'), 0, 0);
-    QDir().mkpath(folder);
+    FileIO::makePath(folder);
     return folder + QLatin1Char('/') + (name.isEmpty() ? QStringLiteral("project") : QFileInfo(name).completeBaseName()) + QStringLiteral(".json");
 }
 

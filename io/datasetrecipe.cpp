@@ -12,6 +12,7 @@
 
 #include "../core/project.h"
 #include "../trackers/cvimageconvert.h"
+#include "../core/fileio.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -743,7 +744,12 @@ DatasetTransform::Result DatasetTransform::prepare(const Project &project, const
             const bool photograph = QFileInfo(project.framePath(frame)).suffix().startsWith(QLatin1String("jp"), Qt::CaseInsensitive);
             const QString wanted = (samples.size() == 1 ? stem : QStringLiteral("%1_%2").arg(stem).arg(number)) + (photograph ? QStringLiteral(".jpg") : QStringLiteral(".png"));
             const QString name = names.claim(QString(), wanted);
-            if (!sample.image.save(root.filePath(name), nullptr, photograph ? 95 : -1)) {
+            // Qt would write the resolution of the screen into the file, and the same export
+            // would differ from computer to computer.
+            QImage image = sample.image;
+            image.setDotsPerMeterX(3780);
+            image.setDotsPerMeterY(3780);
+            if (!image.save(root.filePath(name), nullptr, photograph ? 95 : -1)) {
                 result.error = tr("Could not write %1. Is the disk full?").arg(QDir::toNativeSeparators(root.filePath(name)));
                 return result;
             }
@@ -797,7 +803,7 @@ DatasetTransform::Result DatasetTransform::prepare(const Project &project, const
 IoReport DatasetTransform::exportWith(const IDatasetFormat &format, const Project &project, ExportOptions options, const DatasetRecipe &recipe)
 {
     IoReport report;
-    if (!QDir().mkpath(options.outputDir)) {
+    if (!FileIO::makePath(options.outputDir)) {
         report.fail(tr("Could not make the folder %1.").arg(QDir::toNativeSeparators(options.outputDir)));
         return report;
     }

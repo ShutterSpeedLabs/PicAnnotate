@@ -34,6 +34,9 @@ std::string narrowPath(const QString &path);
 // One of another computer is fetched; empty when that does not work.
 QString localPath(const QString &path);
 
+// QDir().mkpath() for every path: that one knows nothing of other computers.
+bool makePath(const QString &folder);
+
 // QFile::copy() for every path, also from one computer to another. Nothing is written over.
 bool copyFile(const QString &from, const QString &to);
 

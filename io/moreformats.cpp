@@ -9,6 +9,7 @@
 #include "maskpolygons.h"
 
 #include "../core/project.h"
+#include "../core/fileio.h"
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -1471,7 +1472,7 @@ Parts instanceMasks()
                 }
             }
             const QString path = root.filePath(inPart(options, frame.part, QStringLiteral("instances/")) + frame.stem + QStringLiteral(".png"));
-            QDir().mkpath(QFileInfo(path).absolutePath());
+            FileIO::makePath(QFileInfo(path).absolutePath());
             if (!mask.save(path)) {
                 report->fail(QStringLiteral("Could not write ") + path);
                 return false;
@@ -1760,7 +1761,7 @@ Parts panoptic()
             }
             const QString part = FrameExporter::splitName(frame.part);
             const QString path = root.filePath(QStringLiteral("annotations/panoptic_%1/%2.png").arg(part, frame.stem));
-            QDir().mkpath(QFileInfo(path).absolutePath());
+            FileIO::makePath(QFileInfo(path).absolutePath());
             if (!picture.save(path)) {
                 report->fail(QStringLiteral("Could not write ") + path);
                 return false;
@@ -1992,7 +1993,7 @@ Parts tfRecord()
         for (const QString &file : std::as_const(files))
             key.addData((QFileInfo(file).absoluteFilePath() + QString::number(QFileInfo(file).size())).toUtf8());
         const QString folder = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/taken-out/") + QString::fromLatin1(key.result().toHex().left(16));
-        if (!QDir().mkpath(folder)) {
+        if (!FileIO::makePath(folder)) {
             report.fail(QStringLiteral("Could not make the folder ") + folder);
             return report;
         }

@@ -170,7 +170,7 @@ bool EditHistory::projectSaved(const QString &projectFile, QString *error)
             *error = QObject::tr("The history could not be written to %1: %2").arg(QDir::toNativeSeparators(file.fileName()), file.errorString());
         return false;
     };
-    QDir().mkpath(QFileInfo(path).absolutePath());
+    FileIO::makePath(QFileInfo(path).absolutePath());
     if (elsewhere && QFile::exists(fileFor(m_projectFile)) && !QFile::exists(path))
         FileIO::copyFile(fileFor(m_projectFile), path);   // saved under another name: its past goes along
     QFile file(path);

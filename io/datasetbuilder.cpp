@@ -202,7 +202,7 @@ void DatasetBuilder::run(const BuildOptions &options)
     }
 
     const QString imageDirectory = QDir(options.outputDirectory).filePath(QStringLiteral("images"));
-    if (!QDir().mkpath(imageDirectory)) {
+    if (!FileIO::makePath(imageDirectory)) {
         report.error = tr("Could not create %1.").arg(imageDirectory);
         emit finished(report);
         return;

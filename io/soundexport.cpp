@@ -2,6 +2,7 @@
 
 #include "exportloop.h"
 #include "soundsamples.h"
+#include "../core/fileio.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -93,7 +94,7 @@ IoReport SoundExport::save(const SoundProject &project, Format format, const Opt
 {
     IoReport report;
     const QDir root(options.folder);
-    if (!QDir().mkpath(options.folder)) {
+    if (!FileIO::makePath(options.folder)) {
         report.fail(tr("Could not make the folder %1.").arg(QDir::toNativeSeparators(options.folder)));
         return report;
     }

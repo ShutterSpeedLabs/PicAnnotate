@@ -4,6 +4,7 @@
 
 #include "../core/project.h"
 #include "../remote/remotedisk.h"
+#include "../core/fileio.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -172,7 +173,7 @@ bool ProjectVersions::save(const Project &project, const QString &projectFile, c
     for (auto it = prints.constBegin(); it != prints.constEnd(); ++it)
         table.insert(it.key(), it.value());
     const QString path = pathOf(projectFile, version.id);
-    QDir().mkpath(folderFor(projectFile));
+    FileIO::makePath(folderFor(projectFile));
     SaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
         *error = tr("Could not write %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());

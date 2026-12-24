@@ -44,6 +44,14 @@ QString localPath(const QString &path)
     return RemoteDisk::isRemote(path) ? RemoteDisk::fetch(path, nullptr) : path;
 }
 
+bool makePath(const QString &folder)
+{
+    if (!RemoteDisk::isRemote(folder))
+        return QDir().mkpath(folder);
+    const std::optional<RemoteDisk::Entry> there = RemoteDisk::stat(folder);
+    return (there && there->folder) || RemoteDisk::makeFolder(folder, true, nullptr);
+}
+
 bool copyFile(const QString &from, const QString &to)
 {
     if (RemoteDisk::isRemote(from) || RemoteDisk::isRemote(to))

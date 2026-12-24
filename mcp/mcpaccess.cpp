@@ -89,6 +89,9 @@ QString resolved(const QString &path)
     QString existing = clean;
     QString rest;
     while (!QFileInfo::exists(existing)) {
+        // A link to nothing: whoever writes there makes a file in a place nobody has looked at.
+        if (QFileInfo(existing).isSymLink())
+            return {};
         const int slash = existing.lastIndexOf(QLatin1Char('/'));
         if (slash <= 0)
             return {};

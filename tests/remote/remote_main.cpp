@@ -1355,7 +1355,7 @@ static void testMainWindow(const QString &root)
         if (action->isChecked())
             ticked << action->text();
     }
-    CHECK(names.size() == 2 && names[0] == "This computer" && ticked.size() == 1 && ticked[0].startsWith("Workstation"));
+    CHECK(names.size() == 2 && names[0].startsWith("This computer, " + ComputerFacts::name()) && ticked.size() == 1 && ticked[0].startsWith("Workstation"));
     // The other computer goes away; the window says so, and comes back by itself.
     theLink()->disconnectNow();
     CHECK(waitFor([&] { return theLink()->state() != RemoteLink::State::Ready; }, 5000));

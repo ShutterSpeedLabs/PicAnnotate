@@ -9,6 +9,7 @@
 
 #include "../core/imagefoldersource.h"
 #include "../core/project.h"
+#include "../core/fileio.h"
 
 #include <QColor>
 #include <QDir>
@@ -642,7 +643,7 @@ IoReport MaskFormat::exportDataset(const Project &project, const ExportOptions &
             }
         }
         const QString path = root.filePath(QStringLiteral("masks/%1/%2.png").arg(FrameExporter::splitName(frame.part), frame.stem));
-        QDir().mkpath(QFileInfo(path).absolutePath());
+        FileIO::makePath(QFileInfo(path).absolutePath());
         if (!mask.save(path)) {
             report.fail(QStringLiteral("Could not write ") + path);
             return false;

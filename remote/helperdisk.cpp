@@ -160,6 +160,11 @@ void real(const HelperCallPtr &call)
         return;
     QString existing = path, rest;
     while (!QFileInfo::exists(existing)) {
+        // A link to nothing: whoever writes there makes a file in a place nobody has looked at.
+        if (QFileInfo(existing).isSymLink()) {
+            call->refuse(QStringLiteral("denied"), tr("%1 is a link that leads nowhere.").arg(existing));
+            return;
+        }
         const qsizetype slash = existing.lastIndexOf(QLatin1Char('/'));
         if (slash < 0 || QFileInfo(existing).isRoot()) {
             call->refuse(QStringLiteral("none"), tr("There is no %1.").arg(path));

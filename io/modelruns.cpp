@@ -1,6 +1,7 @@
 #include "modelruns.h"
 
 #include "../core/project.h"
+#include "../core/fileio.h"
 
 #include <QCryptographicHash>
 #include <QDataStream>
@@ -106,7 +107,7 @@ ModelRun ModelRuns::load(const Project &project, const QString &id)
 bool ModelRuns::save(const Project &project, ModelRun *run)
 {
     const QString folder = folderOf(project);
-    if (!QDir().mkpath(folder))
+    if (!FileIO::makePath(folder))
         return false;
     if (run->id.isEmpty())
         run->id = QUuid::createUuid().toString(QUuid::WithoutBraces).left(13);

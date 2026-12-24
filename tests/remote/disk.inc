@@ -61,7 +61,7 @@ static void testDisk(const QString &root)
 
     // Looking.
     const QDir folder(there + "/images");
-    CHECK(folder.exists() && folder.entryList({"*.jpg"}, QDir::Files, QDir::Name).size() == 6 && !folder.entryList(QDir::Files).contains(".hidden") && !QDir(folder.filePath("none")).exists());
+    CHECK(folder.exists() && folder.entryList({"*.jpg"}, QDir::Files, QDir::Name).size() == 6 && folder.entryList(QDir::Files, QDir::Name) == QDir(native + "/images").entryList(QDir::Files, QDir::Name) && !QDir(folder.filePath("none")).exists());
     const QFileInfo one(folder.filePath("i2.jpg")), same(native + "/images/i2.jpg");
     CHECK(one.exists() && one.isFile() && !one.isDir() && one.size() == same.size() && one.lastModified() == same.lastModified() && one.suffix() == "jpg" && one.isReadable() && one.isAbsolute());
     CHECK(one.absolutePath() == there + "/images" && one.fileName() == "i2.jpg" && one.completeBaseName() == "i2" && QFileInfo(there).isDir());
@@ -99,7 +99,7 @@ static void testDisk(const QString &root)
     CHECK(denied.open(QIODevice::WriteOnly) && denied.write("x") == 1);
     denied.close();
     CHECK(denied.error() != QFile::NoError && !denied.errorString().isEmpty());
-    CHECK(QDir().mkpath(there + "/deep/er/still") && QFileInfo(native + "/deep/er/still").isDir() && QFileInfo::exists(there + "/deep/er"));
+    CHECK(FileIO::makePath(there + "/deep/er/still") && FileIO::makePath(there + "/deep/er/still") && QDir(there).mkpath("deep/another") && QFileInfo(native + "/deep/another").isDir() && QFileInfo(native + "/deep/er/still").isDir() && QFileInfo::exists(there + "/deep/er"));
     CHECK(picture(7).save(there + "/deep/p.png") && samePixels(QImage(native + "/deep/p.png"), picture(7)));
     {
         SaveFile file(there + "/deep/safe.json");
@@ -167,6 +167,11 @@ static void testDisk(const QString &root)
     CHECK(QFile::link(native + "/given", native + "/images/out"));
     CHECK(!McpAccess::isAllowed(there + "/images/out/x.txt", &error));
     QFile::remove(native + "/images/out");
+    // Links to nothing would let a new file be made anywhere.
+    CHECK(QFile::link(native + "/not yet.txt", native + "/images/nowhere.txt"));
+    McpAccess::setAllowedFolders({there + "/images", native + "/images"});
+    CHECK(!McpAccess::isAllowed(there + "/images/nowhere.txt", &error) && !McpAccess::isAllowed(native + "/images/nowhere.txt", &error) && McpAccess::isAllowed(native + "/images/new.txt", &error));
+    QFile::remove(native + "/images/nowhere.txt");
 #endif
     McpAccess::setAllowedFolders({});
 
@@ -318,7 +323,10 @@ static void testProjectThere(const QString &root)
                 continue;
             ++images;
             const QByteArray first = contentOf(folders[0] + '/' + name);
-            equal += first == contentOf(folders[1] + '/' + name) && first == contentOf(folders[2] + '/' + name) ? 1 : 0;
+            const QByteArray second = contentOf(folders[1] + '/' + name), third = contentOf(folders[2] + '/' + name);
+            equal += first == second && first == third ? 1 : 0;
+            if ((first != second || first != third) && images - equal < 5)
+                std::printf("     %s: %lld here, %lld there, %lld taken\n", qPrintable(name), qint64(first.size()), qint64(second.size()), qint64(third.size()));
         }
         CHECK(images > 10 && equal == images);
         // Nothing of the making is left behind.
