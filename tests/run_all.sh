@@ -24,7 +24,7 @@ PROJECT="$(dirname "$HERE")"
 BUILD="${PICANNOTATE_TEST_BUILD:-$PROJECT/build/tests}"
 LOGS="$BUILD/logs"
 OUT="$BUILD/out"
-ALL="core quality roundtrip export questions models datasets canvas window readahead drafts training inference finders scripts coco"
+ALL="core quality roundtrip export questions models datasets canvas window readahead drafts training inference finders remote scripts coco"
 
 build=1
 if [ "${1:-}" = "--no-build" ]; then build=0; shift; fi
@@ -85,7 +85,7 @@ start() {
     local name="$1"; shift
     local program="$BUILD/$name/${SUB}test_$name$EXE"
     if [ ! -x "$program" ]; then echo "not built: $program" > "$LOGS/$name.log"; return; fi
-    if [ "$windows" = 1 ] && { [ "$name" = inference ] || [ "$name" = training ] || [ "$name" = drafts ] || [ "$name" = window ] || [ "$name" = finders ]; }; then
+    if [ "$windows" = 1 ] && { [ "$name" = inference ] || [ "$name" = training ] || [ "$name" = drafts ] || [ "$name" = window ] || [ "$name" = finders ] || [ "$name" = remote ]; }; then
         # System32 has an onnxruntime.dll of its own, which would be found first. Not
         # cp -u: one of another version may be there, and newer by its date.
         cp "$ONNXRUNTIME_DIR"/lib/*.dll "$(dirname "$program")/"
@@ -131,7 +131,7 @@ done
 wait
 for name in $wanted; do
     case "$name" in
-        window|drafts|training|inference|finders) start "$name" ;;
+        window|drafts|training|inference|finders|remote) start "$name" ;;
         inference-webgpu|inference-cuda)
             card="${name#inference-}"
             start inference "yolo-$card" "sam-$card"; mv "$LOGS/inference.log" "$LOGS/$name.log" ;;

@@ -219,6 +219,24 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+      # What work on another computer comes down to: this one sets itself up through a real SSH
+      # server, does the work in there, and takes itself away again. Once as a copy of the
+      # program, once with what people download.
+      - uses: ./.github/actions/ssh-server
+      - name: Work on another computer, through SSH
+        timeout-minutes: 15
+        run: |
+          case "$RUNNER_OS" in
+            Windows) export PATH="/c/Windows/System32/OpenSSH:$QT_DIR/bin:$OPENCV_DIR/x64/mingw/bin:$PATH"; package=build/package/release; installer="$(ls dist/*-setup.exe)"; test=build/tests/remote/release/test_remote.exe ;;
+            macOS) package=build/package/PicAnnotate.app; installer="$(ls dist/*.dmg)"; test=build/tests/remote/test_remote ;;
+            *) package=build/package/AppDir/usr; installer="$(ls dist/*.AppImage)"; test=build/tests/remote/test_remote ;;
+          esac
+          export LD_LIBRARY_PATH="$QT_DIR/lib:$OPENCV_DIR/lib:$ONNXRUNTIME_DIR/lib" DYLD_LIBRARY_PATH="$ONNXRUNTIME_DIR/lib:$OPENCV_DIR/lib" QT_QPA_PLATFORM=offscreen
+          python -m venv ~/picannotate/detector-env
+          export PYTHON="$(python -c 'import sys; print(sys.executable)')"
+          "$test" ssh picannotate-test "$PWD/$package"
+          "$test" installer picannotate-test "$PWD/$installer"
+
       # Not a real card, but the real way to one: Metal on a virtual Apple chip, Vulkan
       # worked out by the processor. Only to be read: it says little about speed.
       - name: The part for graphics cards, where there is something like one
