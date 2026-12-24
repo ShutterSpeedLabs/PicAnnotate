@@ -41,6 +41,7 @@ program.
 | `packages` | compilers, FFmpeg and what Qt needs, from Ubuntu |
 | `qt`, `opencv`, `onnx` | Qt 6.11.0, OpenCV 4.14 (compiled there) and ONNX Runtime 1.32 with its parts for graphics cards |
 | `training` | Python with PyTorch for your card and the training packages |
+| `detector` | A second Python environment with RF-DETR, for training detectors |
 | `build`, `app` | PicAnnotate, and the folder that is ready to run |
 | `models` | the strong models for your card, 2.2 GB: D-FINE X, SAM 2.1, Grounding DINO and EdgeTAM; it asks about SAM 3 (3.7 GB), which has [a licence of its own](FINDING_AND_REVIEW.md#find-by-text) |
 | `tests` | the program's own tests, on the processor and on the card |
@@ -69,7 +70,10 @@ been tried yet. See [Systems and graphics cards](GRAPHICS_CARDS.md).
   Run models on says where models run. CLIP's built-in models are made for the processor
   and stay there.
 - **Drafts** by an AI model, through Ollama: [Drafts](DRAFTS.md).
-- **Training,** from *AI > Train a Model*: [Training data](TRAINING_DATA.md#train).
+- **Training,** from *AI > Train a Vision-Language Model*: [Training data](TRAINING_DATA.md#train).
+
+- **Training a detector,** from *AI > Train a Detector*: [Training your own detector](TRAIN_DETECTOR.md).
+  It has a Python environment of its own (step `detector`), as RF-DETR asks for other packages.
 
 A chat model for drafts and a training do not fit on the card together. Starting a
 training ends a run of drafts and makes Ollama free its memory.

@@ -15,12 +15,13 @@ keyframes; and let models propose annotations for you to accept or correct.
 
 ## Features
 
-- **Shapes:** boxes (including rotated), polygons, polylines, keypoints and
-  skeletons with templates, each with a class, attributes and optional text. Outlines can be
-  painted with a [brush, eraser and magic wand](docs/FINDING_AND_REVIEW.md#brush-eraser-and-magic-wand).
+- **Shapes:** boxes (including rotated), polygons, ellipses, curves, polylines, keypoints and
+  skeletons with templates, each with a class, attributes and optional text. Scissors that follow
+  an edge, cutting, groups and links ([drawing](docs/DRAWING.md)), and a
+  [brush, eraser and magic wand](docs/FINDING_AND_REVIEW.md#brush-eraser-and-magic-wand).
 - **Video:** tracks with keyframes and interpolation, occlusion and
   outside-of-frame states, and NanoTrack object tracking.
-- **Model assistance:** detection (D-FINE, YOLO), finding whatever you write, outlines by
+- **Model assistance:** detection (D-FINE, RF-DETR, YOLO), finding more things like a selected one, finding whatever you write, outlines by
   clicking or for all boxes at once (MobileSAM, SAM 2.1, SAM 3), whole tracks found in a
   video, objects followed with SAM through hiding and back, CLIP classification and a text reader for Hindi and English, on the processor or on the
   graphics card of any maker: NVIDIA, Intel, AMD or Apple
@@ -29,25 +30,37 @@ keyframes; and let models propose annotations for you to accept or correct.
   from AI > Model Manager.
 - **Fields and review:** say more about each object, such as its colour or whether it is
   damaged, and check what is done before it is exported ([how](docs/FINDING_AND_REVIEW.md#fields)).
-- **Better datasets:** find likely [mistakes in the labels](docs/FINDING_AND_REVIEW.md#label-mistakes),
-  [similar images](docs/FINDING_AND_REVIEW.md#similar-images), and the images worth labelling first.
+- **Better datasets:** [check the quality](docs/QUALITY.md) of images and labels by measuring and
+  with AI models of your own, search by rules, see statistics and a map of similar images, find
+  likely [mistakes in the labels](docs/FINDING_AND_REVIEW.md#label-mistakes) and the images worth
+  labelling first, and measure models by COCO's rules.
+- **Your own detector:** [train RF-DETR](docs/TRAIN_DETECTOR.md) on boxes, outlines, turned boxes or
+  keypoints from the window, and use it at once.
+- **Versions and history:** keep the labels under a name, compare, go back; and every change of each
+  image.
 - **AI agents:** a built-in Model Context Protocol server lets Claude and other
   agents do everything the window does, inside the folders you allow
   ([how to connect](docs/AGENTS_MCP.md)).
 - **Text for vision-language models:** captions, questions and answers, text in
   the image, and text per shape, in several languages.
 - **Datasets:** open a dataset folder and its type is found out by itself: COCO,
-  YOLO, Pascal VOC, LabelMe, MOT, DOTA, CVAT, Label Studio, BDD100K, mask images and
-  classification folders ([which and how](docs/DATASETS.md)). Most can be exported
-  too, as can fine-tuning sets for PaliGemma, Gemma 4, Qwen3-VL and newer, InternVL
+  YOLO, Pascal VOC, LabelMe, MOT, DOTA, CVAT, Label Studio, BDD100K, KITTI, Open Images,
+  TFRecord and more than ten others ([which and how](docs/DATASETS.md)). All can be exported
+  too, also resized, cut into parts or with further changed images, as can fine-tuning sets for PaliGemma, Gemma 4, Qwen3-VL and newer, InternVL
   and Florence-2, with training scripts. Only
   images marked *boxes complete* teach a model that something is not there, and
   validation images stay validation images in every export.
 - **Training data from boxes:** balanced questions in English and Hindi made from
   your boxes, and a check that says what to put right before training
   ([how](docs/TRAINING_DATA.md)).
-- **Drafts by your own AI model:** captions, questions and phrases written by a model on
-  your computer or network, for you to check ([how](docs/DRAFTS.md)).
+- **Drafts by AI models:** captions, questions, phrases and boxes written by a model on your
+  computer or network, for you to check ([how](docs/DRAFTS.md)). Services on the internet
+  (Gemini, GPT, Claude, OpenRouter and others) with your own key, switched off until you want
+  them ([how](docs/AI_SERVICES.md)).
+- **Labelling screens:** your own questions beside images, pairs of images and videos, and
+  choosing the better of two answers ([how](docs/SCREENS.md)).
+- **Recordings:** label sound, write down speech with a model of your own, and speak instead of
+  typing ([how](docs/SOUND.md)).
 - **Training and comparing:** train a vision-language model from the window, stop and
   continue it, and see where its answers differ from the labels
   ([how](docs/TRAINING_DATA.md#train)).
@@ -82,9 +95,15 @@ in *AI > Model Manager* ([how](docs/AI_SETUP.md#3-exporting-the-models)).
 - [Systems and graphics cards](docs/GRAPHICS_CARDS.md): what runs where
 - [Tests](tests/run_all.sh): `bash tests/run_all.sh`
 - [Datasets](docs/DATASETS.md): the types that open and export
+- [Drawing and arranging](docs/DRAWING.md)
 - [Finding objects, fields and review](docs/FINDING_AND_REVIEW.md)
+- [Quality, search and scores](docs/QUALITY.md)
+- [Training a detector](docs/TRAIN_DETECTOR.md)
 - [Training data](docs/TRAINING_DATA.md): questions from boxes, names, and the check
 - [Drafts](docs/DRAFTS.md): texts by your own AI model, and the text reader
+- [AI services](docs/AI_SERVICES.md): keys, privacy, your own model as a server, new images
+- [Labelling screens](docs/SCREENS.md)
+- [Recordings](docs/SOUND.md)
 - [AI setup](docs/AI_SETUP.md): models, ONNX Runtime and the PaliGemma mask encoder
 
 ## Logo

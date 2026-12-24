@@ -196,3 +196,17 @@ The app exported for PaliGemma and Gemma 4 at first. A review of that export, wi
 6. **Video and chats (done):** questions about clips, timed events, several images, longer chats, for Qwen, Gemma 4 and InternVL.
 
 The workstation with an RTX 5090 runs Ubuntu: [Setup](WORKSTATION_UBUNTU.md). The Linux and CUDA parts were written on a laptop without either: every file was compiled for Linux as a check, and the first run waits for the workstation. Not tried yet: training the large models, and LLaMA-Factory and ms-swift with clips.
+
+## 9. Quality, training and labelling (2026-12-24)
+
+After a comparison with FiftyOne, Datumaro, Label Studio, CVAT and Roboflow, these were decided and are built in this order. Left out by decision: 3D boxes, cloud storage, teamwork, other kinds of data, automation.
+
+1. **Quality, statistics and search (done):** [Quality](QUALITY.md), also with vision-language models of one's own in two steps.
+2. **Drawing and video tools (done):** [Drawing](DRAWING.md).
+3. **Scores, comparison and look-alikes (done):** [Scores](QUALITY.md#scores-of-a-model).
+4. **Training of detectors (done):** RF-DETR and classes of images, free licences only; [Training](TRAIN_DETECTOR.md).
+5. **Dataset tools (done):** thirteen more formats, export with changes, merging, versions, history, public datasets; [Datasets](DATASETS.md).
+6. **AI services (done):** cloud services with one's own key, switched off at first; one's own model servers; new training images by sd.cpp; [AI services](AI_SERVICES.md).
+7. **Screen designer (done):** own questions, choosing the better answer, images side by side, videos; [Labelling screens](SCREENS.md).
+8. **Sound (done):** labels on recordings, transcripts, speaking instead of typing; [Recordings](SOUND.md).
+9. **Final tests** on all systems, installers.

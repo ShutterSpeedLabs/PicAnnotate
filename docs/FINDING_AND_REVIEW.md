@@ -13,6 +13,8 @@ Ways to let models do the first pass, and ways to put right what is wrong.
 | know what to label next, or sort images | [Similar images](#similar-images) |
 | find mistakes in the labels | [Label mistakes](#label-mistakes) |
 | check what others have done | [Review](#review) |
+| check images and labels by measuring, or search | [Quality, search and scores](QUALITY.md) |
+| label things that look like a selected one | [Find More Like These](QUALITY.md#find-more-like-these) |
 
 ## Find by text
 
@@ -192,6 +194,8 @@ The model is often the one that is wrong. This finds candidates; you decide.
 | | Licence | Size |
 |---|---|---|
 | D-FINE S, M, X | Apache-2.0, also for products | 42, 79, 251 MB |
+| RF-DETR Nano, Small, Medium | Apache-2.0, also for products | 108, 115, 121 MB |
+| your own | what you decide | [trained here](TRAIN_DETECTOR.md) |
 | YOLOv8, YOLO11 | AGPL-3.0 | [made by you](AI_SETUP.md#3-exporting-the-models) |
 
 D-FINE S is in the installers.
