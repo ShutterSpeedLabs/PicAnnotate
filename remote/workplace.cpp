@@ -105,13 +105,18 @@ QSet<QString> WorkPlace::modelsThere()
 
 void WorkPlace::setComputer(const QString &id)
 {
+    RemoteLink *before = nullptr;
     {
         QMutexLocker lock(&m_mutex);
         if (m_id == id)
             return;
+        before = m_links.value(m_id);
         m_id = id;
         m_models.clear();
     }
+    // Whoever still waits for that one to answer need not any longer.
+    if (before && before->state() != RemoteLink::State::Ready)
+        before->disconnectNow();
     QSettings().setValue(kKey, id);
     if (RemoteLink *there = link()) {
         if (there->state() == RemoteLink::State::Ready)

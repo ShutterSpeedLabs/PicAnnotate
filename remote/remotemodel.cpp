@@ -407,9 +407,11 @@ std::optional<RemoteAnswer> RemoteModel::ask(const QString &what, const QJsonObj
         }
         if (answer.code == QLatin1String("gone")) {
             // The line is gone, not the helper. A laptop that wakes up needs some seconds.
+            // One that has never been there is not waited for, nor one that the user has
+            // turned away from.
             if (!waiting.isValid())
                 waiting.start();
-            if (waiting.elapsed() < s_patienceMs) {
+            if (waiting.elapsed() < s_patienceMs && !link->about().isEmpty() && WorkPlace::computerId() == m_computer) {
                 QThread::msleep(700);
                 continue;
             }

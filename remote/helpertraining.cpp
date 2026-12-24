@@ -160,7 +160,7 @@ void HelperTraining::prepare(const HelperCallPtr &call)
         }
         // The same image in ten trainings takes the room of one.
         std::error_code failed;
-        std::filesystem::create_hard_link(std::filesystem::path(source.toStdWString()), std::filesystem::path(target.toStdWString()), failed);
+        std::filesystem::create_hard_link(QFileInfo(source).filesystemFilePath(), QFileInfo(target).filesystemFilePath(), failed);
         if (failed && !QFile::copy(source, target)) {
             call->refuse(QStringLiteral("disk"), tr("Could not write there. Is the disk full?"));
             return;

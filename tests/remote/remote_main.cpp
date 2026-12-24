@@ -58,6 +58,11 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QSslCertificate>
+#include <QSslConfiguration>
+#include <QSslKey>
+#include <QSslServer>
+#include <QSslSocket>
 #include <QStandardPaths>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -327,7 +332,11 @@ static void otherComputer(const QString &root)
     c.version = APP_VERSION;
     c.system = "linux";
     c = RemoteComputers::add(c);
-    RemoteLink::s_instead = [](const RemoteComputer &) { return QStringList{QCoreApplication::applicationFilePath(), QStringLiteral("--helper-connect")}; };
+    RemoteLink::s_instead = [](const RemoteComputer &there) {
+        if (there.name == "Nowhere")
+            return QStringList{QStringLiteral("there-is-no-such-program")};
+        return QStringList{QCoreApplication::applicationFilePath(), QStringLiteral("--helper-connect")};
+    };
     g_restart = [] { CHECK(QProcess::execute(QCoreApplication::applicationFilePath(), {QStringLiteral("--helper-stop")}) == 0); };
     // None of this computer's models is there: whatever is needed has to be sent.
     qputenv("PICANNOTATE_MODELS_HERE", qgetenv("PICANNOTATE_MODELS"));
@@ -363,6 +372,28 @@ static void testConnection()
     away([&] { hello = link->call({{"op", "hello"}}); });
     CHECK(hello.ok);
     std::printf("     again in %lld ms\n", clock.elapsed());
+
+    // One that is not there at all: that is said at once, and nothing waits for it.
+    {
+        RemoteComputer nowhere;
+        nowhere.name = nowhere.host = "Nowhere";
+        nowhere.program = "/x";
+        nowhere = RemoteComputers::add(nowhere);
+        WorkPlace::instance().setComputer(nowhere.id);
+        ModelSpec spec;
+        spec.id = "yolov8n";
+        clock.restart();
+        QString why;
+        away([&] {
+            std::unique_ptr<Detector> detector = Detector::forModel(spec);
+            CHECK(!detector->load(spec, "remote:yolov8n", {}, &why));
+        });
+        CHECK(clock.elapsed() < 5000 && !why.isEmpty());
+        std::printf("     nowhere: %s\n", qPrintable(why));
+        CHECK(WorkPlace::linkTo(nowhere.id)->state() == RemoteLink::State::Failed);
+        WorkPlace::instance().setComputer(QString());
+        RemoteComputers::remove(nowhere.id);
+    }
 
     // Many questions at the same time, from several threads; each gets its own answer.
     std::atomic_int right{0};
@@ -847,13 +878,13 @@ static void testTraining(const QString &root)
     const QString data = root + "/dataset", output = data + "/trained";
     write(data + "/train_detector.py", kTrainer);
     for (int i = 0; i < 40; ++i)
-        CHECK((QDir().mkpath(data + "/train"), picture(i).save(data + QStringLiteral("/train/%1.jpg").arg(i), "JPG", 80)));
+        CHECK((QDir().mkpath(data + "/train"), picture(i).save(data + QString::fromUtf8("/train/%1%2.jpg").arg(i == 7 ? QString::fromUtf8("गाड़ी ") : QString()).arg(i), "JPG", 80)));
     write(data + "/train/large.bin", QByteArray(3 << 20, 'L'));
     goThere();
     CHECK(TrainRun::findPython(true) == "remote:computer-1");
     QJsonObject found;
     bool told = false;
-    TrainRun::examine(TrainRun::findPython(true), qApp, [&](const QJsonObject &what) { found = what; told = true; }, {"json", "rfdetr"});
+    TrainRun::examine(TrainRun::findPython(true), qApp, [&](const QJsonObject &what) { found = what; told = true; }, {"torch", "json", "rfdetr"});
     CHECK(waitFor([&] { return told; }, 90000));
     CHECK((g_home.isEmpty() || QFileInfo(found["path"].toString()) == QFileInfo(python)) && !found["path"].toString().isEmpty() && found["missing"].toArray().contains("rfdetr") && !found["missing"].toArray().contains("json"));
     if (found.contains("error"))
@@ -1040,6 +1071,72 @@ static void testTunnel()
     chat.listModels(nobody, [&](const QStringList &, const QString &why) { none.error = why; over = true; });
     CHECK(waitFor([&] { return over; }, 40000) && !none.error.isEmpty());
     std::printf("     nobody there: %s\n", qPrintable(none.error));
+}
+
+// A trial for later, a connection without SSH: can Qt encrypt one with a certificate that was
+// made on the spot, and can the other side be known by its fingerprint? Every system has
+// another program for it below Qt.
+static void testEncryption(const QString &root)
+{
+    Part part("a trial: an encrypted connection of our own");
+    QString openssl = QStandardPaths::findExecutable("openssl");
+#ifdef Q_OS_WIN
+    if (openssl.isEmpty())
+        openssl = QStandardPaths::findExecutable("openssl", {"C:/Program Files/Git/usr/bin", "C:/Program Files/Git/mingw64/bin"});
+#endif
+    std::printf("     Qt encrypts with: %s (%s)\n", qPrintable(QSslSocket::activeBackend()), qPrintable(QSslSocket::sslLibraryVersionString()));
+    if (openssl.isEmpty() || !QSslSocket::supportsSsl()) {
+        std::printf("   left out: no openssl to make a certificate with, or no encryption in this Qt\n");
+        return;
+    }
+    const QString key = root + "/tls.key", certificate = root + "/tls.crt";
+    QProcess make;
+    make.start(openssl, {"req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650", "-subj", "/CN=PicAnnotate", "-keyout", key, "-out", certificate});
+    CHECK(make.waitForFinished(60000) && QFile::exists(certificate));
+    QFile keyFile(key);
+    CHECK(keyFile.open(QIODevice::ReadOnly));
+    QSslConfiguration mine = QSslConfiguration::defaultConfiguration();
+    const QSslCertificate own = QSslCertificate::fromPath(certificate).value(0);
+    mine.setLocalCertificate(own);
+    mine.setPrivateKey(QSslKey(&keyFile, QSsl::Rsa));
+    mine.setPeerVerifyMode(QSslSocket::VerifyNone);
+    QSslServer server;
+    server.setSslConfiguration(mine);
+    CHECK(!own.isNull() && server.listen(QHostAddress::LocalHost));
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&server] {
+        while (QTcpSocket *socket = server.nextPendingConnection()) {
+            const auto answer = [socket] { socket->write(socket->readAll()); };
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, answer);
+            // It is told of only when the two have agreed, and by then something may have come.
+            if (socket->bytesAvailable() > 0)
+                answer();
+        }
+    });
+    // The user would carry this fingerprint from one computer to the other, inside the access key.
+    const auto echo = [&](const QByteArray &fingerprint) {
+        QSslSocket client;
+        QSslConfiguration theirs = QSslConfiguration::defaultConfiguration();
+        theirs.setPeerVerifyMode(QSslSocket::QueryPeer);       // nobody has signed it; we look ourselves
+        client.setSslConfiguration(theirs);
+        QByteArray back;
+        bool stranger = false;
+        QObject::connect(&client, &QSslSocket::sslErrors, &client, [&client](const QList<QSslError> &) { client.ignoreSslErrors(); });
+        QObject::connect(&client, &QSslSocket::encrypted, &client, [&] {
+            stranger = client.peerCertificate().digest(QCryptographicHash::Sha256) != fingerprint;
+            if (stranger)
+                client.abort();
+            else
+                client.write(QByteArray(3 << 20, 'e'));
+        });
+        QObject::connect(&client, &QSslSocket::readyRead, &client, [&] { back += client.readAll(); });
+        client.connectToHostEncrypted("127.0.0.1", server.serverPort());
+        waitFor([&] { return back.size() >= (3 << 20) || stranger; }, 20000);
+        if (back.isEmpty() && !stranger)
+            std::printf("     %s\n", qPrintable(client.errorString()));
+        return back;
+    };
+    CHECK(echo(own.digest(QCryptographicHash::Sha256)) == QByteArray(3 << 20, 'e'));
+    CHECK(echo(QByteArray(32, 'x')).isEmpty());
 }
 
 // ---- setting it up -----------------------------------------------------------------------------------
@@ -1377,6 +1474,8 @@ int main(int argc, char **argv)
     testComputers();
     testCodec();
     testImages(root);
+    if (wanted("setup"))
+        testEncryption(root);
     if (wanted("setup")) {
         qputenv("PICANNOTATE_TEST_PLAIN_HELPER", "1");
         testSetup(root, "cmd");
