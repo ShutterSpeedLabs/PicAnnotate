@@ -69,9 +69,10 @@ bool run(const Project &project, const ExportOptions &options, const QList<int> 
                 made.insert(folder);
             }
             QString error;
-            if (!FrameExporter::writeFrameImage(project, frame.index,
-                                                root.filePath(folder + QLatin1Char('/') + frame.fileName),
-                                                &error)) {
+            // Without a folder there must be no stroke either: "/a.png" is the root of the disk
+            // on Linux and Mac.
+            const QString target = root.filePath(folder.isEmpty() ? frame.fileName : folder + QLatin1Char('/') + frame.fileName);
+            if (!FrameExporter::writeFrameImage(project, frame.index, target, &error)) {
                 report->warn(error);
                 ++report->skipped;
                 continue;
