@@ -265,13 +265,28 @@ static void testDetectorWindow(PicAnnotate &w, const QString &tmp)
     QTest::qWait(100);
     keepShot(*window, "train_detector.png");
 
-    const QString python = qEnvironmentVariable("PYTHON");
+    const QString python = qEnvironmentVariable("PICANNOTATE_DETECTOR_PYTHON", qEnvironmentVariable("PYTHON"));
     window->m_python->setText(python);
     window->m_task->setCurrentIndex(window->m_task->findData(int(DetectorDataset::Task::Classes)));
     window->examinePython();
     if (python.isEmpty() || !QTest::qWaitFor([window] { return window->m_pythonGood || !window->m_pythonState->text().contains("..."); }, 90000) || !window->m_pythonGood) {
         std::printf("   training left out: %s\n", qPrintable(window->m_pythonState->text().left(100)));
         return;
+    }
+    // One without ONNX would fail when all is learnt; without RF-DETR it still does for classes.
+    {
+        const QJsonObject whole = window->m_found;
+        window->m_found["missing"] = QJsonArray{"rfdetr", "pytorch_lightning"};
+        window->judgePython();
+        CHECK(window->m_pythonGood);
+        window->m_task->setCurrentIndex(window->m_task->findData(int(DetectorDataset::Task::Boxes)));
+        CHECK(!window->m_pythonGood && !window->m_start->isEnabled() && window->m_pythonState->text().contains("rfdetr"));
+        window->m_task->setCurrentIndex(window->m_task->findData(int(DetectorDataset::Task::Classes)));
+        window->m_found["missing"] = QJsonArray{"onnx"};
+        window->judgePython();
+        CHECK(!window->m_pythonGood && window->m_pythonState->text().contains("onnx"));
+        window->m_found = whole;
+        window->judgePython();
     }
     window->m_folder->setText(tmp + "/trained here");
     window->m_quick->setChecked(true);

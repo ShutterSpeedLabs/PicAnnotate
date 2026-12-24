@@ -119,6 +119,12 @@ struct AreaRange
     bool leavesOut(double area) const { return area < least || area > most; }
 };
 
+// 0.5 to 0.95, rounded as numpy's linspace does it.
+double overlapStep(int t)
+{
+    return t == kOverlaps - 1 ? 0.95 : t * ((0.95 - 0.5) / (kOverlaps - 1)) + 0.5;
+}
+
 // As pycocotools' evaluateImg(): each found one takes the label it covers best that is still
 // free; labels outside of the range and crowds neither help nor hurt.
 int judge(const Pairing &pairing, const AreaRange &range, QVector<Judged> *out)
@@ -145,7 +151,7 @@ int judge(const Pairing &pairing, const AreaRange &range, QVector<Judged> *out)
     for (int t = 0; t < kOverlaps; ++t) {
         QVector<bool> taken(labels, false);
         for (qsizetype f = 0; f < found; ++f) {
-            double best = std::min(0.5 + 0.05 * t, 1.0 - 1e-10);
+            double best = std::min(overlapStep(t), 1.0 - 1e-10);
             qsizetype match = -1;
             for (qsizetype l : std::as_const(order)) {
                 if (taken.at(l) && !pairing.labels.at(l)->crowd)
@@ -189,7 +195,9 @@ double averagePrecision(const QVector<Judged> &sorted, int labels, int t, QVecto
         precision[i - 1] = std::max(precision[i - 1], precision[i]);
     double sum = 0.0;
     for (int r = 0; r < kRecalls; ++r) {
-        const auto at = std::lower_bound(recall.begin(), recall.end(), r / 100.0 - 1e-12);
+        // Multiples of 0.01 and not hundredths: 7 * 0.01 is a hair more than 7 / 100, and
+        // pycocotools takes the next step there. Our numbers are to be the same as everybody's.
+        const auto at = std::lower_bound(recall.begin(), recall.end(), r == kRecalls - 1 ? 1.0 : r * 0.01);
         const double value = at == recall.end() ? 0.0 : precision[size_t(at - recall.begin())];
         sum += value;
         if (curve)

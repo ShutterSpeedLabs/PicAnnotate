@@ -192,12 +192,13 @@ def main():
     folder = work / kind
     make(folder, kind, {"train": 60, "valid": 12})
     if kind == "classes":
-        for more in (["--model", "nano"], ["--model", "small", "--lr", "1e-3"], ["--model", "small", "--no-pretrained"], ["--model", "small"]):
-            train(folder, kind, "--epochs", "20", "--no-onnx" if more != ["--model", "small"] else "--progress", *more)
-        about = json.loads((folder / "trained" / "model.json").read_text(encoding="utf-8"))
-        print("  about", json.dumps(about))
-        assert about["scores"]["accuracy"] >= 0.8, "it did not learn to tell a disc from a block"
-        assert about["onnx_off_by"] < 0.01, "ONNX and the model differ"
+        # The larger one needs more rounds with so few images: 12 of nano, the usual 30 of small.
+        for size, epochs, least in (("nano", "12", 0.9), ("small", "30", 0.8)):
+            train(folder, kind, "--epochs", epochs, "--model", size)
+            about = json.loads((folder / "trained" / "model.json").read_text(encoding="utf-8"))
+            print("  about", json.dumps(about))
+            assert about["scores"]["accuracy"] >= least, "it did not learn to tell a disc from a block"
+            assert about["onnx_off_by"] < 0.01, "ONNX and the model differ"
         return
     size = "preview" if kind == "keypoints" else "nano"
     common = ["--model", size, "--batch", "2", "--grad-accum", "1", "--epochs", "3"]

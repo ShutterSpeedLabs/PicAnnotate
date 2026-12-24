@@ -444,6 +444,8 @@ step_models() {
 
 step_tests() {
     export QT_DIR="$QT" ONNXRUNTIME_DIR="$ORT" PYTHON="$ENV_DIR/bin/python" PKG_CONFIG_PATH="$OPENCV/lib/pkgconfig"
+    # Training detectors and classes of images needs packages that the other environment lacks.
+    if [ -x "$DETECTOR_DIR/bin/python" ]; then export PICANNOTATE_DETECTOR_PYTHON="$DETECTOR_DIR/bin/python"; fi
     export PICANNOTATE_TEST_BUILD="$BUILD/tests" JOBS
     export PICANNOTATE_MODELS="${XDG_DATA_HOME:-$HOME/.local/share}/ShutterSpeedLabs/PicAnnotate/models"
     # MobileSAM is exported with PyTorch on another computer; SAM 2.1 takes its place here.

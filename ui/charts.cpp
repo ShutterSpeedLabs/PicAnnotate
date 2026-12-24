@@ -357,10 +357,16 @@ void CurveChart::setCurves(const QString &title, const QString &across, const QS
     update();
 }
 
+bool CurveChart::namesUp() const
+{
+    return m_curves.size() <= 1 && !m_up.isEmpty() && !m_title.contains(m_up, Qt::CaseInsensitive);
+}
+
 QRectF CurveChart::plot() const
 {
     const int line = fontMetrics().height();
-    const int legend = m_curves.size() > 1 ? line + 6 : 0;
+    // Under the title comes what the curves are, or what goes up.
+    const int legend = m_curves.size() > 1 ? line + 6 : namesUp() ? line + 2 : 0;
     return QRectF(rect()).adjusted(fontMetrics().horizontalAdvance(QStringLiteral("0.00")) + 22, line + 14 + legend, -16, -(2 * line + 14));
 }
 
@@ -403,7 +409,7 @@ void CurveChart::paintEvent(QPaintEvent *)
         p.drawText(QRectF(x - 30, area.bottom() + 4, 60, line), Qt::AlignCenter, QString::number(i / 4.0, 'g', 2));
     }
     p.drawText(QRectF(area.left(), area.bottom() + 4 + line, area.width(), line), Qt::AlignCenter, m_across);
-    p.drawText(QRectF(12, area.top() - line - 1, area.width(), line), Qt::AlignLeft | Qt::AlignVCenter, m_curves.size() > 1 || m_title.contains(m_up, Qt::CaseInsensitive) ? QString() : m_up);
+    p.drawText(QRectF(12, area.top() - line - 1, area.width(), line), Qt::AlignLeft | Qt::AlignVCenter, namesUp() ? m_up : QString());
     const auto point = [&area](const Curve &curve, double at) {
         const double place = at * double(curve.values.size() - 1);
         const int before = std::clamp(int(place), 0, int(curve.values.size()) - 1);

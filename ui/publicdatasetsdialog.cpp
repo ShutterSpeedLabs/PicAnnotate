@@ -118,7 +118,7 @@ PublicDatasetsDialog::PublicDatasetsDialog(QWidget *parent)
     connect(m_most, &QSpinBox::valueChanged, this, &PublicDatasetsDialog::updateState);
     connect(m_folder, &QLineEdit::textEdited, this, [this] { m_folderChosen = true; updateState(); });
     connect(choose, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getExistingDirectory(this, tr("Folder for the Dataset"), RecentPaths::dir(RecentPaths::Datasets));
+        const QString path = QFileDialog::getExistingDirectory(this, tr("Folder for the Dataset"), RecentPaths::dir(RecentPaths::Fetched));
         if (path.isEmpty())
             return;
         m_folderChosen = true;
@@ -140,6 +140,7 @@ PublicDatasetsDialog::PublicDatasetsDialog(QWidget *parent)
         updateState();
         if (ok) {
             RecentPaths::remember(RecentPaths::Datasets, folder());
+            RecentPaths::remember(RecentPaths::Fetched, QFileInfo(folder()).absolutePath());
             accept();
             return;
         }
@@ -178,8 +179,9 @@ void PublicDatasetsDialog::showCurrent()
     m_find->clear();
     m_most->setMaximum(std::max(1, one.images));
     if (!m_folderChosen) {
-        const QString start = RecentPaths::dir(RecentPaths::Datasets);
-        m_folder->setText(start.isEmpty() || !one.canBeFetched() ? QString() : QDir::toNativeSeparators(start + QLatin1Char('/') + one.id));
+        // Not where a dataset was opened last: this one would come to lie inside of that.
+        const QString start = RecentPaths::dir(RecentPaths::Fetched, RecentPaths::ownFolder(QStringLiteral("PicAnnotate datasets")));
+        m_folder->setText(!one.canBeFetched() ? QString() : QDir::toNativeSeparators(start + QLatin1Char('/') + one.id));
     }
     m_what->clear();
     updateState();

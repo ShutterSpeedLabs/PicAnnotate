@@ -171,7 +171,7 @@ VlmCheckPage::VlmCheckPage(const Project &project, VlmCheckRun *run, Thumbnails 
     layout->addLayout(row);
     layout->addWidget(m_state);
     layout->addWidget(m_view, 1);
-    m_view->setPlaceholder(tr("A vision-language model on your own server looks for what measuring cannot find: a wrong class, an object "
+    m_view->setPlaceholder(tr("A vision-language model, on your own server or at a service, looks for what measuring cannot find: a wrong class, an object "
                               "without a label, a caption that is not true. Try it on a few images first and judge what it finds."));
 
     connect(add, &QPushButton::clicked, this, [this] { addOwn({}); m_own->editItem(m_own->item(m_own->rowCount() - 1, 0)); });

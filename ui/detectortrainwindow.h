@@ -6,6 +6,7 @@
 #include "../io/detectordataset.h"
 
 #include <QDialog>
+#include <QJsonObject>
 
 #include <functional>
 
@@ -59,6 +60,8 @@ private:
     void showRounds();
     void updateButtons();
     void examinePython();
+    // Whether what was found in it is enough for what is to be learnt.
+    void judgePython();
     void start(bool goOn);
     void begin(bool goOn);
     void noteRound();
@@ -72,6 +75,7 @@ private:
     const Project &m_project;
     Host m_host;
     TrainRun *m_run;
+    QJsonObject m_found;            // what the chosen Python has
     bool m_pythonGood = false;
     bool m_hasCard = false;
 

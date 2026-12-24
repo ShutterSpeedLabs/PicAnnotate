@@ -364,7 +364,7 @@ QString ModelManager::addTrained(const QString &about, const QString &name, QStr
     QString slug;
     for (const QChar c : spec.displayName.toLower())
         slug += c.isLetterOrNumber() && c.unicode() < 128 ? c : QLatin1Char('-');
-    spec.id = QStringLiteral("own-%1-%2").arg(slug.left(40), QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss")));
+    spec.id = QStringLiteral("own-%1-%2").arg(slug.left(40), QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss-zzz")));
     spec.family = family;
     spec.runtime = ModelRuntime::OnnxRuntime;
     spec.task = task == QLatin1String("classes") ? ModelTask::Classification

@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QSettings>
+#include <QStandardPaths>
 
 namespace {
 
@@ -35,6 +36,16 @@ QString RecentPaths::dir(const char *key, const QString &fallback)
     if (!path.isEmpty())
         return path;
     return fallback.isEmpty() ? QDir::homePath() : fallback;
+}
+
+QString RecentPaths::ownFolder(const QString &name)
+{
+    QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+    for (const char *cloud : {"OneDrive", "Dropbox", "Google Drive", "iCloud", "CloudDocs"}) {
+        if (documents.contains(QLatin1String(cloud), Qt::CaseInsensitive))
+            documents.clear();
+    }
+    return (documents.isEmpty() ? QDir::homePath() : documents) + QLatin1Char('/') + name;
 }
 
 void RecentPaths::remember(const char *key, const QString &path)

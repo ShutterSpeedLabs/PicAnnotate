@@ -114,6 +114,7 @@ protected:
     void leaveEvent(QEvent *event) override;
 
 private:
+    bool namesUp() const;
     QRectF plot() const;
 
     QString m_title, m_across, m_up;

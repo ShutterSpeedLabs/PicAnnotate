@@ -283,8 +283,7 @@ static void testSam2(ExecutionProvider provider = ExecutionProvider::Cpu)
     }
 }
 
-// The ready RF-DETR models. Whether the picture has to be brought to ImageNet's mean first is
-// said nowhere: the surer answer of the two ways tells.
+// The ready RF-DETR models, which want the picture less ImageNet's mean.
 static void testReadyRfDetr(ExecutionProvider provider = ExecutionProvider::Cpu)
 {
     const QString id = firstHere({"rfdetr-nano", "rfdetr-small", "rfdetr-medium"});
@@ -318,7 +317,8 @@ static void testReadyRfDetr(ExecutionProvider provider = ExecutionProvider::Cpu)
     for (const Detection &d : detector->detect(picture, options, &error)) if (iou(d.box, ball) > 0.7) best = std::max(best, d.score);
     for (const Detection &d : detector->detect(plain, options, &error)) if (iou(d.box, ball) > 0.7) other = std::max(other, d.score);
     std::printf("     the ball: %.2f as it is read, %.2f without ImageNet's mean\n", best, other);
-    CHECK(best >= other);
+    // A drawing does not tell which is right: tests/heavy/ready_rfdetr.py asks the original.
+    CHECK(best > 0.5f);
 }
 
 static void testDfine(ExecutionProvider provider = ExecutionProvider::Cpu)

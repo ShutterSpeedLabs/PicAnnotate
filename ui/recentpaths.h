@@ -23,6 +23,8 @@ inline constexpr char Datasets[]    = "datasets";
 inline constexpr char Exports[]     = "exports";
 inline constexpr char Models[]      = "models";
 inline constexpr char Reports[]     = "reports";
+inline constexpr char Trainings[]   = "trainings";   // where folders for trainings are made
+inline constexpr char Fetched[]     = "fetched";     // and those for public datasets
 
 // Directory a dialog for `key` should open at, once the user has used that
 // dialog before.
@@ -33,6 +35,11 @@ inline constexpr char Reports[]     = "reports";
 // folder, not wherever the last video came from — so it is used instead of
 // that cross-category guess.
 QString dir(const char *key, const QString &fallback = QString());
+
+// A folder of this name among the user's own, for large files that the program makes:
+// in the documents, but not when those are copied to a cloud (OneDrive, iCloud), which
+// would send gigabytes there. It need not exist yet.
+QString ownFolder(const QString &name);
 
 // Records where `path` lives. Accepts whatever the dialog returned: a file for
 // the open/save dialogs, a directory for the folder pickers.

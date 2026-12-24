@@ -660,7 +660,7 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
             }
         }
 
-        ShapeTypeFlags allowed = RectShapeFlag | PolygonShapeFlag;
+        ShapeTypeFlags allowed = RectShapeFlag | PolygonShapeFlag | EllipseShapeFlag;
         if (!category.keypointNames.isEmpty()) {
             allowed |= SkeletonShapeFlag;
             category.templateId = QStringLiteral("coco_%1").arg(category.name);

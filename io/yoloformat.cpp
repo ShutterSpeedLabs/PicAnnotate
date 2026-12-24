@@ -1035,7 +1035,7 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
                                                         ? coco.edges
                                                         : QVector<QPair<int, int>>()));
     }
-    ShapeTypeFlags allowed = RectShapeFlag | PolygonShapeFlag;
+    ShapeTypeFlags allowed = RectShapeFlag | PolygonShapeFlag | EllipseShapeFlag;
     if (yaml.keypointCount > 0)
         allowed |= SkeletonShapeFlag;
 

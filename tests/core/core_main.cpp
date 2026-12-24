@@ -533,6 +533,17 @@ static void testSplits(const QString &root)
 
 static void testStableClassIds()
 {
+    {   // Ellipses may be drawn where outlines may, also in projects from before there were any.
+        LabelClass label;
+        label.name = "car";
+        label.allowedTypes = RectShapeFlag | PolygonShapeFlag;
+        QJsonObject stored = label.toJson();
+        CHECK(!LabelClass::fromJson(stored).allows(ShapeType::Ellipse));     // somebody took them out
+        stored.remove("noEllipse");
+        CHECK(LabelClass::fromJson(stored).allows(ShapeType::Ellipse));
+        stored["allowedTypes"] = int(RectShapeFlag);
+        CHECK(!LabelClass::fromJson(stored).allows(ShapeType::Ellipse));
+    }
     std::printf("-- stable class export ids (B21)\n");
     LabelSchema schema;
     const int a = schema.addClass("A", Qt::red);

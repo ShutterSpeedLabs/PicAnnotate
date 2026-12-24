@@ -43,6 +43,9 @@ Label some images, train, have the model find the images it is
 [least sure about](QUALITY.md#scores-of-a-model), label those, and train again. The window keeps
 the score of every round, so you see when more labels no longer help.
 
+**Few images?** For classes of whole images take *Nano* then. On 60 simple images it had them all
+right after 4 rounds, while *Small* was at 92 % after 20.
+
 **It finds too little?** After a short training a model is right long before it is sure: in our
 trial with 60 steps it knew every object, but gave half of them less than 0.3. Move *Min score*
 in the Predictions panel down. [Scores](QUALITY.md#scores-of-a-model) shows the best limit for

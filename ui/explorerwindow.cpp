@@ -1202,7 +1202,8 @@ void ExplorerWindow::refreshPage()
     switch (m_pages->currentIndex()) {
     case Images:
         // The search is not run again: what was just changed would vanish under the pointer.
-        if (m_images->gallery()->items().size() != m_frames.size())
+        // Coming from another page, the number of objects may still stand at the top.
+        if (sender() == m_pages || m_images->gallery()->items().size() != m_frames.size())
             showFound();
         m_images->gallery()->refresh();
         break;

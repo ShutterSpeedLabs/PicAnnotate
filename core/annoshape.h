@@ -45,9 +45,7 @@ enum ShapeTypeFlag {
     KeypointShapeFlag  = 0x08,
     SkeletonShapeFlag  = 0x10,
     EllipseShapeFlag   = 0x20,
-    AllShapeTypes      = 0x3f,
-    // What "all" was before there were ellipses.
-    AllShapeTypesV4    = 0x1f
+    AllShapeTypes      = 0x3f
 };
 Q_DECLARE_FLAGS(ShapeTypeFlags, ShapeTypeFlag)
 Q_DECLARE_OPERATORS_FOR_FLAGS(ShapeTypeFlags)

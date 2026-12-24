@@ -372,8 +372,8 @@ void DetectorTrainWindow::showTask()
         m_model->setItemData(m_model->count() - 1, note, Qt::UserRole + 1);
     };
     if (now == Task::Classes) {
-        model(QStringLiteral("nano"), tr("Nano (MobileNet V3)"), tr("The quickest; good for clear differences."));
-        model(QStringLiteral("small"), tr("Small (EfficientNet B0)"), tr("The usual choice."));
+        model(QStringLiteral("nano"), tr("Nano (MobileNet V3)"), tr("The quickest, and the best with fewer than a few hundred images."));
+        model(QStringLiteral("small"), tr("Small (EfficientNet B0)"), tr("The usual choice; with few images it needs more epochs."));
         model(QStringLiteral("medium"), tr("Medium (ConvNeXt tiny)"), tr("Better with fine differences; wants a graphics card."));
         model(QStringLiteral("large"), tr("Large (ConvNeXt small)"), tr("The best of them, and the slowest."));
     } else if (now == Task::Keypoints) {
@@ -392,7 +392,7 @@ void DetectorTrainWindow::showTask()
     const QString source = QFileInfo(m_project.sourcePath()).completeBaseName();
     m_name->setText(tr("%1, %2").arg(source.isEmpty() ? tr("My detector") : source, taskText(DetectorDataset::nameOf(now))));
     if (!m_run->isActive()) {
-        const QString base = RecentPaths::dir(RecentPaths::Exports, QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + QStringLiteral("/PicAnnotate training"));
+        const QString base = RecentPaths::dir(RecentPaths::Trainings, RecentPaths::ownFolder(QStringLiteral("PicAnnotate training")));
         QString name = source.isEmpty() ? QStringLiteral("detector") : source;
         m_folder->setText(QDir::toNativeSeparators(base + QLatin1Char('/') + name + QLatin1Char('-') + DetectorDataset::nameOf(now)));
         // Where it was trained last time.
@@ -406,6 +406,7 @@ void DetectorTrainWindow::showTask()
     m_heldOut->setVisible(split.val <= 0.0);
     m_split->setText(split.val > 0.0 ? tr("as in this project: %1 images for validation, %2 for the test").arg(split.count(DatasetPart::Val)).arg(split.count(DatasetPart::Test))
                                      : tr("of the images, to measure it by"));
+    judgePython();
     showRounds();
     showRun();
 }
@@ -458,6 +459,40 @@ void DetectorTrainWindow::showRounds()
     m_begin->setEnabled(m_begin->count() > 1);
 }
 
+void DetectorTrainWindow::judgePython()
+{
+    m_pythonGood = false;
+    if (m_found.isEmpty())
+        return;     // it is still being looked at
+    // Classes of images are learnt without RF-DETR. ONNX is needed by all of them: without it
+    // the model could not be written once the training is over.
+    const QStringList notForClasses{QStringLiteral("rfdetr"), QStringLiteral("pytorch_lightning")};
+    QStringList missing;
+    for (const QJsonValue &one : m_found[QStringLiteral("missing")].toArray()) {
+        if (task() != Task::Classes || !notForClasses.contains(one.toString()))
+            missing << (one.toString() == QLatin1String("PIL") ? QStringLiteral("pillow") : one.toString());
+    }
+    const QString version = m_found[QStringLiteral("python")].toString();
+    const QString gpu = m_found[QStringLiteral("gpu")].toString();
+    m_hasCard = !gpu.isEmpty();
+    QString text;
+    if (m_found.contains(QStringLiteral("error"))) {
+        text = m_found[QStringLiteral("error")].toString();
+    } else if (!missing.isEmpty()) {
+        text = tr("Python %1 has no %2. Install: pip install \"rfdetr[train,onnx]\" onnxruntime").arg(version, missing.join(QStringLiteral(", ")));
+    } else {
+        m_pythonGood = true;
+        TrainRun::rememberPython(m_python->text().trimmed(), true);
+        text = tr("Python %1, PyTorch %2, ").arg(version, m_found[QStringLiteral("torch")].toString())
+               + (gpu.isEmpty() ? tr("no NVIDIA card: a training takes days on the processor; only a quick try makes sense.")
+                                : tr("%1 with %2 GB.").arg(gpu).arg(m_found[QStringLiteral("gpu_gb")].toDouble()));
+        if (m_found.contains(QStringLiteral("gpu_error")))
+            text += QLatin1Char(' ') + TrainRun::explain(m_found[QStringLiteral("gpu_error")].toString());
+    }
+    m_pythonState->setText(text);
+    updateButtons();
+}
+
 void DetectorTrainWindow::examinePython()
 {
     const QString python = m_python->text().trimmed();
@@ -469,31 +504,12 @@ void DetectorTrainWindow::examinePython()
         return;
     }
     m_pythonState->setText(tr("Looking at it ..."));
+    m_found = QJsonObject();
     TrainRun::examine(python, this, [this, python](const QJsonObject &found) {
         if (python != m_python->text().trimmed())
             return;
-        QStringList missing;
-        for (const QJsonValue &one : found[QStringLiteral("missing")].toArray())
-            missing << one.toString();
-        const QString gpu = found[QStringLiteral("gpu")].toString();
-        m_hasCard = !gpu.isEmpty();
-        const bool onlyDetectors = !missing.isEmpty() && !missing.contains(QStringLiteral("torch")) && !missing.contains(QStringLiteral("torchvision"));
-        QString text;
-        if (found.contains(QStringLiteral("error"))) {
-            text = found[QStringLiteral("error")].toString();
-        } else if (!missing.isEmpty() && !(onlyDetectors && task() == Task::Classes)) {
-            text = tr("Python %1 has no %2. Install: pip install \"rfdetr[train,onnx]\" onnxruntime").arg(found[QStringLiteral("python")].toString(), missing.join(QStringLiteral(", ")));
-        } else {
-            m_pythonGood = true;
-            TrainRun::rememberPython(python, true);
-            text = tr("Python %1, PyTorch %2, ").arg(found[QStringLiteral("python")].toString(), found[QStringLiteral("torch")].toString())
-                   + (gpu.isEmpty() ? tr("no NVIDIA card: a training takes days on the processor; only a quick try makes sense.")
-                                    : tr("%1 with %2 GB.").arg(gpu).arg(found[QStringLiteral("gpu_gb")].toDouble()));
-            if (found.contains(QStringLiteral("gpu_error")))
-                text += QLatin1Char(' ') + TrainRun::explain(found[QStringLiteral("gpu_error")].toString());
-        }
-        m_pythonState->setText(text);
-        updateButtons();
+        m_found = found;
+        judgePython();
     }, {QStringLiteral("torch"), QStringLiteral("torchvision"), QStringLiteral("PIL"), QStringLiteral("onnx"), QStringLiteral("rfdetr"), QStringLiteral("pytorch_lightning")});
     updateButtons();
 }
@@ -563,7 +579,7 @@ void DetectorTrainWindow::begin(bool goOn)
                 QMessageBox::warning(this, windowTitle(), written.error);
             return;
         }
-        RecentPaths::remember(RecentPaths::Exports, QFileInfo(folder()).absolutePath());
+        RecentPaths::remember(RecentPaths::Trainings, QFileInfo(folder()).absolutePath());
         if (!written.split.isEmpty())
             m_host.keepSplit(written.split);
         QString said = tr("%1 images to train on, %2 for validation, %3 for the test.").arg(written.images[0]).arg(written.images[1]).arg(written.images[2]);

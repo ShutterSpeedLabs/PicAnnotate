@@ -295,6 +295,8 @@ QJsonObject LabelClass::toJson() const
     obj["name"] = name;
     obj["color"] = color.name();
     obj["allowedTypes"] = static_cast<int>(allowedTypes);
+    if (allowedTypes.testFlag(PolygonShapeFlag) && !allowedTypes.testFlag(EllipseShapeFlag))
+        obj["noEllipse"] = true;
     if (parentId >= 0)
         obj["parent"] = parentId;
     if (!keypointTemplateId.isEmpty())
@@ -321,8 +323,10 @@ LabelClass LabelClass::fromJson(const QJsonObject &obj)
     // Projects saved before per-class type restrictions existed allowed every
     // geometry, so that is the right default when the field is absent.
     label.allowedTypes = ShapeTypeFlags(obj["allowedTypes"].toInt(AllShapeTypes));
-    if (label.allowedTypes == ShapeTypeFlags(AllShapeTypesV4))
-        label.allowedTypes = AllShapeTypes;
+    // Before there were ellipses, they were drawn as outlines: where those may be, so may
+    // these, unless somebody has decided otherwise since.
+    if (label.allowedTypes.testFlag(PolygonShapeFlag) && !obj["noEllipse"].toBool())
+        label.allowedTypes |= EllipseShapeFlag;
     label.parentId = obj["parent"].toInt(-1);
     label.keypointTemplateId = obj["keypointTemplateId"].toString();
     // Absent in older projects; LabelSchema assigns their list position, which
