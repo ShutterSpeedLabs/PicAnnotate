@@ -224,3 +224,16 @@ What was measured on GitHub's computers, on made-up and easy images, without a g
 The scores are those of pycocotools to the sixth decimal, and the ready RF-DETR gives what the original program gives.
 
 **Not tried yet**, as nothing here could show it: a training on an NVIDIA card with real images, the services on the internet with real keys, a real audio.cpp and a real sd.cpp server (all of these were tried against stand-ins that answer as their documentation says).
+
+## 10. Heavy work on another computer (2026-12-24)
+
+The window stays on one computer, and a stronger one of the user's own does the heavy work, through SSH: [how](REMOTE.md).
+
+1. **Connection, and setting itself up there (done):** AI > Computers, a switch in the bar at the bottom.
+2. **AI models there (done):** all that the program runs itself. The answers are those of the same model on that computer, to the last digit.
+3. **Trainings there (done):** they go on without the window; the finished model comes back.
+4. **Servers there (done):** Ollama, llama.cpp, LM Studio, speech and image servers.
+
+**Planned, not built:** images, datasets and videos that lie on the other computer; quality checks and exports there; a connection without SSH.
+
+**Not tried yet:** a real graphics card on the other computer, and a slow or wireless network. The tests use two programs on one computer, and on GitHub a computer that connects to itself through a real SSH server, on Linux, Windows and Mac.

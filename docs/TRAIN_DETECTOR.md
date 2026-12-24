@@ -59,6 +59,12 @@ boxes can be added with **Add a Model**.
 
 **AI > Classes of Images** has a trained model say what class each image is.
 
+## On another computer
+
+Choose it in the bar at the bottom of the main window; the training windows then work with its
+graphics card and its Python. The training goes on there when this computer is switched off.
+How to set it up: [Heavy work on another computer](REMOTE.md).
+
 ## Classes of images on a computer without a card
 
 A test with 60 small images took seconds and went from 33 to 78 % right. Thousands of photographs

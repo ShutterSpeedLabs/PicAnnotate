@@ -38,6 +38,9 @@ says so, the window says it too.
 to give them; others are often beside the object, and the window says so. All of them come as
 predictions that you accept or reject.
 
+**On another computer of yours:** Ollama, llama.cpp and LM Studio on a computer that is set up in
+[AI > Computers](REMOTE.md) are in the list by themselves, and need not listen to your network.
+
 ## Your own model as a server
 
 A model that is no ONNX file, or that runs on another computer, can be a server. **AI > Model

@@ -5,6 +5,10 @@ it builds the program, with CUDA for an NVIDIA card, puts it into a folder that 
 Python environment for training, installs Ollama for drafts, and checks each part on
 your card.
 
+You can also keep the window on your laptop and have only the heavy work done on the
+workstation: [Heavy work on another computer](REMOTE.md). What this script makes is found
+there by itself.
+
 ## Before
 
 1. **The card's driver, 580 or later.** `nvidia-smi` shows it. If it is missing or
