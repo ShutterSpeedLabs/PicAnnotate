@@ -194,6 +194,22 @@ jobs:
           for log in build/tests/logs/*.log; do
             if grep -qE '^FAIL|^exit [1-9]|error:' "$log"; then echo "== $log"; grep -E '^FAIL|error:|undefined' "$log" | head -40; echo "-- the end of it:"; tail -300 "$log" | cut -c1-300; fi
           done
+          # The Mac writes down where a program crashed, in every thread.
+          for report in ~/Library/Logs/DiagnosticReports/test_*.ips; do
+            [ -e "$report" ] || continue
+            echo "== $report"
+            python - "$report" <<'PYTHON'
+          import json, sys
+          said = json.loads(open(sys.argv[1], encoding="utf-8").read().split("\n", 1)[1])
+          print(said.get("exception"), said.get("asi"), said.get("vmRegionInfo", "")[:300])
+          images = said["usedImages"]
+          for thread in said["threads"]:
+              if thread.get("triggered"):
+                  print("the thread that crashed:", thread.get("name", thread.get("queue")))
+                  for frame in thread["frames"][:60]:
+                      print("  ", images[frame["imageIndex"]].get("name"), frame.get("symbol", hex(frame["imageOffset"])), frame.get("symbolLocation", ""))
+          PYTHON
+          done
 
       - name: Programs that make Linux packages
         if: matrix.system == 'linux'

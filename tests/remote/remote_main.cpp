@@ -5,6 +5,7 @@
 //   test_remote ssh HOST PACKAGE     the same through a real SSH server: sets PicAnnotate up
 //                                    there from PACKAGE, uses it, and takes it away again
 //   test_remote installer HOST FILE  only the setting up and the taking away, with an installer
+#include "../crashtrace.h"
 #include "testpaths.h"
 
 #include "ai/aiservices.h"
@@ -1450,6 +1451,7 @@ int main(int argc, char **argv)
         return wish == "--helper-connect" ? runRelay() : wish == "--helper-stop" ? runHelperStop() : wish == "--helper-forget" ? runHelperForget(app.arguments().contains("everything")) : runHelper();
     }
 
+    watchForCrashes();
     QApplication app(argc, argv);
     QApplication::setOrganizationName("PicAnnotateTests");
     // Parts of the tests that run side by side have helpers of their own.
