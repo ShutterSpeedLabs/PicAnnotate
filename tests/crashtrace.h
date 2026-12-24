@@ -39,7 +39,7 @@ inline void watchForCrashes()
 }
 #else
 #include <csignal>
-#include <cstdlib>
+#include <initializer_list>
 
 #include <execinfo.h>
 #include <pthread.h>
