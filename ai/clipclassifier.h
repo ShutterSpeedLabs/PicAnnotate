@@ -4,6 +4,7 @@
 #include "cliptokenizer.h"
 #include "onnxsession.h"
 
+#include <QJsonObject>
 #include <QRectF>
 #include <QString>
 #include <QStringList>

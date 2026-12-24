@@ -4,6 +4,7 @@
 #include "inferencetypes.h"
 #include "onnxsession.h"
 
+#include <QJsonObject>
 #include <QPointF>
 #include <QRectF>
 #include <QSize>
