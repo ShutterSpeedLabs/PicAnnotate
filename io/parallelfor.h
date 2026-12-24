@@ -10,8 +10,8 @@
 #include <vector>
 
 // Runs work(0) ... work(count - 1) on several threads and returns when all are
-// done. `progress`, if given, is called on the calling thread now and then with
-// (done, count); returning false stops the rest. Returns false when stopped.
+// done. `progress`, if given, is called on the calling thread now and then, at least
+// once, with (done, count); returning false stops the rest. Returns false when stopped.
 //
 // For reading many small files: the disk and the decoder wait on each other
 // less when a few are under way at once. work() must only touch its own item.
@@ -40,11 +40,14 @@ bool parallelFor(int count, const Work &work, const std::function<bool(int, int)
         }));
         pool.back()->start();
     }
-    while (progress && !stop && done < count) {
-        if (!progress(done, count))
-            stop = true;
-        for (int i = 0; i < 10 && done < count; ++i)
-            QThread::msleep(5);
+    if (progress) {
+        // Once at least: little work is over before anybody could ask for it to stop.
+        do {
+            if (!progress(done, count))
+                stop = true;
+            for (int i = 0; i < 10 && done < count && !stop; ++i)
+                QThread::msleep(5);
+        } while (!stop && done < count);
     }
     for (const std::unique_ptr<QThread> &thread : pool)
         thread->wait();

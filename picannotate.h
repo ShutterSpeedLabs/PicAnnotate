@@ -72,6 +72,7 @@ class PredictionPanel;
 class PredictionStore;
 class FieldsPanel;
 class OutlineRun;
+class QProgressBar;
 class QProgressDialog;
 class ReviewBar;
 class SamController;
@@ -537,6 +538,9 @@ private:
     int suggestionFrame = -1;
     Prediction suggestion;
     QPointer<QProgressDialog> runProgress;
+    // Moved itself: QProgressDialog::setValue() lets other events through, and the end of the
+    // run, being one of them, deletes the dialog while it is still at work.
+    QPointer<QProgressBar> runBar;
     QString runTitle;                        // of the run that is going on
     bool runsForAgent = false;   // an agent started it: no windows over it
 

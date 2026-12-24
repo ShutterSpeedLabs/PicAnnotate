@@ -231,6 +231,17 @@ static void testExplorer(PicAnnotate &w, const QString &tmp)
 static void testQualityWindow(PicAnnotate &w, const QString &tmp)
 {
     std::printf("-- the quality check in the window\n");
+    {
+        // The end of a run can wait in the queue while its bar is moved. It must not come in
+        // between: it deletes the window that is being worked on.
+        w.showRunProgress("A run", "1 of 10", 10, [] {});
+        CHECK(QTest::qWaitFor([&w] { return w.runProgress && w.runProgress->isVisible(); }, 3000));
+        bool over = false;
+        QMetaObject::invokeMethod(&w, [&] { over = true; w.closeRunProgress(); }, Qt::QueuedConnection);
+        w.moveRunProgress(3, "3 of 10");
+        CHECK(!over && w.runProgress && w.runBar && w.runBar->value() == 3);
+        CHECK(QTest::qWaitFor([&] { return over; }, 3000) && !w.runProgress);
+    }
     const QString folder = tmp + "/checked";
     busyFolder(folder, 16);
     QImage dark(480, 360, QImage::Format_RGB32);

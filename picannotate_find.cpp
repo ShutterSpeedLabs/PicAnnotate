@@ -19,6 +19,7 @@
 #include "ui/trackpanel.h"
 
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QStatusBar>
@@ -168,6 +169,9 @@ void PicAnnotate::showRunProgress(const QString &title, const QString &text, int
     if (runsForAgent)
         return;
     runProgress = new QProgressDialog(text, tr("Stop"), 0, steps, this);
+    runBar = new QProgressBar(runProgress);
+    runBar->setRange(0, steps);
+    runProgress->setBar(runBar);
     runProgress->setWindowTitle(title);
     runProgress->setWindowModality(Qt::WindowModal);
     runProgress->setMinimumDuration(0);
@@ -190,7 +194,8 @@ void PicAnnotate::moveRunProgress(int done, const QString &text)
     if (!runProgress || runProgress->wasCanceled())
         return;
     runProgress->setLabelText(text);
-    runProgress->setValue(done);
+    if (runBar)
+        runBar->setValue(done);
 }
 
 void PicAnnotate::closeRunProgress()

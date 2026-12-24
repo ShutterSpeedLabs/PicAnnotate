@@ -3,6 +3,7 @@
 #include "ai/modelmanager.h"
 #include "ai/predictionstore.h"
 #include <QProgressBar>
+#include <QProgressDialog>
 #include <QRadioButton>
 #include <QTcpServer>
 #include <QTcpSocket>
