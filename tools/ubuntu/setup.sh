@@ -92,7 +92,8 @@ log() {
 fetch() {   # fetch URL FILE [SHA256]
     if [ -s "$2" ] && { [ -z "${3:-}" ] || echo "$3  $2" | sha256sum -c --status; }; then return 0; fi
     echo "  downloading $(basename "$2") ..."
-    curl -fL --retry 3 --progress-bar -o "$2.part" "$1" || return 1
+    # A busy server says "too many requests" and means it for a minute or two.
+    curl -fL --retry 8 --retry-delay 20 --retry-connrefused --progress-bar -o "$2.part" "$1" || return 1
     if [ -n "${3:-}" ] && ! echo "$3  $2.part" | sha256sum -c --status; then
         echo "  $(basename "$2") is not the file that was expected (its checksum differs)."
         rm -f "$2.part"
