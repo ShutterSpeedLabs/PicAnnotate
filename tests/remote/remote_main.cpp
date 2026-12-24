@@ -198,6 +198,38 @@ static void testCommands()
           && !HelperFiles::isBelow("a\\b") && !HelperFiles::isBelow("") && !HelperFiles::isBelow("a//b"));
 }
 
+// The public half of a key is easily chosen in place of the private one, and no key may ever
+// be written over.
+static void testKeys(const QString &root)
+{
+    Part part("keys");
+    const QString key = root + "/keys/id_mine";
+    write(key, "private");
+    write(key + ".pub", "public");
+    write(root + "/keys/lonely.pub", "public");
+    write(root + "/keys/half", "private");
+    CHECK(RemoteComputers::privateKeyFile(key + ".pub") == key && RemoteComputers::privateKeyFile(key) == key && RemoteComputers::privateKeyFile(QString()).isEmpty());
+    CHECK(RemoteComputers::privateKeyFile(root + "/keys/lonely.pub") == root + "/keys/lonely.pub");
+    RemoteComputer c;
+    c.host = "ws";
+    c.keyFile = root + "/keys/lonely.pub";
+    CHECK(RemoteComputers::problem(c).contains("public half"));
+    c.keyFile = key + ".pub";
+    c = RemoteComputers::add(c);
+    c = RemoteComputers::byId(c.id);          // one that was kept by an earlier version
+    CHECK(c.keyFile == key && RemoteComputers::problem(c).isEmpty() && RemoteComputers::publicKeyFile(c) == key + ".pub");
+    CHECK(RemoteComputers::sshArguments(c, "x").contains(QDir::toNativeSeparators(key)) && RemoteComputers::byHand(c, true).contains("id_mine.pub"));
+    // Nothing is opened and nothing is made where only the private half is there.
+    c.keyFile = root + "/keys/half";
+    QString error, code;
+    CHECK(!RemoteComputers::openTerminal(c, true, &error) && error.contains("ssh-keygen -y") && contentOf(root + "/keys/half") == "private");
+    RemoteLink::explain("Load key \"x\": invalid format\nkisna@ws: Permission denied (publickey).", c, &code);
+    CHECK(code == "key-file");
+    RemoteLink::explain("@ WARNING: UNPROTECTED PRIVATE KEY FILE! @\nLoad key \"x\": bad permissions\nPermission denied (publickey).", c, &code);
+    CHECK(code == "key-open");
+    RemoteComputers::remove(c.id);
+}
+
 static void testComputers()
 {
     Part part("the list of computers");
@@ -1473,6 +1505,7 @@ int main(int argc, char **argv)
 
     testWire();
     testCommands();
+    testKeys(root);
     testComputers();
     testCodec();
     testImages(root);

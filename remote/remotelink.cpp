@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDeadlineTimer>
+#include <QDir>
 #include <QPointer>
 #include <QProcess>
 #include <QThread>
@@ -415,9 +416,18 @@ QString RemoteLink::explain(const QString &said, const RemoteComputer &computer,
         is("stranger");
         return tr("This computer has never been connected to %1. Press Connect by Hand, compare the fingerprint and answer yes.").arg(name);
     }
-    if (has("Permission denied") || has("Too many authentication failures") || has("no such identity") || has("bad permissions")) {
+    if (has("UNPROTECTED PRIVATE KEY") || has("bad permissions")) {
+        is("key-open");
+        return tr("SSH does not use the key %1, because other people of this computer could read it. Only you may have access to that file.").arg(QDir::toNativeSeparators(computer.keyFile));
+    }
+    if (has("Load key") && (has("invalid format") || has("error in libcrypto"))) {
+        is("key-file");
+        return tr("%1 is no private key that SSH can read. The private one has no \".pub\" at its end.").arg(QDir::toNativeSeparators(computer.keyFile));
+    }
+    if (has("Permission denied") || has("Too many authentication failures") || has("no such identity")) {
         is("key");
-        return tr("%1 does not accept your SSH key yet. Press Allow My Key; you need the password of your account there once.").arg(name);
+        return tr("%1 does not accept your SSH key yet. Press Allow My Key; you need the password of your account there once. "
+                  "If you did that already, your key may have a passphrase: load it with ssh-add first.").arg(name);
     }
     if (has("Could not resolve hostname") || has("Name or service not known") || has("nodename nor servname")) {
         is("address");

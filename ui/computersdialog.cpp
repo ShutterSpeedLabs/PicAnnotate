@@ -194,7 +194,7 @@ ComputersDialog::ComputersDialog(QWidget *parent)
     connect(chooseKey, &QPushButton::clicked, this, [this] {
         const QString path = QFileDialog::getOpenFileName(this, tr("Choose Your Private SSH Key"), QDir::homePath() + QStringLiteral("/.ssh"));
         if (!path.isEmpty())
-            m_key->setText(QDir::toNativeSeparators(path));
+            m_key->setText(QDir::toNativeSeparators(RemoteComputers::privateKeyFile(path)));
     });
     connect(m_test, &QPushButton::clicked, this, &ComputersDialog::test);
     connect(m_host, &QLineEdit::returnPressed, this, &ComputersDialog::test);
@@ -302,7 +302,7 @@ RemoteComputer ComputersDialog::entered() const
     if (now.name.isEmpty())
         now.name = now.host;
     now.port = m_port->value();
-    now.keyFile = QDir::fromNativeSeparators(m_key->text().trimmed());
+    now.keyFile = RemoteComputers::privateKeyFile(QDir::fromNativeSeparators(m_key->text().trimmed()));
     return now;
 }
 
@@ -321,6 +321,7 @@ bool ComputersDialog::keep()
         now.version.clear();
         now.card.clear();
     }
+    m_key->setText(QDir::toNativeSeparators(now.keyFile));
     const bool fresh = now.id.isEmpty();
     if (fresh)
         now = RemoteComputers::add(now);

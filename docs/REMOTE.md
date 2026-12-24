@@ -64,6 +64,9 @@ your user name there.
   you give the key a passphrase, load it into the key agent of your system (`ssh-add`), or
   PicAnnotate cannot use it.
 
+The field *Key file* can stay empty when your key has the usual name (`id_ed25519`). Otherwise
+choose the private key there, the file without `.pub`. PicAnnotate only tells SSH its name.
+
 PicAnnotate starts the `ssh` program of your system and uses what that knows. Whatever stands in
 `~/.ssh/config` works, also as the address.
 

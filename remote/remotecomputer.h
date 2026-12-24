@@ -61,6 +61,9 @@ bool openTerminal(const RemoteComputer &computer, bool allowKey, QString *error)
 QString byHand(const RemoteComputer &computer, bool allowKey);
 // The public key that would be used, or empty when there is none yet.
 QString publicKeyFile(const RemoteComputer &computer);
+// SSH wants the private key, but the public one lies beside it under nearly the same name and
+// is easily taken for it: that of the pair which is meant.
+QString privateKeyFile(const QString &path);
 
 } // namespace RemoteComputers
 

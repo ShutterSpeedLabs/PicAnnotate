@@ -41,7 +41,7 @@ QVector<RemoteComputer> RemoteComputers::all()
         one.host = settings.value(QStringLiteral("host")).toString();
         one.user = settings.value(QStringLiteral("user")).toString();
         one.port = settings.value(QStringLiteral("port")).toInt();
-        one.keyFile = settings.value(QStringLiteral("keyFile")).toString();
+        one.keyFile = privateKeyFile(settings.value(QStringLiteral("keyFile")).toString());
         one.system = settings.value(QStringLiteral("system")).toString();
         one.shell = settings.value(QStringLiteral("shell")).toString();
         one.program = settings.value(QStringLiteral("program")).toString();
@@ -126,6 +126,8 @@ QString RemoteComputers::problem(const RemoteComputer &computer)
         return tr("The port is a number up to 65535. Usually it is 22.");
     if (!computer.keyFile.isEmpty() && !QFileInfo::exists(computer.keyFile))
         return tr("There is no key file at %1.").arg(QDir::toNativeSeparators(computer.keyFile));
+    if (computer.keyFile.endsWith(QLatin1String(".pub"), Qt::CaseInsensitive))
+        return tr("%1 is the public half of a key, and the private one does not lie beside it. SSH needs the private one.").arg(QDir::toNativeSeparators(computer.keyFile));
     return QString();
 }
 
@@ -183,6 +185,12 @@ QString RemoteComputers::commandLine(const RemoteComputer &computer, const QStri
     return line;
 }
 
+QString RemoteComputers::privateKeyFile(const QString &path)
+{
+    const QString other = path.endsWith(QLatin1String(".pub"), Qt::CaseInsensitive) ? path.chopped(4) : QString();
+    return !other.isEmpty() && QFileInfo::exists(other) ? other : path;
+}
+
 QString RemoteComputers::publicKeyFile(const RemoteComputer &computer)
 {
     if (!computer.keyFile.isEmpty())
@@ -201,6 +209,8 @@ QString RemoteComputers::byHand(const RemoteComputer &computer, bool allowKey)
     QString ssh = QStringLiteral("ssh");
     if (computer.port > 0)
         ssh += QStringLiteral(" -p %1").arg(computer.port);
+    if (!computer.keyFile.isEmpty())
+        ssh += QStringLiteral(" -i \"%1\"").arg(QDir::toNativeSeparators(computer.keyFile));
     // The name of a user on Windows may have a space.
     ssh += computer.address().contains(QLatin1Char(' ')) ? QStringLiteral(" \"%1\"").arg(computer.address()) : QLatin1Char(' ') + computer.address();
     if (!allowKey)
@@ -234,6 +244,14 @@ bool RemoteComputers::openTerminal(const RemoteComputer &computer, bool allowKey
         return false;
     }
     const bool makeKey = allowKey && publicKeyFile(computer).isEmpty();
+    // A new key is made only where there is none: one that is there is never written over.
+    const QString usual = QDir::homePath() + QStringLiteral("/.ssh/id_ed25519");
+    if (makeKey && (!computer.keyFile.isEmpty() || QFileInfo::exists(usual))) {
+        const QString key = computer.keyFile.isEmpty() ? usual : computer.keyFile;
+        *error = tr("The public half of your key is missing: %1.pub. Type this in a terminal to make it from the private one, then try again:\n%2")
+                     .arg(QDir::toNativeSeparators(key), QStringLiteral("ssh-keygen -y -f \"%1\" > \"%1.pub\"").arg(QDir::toNativeSeparators(key)));
+        return false;
+    }
     // As a file: the quotes of three programs in one command would never come out right.
 #ifdef Q_OS_WIN
     const QString path = QDir::temp().filePath(QStringLiteral("picannotate-connect.cmd"));
