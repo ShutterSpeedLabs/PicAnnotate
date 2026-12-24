@@ -190,6 +190,7 @@ jobs:
       - name: What the failed tests said
         if: failure()
         run: |
+          set +e +o pipefail
           for log in build/tests/logs/*.log; do
             if grep -qE '^FAIL|^exit [1-9]|error:' "$log"; then echo "== $log"; grep -E '^FAIL|error:|undefined' "$log" | head -40; tail -15 "$log"; fi
           done

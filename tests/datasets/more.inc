@@ -124,7 +124,9 @@ static void testMoreFormats(const QString &r)
         const QStringList before = format->filesReplacedByExport(p, options);
         CHECK(!before.isEmpty());
         options.replacePreviousExport = true;
-        CHECK(format->exportDataset(p, options).ok);
+        const IoReport second = format->exportDataset(p, options);
+        if (!second.ok) std::printf("   %s a second time: %s\n", one.id, qPrintable(second.toText()));
+        CHECK(second.ok);
         l = load(options.outputDir);
         if (l->p.frameCount() != 12) std::printf("   %s without parts: %s, %d images\n", one.id, qPrintable(l->format), l->p.frameCount());
         CHECK(l->format == one.id && l->p.frameCount() == 12);

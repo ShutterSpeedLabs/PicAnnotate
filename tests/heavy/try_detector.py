@@ -111,6 +111,7 @@ def train(folder, kind, *more):
     for event in events:
         if event["event"] in ("begin", "measured", "model", "done", "stopped"):
             print("   ", json.dumps(event))
+    print("    loss", *(f"{event['loss']:.2f}" for event in events if event["event"] == "step"))
     if done.returncode:
         print(done.stdout[-6000:])
         raise SystemExit(f"{kind}: the training failed")
@@ -191,7 +192,8 @@ def main():
     folder = work / kind
     make(folder, kind, {"train": 60, "valid": 12})
     if kind == "classes":
-        train(folder, kind, "--epochs", "12")
+        for more in (["--model", "nano"], ["--model", "small", "--lr", "1e-3"], ["--model", "small", "--no-pretrained"], ["--model", "small"]):
+            train(folder, kind, "--epochs", "20", "--no-onnx" if more != ["--model", "small"] else "--progress", *more)
         about = json.loads((folder / "trained" / "model.json").read_text(encoding="utf-8"))
         print("  about", json.dumps(about))
         assert about["scores"]["accuracy"] >= 0.8, "it did not learn to tell a disc from a block"
