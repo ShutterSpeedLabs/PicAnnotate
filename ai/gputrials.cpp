@@ -138,7 +138,9 @@ void GpuTrials::record(ExecutionProvider provider, const GpuTrial &trial)
 
 void GpuTrials::forget(ExecutionProvider provider)
 {
-    QSettings().remove(groupOf(provider));
+    QSettings settings;
+    settings.remove(groupOf(provider));
+    settings.remove(QStringLiteral("ai/gpu/right"));   // which models were right on it, see OnnxSession
 }
 
 QString GpuTrials::describe(ExecutionProvider provider, const GpuTrial &trial)
@@ -282,6 +284,8 @@ int GpuTrials::run(ExecutionProvider provider)
         std::fflush(stderr);
     };
 
+    // Whatever was right before is found out anew.
+    QSettings().remove(QStringLiteral("ai/gpu/right"));
     double processor = 0.0, card = 0.0;
     int tried = 0;
     // From small to large, so that a bad driver is found out early.

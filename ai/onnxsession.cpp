@@ -2,8 +2,11 @@
 
 #include "bundledmodels.h"
 #include "cudasetup.h"
+#include "graphicscards.h"
+#include "modelmanager.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -11,6 +14,7 @@
 #include <QLibrary>
 #include <QMutex>
 #include <QObject>
+#include <QSettings>
 
 #ifdef HAVE_ONNXRUNTIME
 #include <onnxruntime_cxx_api.h>
@@ -165,6 +169,15 @@ ExecutionProvider applyProvider(Ort::SessionOptions &options, ExecutionProvider 
     return ExecutionProvider::Cpu;
 }
 
+// Of a model, with the weights that are in a file of their own beside it.
+qint64 bytesOf(const QString &modelPath)
+{
+    qint64 bytes = QFileInfo(modelPath).size();
+    for (const char *end : {"_data", ".data"})
+        bytes += QFileInfo(modelPath + QLatin1String(end)).size();
+    return bytes;
+}
+
 // A session for `modelPath` on `requested`, or on the CPU when that provider is
 // not in this runtime (`active` says which). Throws like Ort::Session does; a
 // null result with `error` set means the model bytes could not be read.
@@ -177,6 +190,12 @@ std::unique_ptr<Ort::Session> createSession(const QString &modelPath, ExecutionP
     options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
     if (intraOpThreads > 0)
         options.SetIntraOpNumThreads(intraOpThreads);
+    if (bytesOf(modelPath) > 250LL * 1000 * 1000) {
+        // Memory that was used once is kept for the next time, which makes small models
+        // faster. A large one would hold on to gigabytes: SAM 3 to three of them.
+        options.DisableCpuMemArena();
+        options.DisableMemPattern();
+    }
     *active = applyProvider(options, requested, plain, why);
 
     if (BundledModels::isEmbedded(modelPath)) {
@@ -229,6 +248,17 @@ bool usesIntegerQuantisation(const QString &modelPath)
             return true;
     }
     return false;
+}
+
+// Where it is kept that this file gave the right results on this card with this driver.
+// The comparison takes as long as the processor does, a minute and 8 GB for SAM 3, and has
+// the same answer every time.
+QString rightOnCardKey(const QString &path, ExecutionProvider provider)
+{
+    const QStringList what{ModelManager::fileStamp(path), executionProviderToString(provider), GraphicsCards::fingerprint(),
+                           QString::fromLatin1(OrtGetApiBase()->GetVersionString()), QCoreApplication::applicationVersion()};
+    return QStringLiteral("ai/gpu/right/")
+           + QString::fromLatin1(QCryptographicHash::hash(what.join(QLatin1Char('\n')).toUtf8(), QCryptographicHash::Sha1).toHex().left(20));
 }
 
 // One Run() of `session`, outputs copied out as Tensors. An empty wanted-list
@@ -802,6 +832,13 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
     if (d->active == ExecutionProvider::Cpu || d->gpuChecked)
         return runSession(*d->session, d->outputNames, inputs, wantedOutputs, outputs, error);
 
+    // Known from an earlier time. If it fails now all the same, it is looked into below.
+    const QString known = rightOnCardKey(d->path, d->active);
+    if (QSettings().value(known).toBool() && runSession(*d->session, d->outputNames, inputs, wantedOutputs, outputs, error)) {
+        d->gpuChecked = true;
+        return true;
+    }
+
     // The first run on the card is checked against the CPU, once for each model.
     // Some drivers fail these graphs outright, and some return wrong numbers with
     // no error at all (MobileSAM's decoder on an Intel Iris Xe with a 2022
@@ -842,8 +879,10 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
                   : findsObjects ? sameObjects(gpu.at(logits), gpu.at(boxes), reference.at(logits), reference.at(boxes))
                                : sameResults(gpu, reference, &difference))) {
         *outputs = std::move(gpu);
+        QSettings().setValue(known, true);
         return true;
     }
+    QSettings().remove(known);
 
     d->session = std::move(cpu);
     d->active = ExecutionProvider::Cpu;

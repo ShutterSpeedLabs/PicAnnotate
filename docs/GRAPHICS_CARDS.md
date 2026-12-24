@@ -39,6 +39,11 @@ it is remembered until the card or its driver changes:
 - **the last trial did not come to its end:** the computer or the program went down with
   it. It is not tried again by itself.
 
+Every other model is compared with the processor as well, the first time that it runs on the
+card. If its results differ, it runs on the processor from then on. If they agree, that is
+remembered until the model, the card or its driver changes: for a model like SAM 3 the
+comparison takes a minute.
+
 **Old drivers.** A card whose driver is more than three years old is not tried by itself,
 as such drivers can freeze the screen for every program. Update the driver, or press *Try
 the Card* after saving your work. Current drivers: [Intel](https://www.intel.com/content/www/us/en/download-center/home.html),
@@ -141,6 +146,11 @@ qmake PicAnnotate.pro ONNXRUNTIME_DIR=../PicAnnotate-deps/onnxruntime ONNXRUNTIM
   Whether real cards do the same through Vulkan or Direct3D is not known, and neither is how
   it is with CUDA. Preferences and the status line say where SAM runs. SAM 2.1 tiny was right
   on a real card; base+ has not been tried.
+- Following in a video: EdgeTAM is right on that simulated card, and on the Intel Iris Xe,
+  where a frame takes 0.9 seconds.
+- SAM 3 on GitHub's processors (4 cores, 16 GB): right with words, clicks and in a video. The
+  light version takes 17 seconds for an image and three phrases, the full one 26, and
+  following 45 seconds a frame. It has not run on any graphics card yet.
 - CUDA without a card, on GitHub: the Ubuntu setup runs from beginning to end, the program
   fetches CUDA by itself on Windows and Linux, all libraries load, and it then says rightly
   that there is no card. The names of the options were compared with the sources of ONNX

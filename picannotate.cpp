@@ -2883,6 +2883,7 @@ void PicAnnotate::on_actionPreferences_triggered()
         static_cast<float>(AppSettings::detectorConfidence());
     autoAnnotator->detectorOptions().nmsThreshold =
         static_cast<float>(AppSettings::detectorNmsThreshold());
+    updateWindowModifiedState();   // whether predictions count as unsaved may have changed
 }
 
 void PicAnnotate::on_actionAbout_triggered()

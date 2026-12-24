@@ -95,7 +95,7 @@ public:
                                 : MaskPolygons::outerRings(bits, m_mask.width(), m_mask.height());
         for (QVector<QPointF> &ring : rings) {
             // The steps from pixel to pixel are of the mask and not of what was painted.
-            ring = MaskPaint::simplified(ring, 1.1);
+            ring = MaskPaint::simplified(ring, std::max(1.1, 0.35 * m_scale));
             for (QPointF &point : ring)
                 point = point / m_scale + QPointF(m_area.topLeft());
         }

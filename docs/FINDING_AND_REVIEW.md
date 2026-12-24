@@ -38,7 +38,7 @@ elephant. It comes in two sizes, and both are large:
 
 | | Size | For |
 |---|---|---|
-| SAM 3 (light) | 770 MB | a processor: about 25 seconds an image and 2 for each phrase, with 6 GB of free memory |
+| SAM 3 (light) | 770 MB | a processor: 15 to 30 seconds an image, with 6 GB of free memory |
 | SAM 3 (full) | 1.7 GB | a strong graphics card |
 
 SAM 3 is under Meta's own [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE).

@@ -192,7 +192,7 @@ static void testMistakes(PicAnnotate &w, const QString &tmp)
     dialog.setMistakes(list, {});
     QApplication::processEvents();
     CHECK(dialog.m_list->count() == 5 && dialog.m_kinds->count() == 5 && !dialog.m_take->isEnabled());
-    CHECK(dialog.grab().save(TestPaths::shots() + "/mistakes.png"));
+    keepShot(dialog, "mistakes.png");
     dialog.m_list->setCurrentRow(0);
     CHECK(w.project.currentIndex() == 0 && w.ui->graphicsView->selectedShapeIndices() == QVector<int>{0} && w.suggestionFrame == 0);
     CHECK(dialog.m_take->text() == "Make It person");
@@ -322,7 +322,7 @@ static void testSimilar(PicAnnotate &w, const QString &tmp)
     for (int f : std::as_const(first))
         kinds.insert(f / 3);
     CHECK(first.size() == 3 && kinds.size() == 3);
-    CHECK(dialog.grab().save(TestPaths::shots() + "/similar.png"));
+    keepShot(dialog, "similar.png");
     // Two of the kinds are labelled: the third comes first.
     w.annotations->addShape(0, AnnoShape::makeRect(QRectF(10, 10, 50, 50), w.project.labelSchema().addClass("thing", Qt::red)));
     w.annotations->addShape(7, AnnoShape::makeRect(QRectF(10, 10, 50, 50), 0));

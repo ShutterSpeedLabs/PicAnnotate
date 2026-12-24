@@ -121,6 +121,13 @@ static QAction *action(PicAnnotate &w, const char *name)
     return w.findChild<QAction *>(QString::fromLatin1(name));
 }
 
+// A picture of a window for people to look at, where a folder for them is named.
+static void keepShot(QWidget &window, const QString &name)
+{
+    if (!TestPaths::shots().isEmpty())
+        CHECK(window.grab().save(TestPaths::shots() + QLatin1Char('/') + name));
+}
+
 static void makeFolder(const QString &dir, int count, QSize size = QSize(640, 480))
 {
     QDir().mkpath(dir);

@@ -1,5 +1,6 @@
 #include "followrun.h"
 
+#include "gputrials.h"
 #include "labelmistakes.h"
 #include "modelmanager.h"
 
@@ -78,13 +79,17 @@ bool FollowRun::canFollow(const AnnoShape &shape)
 
 double FollowRun::usualMs(const QString &modelId)
 {
-    const bool onCard = ModelManager::instance().preferredProvider() != ExecutionProvider::Cpu;
+    const ExecutionProvider provider = ModelManager::instance().preferredProvider();
+    const bool onCard = provider != ExecutionProvider::Cpu;
     const double measured = QSettings().value(QStringLiteral("ai/followMs/%1%2").arg(modelId, onCard ? QStringLiteral("-card") : QString()))
                                 .toDouble();
     if (measured > 0.0)
         return measured;
     const double onProcessor = modelId.startsWith(QLatin1String("sam3")) ? 60000.0 : modelId.startsWith(QLatin1String("sam2")) ? 5000.0 : 1300.0;
-    return onCard ? onProcessor / 15.0 : onProcessor;
+    // As much faster as the card was with the models that it was tried with: between a
+    // laptop's and a workstation's lies a factor of thirty.
+    const GpuTrial trial = onCard ? GpuTrials::result(provider) : GpuTrial();
+    return trial.cardMs > 0.0 && trial.processorMs > 0.0 ? onProcessor * std::min(1.0, trial.cardMs / trial.processorMs) : onProcessor;
 }
 
 void FollowRun::ensureWorker()

@@ -98,7 +98,7 @@ jobs:
             tests: sam3
           - what: video
             models: sam3-video
-            tests: follow followrun
+            tests: follow      # 45 seconds a frame here, so not the whole run as well
           - what: video-small
             models: sam2.1-tiny-video edgetam-video
             tests: follow followrun

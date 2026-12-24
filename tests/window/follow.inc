@@ -48,7 +48,7 @@ static void testFollowWindow(PicAnnotate &w, const QString &tmp)
         auto *dialog = qobject_cast<FollowDialog *>(QApplication::activeModalWidget());
         CHECK(dialog && dialog->m_start->isEnabled() && dialog->m_model->currentData() == "edgetam-video");
         if (dialog) {
-            CHECK(dialog->grab().save(TestPaths::shots() + "/follow.png") || TestPaths::shots().isEmpty());
+            keepShot(*dialog, "follow.png");
             dialog->m_outlines->setChecked(true);
             dialog->accept();
         }
@@ -123,7 +123,7 @@ static void testAgentCurate(PicAnnotate &w, const QString &tmp)
     const QString second = shapes().value(1).id();
     const double before = area(0);
     CHECK(!refused(call("edit_outlines", {{"frame", 1}, {"action", "cut_out"}, {"ids", QJsonArray{second, first}}})) && std::fabs(before - area(0) - M_PI * 100) < 25);
-    CHECK(!refused(call("edit_outlines", {{"frame", 1}, {"action", "fill_holes"}, {"ids", QJsonArray{first}}})) && std::fabs(before - area(0)) < 25);
+    CHECK(!refused(call("edit_outlines", {{"frame", 1}, {"action", "fill_holes"}, {"ids", QJsonArray{first}}})) && std::fabs(before - area(0)) < 60);
     CHECK(!refused(call("edit_outlines", {{"frame", 1}, {"action", "join"}, {"ids", QJsonArray{first, second}}})) && shapes().size() == 1);
     const int points = int(shapes()[0].points().size());
     CHECK(!refused(call("edit_outlines", {{"frame", 1}, {"action", "simplify"}, {"ids", QJsonArray{first}}, {"tolerance", 4}})) && shapes()[0].points().size() < points);

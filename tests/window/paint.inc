@@ -42,7 +42,7 @@ static void testMaskPaint()
 
     // A dot is a disc, a stroke a sausage.
     Rings dot = MaskPaint::painted({}, {{100, 100}}, 20, false, size);
-    CHECK(dot.size() == 1 && near(MaskPaint::areaOf(dot), M_PI * 400, 25) && dot[0].size() < 60);
+    CHECK(dot.size() == 1 && near(MaskPaint::areaOf(dot), M_PI * 400, 25) && dot[0].size() < 34);
     std::printf("   a dot of radius 20 has %d points and an area of %.1f (%.1f)\n", int(dot[0].size()), MaskPaint::areaOf(dot), M_PI * 400);
     Rings line = MaskPaint::painted({}, {{100, 100}, {200, 100}}, 10, false, size);
     CHECK(line.size() == 1 && near(MaskPaint::areaOf(line), M_PI * 100 + 2000, 40));
@@ -196,7 +196,7 @@ static void testPaintTools(PicAnnotate &w, const QString &tmp)
     // Ctrl+click goes on with another one.
     QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::ControlModifier, at(200, 150));
     CHECK(view->selectedShapeIndices() == QVector<int>{0} && shapes().size() == 2);
-    CHECK(w.grab().save(TestPaths::shots() + "/brush.png"));
+    keepShot(w, "brush.png");
     // The size by keys and wheel.
     QTest::keyClick(view, Qt::Key_BracketRight);
     CHECK(view->brushRadius() > 20.0 && w.brushSize->value() == qRound(view->brushRadius() * 2));

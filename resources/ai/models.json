@@ -694,6 +694,7 @@
         {
           "url": "https://huggingface.co/AEmotionStudio/sam3/resolve/5eac5d508135b2f19adc3ef095efb7d393236f75/sam3.safetensors",
           "fileName": "memory_tables.bin",
+          "sha256": "b5cc32e41f31ba6e6e9b1c56e5207edd0077687a57b9b4b5e963cde6db3369e7",
           "bytes": 860416,
           "offset": 3408424660
         }

@@ -55,6 +55,7 @@ versions, what worked, and the last lines of what did not. GitHub runs the whole
 new Ubuntu 24.04 after every change to it, as if there were an NVIDIA card. What only a real
 card can show is left: whether it calculates rightly, and how fast. The program compares
 every model's first run on the card with the processor's, and uses the processor if they differ.
+That makes the first image with a large model slow, once.
 
 ## Other cards
 

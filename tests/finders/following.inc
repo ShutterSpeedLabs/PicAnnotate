@@ -92,8 +92,9 @@ static void testSamVideo(ExecutionProvider provider = ExecutionProvider::Cpu)
     // Where the processor plays the graphics card a frame takes a minute: a few of them and
     // one model say whether it calculates rightly.
     const bool few = qEnvironmentVariableIsSet("PICANNOTATE_TEST_FEW_FRAMES");
-    const int frames = few ? 3 : Moving::kFrames;
     for (const QString &id : videoModelsHere().mid(0, few ? 1 : -1)) {
+        // To behind the wall and out again is enough for the slower ones.
+        const int frames = few ? 3 : id.startsWith("edgetam") ? Moving::kFrames : 9;
         SamVideo sam;
         SamVideo::Config config{id, ModelManager::instance().localPath(id), provider};
         QString error;
