@@ -12,6 +12,7 @@ import urllib.request
 import numpy as np
 import onnxruntime
 import rfdetr
+import torchvision.transforms.functional as F
 from PIL import Image
 
 PHOTOS = (39769, 139, 285, 632, 724, 776, 785, 802, 872, 885)
@@ -36,7 +37,8 @@ for photo in PHOTOS:
         image = Image.open(io.BytesIO(file.read())).convert("RGB")
     wanted = original.predict(image, threshold=0.5)
     objects += len(wanted.confidence)
-    pixels = np.asarray(image.resize((384, 384), Image.BILINEAR), dtype=np.float32) / 255
+    # Made smaller as the original does it, and PicAnnotate too: without smoothing.
+    pixels = F.resize(F.to_tensor(image), [384, 384], antialias=False).numpy().transpose(1, 2, 0)
     for way, (mean, deviation) in WAYS.items():
         ready = ((pixels - mean) / deviation).astype(np.float32).transpose(2, 0, 1)[None]
         logits, boxes = session.run(["logits", "pred_boxes"], {entry.name: ready})
