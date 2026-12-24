@@ -8,6 +8,8 @@
 #include "labelschema.h"
 #include "mediatexts.h"
 #include "prediction.h"
+#include "projectnotes.h"
+#include "screens.h"
 #include "questionwordings.h"
 #include "tracktimeline.h"
 
@@ -26,6 +28,19 @@ struct ImageClassSet
 {
     LabelSchema schema;
     bool onlyOne = false;   // choosing a class takes the image's other one off
+    // What can be said about an image besides its classes: a temperature, a place, whether
+    // it was taken by hand. The values lie in FrameAnnotations::fields().
+    QVector<ClassField> fields;
+
+    bool isEmpty() const { return schema.classes().isEmpty() && fields.isEmpty(); }
+    const ClassField *field(const QString &name) const
+    {
+        for (const ClassField &one : fields) {
+            if (one.name.compare(name, Qt::CaseInsensitive) == 0)
+                return &one;
+        }
+        return nullptr;
+    }
 };
 
 // Outcome of opening a project file. A missing source is reported separately
@@ -59,6 +74,8 @@ struct ProjectSnapshot
     QMap<int, FrameAnnotations> frames;
     QJsonObject orphanFrames;
     DatasetSplit split;
+    ProjectNotes notes;
+    ScreenBook screens;
     // What models found and nobody has accepted yet. The project itself does not have
     // them: whoever saves puts them in, and takes them from ProjectLoadResult.
     ProjectPredictions predictions;
@@ -171,6 +188,8 @@ public:
     // Everything the UI and the exporters should read. Frame shapes come first,
     // then tracks in ascending id, so an index is stable for a given frame.
     QVector<AnnoShape> resolvedShapes(int index) const;
+    // The same, with ellipses and curves as polygons: for whom only outlines mean something.
+    QVector<AnnoShape> plainShapes(int index) const;
     QVector<ShapeTarget> shapeTargets(int index) const;
     ShapeTarget shapeTargetAt(int index, int shapeIndex) const;
 
@@ -193,6 +212,14 @@ public:
     const DatasetSplit &datasetSplit() const { return m_datasetSplit; }
     void setDatasetSplit(const DatasetSplit &split) { m_datasetSplit = split; }
 
+    const ProjectNotes &notes() const { return m_notes; }
+    void setNotes(const ProjectNotes &notes) { m_notes = notes; }
+
+    // Labelling screens of one's own, and what was answered on them.
+    const ScreenBook &screens() const { return m_screens; }
+    ScreenBook &screens() { return m_screens; }
+    void setScreens(const ScreenBook &screens) { m_screens = screens; }
+
     int totalShapeCount() const;
     // Whether there is something to export: shapes, classes or texts of images, or
     // chats and events, which a video can have without any shape.
@@ -203,6 +230,11 @@ public:
     void clearAllAnnotations();
 
     int nextTrackId() const;
+
+    // The images were made for one export and are thrown away afterwards: it may take them
+    // instead of copying them.
+    void setImagesAreTemporary(bool temporary) { m_imagesAreTemporary = temporary; }
+    bool imagesAreTemporary() const { return m_imagesAreTemporary; }
 
     QString sourcePath() const { return m_sourcePath; }
     QString sourceDirectory() const;
@@ -255,6 +287,7 @@ private:
     std::shared_ptr<FrameSource> m_source;
     std::unique_ptr<FrameCache> m_frames = std::make_unique<FrameCache>();
     SourceKind m_sourceKind = SourceKind::None;
+    bool m_imagesAreTemporary = false;
     QString m_sourcePath;
     int m_currentIndex = -1;
 
@@ -272,6 +305,8 @@ private:
     QMap<int, FrameAnnotations> m_annotations;
     TrackTimeline m_tracks;
     DatasetSplit m_datasetSplit;
+    ProjectNotes m_notes;
+    ScreenBook m_screens;
     mutable QHash<int, QSize> m_frameSizeCache;
 };
 

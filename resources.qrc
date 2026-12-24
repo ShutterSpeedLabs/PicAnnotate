@@ -7,6 +7,9 @@
     <qresource prefix="/theme">
         <file alias="theme.qss">resources/theme.qss</file>
     </qresource>
+    <qresource prefix="/datasets">
+        <file alias="openimages-classes.csv">resources/datasets/openimages-classes.csv</file>
+    </qresource>
     <qresource prefix="/ai">
         <file alias="models.json">resources/ai/models.json</file>
         <file alias="cuda.json">resources/ai/cuda.json</file>
@@ -14,6 +17,8 @@
     <qresource prefix="/icons">
         <file alias="brush.svg">resources/icons/brush.svg</file>
         <file alias="ellipse.svg">resources/icons/ellipse.svg</file>
+        <file alias="edge-line.svg">resources/icons/edge-line.svg</file>
+        <file alias="cut-line.svg">resources/icons/cut-line.svg</file>
         <file alias="eraser.svg">resources/icons/eraser.svg</file>
         <file alias="wand.svg">resources/icons/wand.svg</file>
         <file alias="chevron-left.svg">resources/icons/chevron-left.svg</file>
@@ -52,6 +57,15 @@
         <file alias="wand-sparkles.svg">resources/icons/wand-sparkles.svg</file>
         <file alias="zoom-in.svg">resources/icons/zoom-in.svg</file>
         <file alias="zoom-out.svg">resources/icons/zoom-out.svg</file>
+    </qresource>
+    <qresource prefix="/modelserver">
+        <file alias="model_server.py">resources/modelserver/model_server.py</file>
+    </qresource>
+    <qresource prefix="/detector">
+        <file alias="train_detector.py">resources/detector/train_detector.py</file>
+        <file alias="train_classes.py">resources/detector/train_classes.py</file>
+        <file alias="requirements.txt">resources/detector/requirements.txt</file>
+        <file alias="README.md">resources/detector/README.md</file>
     </qresource>
     <qresource prefix="/vlm">
         <file alias="common/vlm_scoring.py">resources/vlm/common/vlm_scoring.py</file>

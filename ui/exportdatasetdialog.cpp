@@ -4,6 +4,7 @@
 #include "../io/formatregistry.h"
 #include "../io/vlmformat.h"
 #include "recentpaths.h"
+#include "recipedialog.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -16,6 +17,8 @@
 #include <QGroupBox>
 #include <QScreen>
 #include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSettings>
 #include <QSpinBox>
 #include <QLabel>
@@ -35,11 +38,14 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     , m_browseButton(new QPushButton(QStringLiteral("Browse..."), this))
     , m_copyImagesCheck(new QCheckBox(QStringLiteral("Copy image files into the dataset"), this))
     , m_emptyFramesCombo(new QComboBox(this))
-    , m_onlyChecked(new QCheckBox(this))
-    , m_leaveOutNeedsFix(new QCheckBox(this))
     , m_valSplitSpin(new QDoubleSpinBox(this))
     , m_testSplitSpin(new QDoubleSpinBox(this))
     , m_newSplitCheck(new QCheckBox(this))
+    , m_onlyChecked(new QCheckBox(this))
+    , m_leaveOutNeedsFix(new QCheckBox(this))
+    , m_changeCheck(new QCheckBox(tr("Change images and classes"), this))
+    , m_changeButton(new QPushButton(tr("Choose..."), this))
+    , m_changeLabel(new QLabel(this))
     , m_vlmBox(new QGroupBox(QStringLiteral("Samples to write"), this))
     , m_vlmDetectAll(new QCheckBox(QStringLiteral("Detect all classes in one prompt"), this))
     , m_vlmDetectClass(new QCheckBox(QStringLiteral("Detect one class per prompt"), this))
@@ -168,6 +174,48 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     form->addRow(QString(), m_onlyChecked);
     m_leaveOutNeedsFix->hide();
     m_onlyChecked->hide();
+    m_changeCheck->setObjectName(QStringLiteral("exportChange"));
+    m_changeButton->setObjectName(QStringLiteral("exportChangeChoose"));
+    m_changeCheck->setToolTip(tr("Another size, parts of the images, joined classes, and further training images that are turned, mirrored or darkened. "
+                                 "Your project and images stay as they are."));
+    m_changeLabel->setWordWrap(true);
+    m_changeLabel->setStyleSheet(QStringLiteral("color: gray;"));
+    m_recipe = DatasetRecipe::fromJson(QJsonDocument::fromJson(QSettings().value(QStringLiteral("export/recipe")).toByteArray()).object());
+    auto *changeRow = new QHBoxLayout;
+    changeRow->addWidget(m_changeCheck);
+    changeRow->addWidget(m_changeButton);
+    changeRow->addStretch();
+    form->addRow(QString(), changeRow);
+    form->addRow(QString(), m_changeLabel);
+    m_changeLabel->hide();
+    m_changeButton->setEnabled(false);
+    const auto showChange = [this] {
+        m_changeButton->setEnabled(m_changeCheck->isChecked() && m_project);
+        m_changeLabel->setVisible(m_changeCheck->isChecked());
+        m_changeLabel->setText(m_recipe.summary());
+        if (m_changeCheck->isChecked())
+            m_copyImagesCheck->setChecked(true);
+        m_copyImagesCheck->setEnabled(!m_changeCheck->isChecked() && !m_videoSource);
+        fitHeight();
+    };
+    const auto choose = [this, showChange] {
+        if (!m_project)
+            return;
+        RecipeDialog dialog(*m_project, m_recipe, this);
+        if (dialog.exec() == QDialog::Accepted) {
+            m_recipe = dialog.recipe();
+            QSettings().setValue(QStringLiteral("export/recipe"), QJsonDocument(m_recipe.toJson()).toJson(QJsonDocument::Compact));
+        }
+        showChange();
+    };
+    connect(m_changeButton, &QPushButton::clicked, this, choose);
+    connect(m_changeCheck, &QCheckBox::toggled, this, [this, showChange, choose](bool on) {
+        showChange();
+        if (on && m_recipe.isEmpty())
+            choose();
+        if (on && m_recipe.isEmpty())
+            m_changeCheck->setChecked(false);   // nothing was chosen
+    });
 
     // ---- sample choices for vision-language models -------------------------------
     m_vlmAbsent->setRange(0, 5);
@@ -310,6 +358,11 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     resize(520, sizeHint().height());
 }
 
+DatasetRecipe ExportDatasetDialog::recipe() const
+{
+    return m_changeCheck->isChecked() ? m_recipe : DatasetRecipe();
+}
+
 const IDatasetFormat *ExportDatasetDialog::selectedFormat() const
 {
     return FormatRegistry::formatById(m_formatCombo->currentData().toString());
@@ -410,6 +463,7 @@ void ExportDatasetDialog::setMaskEncoderAvailable(bool available)
 
 void ExportDatasetDialog::setProject(const Project &project)
 {
+    m_project = &project;
     m_framesWithShapes = m_framesComplete = m_draftTexts = 0;
     const int needsFix = int(project.framesWithStatus(ReviewStatus::NeedsFix).size());
     const int checked = int(project.framesWithStatus(ReviewStatus::Checked).size());

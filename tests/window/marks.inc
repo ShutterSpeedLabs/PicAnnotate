@@ -76,7 +76,7 @@ static void testStage1Window(PicAnnotate &w, const QString &dir)
     QJsonObject state = data(call("get_state", {})); CHECK(state["frames_with_boxes_complete"] == 4 && state["dataset_split"].toObject().contains("validation"));
     const QJsonObject ex = data(call("export_dataset", {{"format", "gemma4"}, {"output_folder", dir + "/s1agent"}, {"wait_seconds", 20}})); const QString all = QString::fromUtf8(QJsonDocument(ex).toJson()); CHECK(all.contains("nobody has accepted")); CHECK(QFileInfo::exists(dir + "/s1agent/train.jsonl") && QFileInfo::exists(dir + "/s1agent/val.jsonl"));
     CHECK(p.datasetSplit().val == 0.34);   // the project's own fraction, not the default
-    const DatasetSplit old = p.datasetSplit(); call("export_dataset", {{"format", "gemma4"}, {"output_folder", dir + "/s1agent"}, {"replace_previous", true}, {"new_split", true}, {"include_unreviewed_text", true}, {"wait_seconds", 20}}); CHECK(p.datasetSplit().seed == old.seed + 1);
+    const DatasetSplit old = p.datasetSplit(); call("export_dataset", {{"format", "gemma4"}, {"output_folder", dir + "/s1agent"}, {"replace_previous", true}, {"new_split", true}, {"include_unreviewed_text", true}, {"wait_seconds", 20}}); CHECK(p.datasetSplit().seed != old.seed && p.datasetSplit().frames != old.frames);
     { QFile j(dir + "/s1agent/train.jsonl"), v(dir + "/s1agent/val.jsonl"); CHECK(j.open(QIODevice::ReadOnly) && v.open(QIODevice::ReadOnly)); CHECK((j.readAll() + v.readAll()).contains("New.")); }
     w.framePanel->allFramesChanged(); w.onFrameRequested(2); QApplication::processEvents(); grab(&w, "window.png");
 }

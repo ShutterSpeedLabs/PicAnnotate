@@ -49,15 +49,22 @@ struct ClassField
     Kind kind = Kind::Choice;
     QStringList choices;       // for Choice
     bool mayChange = false;    // on a track, from keyframe to keyframe, such as "braking"
+    // Only asked for when another field has a value: "plate visible = yes". Empty: always.
+    QString onlyWhen;
 
     bool operator==(const ClassField &other) const
     {
-        return name == other.name && kind == other.kind && choices == other.choices && mayChange == other.mayChange;
+        return name == other.name && kind == other.kind && choices == other.choices && mayChange == other.mayChange
+               && onlyWhen == other.onlyWhen;
     }
 
     // `value` as this field keeps it, from a text, a number or a truth value; invalid
     // when it is none that the field can have.
     QVariant accepted(const QVariant &value) const;
+    // Whether it is asked for when the other fields are as in `values`.
+    bool applies(const QVariantMap &values) const;
+    // "other field = value" apart; false when it is not written so.
+    static bool readCondition(const QString &text, QString *field, QString *value);
     // A name that a field may have: not empty, and none that shapes use for other things.
     static bool isGoodName(const QString &name);
 
@@ -77,6 +84,9 @@ struct LabelClass
     // binds a label set to one control tag; AllShapeTypes keeps the pre-existing
     // "any label on any shape" behaviour for older projects.
     ShapeTypeFlags allowedTypes = AllShapeTypes;
+
+    // The class this one is a kind of: a van is a car, and a car a vehicle. -1 for none.
+    int parentId = -1;
 
     // Skeleton layout used when this class is drawn as a Skeleton. Empty means
     // "fall back to the built-in COCO-17 template".

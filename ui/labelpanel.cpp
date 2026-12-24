@@ -72,8 +72,10 @@ void LabelPanel::refresh()
         stillThere.insert(label.id);
     m_hiddenClassIds.intersect(stillThere);
 
-    for (const LabelClass &label : m_schema->classes()) {
-        auto *item = new QListWidgetItem(label.name);
+    // Kinds of a class stand below it, set in.
+    for (int classId : m_schema->treeOrder()) {
+        const LabelClass &label = *m_schema->findClass(classId);
+        auto *item = new QListWidgetItem(QString(3 * m_schema->depthOf(classId), QLatin1Char(' ')) + label.name);
         item->setData(Qt::UserRole, label.id);
 
         // A swatch rather than coloured text: several of the generated class
@@ -86,7 +88,7 @@ void LabelPanel::refresh()
         if (label.allowedTypes != AllShapeTypes) {
             QStringList allowed;
             for (ShapeType type : {ShapeType::Rect, ShapeType::Polygon, ShapeType::Polyline,
-                                   ShapeType::Keypoint, ShapeType::Skeleton}) {
+                                   ShapeType::Keypoint, ShapeType::Skeleton, ShapeType::Ellipse}) {
                 if (label.allows(type))
                     allowed << shapeTypeToString(type);
             }
@@ -121,6 +123,7 @@ void LabelPanel::onAddClicked()
     const int id = m_schema->addClass(dialog.className(), dialog.color(),
                                       dialog.allowedTypes(), dialog.keypointTemplateId());
     m_schema->setClassFields(id, dialog.fields());
+    m_schema->setClassParent(id, dialog.parentClass());
     refresh();
     emit labelsChanged();
     selectClass(id);
@@ -140,6 +143,7 @@ void LabelPanel::onEditClicked()
     dialog.setClass(existing->id, existing->name, existing->color,
                     existing->allowedTypes, existing->keypointTemplateId);
     dialog.setFields(existing->fields);
+    dialog.setParentClass(existing->parentId);
     if (dialog.exec() != QDialog::Accepted)
         return;
 
@@ -152,6 +156,7 @@ void LabelPanel::onEditClicked()
     m_schema->setClassAllowedTypes(id, dialog.allowedTypes());
     m_schema->setClassKeypointTemplate(id, dialog.keypointTemplateId());
     m_schema->setClassFields(id, dialog.fields());
+    m_schema->setClassParent(id, dialog.parentClass());
 
     refresh();
     emit labelsChanged();

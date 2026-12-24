@@ -110,23 +110,23 @@ jobs:
 
       - name: Packages of the system
         if: matrix.system == 'linux'
+        timeout-minutes: 50
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q ninja-build nasm zlib1g-dev libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-util1 libxcb-xfixes0 libxcb-xinerama0 \
-            libxcb-xkb1 libdbus-1-3 libfontconfig1 libvulkan1 fonts-dejavu-core fonts-noto-core
+          bash .github/packages.sh ninja-build nasm zlib1g-dev libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-util1 libxcb-xfixes0 libxcb-xinerama0 \
+            libxcb-xkb1 libdbus-1-3 libfontconfig1 libvulkan1 fonts-dejavu-core fonts-noto-core libpulse0 gnome-keyring dbus-x11 ffmpeg
 
       - uses: actions/cache/restore@v6
         id: kits
         with:
           path: ~/kits
-          key: kits-1-${{ matrix.system }}-${{ env.QT_VERSION }}-${{ hashFiles('tools/package/opencv.sh', 'tools/get_runtime.py') }}
+          key: kits-2-${{ matrix.system }}-${{ env.QT_VERSION }}-${{ hashFiles('tools/package/opencv.sh', 'tools/get_runtime.py') }}
 
       - name: Qt
         if: steps.kits.outputs.cache-hit != 'true'
         run: |
           python -m pip install --quiet "$AQT"
-          python -m aqt install-qt ${{ matrix.aqt_host }} desktop "$QT_VERSION" ${{ matrix.aqt_arch }} -O "$KITS/Qt"
+          python -m aqt install-qt ${{ matrix.aqt_host }} desktop "$QT_VERSION" ${{ matrix.aqt_arch }} -m qtmultimedia -O "$KITS/Qt"
           if [ "$RUNNER_OS" = Windows ]; then
             python -m aqt install-tool windows desktop tools_mingw1310 qt.tools.win64_mingw1310 -O "$KITS/Qt"
           fi
@@ -148,6 +148,12 @@ jobs:
           path: ~/kits
           key: ${{ steps.kits.outputs.cache-primary-key }}
 
+      # The sound of Qt brings FFmpeg along, under the names of the one that OpenCV has here,
+      # and there can only be one: ours, which is under the LGPL and asks nothing of the system.
+      - name: One FFmpeg
+        if: matrix.system == 'linux'
+        run: rm -f "$QT_DIR"/lib/libavcodec.so* "$QT_DIR"/lib/libavformat.so* "$QT_DIR"/lib/libavutil.so* "$QT_DIR"/lib/libswresample.so* "$QT_DIR"/lib/libswscale.so*
+
       # Those that the program downloads only when they are asked for.
       - uses: actions/cache@v6
         with:
@@ -155,7 +161,7 @@ jobs:
           key: test-models-1-${{ hashFiles('resources/ai/models.json') }}
           enableCrossOsArchive: true
       - name: Models that are not built in, for the tests
-        run: python tools/bundle_models.py --out test-models --fetch dfine-s sam2.1-tiny-encoder sam2.1-tiny-decoder grounding-dino-tiny-int8 edgetam-video
+        run: python tools/bundle_models.py --out test-models --fetch dfine-s sam2.1-tiny-encoder sam2.1-tiny-decoder grounding-dino-tiny-int8 edgetam-video owlv2-base-int8 rfdetr-nano
 
       - name: Tests
         run: |
@@ -169,12 +175,24 @@ jobs:
           fi
           # All mistakes at once, not only the first.
           export MAKEFLAGS=-k
+          # Our scores of detectors are compared with those of COCO's program.
+          python -m pip install --quiet pycocotools
           bash tests/run_all.sh
+      # Keys of AI services lie in the desktop's password store, which a computer without a
+      # screen does not have: one is started for this.
+      - name: Keys in a password store
+        if: matrix.system == 'linux'
+        run: |
+          export LD_LIBRARY_PATH="$QT_DIR/lib:$OPENCV_DIR/lib:$ONNXRUNTIME_DIR/lib" QT_QPA_PLATFORM=offscreen PICANNOTATE_TEST_KEYRING=1
+          program="$(find "$PWD/build" -name test_drafts -type f | head -1)"
+          dbus-run-session -- bash -c "echo -n secret | gnome-keyring-daemon --unlock --components=secrets > /dev/null; sleep 1; '$program' keys"
+
       - name: What the failed tests said
         if: failure()
         run: |
+          set +e +o pipefail
           for log in build/tests/logs/*.log; do
-            if grep -qE '^FAIL|^exit [1-9]|error:' "$log"; then echo "== $log"; grep -E '^FAIL|error:|undefined' "$log" | head -40; tail -15 "$log"; fi
+            if grep -qE '^FAIL|^exit [1-9]|error:' "$log"; then echo "== $log"; grep -E '^FAIL|error:|undefined' "$log" | head -40; echo "-- the end of it:"; tail -300 "$log" | cut -c1-300; fi
           done
 
       - name: Programs that make Linux packages

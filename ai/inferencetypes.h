@@ -3,6 +3,7 @@
 
 #include <QPointF>
 #include <QRectF>
+#include <QSizeF>
 #include <QString>
 #include <QVector>
 
@@ -34,6 +35,17 @@ struct Detection
 
     // Outline for a segmentation result; empty for a plain box.
     QVector<QPointF> polygon;
+
+    // A turned box: `box` is the straight one around it, `turned` the box before it is
+    // turned about its middle by `rotation` degrees, clockwise.
+    QRectF turned;
+    double rotation = 0.0;
+    void setTurned(const QPointF &middle, const QSizeF &size, double degrees);
+    bool isTurned() const { return !turned.isEmpty(); }
+
+    // The points of a skeleton in the order of its class, and how sure each is.
+    QVector<QPointF> keypoints;
+    QVector<float> keypointScores;
 
     bool hasPolygon() const { return polygon.size() >= 3; }
 };

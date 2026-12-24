@@ -27,7 +27,7 @@ const QSet<QString> &imageExtensions()
 
 const QSet<QString> &labelExtensions()
 {
-    static const QSet<QString> set{"json", "xml", "txt", "yaml", "yml", "names", "labels", "csv"};
+    static const QSet<QString> set{"json", "xml", "txt", "yaml", "yml", "names", "labels", "csv", "ndjson", "tfrecord", "tfrecords", "record"};
     return set;
 }
 

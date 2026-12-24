@@ -133,6 +133,8 @@ void registerMainWindowActions(ActionRegistry *r, Ui::PicAnnotate *ui, const Cod
     r->add(extra.compare, ai, {});
     r->add(ui->actionModel_Manager, ai, {});
 
+    for (const CodeActions::More &one : extra.more)
+        r->add(one.action, one.category, one.keys, one.icon);
     r->add(ui->actionAbout, tr("Help"), {});
 
     r->applySaved();

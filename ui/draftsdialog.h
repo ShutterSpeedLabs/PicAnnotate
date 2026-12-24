@@ -5,7 +5,7 @@
 
 #include <QDialog>
 
-class ChatServer;
+class ServerChooser;
 class Project;
 class QCheckBox;
 class QComboBox;
@@ -47,15 +47,12 @@ private:
     void restoreChoices();
     void saveChoices() const;
     void updateEnabled();
-    void updateModels();
     void start();
     void showProgress();
     void showFinished();
 
     Project *m_project;
     DraftWriter *m_writer;
-    ChatServer *m_server;
-    bool m_askedForModels = false;
 
     QCheckBox *m_captions;
     QCheckBox *m_questions;
@@ -71,11 +68,8 @@ private:
     QCheckBox *m_useLabels;
 
     QWidget *m_serverBox;
-    QLineEdit *m_url;
-    QPushButton *m_connect;
-    QComboBox *m_model;
+    ServerChooser *m_chooser;
     QSpinBox *m_atOnce;
-    QLabel *m_serverState;
 
     QRadioButton *m_thisImage;
     QRadioButton *m_allImages;

@@ -4,6 +4,7 @@
 #include <QDialog>
 
 #include "../io/datasetformat.h"
+#include "../io/datasetrecipe.h"
 
 class QCheckBox;
 class QComboBox;
@@ -24,6 +25,9 @@ public:
 
     const IDatasetFormat *selectedFormat() const;
     ExportOptions options() const;
+
+    // What is changed on the way out, see DatasetRecipe.
+    DatasetRecipe recipe() const;
 
     // Whether PaliGemma's mask encoder is set up; without it the dialog says
     // that segmentation samples will be skipped.
@@ -67,6 +71,11 @@ private:
     bool m_splitChosen = false;   // by the user, or by an earlier export
     quint32 m_splitSeed = 0;      // for a new split: one not used before
     QPushButton *m_exportButton = nullptr;
+    const Project *m_project = nullptr;
+    DatasetRecipe m_recipe;
+    QCheckBox *m_changeCheck;
+    QPushButton *m_changeButton;
+    QLabel *m_changeLabel;
 
     // ---- PaliGemma / Gemma 4 ----------------------------------------------------
     bool isVlmFormat() const;

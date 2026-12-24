@@ -70,6 +70,9 @@ struct ExportOptions
     double testSplit = 0.0;
     quint32 splitSeed = 0;
     bool newSplit = false;
+    // A split that is made anew holds out each class in the same share, as well as videos
+    // that stay together allow it.
+    bool keepClassShares = true;
     bool hasSplits() const { return valSplit > 0.0 || testSplit > 0.0; }
 
     // Only every so-manieth frame of the source, 1 for all: neighbouring frames of a
@@ -181,6 +184,8 @@ struct IoReport
 // importer never has to know how sources are opened.
 struct ImportedDataset
 {
+    // It comes from projects of one's own: images stay done, checked and left out.
+    bool keepReview = false;
     QString imageDirectory;
     // Relative to imageDirectory, in the dataset's order. A plain file name
     // unless the images are spread over subfolders ("train/a.jpg").

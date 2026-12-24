@@ -5,12 +5,14 @@
 
 #include <QWidget>
 
+class FieldsPanel;
 class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
 class QPushButton;
+class QStringListModel;
 
 // The "Image Classes" dock: the classes of the image as a whole, such as "night"
 // or "cat", ticked for the current image, and the list of those classes itself.
@@ -26,18 +28,24 @@ public:
     // The project's classes, and those of the image shown. `available` false when
     // nothing is open.
     void setContents(bool available, const ImageClassSet &classes, const QVector<int> &chosen);
+    // The tags and fields of the image shown; `known` are the tags used in this project.
+    void setSorting(const FrameAnnotations &frame, const QStringList &known);
 
 signals:
     void classToggled(int classId);
     // Another list of classes. `removed` is the class taken off, or -1; images
     // that have it lose it.
     void classesEdited(const ImageClassSet &classes, int removed, const QString &undoText);
+    void tagsEdited(const QStringList &tags);
+    // An invalid value takes the field's value away.
+    void fieldEdited(const QString &field, const QVariant &value);
 
 private:
     void addClass();
     void renameClass();
     void removeClass();
     void recolorClass();
+    void editFields();
     int selectedClass() const;
 
     ImageClassSet m_classes;
@@ -51,6 +59,10 @@ private:
     QPushButton *m_remove;
     QCheckBox *m_onlyOne;
     QLabel *m_hint;
+    QLineEdit *m_tags;
+    QStringListModel *m_knownTags;
+    FieldsPanel *m_fields;
+    QPushButton *m_editFields;
 };
 
 #endif // IMAGECLASSPANEL_H

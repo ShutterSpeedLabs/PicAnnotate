@@ -31,11 +31,13 @@
 #include "ui/importdatasetdialog.h"
 #include "ui/imageclasspanel.h"
 #include "ui/draftsdialog.h"
+#include "ui/serverchooser.h"
 #include "ui/mediapanel.h"
 #include "ui/trainwindow.h"
 #include "ui/comparedialog.h"
 #include "ui/classeditdialog.h"
 #include "ui/fieldspanel.h"
+#include "ui/fieldtable.h"
 #include "ui/findtracksdialog.h"
 #include "ui/outlinedialog.h"
 #include "ui/reviewbar.h"
@@ -1020,9 +1022,20 @@ static void testClickThroughFindings(PicAnnotate &w, const QString &tempDir)
 #include "curate.inc"
 #include "paint.inc"
 #include "follow.inc"
+#include "explore.inc"
+#include "arrange.inc"
+#include "scores.inc"
+#include "versions.inc"
+#include "screens.inc"
+#include "sound.inc"
+#include "../crashtrace.h"
 
 int main(int argc, char **argv)
 {
+    watchForCrashes();
+    // A debugger with a Python of its own leaves these behind, and other Pythons do not start then.
+    qunsetenv("PYTHONHOME");
+    qunsetenv("PYTHONPATH");
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     QTemporaryDir settingsDir;
     QSettings::setDefaultFormat(QSettings::IniFormat);
@@ -1085,6 +1098,56 @@ int main(int argc, char **argv)
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
     }
+    if (app.arguments().contains(QStringLiteral("scores"))) {
+        testScoresPage(w, data.path());
+        testOtherLabels(w, data.path());
+        testAlikeWindow(w, data.path());
+        testDetectorWindow(w, data.path());
+        testAgentScores(w, data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (app.arguments().contains(QStringLiteral("sound"))) {
+        testSamples(data.path());
+        testSoundFiles(data.path());
+        testSpeech(data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (app.arguments().contains(QStringLiteral("screens"))) {
+        testScreens(w, data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (app.arguments().contains(QStringLiteral("versions"))) {
+        testHistoryAndVersions(w, data.path());
+        testAgentVersions(w, data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (app.arguments().contains(QStringLiteral("arrange"))) {
+        testArranging(w, data.path());
+        testTrackEdits(w, data.path());
+        testPaintTools(w, data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (app.arguments().contains(QStringLiteral("explore"))) {
+        const bool all = app.arguments().size() < 3;
+        const auto wanted = [&](const char *part) { return all || app.arguments().contains(QLatin1String(part)); };
+        if (wanted("grid"))
+            testExplorer(w, data.path());
+        if (wanted("quality"))
+            testQualityWindow(w, data.path());
+        if (wanted("ai"))
+            testAiQuality(w, data.path());
+        if (wanted("agent"))
+            testAgentExplore(w, data.path());
+        if (wanted("fields"))
+            testFields(w, data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
     testWelcomeAndBranding(w);
     CHECK(openFolder(w, data.path() + "/frames"));
     testWelcomeHidesOnOpen(w);
@@ -1121,6 +1184,17 @@ int main(int argc, char **argv)
     testPaintTools(w, data.path());
     testFollowWindow(w, data.path());
     testAgentCurate(w, data.path());
+    testExplorer(w, data.path());
+    testQualityWindow(w, data.path());
+    testAiQuality(w, data.path());
+    testAgentExplore(w, data.path());
+    testArranging(w, data.path());
+    testTrackEdits(w, data.path());
+    testScoresPage(w, data.path());
+    testOtherLabels(w, data.path());
+    testAlikeWindow(w, data.path());
+    testDetectorWindow(w, data.path());
+    testAgentScores(w, data.path());
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

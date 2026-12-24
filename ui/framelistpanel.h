@@ -21,7 +21,7 @@ class FrameListModel : public QAbstractListModel
     Q_OBJECT
 public:
     enum Role { StatusRole = Qt::UserRole + 1, ShapeCountRole, PredictionsRole, BoxesCompleteRole,
-                ImageClassesRole };
+                ImageClassesRole, LeftOutRole };
 
     // Class ids of whole images, in frameHasClass() and the filter, start here:
     // they are numbered apart from those of shapes.
@@ -61,6 +61,7 @@ class FrameFilterProxy : public QSortFilterProxyModel
 public:
     enum class StatusFilter {
         All, NotStarted, InProgress, Done, HasPredictions, BoxesNotComplete, TextToReview, NotChecked, NeedsFix, Checked,
+        LeftOut,
         Listed   // those of setListed()
     };
 

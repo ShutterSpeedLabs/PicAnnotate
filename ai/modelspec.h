@@ -3,6 +3,9 @@
 
 #include "inferencetypes.h"
 
+#include "../core/keypointtemplate.h"
+
+#include <QMap>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -25,6 +28,7 @@ enum class ModelTask {
     TextFinder,     // image -> where its lines of text are
     TextReader,     // line of text -> its letters
     SamVideo,       // follows an outline through a video: a SAM with a memory
+    ExampleDetection,   // image + objects shown to it -> boxes around those like them
     Unknown
 };
 
@@ -53,6 +57,8 @@ struct LabelSet
     QString id;
     QString displayName;
     QStringList classNames;
+    // The points of the classes that have some, by the name of the class.
+    QMap<QString, KeypointTemplate> skeletons;
 
     bool isEmpty() const { return classNames.isEmpty(); }
 
@@ -96,6 +102,13 @@ struct ModelSpec
     // Id of the LabelSet the model's class indices refer to. Empty for models
     // that emit no classes (SAM, CLIP encoders).
     QString labelSetId;
+
+    // For models that give keypoints: how many each class has, by class index. And whether
+    // the outlines stand for turned boxes.
+    QVector<int> pointsOfClass;
+    bool turnedBoxes = false;
+    // For classes of images: whether one image can have several.
+    bool severalClasses = false;
 
     // Pairs an encoder with its decoder. SAM is two files that must come from
     // the same export, and mixing a MobileSAM encoder with a ViT-B decoder

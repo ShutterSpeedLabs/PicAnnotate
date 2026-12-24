@@ -94,7 +94,7 @@ void AnnotationController::clearFrame(int frameIndex)
 
     if (hasFrameShapes) {
         FrameAnnotations cleared;
-        cleared.setImageSize(m_project->annotationsAt(frameIndex).imageSize());
+        cleared.keepSortingOf(m_project->annotationsAt(frameIndex));
         setFrameAnnotations(frameIndex, cleared, QStringLiteral("Clear frame shapes"));
     }
 
@@ -168,7 +168,7 @@ void AnnotationController::clearAll()
         if (!m_project->annotationsAt(index).hasContent())
             continue;
         FrameAnnotations cleared;
-        cleared.setImageSize(m_project->annotationsAt(index).imageSize());
+        cleared.keepSortingOf(m_project->annotationsAt(index));
         setFrameAnnotations(index, cleared, QStringLiteral("Clear frame shapes"));
     }
     for (int trackId : trackIds)

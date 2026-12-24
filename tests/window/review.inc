@@ -9,6 +9,7 @@ static void testFields(PicAnnotate &w, const QString &tmp)
     std::printf("-- fields of a class\n");
     makeFolder(tmp + "/fields", 6);
     CHECK(openFolder(w, tmp + "/fields"));
+    w.project.setLabelSchema(LabelSchema());
     LabelSchema &schema = w.project.labelSchema();
 
     // The kinds of values.
@@ -29,19 +30,20 @@ static void testFields(PicAnnotate &w, const QString &tmp)
     CHECK(dialog.fields().isEmpty() && dialog.m_okButton->isEnabled());
     dialog.findChild<QPushButton *>("addField")->click();
     CHECK(!dialog.m_okButton->isEnabled());   // a field without a name
-    dialog.m_fields->item(0, 0)->setText("colour");
+    dialog.m_fields->m_table->item(0, 0)->setText("colour");
     CHECK(!dialog.m_okButton->isEnabled() && dialog.m_okButton->toolTip().contains("choices"));
-    dialog.m_fields->item(0, 2)->setText("red, blue,, Red");
+    dialog.m_fields->m_table->item(0, 2)->setText("red, blue,, Red");
     CHECK(dialog.m_okButton->isEnabled() && dialog.fields() == QVector<ClassField>{colour});
-    dialog.addFieldRow(ClassField{"Colour", ClassField::Kind::YesNo, {}, false}, false);
+    dialog.m_fields->addRow(ClassField{"Colour", ClassField::Kind::YesNo, {}, false, {}}, false);
+    emit dialog.m_fields->changed();
     dialog.updateOkEnabled();
     CHECK(!dialog.m_okButton->isEnabled());   // twice
-    dialog.m_fields->item(1, 0)->setText("confidence");
+    dialog.m_fields->m_table->item(1, 0)->setText("confidence");
     CHECK(!dialog.m_okButton->isEnabled());   // taken
     const QVector<ClassField> all{colour, damaged, wheels, plate, braking};
     dialog.setFields(all);
     CHECK(dialog.fields() == all && dialog.m_okButton->isEnabled());
-    CHECK(!(dialog.m_fields->item(0, 0)->flags() & Qt::ItemIsEditable));
+    CHECK(!(dialog.m_fields->m_table->item(0, 0)->flags() & Qt::ItemIsEditable));
 
     const int car = schema.addClass("car", Qt::red), person = schema.addClass("person", Qt::blue);
     schema.setClassFields(car, all);

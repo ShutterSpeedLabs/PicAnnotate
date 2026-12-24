@@ -9,6 +9,7 @@
 #include "../core/annotationcontroller.h"
 #include "../io/datasetbuilder.h"
 #include "../io/datasetimporter.h"
+#include "../io/datasetrecipe.h"
 #include "../io/formatregistry.h"
 #include "../io/vlmformat.h"
 #include "../picannotate.h"
@@ -31,7 +32,7 @@ using namespace McpSchema;
 
 namespace {
 
-const QStringList kShapeTypes{"box", "polygon", "polyline", "keypoint", "skeleton"};
+const QStringList kShapeTypes{"box", "polygon", "polyline", "keypoint", "skeleton", "ellipse"};
 
 ShapeTypeFlags flagsFrom(const QJsonArray &names)
 {
@@ -445,6 +446,23 @@ void McpTools::addProjectTools()
                                      "matters with parts.", 1, 4096)}, partsProp,
                 {"clip_frames_per_second", num("How many frames of a video clip the model gets (default 2).", 0.1, 30)},
                 {"clip_most_frames", whole("And at most so many of one clip (default 32).", 2, 256)},
+                {"changes", object({{"rename", QJsonObject{{"type", "object"}, {"description", "Classes to write under another name; two with the same name are joined."},
+                                                           {"additionalProperties", QJsonObject{{"type", "string"}}}}},
+                                    {"leave_out", list("Classes that are not written.", str("Class name"))},
+                                    {"fit", str("How images get their size (default keep).", {"keep", "stretch", "pad", "inside", "crop"})},
+                                    {"width", whole("In pixels.", 16, 16384)}, {"height", whole("In pixels.", 16, 16384)},
+                                    {"columns", whole("Cut each image into so many parts across.", 1, 20)}, {"rows", whole("And down.", 1, 20)},
+                                    {"overlap", num("Share of a part that its neighbour has too (default 0.1).", 0, 0.8)},
+                                    {"empty_parts", yes("Also parts without objects.")}, {"grey", yes("Images in grey.")},
+                                    {"even_contrast", yes("Bring out what is in dark and flat images.")},
+                                    {"copies", whole("Changed copies of each training image.", 0, 50)}, {"mirror", yes("Copies may be mirrored (default true).")},
+                                    {"upside_down", yes("Copies may be upside down.")}, {"quarter_turns", yes("Copies may be turned by 90, 180 or 270 degrees.")},
+                                    {"turn", num("Copies are turned up to so many degrees.", 0, 180)}, {"shear", num("In degrees.", 0, 45)},
+                                    {"crop", num("Up to this share of the sides is cut off.", 0, 0.9)}, {"brightness", num("0 to 1", 0, 1)}, {"contrast", num("0 to 1", 0, 1)},
+                                    {"colour", num("0 to 1; not for infrared", 0, 1)}, {"blur", num("In pixels", 0, 20)}, {"noise", num("0 to 1", 0, 1)},
+                                    {"holes", whole("Grey patches", 0, 50)}, {"mosaic", num("Share of copies put together from four images", 0, 1)},
+                                    {"least_visible", num("Objects of which less is left on an image are not labelled there (default 0.3).", 0, 1)}, {"seed", whole("Another number, other copies.", 0)}},
+                                   {}, "Changes on the way out: classes, size, parts, and further training images. The project stays as it is.")},
                 wait()}, {"format", "output_folder"}),
         NeedBoth, false, true, Handler([this](const QJsonObject &args, const McpDone &done) {
             QString error;
@@ -517,6 +535,7 @@ void McpTools::addProjectTools()
                 return;
             }
             options->replacePreviousExport = !leftovers.isEmpty();
+            const DatasetRecipe recipe = args.contains("changes") ? DatasetRecipe::fromJson(args.value("changes").toObject()) : DatasetRecipe();
 
             // The export reads the project on a thread; the window shows its
             // progress and takes no edits meanwhile, as for the user's own.
@@ -526,7 +545,7 @@ void McpTools::addProjectTools()
             const auto job = startJob("export", w->project.frameCount());
             answerWhenDone(job, waitSeconds(args), done);
             job->cancel = [job] { job->cancelled = true; };
-            QTimer::singleShot(0, this, [this, job, format, options] {
+            QTimer::singleShot(0, this, [this, job, format, options, recipe] {
                 IoReport report;
                 const DraftWriter::Hold hold(w->draftWriter);
                 ProgressRunner::run(w, tr("Export %1").arg(format->displayName()),
@@ -537,7 +556,8 @@ void McpTools::addProjectTools()
                                             job->total = total;
                                             return progress(n, total) && !job->cancelled;
                                         };
-                                        report = format->exportDataset(w->project, *options);
+                                        report = recipe.isEmpty() ? format->exportDataset(w->project, *options)
+                                                                  : DatasetTransform::exportWith(*format, w->project, *options, recipe);
                                     });
                 w->keepDatasetSplit(report);
                 QJsonObject out = reportJson(report);

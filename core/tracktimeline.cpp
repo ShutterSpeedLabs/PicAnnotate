@@ -24,7 +24,7 @@ AnnoShape interpolateShape(const AnnoShape &from, const AnnoShape &to, double t)
 {
     AnnoShape result = from;
 
-    if (from.type() == ShapeType::Rect && to.type() == ShapeType::Rect) {
+    if (from.isBoxLike() && to.isBoxLike()) {
         const QRectF a = from.rect();
         const QRectF b = to.rect();
         result.setRect(QRectF(lerpPoint(a.topLeft(), b.topLeft(), t),
@@ -51,6 +51,12 @@ AnnoShape interpolateShape(const AnnoShape &from, const AnnoShape &to, double t)
     const QVector<int> visibility = from.visibilityFlags();
     result.setPoints(points);
     result.setVisibilityFlags(visibility);
+    if (from.isCurved() || to.isCurved()) {
+        QVector<QPointF> curve;
+        for (int i = 0; i < 2 * points.size(); ++i)
+            curve.append(lerpPoint(from.curve().value(i), to.curve().value(i), t));
+        result.setCurve(curve);
+    }
     return result;
 }
 

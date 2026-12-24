@@ -5,11 +5,14 @@
 
 #include "../core/prediction.h"
 #include "../core/annoshape.h"
+#include "../io/edgepath.h"
 #include "../core/appsettings.h"
 #include "../core/labelschema.h"
 
 #include <QImage>
 #include <QSet>
+
+#include <optional>
 
 class QGraphicsItem;
 class QGraphicsPixmapItem;
@@ -40,7 +43,12 @@ public:
         Ellipse,
         Brush,
         Eraser,
-        Wand
+        Wand,
+
+        // A polygon whose line follows the edges in the image from click to click.
+        Scissors,
+        // A line across an object, to make two of it.
+        CutLine
     };
 
     explicit AnnotationGraphicsView(QWidget *parent = nullptr);
@@ -81,6 +89,23 @@ public:
 
     // Current scale: 1.0 is 100%.
     double zoomFactor() const;
+
+    // Turns the view, clockwise; the image and its labels stay as they are.
+    void setViewRotation(double degrees);
+    double viewRotation() const { return m_viewRotation; }
+
+    // New outlines take over the line of the neighbours they come close to.
+    void setSnapping(bool on) { m_snapping = on; }
+    bool isSnapping() const { return m_snapping; }
+
+    // Links between shapes, as arrows with their names. By index in the shapes.
+    struct LinkLine
+    {
+        int from = -1;
+        int to = -1;
+        QString name;
+    };
+    void setLinks(const QVector<LinkLine> &links);
 
     // What the plain wheel does; Ctrl+wheel always zooms.
     void setWheelAction(AppSettings::WheelAction action) { m_wheelAction = action; }
@@ -148,6 +173,8 @@ public:
     QVector<int> selectedShapeIndices() const;
     void selectShapes(const QVector<int> &shapeIndices);
     void selectAllShapes();
+    // Goes there, and near enough to see a small one.
+    void ensureShapeVisible(int shapeIndex);
 
     // Removes the vertex last clicked on the selected polygon, if there is one
     // that can go. Delete tries this before deleting whole shapes.
@@ -164,6 +191,11 @@ signals:
     void shapeRotationChanged(int shapeIndex, double degrees);
     void multiPointShapeGeometryChanged(int shapeIndex, const QVector<QPointF> &points);
     void shapeVisibilityChanged(int shapeIndex, const QVector<int> &visibility);
+    void ellipseDrawn(const QRectF &imageRect);
+    // A polygon or polyline with curves in it, see AnnoShape::curve().
+    void curveDrawn(ShapeType type, const QVector<QPointF> &points, const QVector<QPointF> &curve);
+    void curveChanged(int shapeIndex, const QVector<QPointF> &points, const QVector<QPointF> &curve);
+    void cutLineDrawn(const QVector<QPointF> &line);
     // The canvas selection changed (click, rubber band, Ctrl+A ...).
     void selectionChanged(const QVector<int> &shapeIndices);
 
@@ -236,6 +268,19 @@ private:
 
     QRectF rubberBandRect(const QPointF &start, const QPointF &current) const;
     void updatePendingPathItem(const QPointF &cursorPos);
+    // Adds a point to the shape being drawn, with the way that leads to it.
+    void addPendingPoint(const QPointF &scenePos);
+    // The way from the last point to `scenePos`, which comes first: along an edge of the
+    // image, along a neighbour's outline, or straight. Without the last point itself.
+    QVector<QPointF> wayTo(const QPointF &scenePos);
+    // The nearest place on another shape's outline within a few pixels of the screen.
+    std::optional<QPointF> snapped(const QPointF &scenePos, int *shape) const;
+    bool drawsOutline() const
+    {
+        return m_drawMode == DrawMode::Polygon || m_drawMode == DrawMode::Polyline || m_drawMode == DrawMode::Scissors
+               || m_drawMode == DrawMode::CutLine;
+    }
+    void rebuildLinkItems();
     void finishPendingShape();
     void cancelPendingShape();
     void clearShapeItems();
@@ -319,6 +364,16 @@ private:
     QPointF m_rubberBandStart;
 
     QVector<QPointF> m_pendingPoints;
+    QVector<int> m_pendingSteps;             // how many points there were before each click
+    QVector<QPointF> m_pendingCurve;         // two per point, when some point was pulled
+    bool m_pullingPoint = false;             // the button is down on a new point
+    int m_pendingSnap = -1;                  // the shape on whose outline the last point lies
+    EdgePath m_edges;
+    bool m_edgesReady = false;               // m_edges knows this image
+    bool m_snapping = false;
+    double m_viewRotation = 0.0;
+    QVector<LinkLine> m_links;
+    QVector<QGraphicsItem *> m_linkItems;
     QGraphicsPathItem *m_pendingPathItem = nullptr;
     // Ring on a polygon's first point: clicking it closes the polygon.
     QGraphicsEllipseItem *m_pendingStartMarker = nullptr;

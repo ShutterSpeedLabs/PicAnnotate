@@ -1,5 +1,7 @@
 #include "predictioncontroller.h"
 
+#include "modelmanager.h"
+
 #include "predictionstore.h"
 
 #include "../core/annotationcontroller.h"
@@ -34,6 +36,39 @@ int PredictionController::resolveLabelId(const QString &modelClassName)
     return id;
 }
 
+AnnoShape PredictionController::shapeOf(const Prediction &prediction, int labelId)
+{
+    Prediction wanted = prediction;
+    if (!m_options.preferPolygons && prediction.hasPolygon()) {
+        wanted.type = ShapeType::Rect;
+        wanted.points = {prediction.box.topLeft(), prediction.box.bottomRight()};
+    }
+    if (prediction.isSkeleton()) {
+        // The class needs as many points as the model gives, with their names.
+        LabelSchema &schema = m_project->labelSchema();
+        const LabelClass *label = schema.findClass(labelId);
+        if (label && schema.templateForClass(labelId).pointCount() != prediction.points.size()) {
+            KeypointTemplate skeleton;
+            const ModelRegistry &registry = ModelManager::instance().registry();
+            if (const ModelSpec *model = registry.model(prediction.modelId)) {
+                if (const LabelSet *names = registry.labelSet(model->labelSetId))
+                    skeleton = names->skeletons.value(prediction.modelClassName);
+            }
+            if (skeleton.pointCount() != prediction.points.size()) {
+                QStringList numbers;
+                for (int i = 0; i < prediction.points.size(); ++i)
+                    numbers << QString::number(i + 1);
+                skeleton = KeypointTemplate::fromNames(QString(), label->name, numbers);
+            }
+            skeleton.id = QStringLiteral("%1-%2").arg(label->name.toLower().simplified().replace(QLatin1Char(' '), QLatin1Char('-'))).arg(prediction.points.size());
+            schema.addKeypointTemplate(skeleton);
+            schema.setClassKeypointTemplate(labelId, skeleton.id);
+            m_annotations->notifyLabelSchemaChanged();
+        }
+    }
+    return wanted.toShape(labelId);
+}
+
 bool PredictionController::acceptOne(int frame, const QString &id)
 {
     const Prediction *found = m_store->prediction(frame, id);
@@ -50,11 +85,7 @@ bool PredictionController::acceptOne(int frame, const QString &id)
     if (labelId < 0)
         return false;
 
-    Prediction toAccept = prediction;
-    if (!m_options.preferPolygons)
-        toAccept.type = ShapeType::Rect;
-
-    m_annotations->addShape(frame, toAccept.toShape(labelId));
+    m_annotations->addShape(frame, shapeOf(prediction, labelId));
     m_store->remove(frame, id);
 
     emit accepted(1, 0);
@@ -73,11 +104,7 @@ int PredictionController::acceptFrameInternal(int frame)
         if (labelId < 0)
             continue;
 
-        Prediction toAccept = prediction;
-        if (!m_options.preferPolygons)
-            toAccept.type = ShapeType::Rect;
-
-        m_annotations->addShape(frame, toAccept.toShape(labelId));
+        m_annotations->addShape(frame, shapeOf(prediction, labelId));
         m_store->remove(frame, prediction.id);
         ++taken;
     }

@@ -4,6 +4,7 @@
 #include "rectshapeitem.h"
 #include "theme.h"
 
+#include "../core/shapeedits.h"
 #include "../io/maskpaint.h"
 
 #include <QAbstractSpinBox>
@@ -19,6 +20,7 @@
 #include <QGraphicsSimpleTextItem>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QLineF>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -135,6 +137,7 @@ QImage adjustedImage(const QImage &source, double brightness, double contrast, d
 void AnnotationGraphicsView::setImage(const QImage &image)
 {
     m_image = image;
+    m_edgesReady = false;
     applyImageAdjustment();
     m_scene->setSceneRect(image.rect());
     fitImageInView();
@@ -238,7 +241,27 @@ void AnnotationGraphicsView::resizeEvent(QResizeEvent *event)
 
 double AnnotationGraphicsView::zoomFactor() const
 {
-    return transform().m11();
+    // The first column has the length of the scale however the view is turned.
+    return std::hypot(transform().m11(), transform().m12());
+}
+
+void AnnotationGraphicsView::setViewRotation(double degrees)
+{
+    degrees = std::remainder(degrees, 360.0);
+    if (qFuzzyCompare(degrees + 1000.0, m_viewRotation + 1000.0))
+        return;
+    const QPointF centre = mapToScene(viewport()->rect().center());
+    const double zoom = zoomFactor();
+    m_viewRotation = degrees;
+    QTransform turned;
+    turned.rotate(degrees);
+    turned.scale(zoom, zoom);
+    setTransform(turned);
+    if (m_autoFit)
+        fitImageInView();
+    else
+        centerOn(centre);
+    emit zoomChanged(zoomFactor());
 }
 
 void AnnotationGraphicsView::zoomBy(double factor)
@@ -277,7 +300,7 @@ void AnnotationGraphicsView::zoomToActualSize()
 {
     m_autoFit = false;
     const QPointF centre = mapToScene(viewport()->rect().center());
-    setTransform(QTransform());
+    setTransform(QTransform().rotate(m_viewRotation));
     centerOn(centre);
     emit zoomChanged(1.0);
 }
@@ -434,8 +457,11 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
         const QColor color = colorFor(shape, schema);
 
         const bool interpolated = shape.source() == ShapeSource::Interpolated;
+        const bool partlyHidden = shape.attributes().value(QLatin1String(kOccludedAttribute)).toBool();
+        // Within half a step, so that none gets under the image or over what is being drawn.
+        const double height = std::clamp(shape.order(), -1000, 1000) / 2001.0;
 
-        if (shape.type() == ShapeType::Rect) {
+        if (shape.isBoxLike()) {
             RectShapeItem *item = shape.id().isEmpty() ? nullptr : oldRects.take(shape.id());
             if (item) {
                 item->setFillAlpha(m_fillAlpha);
@@ -449,6 +475,9 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
                 m_scene->addItem(item);
             }
             item->setShapeIndex(i);
+            item->setEllipse(shape.type() == ShapeType::Ellipse);
+            item->setPartlyHidden(partlyHidden);
+            item->setZValue(height);
             item->setBounds(editBounds());
             item->setLocked(shape.isLocked());
             item->setLabelVisible(m_showShapeLabels);
@@ -464,6 +493,8 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
         config.interpolated = interpolated;
         config.labelText = labelTextForShape(shape, schema);
         config.showLabel = m_showShapeLabels;
+        config.curve = shape.curve();
+        config.partlyHidden = partlyHidden;
         if (shape.type() == ShapeType::Skeleton) {
             // Edges and names come from the class's own template, so projects
             // with non-COCO skeletons draw correctly.
@@ -485,11 +516,13 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
             item->setShapeId(shape.id());
             connect(item, &MultiPointShapeItem::geometryChanged,
                     this, &AnnotationGraphicsView::multiPointShapeGeometryChanged);
+            connect(item, &MultiPointShapeItem::curveChanged, this, &AnnotationGraphicsView::curveChanged);
             connect(item, &MultiPointShapeItem::visibilityChanged,
                     this, &AnnotationGraphicsView::shapeVisibilityChanged);
             m_scene->addItem(item);
         }
         item->setShapeIndex(i);
+        item->setZValue(height);
         item->setLocked(shape.isLocked());
         item->setFillAlpha(m_fillAlpha);
         multis.append(item);
@@ -507,6 +540,57 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
     m_rectShapeItems = rects;
     m_multiPointShapeItems = multis;
     applyDisplayOptions();
+}
+
+void AnnotationGraphicsView::setLinks(const QVector<LinkLine> &links)
+{
+    m_links = links;
+    rebuildLinkItems();
+}
+
+void AnnotationGraphicsView::rebuildLinkItems()
+{
+    for (QGraphicsItem *item : std::as_const(m_linkItems)) {
+        m_scene->removeItem(item);
+        delete item;
+    }
+    m_linkItems.clear();
+    for (const LinkLine &link : std::as_const(m_links)) {
+        if (link.from < 0 || link.to < 0 || link.from >= m_lastShapes.size() || link.to >= m_lastShapes.size()
+            || !isShapeShown(link.from) || !isShapeShown(link.to))
+            continue;
+        const QPointF a = m_lastShapes.at(link.from).boundingRect().center();
+        const QPointF b = m_lastShapes.at(link.to).boundingRect().center();
+        const QPointF way = b - a;
+        const double length = std::hypot(way.x(), way.y());
+        if (length < 1.0)
+            continue;
+        QPainterPath path(a);
+        path.lineTo(b);
+        // The tip in the size of the image: it only has to say which way.
+        const QPointF along = way / length;
+        const QPointF across(-along.y(), along.x());
+        const double tip = std::min(length / 4.0, std::max(6.0, m_image.width() / 90.0));
+        path.moveTo(b - along * tip + across * tip * 0.5);
+        path.lineTo(b);
+        path.lineTo(b - along * tip - across * tip * 0.5);
+        auto *arrow = new QGraphicsPathItem(path);
+        QPen pen(QColor(255, 255, 255, 220), 1.8);
+        pen.setCosmetic(true);
+        arrow->setPen(pen);
+        arrow->setZValue(0.8);
+        arrow->setAcceptedMouseButtons(Qt::NoButton);
+        m_scene->addItem(arrow);
+        m_linkItems.append(arrow);
+        auto *text = new QGraphicsSimpleTextItem(link.name);
+        text->setBrush(Qt::white);
+        text->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
+        text->setPos((a + b) / 2.0);
+        text->setZValue(0.9);
+        text->setAcceptedMouseButtons(Qt::NoButton);
+        m_scene->addItem(text);
+        m_linkItems.append(text);
+    }
 }
 
 QString AnnotationGraphicsView::labelTextForShape(const AnnoShape &shape,
@@ -559,6 +643,7 @@ void AnnotationGraphicsView::applyDisplayOptions()
             item->setSelected(false);
         item->setVisible(visible);
     }
+    rebuildLinkItems();
 }
 
 void AnnotationGraphicsView::clearPredictionItems()
@@ -614,6 +699,25 @@ void AnnotationGraphicsView::rebuildPredictionItems()
             for (int i = 1; i < prediction.points.size(); ++i)
                 path.lineTo(prediction.points.at(i));
             path.closeSubpath();
+        } else if (prediction.isSkeleton()) {
+            const KeypointTemplate skeleton = label ? m_schema.templateForClass(label->id) : KeypointTemplate();
+            const auto there = [&prediction](int i) { return prediction.visibility.value(i, 2) != int(PointVisibility::NotLabeled); };
+            if (skeleton.pointCount() == prediction.points.size()) {
+                for (const auto &[from, to] : skeleton.edges) {
+                    if (from >= 0 && to >= 0 && from < prediction.points.size() && to < prediction.points.size() && there(from) && there(to)) {
+                        path.moveTo(prediction.points.at(from));
+                        path.lineTo(prediction.points.at(to));
+                    }
+                }
+            }
+            const double size = std::max(2.0, std::max(prediction.box.width(), prediction.box.height()) / 60.0);
+            for (int i = 0; i < prediction.points.size(); ++i) {
+                if (there(i))
+                    path.addEllipse(prediction.points.at(i), size, size);
+            }
+        } else if (const QVector<QPointF> corners = prediction.turnedCorners(); corners.size() == 4) {
+            path.addPolygon(QPolygonF(corners));
+            path.closeSubpath();
         } else {
             path.addRect(prediction.box);
         }
@@ -627,10 +731,11 @@ void AnnotationGraphicsView::rebuildPredictionItems()
 
         auto *pathItem = new QGraphicsPathItem(path);
         pathItem->setPen(pen);
-        pathItem->setBrush(fill);
+        if (!prediction.isSkeleton())   // its lines enclose nothing
+            pathItem->setBrush(fill);
         // Below annotations, and transparent to the mouse so drawing a new shape
         // over a prediction still works.
-        pathItem->setZValue(-0.5);
+        pathItem->setZValue(-0.8);
         pathItem->setAcceptedMouseButtons(Qt::NoButton);
         m_scene->addItem(pathItem);
         m_predictionItems.append(pathItem);
@@ -645,7 +750,7 @@ void AnnotationGraphicsView::rebuildPredictionItems()
         // otherwise it shrinks into an unreadable smear on a 4K frame.
         text->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
         text->setPos(prediction.box.topLeft() - QPointF(0, 2));
-        text->setZValue(-0.4);
+        text->setZValue(-0.7);
         text->setAcceptedMouseButtons(Qt::NoButton);
         m_scene->addItem(text);
         m_predictionItems.append(text);
@@ -1031,25 +1136,33 @@ void AnnotationGraphicsView::mousePressEvent(QMouseEvent *event)
             m_scene->addItem(m_rubberBand);
             return;
         case DrawMode::Polygon:
-        case DrawMode::Polyline: {
+        case DrawMode::Polyline:
+        case DrawMode::Scissors:
+        case DrawMode::CutLine: {
             // Clicking the first point again closes a polygon, the way most
             // editors do; Enter and double-click still work too.
-            if (m_drawMode == DrawMode::Polygon && m_pendingPoints.size() >= 3) {
+            if ((m_drawMode == DrawMode::Polygon || m_drawMode == DrawMode::Scissors) && m_pendingPoints.size() >= 3) {
                 const QPointF first = mapFromScene(m_pendingPoints.first());
                 if (std::hypot(first.x() - event->pos().x(), first.y() - event->pos().y()) <= 8.0) {
+                    if (m_drawMode == DrawMode::Scissors) {
+                        // The last piece follows the edge as well; its end is the first point.
+                        m_pendingPoints += wayTo(m_pendingPoints.first());
+                        m_pendingPoints.removeLast();
+                    }
                     finishPendingShape();
                     return;
                 }
             }
-            const QPointF point = clampToImage(mapToScene(event->pos()));
-            m_pendingPoints.append(point);
+            addPendingPoint(clampToImage(mapToScene(event->pos())));
+            const QPointF point = m_pendingPoints.last();
+            m_pullingPoint = m_drawMode == DrawMode::Polygon || m_drawMode == DrawMode::Polyline;
             if (!m_pendingStartMarker) {
                 m_pendingStartMarker = new QGraphicsEllipseItem(-5, -5, 10, 10);
                 m_pendingStartMarker->setPen(QPen(Qt::yellow, 1.5));
                 m_pendingStartMarker->setBrush(Qt::NoBrush);
                 m_pendingStartMarker->setFlag(QGraphicsItem::ItemIgnoresTransformations, true);
                 m_pendingStartMarker->setAcceptedMouseButtons(Qt::NoButton);
-                m_pendingStartMarker->setPos(point);
+                m_pendingStartMarker->setPos(m_pendingPoints.first());
                 m_scene->addItem(m_pendingStartMarker);
             }
             updatePendingPathItem(point);
@@ -1118,7 +1231,17 @@ void AnnotationGraphicsView::mouseMoveEvent(QMouseEvent *event)
         return;
     }
     if (!m_pendingPoints.isEmpty()) {
-        updatePendingPathItem(clampToImage(mapToScene(event->pos())));
+        const QPointF pos = clampToImage(mapToScene(event->pos()));
+        if (m_pullingPoint) {
+            // Pulled while the button is down, the point gets a curve through it.
+            const QPointF pull = pos - m_pendingPoints.last();
+            if (std::hypot(pull.x(), pull.y()) * zoomFactor() > 5.0 || !m_pendingCurve.isEmpty()) {
+                m_pendingCurve.resize(2 * m_pendingPoints.size());
+                m_pendingCurve[m_pendingCurve.size() - 1] = pull;
+                m_pendingCurve[m_pendingCurve.size() - 2] = -pull;
+            }
+        }
+        updatePendingPathItem(pos);
         return;
     }
     // While a drawing tool is active a click draws, so shapes must not offer
@@ -1153,6 +1276,11 @@ void AnnotationGraphicsView::mouseReleaseEvent(QMouseEvent *event)
         event->accept();
         return;
     }
+    if (m_pullingPoint && event->button() == Qt::LeftButton) {
+        m_pullingPoint = false;
+        event->accept();
+        return;
+    }
 
     if (m_rubberBand) {
         const QRectF finalRect = m_rubberBand->rect();
@@ -1163,7 +1291,7 @@ void AnnotationGraphicsView::mouseReleaseEvent(QMouseEvent *event)
 
         if (finalRect.width() > 3 && finalRect.height() > 3) {
             if (m_drawMode == DrawMode::Ellipse)
-                emit multiPointShapeDrawn(ShapeType::Polygon, MaskPaint::ellipse(finalRect));
+                emit ellipseDrawn(finalRect);
             else
                 emit rectDrawn(finalRect);
         }
@@ -1177,7 +1305,7 @@ void AnnotationGraphicsView::mouseDoubleClickEvent(QMouseEvent *event)
     // Two dabs one after another are two dabs.
     if (isPainting() && handlePaintPress(event))
         return;
-    if ((m_drawMode == DrawMode::Polygon || m_drawMode == DrawMode::Polyline) && !m_pendingPoints.isEmpty()) {
+    if (drawsOutline() && !m_pendingPoints.isEmpty()) {
         finishPendingShape();
         return;
     }
@@ -1203,20 +1331,122 @@ void AnnotationGraphicsView::updatePendingPathItem(const QPointF &cursorPos)
     }
 
     QPainterPath path(m_pendingPoints.first());
+    const auto bend = [this](int at) { return m_pendingCurve.value(at); };
     for (int i = 1; i < m_pendingPoints.size(); ++i)
-        path.lineTo(m_pendingPoints.at(i));
-    path.lineTo(cursorPos);
-
+        path.cubicTo(m_pendingPoints.at(i - 1) + bend(2 * i - 1), m_pendingPoints.at(i) + bend(2 * i), m_pendingPoints.at(i));
+    if (m_pullingPoint && !m_pendingCurve.isEmpty()) {
+        const QPointF at = m_pendingPoints.last();
+        path.moveTo(at + m_pendingCurve.at(m_pendingCurve.size() - 2));
+        path.lineTo(at + m_pendingCurve.last());
+    } else if (!m_pullingPoint) {
+        const QVector<QPointF> way = wayTo(cursorPos);
+        if (way.size() == 1) {
+            path.cubicTo(m_pendingPoints.last() + bend(2 * int(m_pendingPoints.size()) - 1), way.first(), way.first());
+        } else {
+            for (const QPointF &point : way)
+                path.lineTo(point);
+        }
+    }
     m_pendingPathItem->setPath(path);
+}
+
+std::optional<QPointF> AnnotationGraphicsView::snapped(const QPointF &scenePos, int *shape) const
+{
+    if (!m_snapping)
+        return std::nullopt;
+    double least = 9.0 / std::max(zoomFactor(), 1e-6);
+    std::optional<QPointF> place;
+    for (int i = 0; i < m_lastShapes.size(); ++i) {
+        const AnnoShape &one = m_lastShapes.at(i);
+        if (one.type() == ShapeType::Keypoint || one.type() == ShapeType::Skeleton || !isShapeShown(i))
+            continue;
+        const double reach = least;
+        if (!one.boundingRect().adjusted(-reach, -reach, reach, reach).contains(scenePos))
+            continue;
+        double away = 0.0;
+        const QPointF at = ShapeEdits::nearestOn(one.outline(), one.type() != ShapeType::Polyline, scenePos, &away);
+        if (away < least) {
+            least = away;
+            place = at;
+            *shape = i;
+        }
+    }
+    return place;
+}
+
+QVector<QPointF> AnnotationGraphicsView::wayTo(const QPointF &scenePos)
+{
+    if (m_pendingPoints.isEmpty())
+        return {scenePos};
+    if (m_drawMode == DrawMode::Scissors) {
+        if (!m_edgesReady) {
+            m_edges.setImage(m_displayedImage);
+            m_edgesReady = true;
+            m_edges.begin(m_pendingPoints.last());
+        } else if (!m_edges.hasBegun()) {
+            m_edges.begin(m_pendingPoints.last());
+        }
+        QVector<QPointF> way = m_edges.to(scenePos);
+        way.removeFirst();
+        return way;
+    }
+    int shape = -1;
+    const std::optional<QPointF> place = m_drawMode == DrawMode::CutLine ? std::nullopt : snapped(scenePos, &shape);
+    if (!place)
+        return {scenePos};
+    if (shape == m_pendingSnap && m_pendingSnap >= 0) {
+        // Both ends lie on the same neighbour: its line is taken over, so no gap stays.
+        const AnnoShape &neighbour = m_lastShapes.at(shape);
+        QVector<QPointF> way = ShapeEdits::along(neighbour.outline(), neighbour.type() != ShapeType::Polyline, m_pendingPoints.last(), *place);
+        way.removeFirst();
+        return way;
+    }
+    return {*place};
+}
+
+void AnnotationGraphicsView::addPendingPoint(const QPointF &scenePos)
+{
+    m_pendingSteps.append(int(m_pendingPoints.size()));
+    int shape = -1;
+    if (m_pendingPoints.isEmpty()) {
+        const std::optional<QPointF> place = drawsOutline() && m_drawMode != DrawMode::CutLine ? snapped(scenePos, &shape) : std::nullopt;
+        m_pendingPoints.append(place.value_or(scenePos));
+    } else {
+        m_pendingPoints += wayTo(scenePos);
+        if (m_drawMode != DrawMode::CutLine)
+            snapped(scenePos, &shape);
+    }
+    m_pendingSnap = shape;
+    if (!m_pendingCurve.isEmpty())
+        m_pendingCurve.resize(2 * m_pendingPoints.size());
+    if (m_drawMode == DrawMode::Scissors && m_edgesReady)
+        m_edges.begin(m_pendingPoints.last());
 }
 
 void AnnotationGraphicsView::finishPendingShape()
 {
-    if (m_pendingPoints.size() >= 2) {
-        const ShapeType type = m_drawMode == DrawMode::Polygon ? ShapeType::Polygon : ShapeType::Polyline;
-        emit multiPointShapeDrawn(type, m_pendingPoints);
+    // A double-click puts its point twice.
+    while (m_pendingPoints.size() > 2 && QLineF(m_pendingPoints.last(), m_pendingPoints.at(m_pendingPoints.size() - 2)).length() < 1e-6) {
+        m_pendingPoints.removeLast();
+        if (!m_pendingCurve.isEmpty())
+            m_pendingCurve.resize(2 * m_pendingPoints.size());
     }
+    // Emptied before anybody is told: what they do comes back here.
+    const QVector<QPointF> points = m_pendingPoints;
+    const QVector<QPointF> curve = m_pendingCurve;
+    const DrawMode mode = m_drawMode;
     cancelPendingShape();
+    if (points.size() < 2)
+        return;
+    if (mode == DrawMode::CutLine) {
+        emit cutLineDrawn(points);
+        return;
+    }
+    const ShapeType type = mode == DrawMode::Polyline ? ShapeType::Polyline : ShapeType::Polygon;
+    if (curve.isEmpty())
+        emit multiPointShapeDrawn(type, points);
+    else
+        emit curveDrawn(type, points, curve);
 }
 
 void AnnotationGraphicsView::cancelPendingShape()
@@ -1232,6 +1462,10 @@ void AnnotationGraphicsView::cancelPendingShape()
         m_pendingStartMarker = nullptr;
     }
     m_pendingPoints.clear();
+    m_pendingSteps.clear();
+    m_pendingCurve.clear();
+    m_pendingSnap = -1;
+    m_pullingPoint = false;
 }
 
 void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
@@ -1317,12 +1551,18 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
             return;
         }
         if (event->key() == Qt::Key_Backspace) {
-            // Take back the last point; with none left the shape is abandoned.
-            m_pendingPoints.removeLast();
-            if (m_pendingPoints.isEmpty())
+            // Take back the last click; with none left the shape is abandoned.
+            m_pendingPoints.resize(m_pendingSteps.isEmpty() ? 0 : m_pendingSteps.takeLast());
+            if (!m_pendingCurve.isEmpty())
+                m_pendingCurve.resize(2 * m_pendingPoints.size());
+            m_pendingSnap = -1;
+            if (m_pendingPoints.isEmpty()) {
                 cancelPendingShape();
-            else
-                updatePendingPathItem(clampToImage(mapToScene(mapFromGlobal(QCursor::pos()))));
+                return;
+            }
+            if (m_drawMode == DrawMode::Scissors && m_edgesReady)
+                m_edges.begin(m_pendingPoints.last());
+            updatePendingPathItem(clampToImage(mapToScene(mapFromGlobal(QCursor::pos()))));
             return;
         }
     }
@@ -1383,6 +1623,17 @@ void AnnotationGraphicsView::selectShapes(const QVector<int> &shapeIndices)
         item->setSelected(shapeIndices.contains(item->shapeIndex()));
     for (MultiPointShapeItem *item : m_multiPointShapeItems)
         item->setSelected(shapeIndices.contains(item->shapeIndex()));
+}
+
+void AnnotationGraphicsView::ensureShapeVisible(int shapeIndex)
+{
+    if (shapeIndex < 0 || shapeIndex >= m_lastShapes.size())
+        return;
+    const QRectF box = m_lastShapes.at(shapeIndex).boundingRect();
+    const double side = std::max({box.width(), box.height(), 1.0}) * zoomFactor();
+    if (side < 70.0)
+        zoomBy(std::min(110.0 / side, kMaxZoom / zoomFactor()));
+    ensureVisible(box, 60, 60);
 }
 
 void AnnotationGraphicsView::selectAllShapes()

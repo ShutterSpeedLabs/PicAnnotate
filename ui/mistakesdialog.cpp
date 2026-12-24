@@ -58,6 +58,9 @@ QString nameOf(const Project &project, int labelId)
 MistakesDialog::MistakesDialog(const Project &project, QWidget *parent)
     : QDialog(parent)
     , m_project(project)
+    , m_intro(new QLabel(this))
+    , m_how(new QWidget(this))
+    , m_takeAll(new QPushButton(tr("Take All Listed"), this))
     , m_by(new QComboBox(this))
     , m_sure(new QDoubleSpinBox(this))
     , m_note(new QLabel(this))
@@ -68,9 +71,12 @@ MistakesDialog::MistakesDialog(const Project &project, QWidget *parent)
     , m_right(new QPushButton(tr("The Label Is Right"), this))
 {
     setWindowTitle(tr("Find Label Mistakes"));
-    auto *intro = new QLabel(tr("A model looks at the images that you have labelled. Where it sees something else than the label "
-                                "says, one of the two is wrong. The likeliest mistakes come first."), this);
-    intro->setWordWrap(true);
+    m_intro->setText(tr("A model looks at the images that you have labelled. Where it sees something else than the label "
+                        "says, one of the two is wrong. The likeliest mistakes come first."));
+    m_intro->setWordWrap(true);
+    m_intro->setObjectName(QStringLiteral("mistakesIntro"));
+    m_takeAll->setObjectName(QStringLiteral("mistakesTakeAll"));
+    m_takeAll->hide();
 
     const ModelSpec *detector = ModelManager::instance().selectedModel(ModelTask::Detection);
     m_by->addItem(tr("The detector (%1)").arg(detector ? detector->displayName.section(QStringLiteral(" — "), 0, 0) : tr("none")),
@@ -96,7 +102,8 @@ MistakesDialog::MistakesDialog(const Project &project, QWidget *parent)
     look->setObjectName(QStringLiteral("mistakesLook"));
     look->setDefault(true);
     connect(look, &QPushButton::clicked, this, &MistakesDialog::lookRequested);
-    auto *top = new QHBoxLayout;
+    auto *top = new QHBoxLayout(m_how);
+    top->setContentsMargins(0, 0, 0, 0);
     top->addWidget(m_by, 1);
     top->addWidget(new QLabel(tr("Sure from:"), this));
     top->addWidget(m_sure);
@@ -117,10 +124,11 @@ MistakesDialog::MistakesDialog(const Project &project, QWidget *parent)
     auto *buttons = new QHBoxLayout;
     buttons->addWidget(m_take, 1);
     buttons->addWidget(m_right, 1);
+    buttons->addWidget(m_takeAll);
 
     auto *layout = new QVBoxLayout(this);
-    layout->addWidget(intro);
-    layout->addLayout(top);
+    layout->addWidget(m_intro);
+    layout->addWidget(m_how);
     layout->addWidget(m_note);
     layout->addWidget(m_kinds);
     layout->addWidget(m_list, 1);
@@ -146,6 +154,13 @@ MistakesDialog::MistakesDialog(const Project &project, QWidget *parent)
         if (const LabelMistake *one = current())
             emit rightRequested(LabelMistake(*one));
     });
+    connect(m_takeAll, &QPushButton::clicked, this, [this] {
+        QVector<LabelMistake> listed;
+        for (int i = 0; i < m_list->count(); ++i)
+            listed.append(m_mistakes.at(m_list->item(i)->data(Qt::UserRole).toInt()));
+        if (!listed.isEmpty())
+            emit takeAllRequested(listed);
+    });
     setMistakes({}, {});
     m_looked = false;
     const int frames = int(LabelMistakeRun::labelledFrames(project).size());
@@ -169,12 +184,13 @@ void MistakesDialog::setNote(const QString &text)
 
 QString MistakesDialog::describe(const LabelMistake &mistake, const Project &project)
 {
-    const QString name = nameOf(project, mistake.labelId);
+    const QString name = mistake.labelId < 0 && !mistake.found.modelClassName.isEmpty() ? mistake.found.modelClassName : nameOf(project, mistake.labelId);
+    const bool compared = !mistake.theirs.points().isEmpty();
     switch (mistake.kind) {
     case Kind::Missing:
-        return tr("%1 without a label").arg(name);
+        return compared ? tr("%1, only in the other labels").arg(name) : tr("%1 without a label").arg(name);
     case Kind::OtherClass:
-        return tr("%1, or is it %2?").arg(name, mistake.found.modelClassName);
+        return compared ? tr("%1 or %2").arg(name, mistake.found.modelClassName) : tr("%1, or is it %2?").arg(name, mistake.found.modelClassName);
     case Kind::Loose:
         return tr("%1: the box does not fit").arg(name);
     case Kind::NothingThere:
@@ -205,9 +221,11 @@ void MistakesDialog::setMistakes(const QVector<LabelMistake> &mistakes, const QS
     add(Kind::Missing, tr("Objects without a label (%1)"));
     add(Kind::OtherClass, tr("Another class (%1)"));
     add(Kind::Loose, tr("Boxes that do not fit (%1)"));
-    add(Kind::NothingThere, tr("Labels where nothing is seen (%1)"));
+    add(Kind::NothingThere, m_comparing ? tr("Only in my labels (%1)") : tr("Labels where nothing is seen (%1)"));
     m_kinds->setCurrentIndex(std::max(0, m_kinds->findData(before)));
-    if (m_mistakes.isEmpty())
+    if (m_mistakes.isEmpty() && m_comparing)
+        setNote(tr("There is no difference left."));
+    else if (m_mistakes.isEmpty())
         setNote(m_rightOnes > 0 ? tr("Nothing new: you found %n place(s) right before.", nullptr, m_rightOnes)
                                 : tr("The model agrees with your labels."));
     else
@@ -254,6 +272,32 @@ void MistakesDialog::refresh()
         m_about->setText(m_mistakes.isEmpty() ? QString() : tr("Click one to see it on its image."));
         return;
     }
+    if (m_comparing) {
+        const bool onTrack = one->shape.startsWith(QLatin1String("track:"));
+        const QString mine = nameOf(m_project, one->labelId);
+        m_take->setText(tr("Take Theirs"));
+        m_right->setText(tr("Keep Mine"));
+        switch (one->kind) {
+        case Kind::Missing:
+            m_about->setText(tr("The other labels have %1 here, and yours have nothing.").arg(one->found.modelClassName));
+            break;
+        case Kind::OtherClass:
+            m_about->setText(tr("You say %1, the other labels say %2.").arg(mine, one->found.modelClassName)
+                             + (onTrack ? QLatin1Char(' ') + tr("Taking it changes the whole track.") : QString()));
+            break;
+        case Kind::Loose:
+            m_about->setText(tr("Both say %1, but the box of the other, drawn dashed, is another one.").arg(mine));
+            break;
+        case Kind::NothingThere:
+            m_about->setText(tr("Only you have %1 here. Taking theirs deletes it.").arg(mine));
+            if (onTrack) {
+                m_take->setEnabled(false);
+                m_take->setToolTip(tr("It belongs to a track: end the track or mark a gap in the Tracking panel."));
+            }
+            break;
+        }
+        return;
+    }
     const QString name = nameOf(m_project, one->labelId);
     const QString sure = tr("The model is %1% sure.").arg(qRound(one->found.score * 100.0));
     const bool onTrack = one->shape.startsWith(QLatin1String("track:"));
@@ -283,6 +327,40 @@ void MistakesDialog::refresh()
     }
 }
 
+QString MistakesDialog::summaryOf(const LabelComparison::Result &r)
+{
+    if (r.images == 0)
+        return tr("No image is labelled in both, so there is nothing to compare.");
+    QString text = tr("%n image(s) labelled in both, %1 of them the same.", nullptr, r.images).arg(r.same)
+                   + (r.onlyOne > 0 ? QLatin1Char(' ') + tr("%n more only in one of the two.", nullptr, r.onlyOne) : QString())
+                   + QStringLiteral("<br>") + tr("The two agree on <b>%1 %</b> of the objects; boxes of the same object cover each other by %2 %. "
+                                                 "Cohen's kappa of the classes: <b>%3</b> (1 is perfect, 0 is chance).")
+                         .arg(100.0 * r.agreement, 0, 'f', 1).arg(100.0 * r.fits, 0, 'f', 1).arg(r.kappa, 0, 'f', 2);
+    text += QStringLiteral("<table cellspacing=6><tr><td></td>");
+    for (const QString &head : {tr("both"), tr("only mine"), tr("only theirs"), tr("other class"), tr("agreement")})
+        text += QStringLiteral("<td align=right><span style='color:#9aa3af'>%1</span></td>").arg(head);
+    text += QStringLiteral("</tr>");
+    for (const LabelComparison::ClassAgreement &one : r.classes.mid(0, 8)) {
+        text += QStringLiteral("<tr><td>%1</td><td align=right>%2</td><td align=right>%3</td><td align=right>%4</td><td align=right>%5</td><td align=right>%6 %</td></tr>")
+                    .arg(one.name.toHtmlEscaped()).arg(one.both).arg(one.onlyMine).arg(one.onlyTheirs).arg(one.otherClass)
+                    .arg(100.0 * one.agreement(), 0, 'f', 0);
+    }
+    text += QStringLiteral("</table>");
+    if (r.classes.size() > 8)
+        text += tr("and %n more class(es)", nullptr, int(r.classes.size()) - 8);
+    return text;
+}
+
+void MistakesDialog::setComparison(const LabelComparison::Result &result, const QString &name)
+{
+    m_comparing = true;
+    setWindowTitle(tr("Differences from %1").arg(name));
+    m_intro->setText(summaryOf(result));
+    m_how->hide();
+    m_takeAll->show();
+    setMistakes(result.differences, {});
+}
+
 void MistakesDialog::removeCurrent()
 {
     const QListWidgetItem *item = m_list->currentItem();
@@ -307,6 +385,19 @@ void MistakesDialog::removeCurrent()
         m_list->setCurrentRow(std::min(row, m_list->count() - 1));
     else
         refresh();
+}
+
+void MistakesDialog::removeListed()
+{
+    QSet<int> gone;
+    for (int i = 0; i < m_list->count(); ++i)
+        gone.insert(m_list->item(i)->data(Qt::UserRole).toInt());
+    QVector<LabelMistake> left;
+    for (int i = 0; i < m_mistakes.size(); ++i) {
+        if (!gone.contains(i))
+            left.append(m_mistakes.at(i));
+    }
+    setMistakes(left, {});
 }
 
 // At the right edge, as the dataset check: the middle is where the image is.

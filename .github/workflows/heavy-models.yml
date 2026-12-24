@@ -74,19 +74,20 @@ jobs:
       - &packages
         name: Packages of the system
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-x11-0 libdbus-1-3 libfontconfig1 libvulkan1
+          bash .github/packages.sh libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-x11-0 libdbus-1-3 libfontconfig1 libvulkan1 libpulse0
       - &kits
         uses: actions/cache/restore@v6
         with:
           path: ~/kits
-          key: kits-1-linux-${{ env.QT_VERSION }}-${{ hashFiles('tools/package/opencv.sh', 'tools/get_runtime.py') }}
+          key: kits-2-linux-${{ env.QT_VERSION }}-${{ hashFiles('tools/package/opencv.sh', 'tools/get_runtime.py') }}
           fail-on-cache-miss: true
       - name: The test program
         run: |
           kits="$HOME/kits"
           export QT_DIR="$kits/Qt/$QT_VERSION/gcc_64" OPENCV_DIR="$kits/opencv"
           export PATH="$QT_DIR/bin:$PATH" PKG_CONFIG_PATH="$OPENCV_DIR/lib/pkgconfig" LD_LIBRARY_PATH="$QT_DIR/lib:$OPENCV_DIR/lib"
+          # One FFmpeg, as in the workflow Build.
+          rm -f "$QT_DIR"/lib/lib{avcodec,avformat,avutil,swresample,swscale}.so*
           mkdir -p build && cd build
           qmake ../tests/tests.pro CONFIG+=release "ONNXRUNTIME_DIR=$kits/deps/onnxruntime" > /dev/null
           make qmake_all > /dev/null

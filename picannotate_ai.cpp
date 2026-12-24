@@ -58,7 +58,7 @@ void PicAnnotate::setupAiCommands()
     command(tr("Discard Drafts on This Image"), "actionDiscard_Drafts", QString(), [this] { discardDraftsHere(); });
     command(tr("Discard All Drafts..."), "actionDiscard_All_Drafts", QString(), [this] { discardAllDrafts(); });
     ui->menuAI->insertSeparator(ui->actionModel_Manager);
-    command(tr("Train a Model..."), "actionTrain_Model",
+    command(tr("Train a Vision-Language Model..."), "actionTrain_Model",
             tr("Train a vision-language model on an exported dataset, on this computer"), [this] { openTrainWindow(); });
     command(tr("Compare a Trained Model with the Labels..."), "actionCompare_Model",
             tr("See where a trained model's answers differ from the labels"), [this] { compareModel(); });
@@ -233,24 +233,7 @@ void PicAnnotate::refreshMediaPanel()
 void PicAnnotate::openTrainWindow()
 {
     if (!trainWindow) {
-        trainWindow = new TrainWindow([this](const std::function<void()> &then) {
-            // Drafts and a training do not fit on one card: what is being written ends,
-            // and the chat model leaves its memory.
-            draftWriter->stop();
-            autoAnnotator->release();
-            followRun->release();
-            const ChatServer::Settings settings = ChatServer::Settings::saved();
-            const QString host = QUrl(settings.url).host();
-            if (settings.model.isEmpty() || (host != QLatin1String("localhost") && !host.startsWith(QLatin1String("127.")))) {
-                then();
-                return;
-            }
-            auto *server = new ChatServer(this);
-            server->unloadModel(settings, [server, then] {
-                server->deleteLater();
-                then();
-            });
-        }, this);
+        trainWindow = new TrainWindow([this](const std::function<void()> &then) { makeRoomForTraining(then); }, this);
         connect(trainWindow, &TrainWindow::exportRequested, this, &PicAnnotate::on_actionExport_Dataset_triggered);
         connect(trainWindow, &TrainWindow::compareRequested, this, &PicAnnotate::compareModel);
     }

@@ -164,8 +164,9 @@ void McpTools::addMediaTools()
     // Reading only. Starting one runs a program from a folder that agents may write to,
     // which is for the person at the computer.
     add("training_status", "How a training goes",
-        "The training of a vision-language model in an exported dataset's folder: the step it is at, the loss, the time left, "
-        "and the scores when it is done. The user starts and stops trainings in AI > Train a Model.",
+        "The training of a vision-language model in an exported dataset's folder, or of a detector in its own: the step it is at, the loss, "
+        "the time left, and the scores when it is done. The user starts and stops trainings in AI > Train a Vision-Language Model and "
+        "AI > Train a Detector.",
         object({{"folder", str("Full path of the exported dataset.")}}, {"folder"}), NeedNothing, true, false,
         Simple([](const QJsonObject &args) {
             QString error;
@@ -194,6 +195,17 @@ void McpTools::addMediaTools()
                 scores.append(QJsonObject{{"kind", score.task}, {"samples", score.samples}, {"score", score.text}});
             if (!scores.isEmpty())
                 out.insert("scores", scores);
+            if (!p.measured.isEmpty()) {
+                QJsonArray after;
+                for (const QPointF &one : p.measured)
+                    after.append(std::round(one.y() * 1000.0) / 1000.0);
+                out.insert("measure", p.measure);
+                out.insert("after_each_epoch", after);
+            }
+            if (!p.detectorScores.isEmpty())
+                out.insert("detector_scores", p.detectorScores);
+            if (!p.modelPath.isEmpty())
+                out.insert("trained_model", p.modelPath);
             if (!p.answersPath.isEmpty())
                 out.insert("answers_file", p.answersPath);
             return McpResult::ok(out);

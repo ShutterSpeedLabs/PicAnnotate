@@ -3,16 +3,31 @@
 // set, "drafts real" asks a real one.
 #include "testpaths.h"
 
+#include "ai/aiservices.h"
 #include "ai/chatserver.h"
 #include "ai/draftprompts.h"
 #include "ai/draftwriter.h"
+#include "ai/imagemaker.h"
+#include "ai/keystore.h"
+#include "ai/serverdetector.h"
 #include "ai/modelmanager.h"
 #include "ai/textreader.h"
+#include "ai/vlmfinder.h"
+#include "ai/predictionstore.h"
 #include "core/annotationcontroller.h"
 #include "core/project.h"
 #include "trackers/cvimageconvert.h"
 
+#include "io/datasetformat.h"
+#include "io/splitplanner.h"
+
+#include <opencv2/imgproc.hpp>
+
 #include <QApplication>
+#include <QBuffer>
+#include <QProcess>
+#include <QSemaphore>
+#include <QThread>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -31,6 +46,7 @@
 #include <QTimer>
 #include <QUndoStack>
 
+#include <atomic>
 #include <cstdio>
 #include <functional>
 
@@ -113,7 +129,8 @@ static void testServerRules()
     for (const char *url : {"http://localhost:11434/v1", "http://127.0.0.1:8080/v1", "http://[::1]:1234/v1", "http://192.168.1.20:11434/v1",
                             "http://10.0.0.5/v1", "http://172.16.4.4/v1", "http://workstation:11434/v1", "http://gpu.local/v1", "https://box.lan/v1"})
         CHECK(ChatServer::isLocal(QUrl(url)));
-    for (const char *url : {"https://api.openai.com/v1", "http://8.8.8.8/v1", "http://172.32.0.1/v1", "http://example.com", "ftp://localhost/v1", "",
+    for (const char *url : {"http://3627734734/v1", "http://0xd83ad6ce/v1", "http://0330.072.0326.0316/v1", "http://[::ffff:8.8.8.8]/v1", "http://localhost@example.com/v1", "http://example.com./v1",
+                            "https://api.openai.com/v1", "http://8.8.8.8/v1", "http://172.32.0.1/v1", "http://example.com", "ftp://localhost/v1", "",
                             "localhost:11434", "http://localhost.evil.com/v1", "http://2130706433.example/v1", "file:///c:/x"}) {
         QString why;
         CHECK(!ChatServer::isLocal(QUrl(url), &why) && !why.isEmpty());
@@ -419,7 +436,7 @@ static void testTrouble()
     CHECK(!b.writer.start(frames, options, settings, &error) && error.contains("model"));
     settings.model = "seer";
     settings.url = "https://api.openai.com/v1";
-    CHECK(!b.writer.start(frames, options, settings, &error) && error.contains("own network"));
+    CHECK(!b.writer.start(frames, options, settings, &error) && (error.contains("own network") || error.contains("switched off")));
     CHECK(!b.writer.start({}, options, settings, &error));
 
     bool listed = false;
@@ -647,6 +664,8 @@ static void testReal()
     CHECK(so.texts >= 4 && so.error.isEmpty());
 }
 
+#include "services.inc"
+
 int main(int argc, char **argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -661,6 +680,14 @@ int main(int argc, char **argv)
         testAnswers();
         testRun();
         testTrouble();
+    }
+    if (wanted.isEmpty() || wanted.contains("services") || wanted.contains("keys"))
+        testKeyStore();
+    if (wanted.isEmpty() || wanted.contains("services")) {
+        testServices();
+        testFindRun();
+        testModelServer();
+        testImageMaker();
     }
     if (wanted.isEmpty() || wanted.contains("reader"))
         testReader(ExecutionProvider::Cpu);

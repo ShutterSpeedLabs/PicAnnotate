@@ -25,9 +25,22 @@ you save.
 | Classification folders | yes | yes | A folder per class |
 | MOT | yes | yes | The tracks of a video with all of its frames: `img1`, `gt/gt.txt`, `seqinfo.ini`, as MOTChallenge has them |
 | DOTA | yes | yes | A `.txt` per image with the four corners of turned boxes |
-| BDD100K | yes | no | Boxes, polygons, lanes and masks; weather, scene and time of day become image classes |
-| CVAT | yes | no | *CVAT for images* and *CVAT for video*. Its attributes become [fields](FINDING_AND_REVIEW.md#fields) |
-| Label Studio | yes | no | The JSON and JSON-MIN exports |
+| BDD100K | yes | yes | Boxes, polygons, lanes and masks; weather, scene and time of day become image classes |
+| CVAT | yes | yes | *CVAT for images* and *CVAT for video*. Its attributes become [fields](FINDING_AND_REVIEW.md#fields) |
+| Label Studio | yes | yes | The JSON and JSON-MIN exports; written so that it can be imported there |
+| KITTI | yes | yes | A `.txt` per image with boxes, hidden and cut-off objects. The 3D part is not read |
+| Open Images | yes | yes | Tables (CSV) of boxes in parts of the image |
+| TFRecord | yes | yes | Files for TensorFlow's object detection, boxes |
+| CreateML | yes | yes | Apple's JSON for boxes |
+| VGG (VIA) | yes | yes | Boxes, circles, ellipses, polygons, points |
+| VoTT | yes | yes | Microsoft's tool |
+| Supervisely | yes | yes | A project folder with `meta.json`; its painted areas are read as well |
+| Labelbox | yes | yes | NDJSON. Masks that lie on Labelbox's servers are not fetched |
+| WIDER Face | yes | yes | Boxes of faces |
+| ICDAR | yes | yes | Text in images: four corners and the words |
+| MOTS | yes | yes | Tracks with outlines |
+| Instance masks | yes | yes | A PNG per image that numbers the objects: Cityscapes, KITTI |
+| COCO panoptic | yes | yes | A PNG per image with every object and area |
 | PaliGemma, Gemma 4, Qwen3-VL and newer, InternVL, Florence-2 | no | yes | Fine-tuning samples with a training script ([more](TRAINING_DATA.md)) |
 
 **Where the images are does not matter much.** They are found by the path the
@@ -66,8 +79,54 @@ it off for tags such as weather and time of day.
   smallest turned box around them.
 - *Pascal VOC* holds upright boxes only, so outlines and rotated boxes are written
   as the box around them.
-- Masks that number the objects instead of the classes (Cityscapes instance ids,
-  BDD100K bitmasks) and COCO panoptic files are not read.
+- *WIDER Face* knows only faces, so all boxes are written as such. *KITTI*, *Open Images*,
+  *CreateML*, *TFRecord* and *WIDER Face* hold upright boxes only.
 
 **File > Import Dataset** adds labels to the images that are open, and lets you
 choose the type yourself.
+
+## Public datasets
+
+**File > Get a Public Dataset** lists well-known datasets with their size and licence. Of COCO and
+Open Images you choose classes and how many images; only those are fetched, one by one, not
+archives of many gigabytes. Pascal VOC comes as a whole. For thermal datasets such as FLIR ADAS
+it opens the website, because their owners ask who you are.
+
+Nothing is fetched before you press the button. A stopped one goes on where it was.
+
+## Changing images and classes on the way out
+
+*Change images and classes* in the export window changes what is written; the project and your
+images stay as they are:
+
+- **Classes:** rename, join (the same name twice), leave out.
+- **Size:** stretch, fit with grey beside it, crop, or cut into parts for small objects in large
+  images.
+- **Look:** grey, or more contrast for flat thermal images.
+- **More training images:** copies that are mirrored, turned, cropped, darkened, blurred, or put
+  together from four. Only training images are copied, never those for validation or test. For
+  infrared, leave *colour* at 0.
+
+A preview shows the result with its labels. Objects of which less than a third is left on an
+image are not labelled there; the number can be changed. Our own training changes images by
+itself while it runs, so copies are for other programs.
+
+**The split** between training and validation keeps the share of each class, as far as the images
+of one video, which always stay together, allow it.
+
+## Merging
+
+**Dataset > Merge Datasets** makes one dataset of several, in a new folder with one project.
+It suggests which classes are the same (*Car*, *cars* and *car*), and you can change that. Images
+that are in two of them, also resized or brighter, are kept once, with the labels of both if you
+like. Images keep their part, training or validation.
+
+## Versions
+
+**Dataset > Versions** keeps labels, classes and settings under a name, for example what a model
+was trained on. Images are not copied; a fingerprint of each tells later whether the file has
+changed. A version can be compared with how things are now, exported again, and brought back;
+how things are now is kept as a version first.
+
+They are in a folder beside the project, `<name>.versions`, together with the
+[history](DRAWING.md#history) of the images. Move it along with the project.

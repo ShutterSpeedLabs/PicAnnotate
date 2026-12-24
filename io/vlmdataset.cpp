@@ -113,7 +113,7 @@ bool buildVlmDataset(const Project &project, const ExportOptions &options, VlmMo
     for (int frame : candidates) {
         const FrameAnnotations &stored = project.annotationsAt(frame);
         Vlm::Frame &here = out->content[frame];
-        here.shapes = project.resolvedShapes(frame);
+        here.shapes = project.plainShapes(frame);
         here.texts = stored.texts();
         here.imageSize = project.frameSize(frame);
         here.boxesComplete = stored.boxesComplete();

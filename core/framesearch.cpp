@@ -16,7 +16,7 @@ int nextUnannotated(const Project &project, int from, int step)
     for (int frame = from + step; frame >= 0 && frame < count; frame += step) {
         const FrameAnnotations &annotations = project.annotationsAt(frame);
         if (annotations.isDone() || annotations.boxesComplete()
-            || annotations.hasContent())
+            || annotations.hasContent() || annotations.isLeftOut())
             continue;
         if (project.tracks().tracksOnFrame(frame).isEmpty())
             return frame;
@@ -87,6 +87,8 @@ bool isWaitingForReview(const Project &project, int frame, bool onlyDone)
     if (frame < 0)
         return false;
     const FrameAnnotations &annotations = project.annotationsAt(frame);
+    if (annotations.isLeftOut())
+        return false;
     switch (annotations.status()) {
     case ReviewStatus::Completed:
         return true;

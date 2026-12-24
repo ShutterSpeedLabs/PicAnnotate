@@ -14,6 +14,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/dnn.hpp>
 
+#include <functional>
 #include <memory>
 
 // YOLOv8 / YOLO11 detection and instance segmentation. The network runs in ONNX
@@ -35,6 +36,9 @@
 //
 //   detect   output0  [1, N, 6]                   x1 y1 x2 y2 score class
 //   segment  output0  [1, N, 6 + 32]              ...plus 32 mask coefficients
+//
+// Models for keypoints and for turned boxes, told by the metadata in the file, have after
+// the class scores the points (x y sure for each) or the angle in radians.
 //
 // with N the export's maximum detection count (300 by default). The layout is
 // told apart by whether either axis equals the anchor count for the input size.
@@ -128,6 +132,12 @@ private:
     bool m_loaded = false;
     bool m_segmentation = false;
     bool m_endToEnd = false;
+    int m_points = 0;            // keypoints of each object, and numbers for each
+    int m_pointNumbers = 0;
+    bool m_turned = false;
+    // Numbers behind the class scores: of the mask, the points or the angle.
+    int extraCount() const { return m_segmentation ? kMaskCoefficients : m_points > 0 ? m_points * m_pointNumbers : m_turned ? 1 : 0; }
+    void readPoints(const std::function<float(int)> &number, const ImageBlob::LetterboxTransform &transform, Detection *detection) const;
     NameSource m_nameSource = NameSource::Generic;
 
     QString m_modelPath;

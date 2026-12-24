@@ -1,6 +1,7 @@
 #ifndef IMAGELIKENESS_H
 #define IMAGELIKENESS_H
 
+#include <QImage>
 #include <QString>
 
 #include <array>
@@ -16,9 +17,13 @@ struct ImageLikeness
     bool valid = false;
 
     static ImageLikeness ofFile(const QString &path);
+    static ImageLikeness ofImage(const QImage &image);
 
     // Neighbouring frames of a video that barely moved; the same photo saved twice.
     static bool nearlySame(const ImageLikeness &a, const ImageLikeness &b);
+    // Of two that are nearly the same: whether something in them is at another place, such as
+    // people passing a camera that stands still.
+    static bool somethingMoved(const ImageLikeness &a, const ImageLikeness &b);
 };
 
 #endif // IMAGELIKENESS_H

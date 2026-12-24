@@ -1,5 +1,6 @@
 #include "draftsdialog.h"
 
+#include "serverchooser.h"
 #include "theme.h"
 
 #include "../core/project.h"
@@ -18,7 +19,6 @@
 #include <QSettings>
 #include <QShowEvent>
 #include <QSpinBox>
-#include <QTimer>
 #include <QVBoxLayout>
 
 namespace {
@@ -41,7 +41,6 @@ DraftsDialog::DraftsDialog(Project *project, DraftWriter *writer, QWidget *paren
     : QDialog(parent)
     , m_project(project)
     , m_writer(writer)
-    , m_server(new ChatServer(this))
     , m_captions(new QCheckBox(tr("A caption"), this))
     , m_questions(new QCheckBox(tr("Questions with answers:"), this))
     , m_questionCount(new QSpinBox(this))
@@ -55,11 +54,8 @@ DraftsDialog::DraftsDialog(Project *project, DraftWriter *writer, QWidget *paren
     , m_about(new QLineEdit(this))
     , m_useLabels(new QCheckBox(tr("Tell the model what is labelled in the image"), this))
     , m_serverBox(new QGroupBox(tr("AI model"), this))
-    , m_url(new QLineEdit(this))
-    , m_connect(new QPushButton(tr("Connect"), this))
-    , m_model(new QComboBox(this))
+    , m_chooser(new ServerChooser(this))
     , m_atOnce(new QSpinBox(this))
-    , m_serverState(new QLabel(this))
     , m_thisImage(new QRadioButton(tr("This image"), this))
     , m_allImages(new QRadioButton(this))
     , m_onlyMissing(new QCheckBox(tr("Leave out what an image has already"), this))
@@ -72,7 +68,7 @@ DraftsDialog::DraftsDialog(Project *project, DraftWriter *writer, QWidget *paren
 {
     setWindowTitle(tr("Write Drafts with AI"));
 
-    auto *intro = new QLabel(tr("An AI model on your own computer or network writes first versions. They stay marked as "
+    auto *intro = new QLabel(tr("An AI model writes first versions: on your own computer or network, or at a service that you have switched on. They stay marked as "
                                 "drafts, and out of training sets, until you accept or correct them in the Text panel."),
                              this);
     intro->setWordWrap(true);
@@ -88,16 +84,9 @@ DraftsDialog::DraftsDialog(Project *project, DraftWriter *writer, QWidget *paren
     m_about->setPlaceholderText(tr("For example: thermal images from a car, driving in a city"));
     m_about->setToolTip(tr("What the model cannot see from one image. It is told this with every image."));
     m_useLabels->setToolTip(tr("Classes, numbers and places of the shapes, so that the texts agree with the labels"));
-    m_url->setToolTip(tr("Ollama: http://localhost:11434/v1. LM Studio: http://localhost:1234/v1. llama.cpp: "
-                         "http://localhost:8080/v1. Images are only sent to this computer or your own network."));
-    m_model->setEditable(true);
-    m_model->setInsertPolicy(QComboBox::NoInsert);
-    m_model->setMinimumWidth(260);
-    m_model->setToolTip(tr("It must be a model that sees images, such as Qwen3-VL, Qwen3.5 or Gemma 4"));
     m_atOnce->setRange(1, 32);
     m_atOnce->setToolTip(tr("More is faster on a large graphics card, when the server takes several at once "
                             "(Ollama: OLLAMA_NUM_PARALLEL)"));
-    m_serverState->setWordWrap(true);
     m_problems->setReadOnly(true);
     m_problems->setMaximumHeight(90);
     m_problems->hide();
@@ -132,13 +121,8 @@ DraftsDialog::DraftsDialog(Project *project, DraftWriter *writer, QWidget *paren
     howLayout->addRow(QString(), m_useLabels);
 
     auto *serverLayout = new QFormLayout(m_serverBox);
-    auto *urlRow = new QHBoxLayout;
-    urlRow->addWidget(m_url, 1);
-    urlRow->addWidget(m_connect);
-    serverLayout->addRow(tr("Server:"), urlRow);
-    serverLayout->addRow(tr("Model:"), m_model);
+    serverLayout->addRow(m_chooser);
     serverLayout->addRow(tr("Images at once:"), row({m_atOnce}));
-    serverLayout->addRow(m_serverState);
 
     auto *which = new QGroupBox(tr("For which images"), this);
     auto *whichLayout = new QVBoxLayout(which);
@@ -147,7 +131,6 @@ DraftsDialog::DraftsDialog(Project *project, DraftWriter *writer, QWidget *paren
 
     auto *close = new QPushButton(tr("Close"), this);
     close->setAutoDefault(false);
-    m_connect->setAutoDefault(false);
     m_stop->setAutoDefault(false);
     m_next->setAutoDefault(false);
     m_next->setToolTip(tr("Go to the next image with a draft to check"));
@@ -176,9 +159,7 @@ DraftsDialog::DraftsDialog(Project *project, DraftWriter *writer, QWidget *paren
     for (QCheckBox *box : {m_captions, m_questions, m_phrases, m_words, m_wordShapes, m_english, m_hindi})
         connect(box, &QCheckBox::toggled, this, &DraftsDialog::updateEnabled);
     connect(m_wordsBy, &QComboBox::currentIndexChanged, this, &DraftsDialog::updateEnabled);
-    connect(m_model, &QComboBox::currentTextChanged, this, &DraftsDialog::updateEnabled);
-    connect(m_connect, &QPushButton::clicked, this, &DraftsDialog::updateModels);
-    connect(m_url, &QLineEdit::returnPressed, this, &DraftsDialog::updateModels);
+    connect(m_chooser, &ServerChooser::changed, this, &DraftsDialog::updateEnabled);
     connect(m_start, &QPushButton::clicked, this, &DraftsDialog::start);
     connect(m_stop, &QPushButton::clicked, m_writer, &DraftWriter::stop);
     connect(m_next, &QPushButton::clicked, this, &DraftsDialog::nextDraftRequested);
@@ -206,9 +187,6 @@ void DraftsDialog::showEvent(QShowEvent *event)
     QDialog::showEvent(event);
     refresh();
     fitHeight();
-    // What models there are is asked for once by itself, when it is shown.
-    if (!m_askedForModels && m_serverBox->isEnabled())
-        QTimer::singleShot(0, this, &DraftsDialog::updateModels);
 }
 
 void DraftsDialog::refresh()
@@ -256,8 +234,7 @@ void DraftsDialog::restoreChoices()
     m_thisImage->setChecked(true);   // all images only when asked for each time
 
     const ChatServer::Settings server = ChatServer::Settings::saved();
-    m_url->setText(server.url);
-    m_model->setCurrentText(server.model);
+    m_chooser->setSettings(server);
     m_atOnce->setValue(server.atOnce);
 }
 
@@ -278,7 +255,12 @@ void DraftsDialog::saveChoices() const
     settings.setValue(QStringLiteral("useLabels"), m_useLabels->isChecked());
     settings.setValue(QStringLiteral("onlyMissing"), m_onlyMissing->isChecked());
     settings.endGroup();
-    server().save();
+    const ChatServer::Settings chosen = server();
+    chosen.save();
+    if (AiService service = AiServices::byId(chosen.service); service.isValid() && service.model != chosen.model) {
+        service.model = chosen.model;
+        AiServices::save(service);
+    }
 }
 
 DraftWriter::Options DraftsDialog::options() const
@@ -304,9 +286,7 @@ DraftWriter::Options DraftsDialog::options() const
 
 ChatServer::Settings DraftsDialog::server() const
 {
-    ChatServer::Settings settings = ChatServer::Settings::saved();
-    settings.url = m_url->text().trimmed();
-    settings.model = m_model->currentText().trimmed();
+    ChatServer::Settings settings = m_chooser->settings();
     settings.atOnce = m_atOnce->value();
     return settings;
 }
@@ -346,7 +326,9 @@ void DraftsDialog::updateEnabled()
     else if (written && chosen.languages.isEmpty())
         why = tr("Tick a language.");
     else if (chosen.needsServer() && server().model.isEmpty())
-        why = tr("Connect to the server and choose a model.");
+        why = tr("Choose a model.");
+    else if (chosen.needsServer() && !ChatServer::mayAsk(server(), &why))
+        why = why.isEmpty() ? tr("This service cannot be used now.") : why;
     else if (byReader && !DraftWriter::readerReady(&why) && why.isEmpty())
         why = tr("The text reader is not available.");
     else if (m_project->frameCount() == 0)
@@ -360,32 +342,6 @@ void DraftsDialog::updateEnabled()
         m_state->clear();
 }
 
-void DraftsDialog::updateModels()
-{
-    m_askedForModels = true;
-    m_connect->setEnabled(false);
-    m_serverState->setStyleSheet(QString());
-    m_serverState->setText(tr("Asking the server ..."));
-    m_server->listModels(server(), [this](const QStringList &models, const QString &error) {
-        m_connect->setEnabled(true);
-        const QString chosen = m_model->currentText();
-        m_model->clear();
-        m_model->addItems(models);
-        if (!chosen.isEmpty())
-            m_model->setCurrentText(chosen);
-        if (!error.isEmpty()) {
-            m_serverState->setStyleSheet(QStringLiteral("color: #f0b95a;"));
-            m_serverState->setText(error);
-        } else if (!chosen.isEmpty() && !models.contains(chosen)) {
-            m_serverState->setStyleSheet(QStringLiteral("color: #f0b95a;"));
-            m_serverState->setText(tr("The server has no model called %1 now. Choose one from the list.").arg(chosen));
-        } else {
-            m_serverState->setText(tr("Connected. %n model(s).", nullptr, int(models.size())));
-        }
-        updateEnabled();
-    });
-}
-
 void DraftsDialog::start()
 {
     emit aboutToStart();
@@ -397,6 +353,13 @@ void DraftsDialog::start()
         emit classAdded();
         refresh();
         m_wordClass->setCurrentIndex(m_wordClass->findData(added));
+    }
+    if (options().needsServer()) {
+        // Every language, the phrases and the words are questions of their own, with the image.
+        const DraftWriter::Options wanted = options();
+        const int each = (wanted.captions || wanted.questions > 0 ? int(wanted.languages.size()) : 0) + (wanted.phrases ? 1 : 0) + (wanted.words == DraftWriter::Words::Model ? 1 : 0);
+        if (!ServerChooser::confirm(this, {{server(), m_chooser->model(), int(frames().size()) * std::max(1, each)}}))
+            return;
     }
     QString error;
     if (!m_writer->start(frames(), options(), server(), &error)) {

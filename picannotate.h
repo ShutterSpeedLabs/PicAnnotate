@@ -13,12 +13,17 @@
 #include <memory>
 #include <utility>
 
+#include "ai/imageindex.h"
+#include "ai/labelcomparison.h"
 #include "ai/modelspec.h"
 #include "core/annoshape.h"
 #include "core/project.h"
 #include "io/datasetcheck.h"
 #include "io/datasetdetector.h"
+#include "io/datasetmerge.h"
 #include "io/modelanswers.h"
+#include "io/modelruns.h"
+#include "ui/lookalikesdialog.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -27,6 +32,24 @@ class PicAnnotate;
 QT_END_NAMESPACE
 
 class ActionRegistry;
+class ExplorerWindow;
+class FieldWalkBar;
+class QMenu;
+class VlmCheckRun;
+struct DatasetChange;
+class ClassifyDialog;
+class AiFindDialog;
+class Dictation;
+class EditHistory;
+class SoundWindow;
+class ScreensDialog;
+class ScreenWindow;
+class VlmFindRun;
+class HistoryDialog;
+class VersionsDialog;
+class DetectorTrainWindow;
+class ImageClassRun;
+class ScoreRun;
 class AnnotationController;
 class AutoAnnotator;
 class AutoTrackRun;
@@ -35,7 +58,6 @@ class LabelMistakeRun;
 class QSpinBox;
 class MistakesDialog;
 class SimilarDialog;
-class SimilarImages;
 struct LabelMistake;
 class ClipController;
 class LabelPanel;
@@ -359,9 +381,136 @@ private:
     QList<QAction *> paintTools;
     QSpinBox *brushSize = nullptr;
 
+    // ---- shapes together, and quicker work (picannotate_shapes.cpp) -------------
+    void setupShapeCommands();
+    void bendOutlines(bool curved);
+    void turnIntoPolygons();
+    // Runs `edit` on a copy of the project's state and makes it one step to undo; the text
+    // it returns is said in the status bar. False when `edit` returns false.
+    bool editState(const QString &undoText, const std::function<bool(ProjectAnnotationState &, QString *say)> &edit);
+    QStringList selectedRefs() const;
+    void cutAlong(const QVector<QPointF> &line);
+    void groupSelection(bool together);
+    void linkSelection();
+    void removeLinks();
+    void refreshLinks();
+    void orderSelection(bool front);
+    void toggleMark(const char *attribute, const QString &name);
+    void copyAhead();
+    void editTracks(const QString &what);
+    void makeTrackOfBoxes();
+    void turnView(double by);
+    // Fills in fields, one object after the other.
+    void startFieldWalk();
+    void stepFieldWalk(int by);
+    void showFieldWalk();
+    struct FieldStep
+    {
+        int frame = -1;
+        QString shape;
+        QString field;
+    };
+    QVector<FieldStep> fieldSteps;
+    int fieldStep = 0;
+    FieldWalkBar *fieldWalkBar = nullptr;
+    QAction *snapAction = nullptr;
+    QAction *oneEachAction = nullptr;
+
+    // ---- the whole dataset (picannotate_explore.cpp) ---------------------------
+    void setupExploreCommands();
+    // False when nothing is open. `page`: ExplorerWindow::Page
+    bool openExplorer(int page);
+    // Asks SimilarImages, whose answer goes to `done` instead of its own window.
+    void askSimilar(const std::function<bool(QString *error)> &ask,
+                    const std::function<void(const QVector<ImageIndex::Match> &, const QString &)> &done);
+    void showExplored(int frame, const QString &shape);
+    // How many images or objects were changed. One step to undo.
+    int changeDataset(const DatasetChange &change);
+    void leaveOut(const QList<int> &frames, bool out);
+    QStringList knownTags() const;
+    std::function<void(const QVector<ImageIndex::Match> &, const QString &)> similarAnswer;
+    VlmCheckRun *vlmCheckRun = nullptr;
+    QPointer<ExplorerWindow> explorer;
+    QMenu *menuDataset = nullptr;
+    QAction *leaveOutAction = nullptr;
+
+    // ---- how good a model is, other labels, look-alikes (picannotate_scores.cpp) --
+    void setupScoreCommands();
+    // Has a model look at these images, or at all that are labelled; `done` gets the run.
+    bool startScoring(ModelTask task, const QList<int> &frames, const std::function<void(const ModelRun &, const QString &)> &done, QString *error);
+    void compareLabels();
+    // False with an empty `error` when it was stopped.
+    bool compareLabelsWith(const QString &path, LabelComparison::Result *result, QString *error);
+    void showDifferences(const LabelComparison::Result &result, const QString &name);
+    // As one step to undo; how many.
+    int takeTheirs(const QVector<LabelMistake> &differences);
+    void findAlike();
+    QVector<LookAlike> selectedExamples(bool counter) const;
+    bool startFindingAlike(const QVector<LookAlike> &examples, const QList<int> &frames, double likeness, QString *error);
+    ScoreRun *scoreRun = nullptr;
+    std::function<void(const ModelRun &, const QString &)> scoreAnswer;
+    QPointer<LookAlikesDialog> alikeDialog;
+    bool alikeRunning = false;
+    double alikeThresholdBefore = 0.25;
+
+    // ---- sound (picannotate_sound.cpp) ------------------------------------------
+    void setupSoundCommands();
+    bool openSound();
+    QPointer<SoundWindow> soundWindow;
+    Dictation *dictation = nullptr;
+    QAction *videoSoundAction = nullptr;
+
+    // ---- labelling screens (picannotate_screens.cpp) -----------------------------
+    void setupScreenCommands();
+    void openScreens(int page = -1);
+    void openScreen(const Screen &screen, bool tryOut);
+    // Choices of a screen that are classes of the image as well.
+    void takeScreenClasses(int frame, const QStringList &holds, const QStringList &of);
+    QPointer<ScreensDialog> screensDialog;
+    QPointer<ScreenWindow> screenWindow;
+    QPointer<QLabel> canvasAway;            // stands in the canvas's place while it is lent
+
+    // ---- AI services (picannotate_services.cpp) ----------------------------------
+    void setupServiceCommands();
+    // A locked project's images go to no service on the internet.
+    void takeProjectLock();
+    void openAiFind();
+    void showFindResult();
+    VlmFindRun *findRun = nullptr;
+    QPointer<AiFindDialog> aiFindDialog;
+    QAction *stayHereAction = nullptr;
+
+    // ---- versions, history, merging (picannotate_versions.cpp) -------------------
+    void setupVersionCommands();
+    void showImageHistory();
+    // One step to undo. False when the image is labelled like this already.
+    bool restoreFrame(int frame, const FrameAnnotations &state);
+    void openVersions();
+    bool saveVersion(const QString &name, const QString &note, QString *error);
+    bool goBackToVersion(const QString &id, QString *error);
+    void mergeDatasets();
+    // Merges and opens what came of it.
+    bool mergeInto(const QVector<DatasetMerge::Source> &sources, const QString &folder, const DatasetMerge::Options &options, DatasetMerge::Result *result);
+    void exportProject(Project &project, const QString &title);
+    EditHistory *editHistory = nullptr;
+    QPointer<HistoryDialog> historyDialog;
+    QPointer<VersionsDialog> versionsDialog;
+
+    // ---- training a detector, classes of images (picannotate_train.cpp) ---------
+    void setupTrainCommands();
+    void openDetectorTraining();
+    void makeRoomForTraining(const std::function<void()> &then);
+    void classifyImages();
+    // By name, new ones are added. How many images changed; one step to undo.
+    int giveImageClasses(const QHash<int, QStringList> &classes);
+    ImageClassRun *imageClassRun = nullptr;
+    QPointer<ClassifyDialog> classifyDialog;
+    QPointer<DetectorTrainWindow> detectorTrainWindow;
+
     // ---- wrong labels, similar images (picannotate_curate.cpp) ----------------
     void setupCurateCommands();
     void findMistakes();
+    void connectMistakes();
     void showMistake(const LabelMistake &mistake);
     // Puts the label right as the model sees it. False when it is not there any more.
     bool correctMistake(const LabelMistake &mistake);

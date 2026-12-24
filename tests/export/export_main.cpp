@@ -198,7 +198,7 @@ static void marks(const QString &root)
     CHECK(p.save(root + "/m.json", &e)); Project q; CHECK(q.load(root + "/m.json", &e)); const Project &c = q;
     CHECK(c.annotationsAt(0).boxesComplete() && c.annotationsAt(1).boxesComplete() && !c.annotationsAt(2).boxesComplete()); CHECK(q.framesWithBoxesComplete() == QList<int>({0, 1}));
     CHECK(c.annotationsAt(0).texts() == std::as_const(p).annotationsAt(0).texts()); CHECK(c.annotationsAt(0).texts().first().origin.model == "claude code"); CHECK(c.annotationsAt(0).shapes().first().text().origin == draft);
-    { QFile f(root + "/m.json"); CHECK(f.open(QIODevice::ReadOnly)); const QByteArray j = f.readAll(); CHECK(Project::formatVersionOf(root + "/m.json") == 4); CHECK(j.count("\"by\":\"model\"") == 2); }
+    { QFile f(root + "/m.json"); CHECK(f.open(QIODevice::ReadOnly)); const QByteArray j = f.readAll(); CHECK(Project::formatVersionOf(root + "/m.json") == 5); CHECK(j.count("\"by\":\"model\"") == 2); }
 
     // A project from before these marks existed.
     { QFile f(root + "/m.json"); CHECK(f.open(QIODevice::ReadOnly)); QJsonObject o = QJsonDocument::fromJson(f.readAll()).object(), fr = o["frames"].toObject();

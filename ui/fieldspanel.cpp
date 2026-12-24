@@ -6,6 +6,8 @@
 #include <QLineEdit>
 #include <QSignalBlocker>
 
+#include <algorithm>
+
 FieldsPanel::FieldsPanel(QWidget *parent)
     : QWidget(parent)
     , m_form(new QFormLayout(this))
@@ -63,12 +65,22 @@ QWidget *FieldsPanel::editorFor(const ClassField &field)
 
 void FieldsPanel::setShapes(const LabelClass *label, const QVector<AnnoShape> &shapes)
 {
-    if (!label || shapes.isEmpty() || label->fields.isEmpty()) {
+    QVector<QVariantMap> values;
+    for (const AnnoShape &shape : shapes)
+        values.append(shape.attributes());
+    setValues(label ? label->fields : QVector<ClassField>(), values,
+              !label ? QString()
+              : shapes.size() == 1 ? tr("Fields of this %1").arg(label->name)
+                                   : tr("Fields of %1 shapes: %2").arg(shapes.size()).arg(label->name));
+}
+
+void FieldsPanel::setValues(const QVector<ClassField> &fields, const QVector<QVariantMap> &values, const QString &title)
+{
+    if (values.isEmpty() || fields.isEmpty()) {
         // Only out of sight: every edit takes the selection away for a moment.
         hide();
         return;
     }
-    const QVector<ClassField> fields = label->fields;
     m_filling = true;
     if (fields != m_fields) {
         // Not deleted at once, as removeRow() does it: the editor whose value was just
@@ -91,21 +103,26 @@ void FieldsPanel::setShapes(const LabelClass *label, const QVector<AnnoShape> &s
             m_form->addRow(field.name + QLatin1Char(':'), m_editors.last());
         }
     }
-    for (int i = 0; i < m_fields.size(); ++i)
-        fill(m_editors.at(i), m_fields.at(i), shapes);
+    for (int i = 0; i < m_fields.size(); ++i) {
+        fill(m_editors.at(i), m_fields.at(i), values);
+        // Asked for only where it applies, unless there is a value that would be hidden.
+        const bool asked = std::any_of(values.begin(), values.end(), [&](const QVariantMap &one) {
+            return m_fields.at(i).applies(one) || one.contains(m_fields.at(i).name);
+        });
+        m_form->setRowVisible(m_editors.at(i), asked);
+    }
     m_filling = false;
-    m_title->setText(shapes.size() == 1 ? tr("Fields of this %1").arg(label->name)
-                                        : tr("Fields of %1 shapes: %2").arg(shapes.size()).arg(label->name));
+    m_title->setText(title);
     show();
 }
 
-void FieldsPanel::fill(QWidget *editor, const ClassField &field, const QVector<AnnoShape> &shapes)
+void FieldsPanel::fill(QWidget *editor, const ClassField &field, const QVector<QVariantMap> &values)
 {
     // What they have in common; nothing when they differ.
-    QVariant value = field.accepted(shapes.first().attributes().value(field.name));
+    QVariant value = field.accepted(values.first().value(field.name));
     bool differ = false;
-    for (const AnnoShape &shape : shapes)
-        differ = differ || field.accepted(shape.attributes().value(field.name)) != value;
+    for (const QVariantMap &one : values)
+        differ = differ || field.accepted(one.value(field.name)) != value;
     if (differ)
         value = QVariant();
     editor->setToolTip(differ ? tr("The selected shapes have different values.") : QString());

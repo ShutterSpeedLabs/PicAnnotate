@@ -18,8 +18,13 @@ double rounded(double value)
 
 AnnoShape Prediction::toShape(int resolvedLabelId) const
 {
-    AnnoShape shape = hasPolygon() ? AnnoShape::makePolygon(points, resolvedLabelId)
-                                   : AnnoShape::makeRect(box, resolvedLabelId);
+    AnnoShape shape = hasPolygon()   ? AnnoShape::makePolygon(points, resolvedLabelId)
+                      : isSkeleton() ? AnnoShape::makeSkeleton(points, resolvedLabelId, visibility)
+                                     : AnnoShape::makeRect(box, resolvedLabelId);
+    if (type == ShapeType::Rect && std::abs(rotation) > 0.05 && points.size() == 2) {
+        shape = AnnoShape::makeRect(QRectF(points.at(0), points.at(1)).normalized(), resolvedLabelId);
+        shape.setRotation(rotation);
+    }
 
     shape.setSource(ShapeSource::Predicted);
     shape.setAttribute(QLatin1String(kConfidenceAttribute), static_cast<double>(score));
@@ -33,6 +38,15 @@ AnnoShape Prediction::toShape(int resolvedLabelId) const
         shape.setAttribute(QStringLiteral("modelClass"), modelClassName);
 
     return shape;
+}
+
+QVector<QPointF> Prediction::turnedCorners() const
+{
+    if (type != ShapeType::Rect || std::abs(rotation) <= 0.05 || points.size() != 2)
+        return {};
+    AnnoShape shape = AnnoShape::makeRect(QRectF(points.at(0), points.at(1)).normalized(), -1);
+    shape.setRotation(rotation);
+    return shape.rotatedRectCorners();
 }
 
 QJsonObject Prediction::toJson() const
@@ -52,6 +66,15 @@ QJsonObject Prediction::toJson() const
         }
         json["outline"] = outline;
     }
+    if (isSkeleton()) {
+        QJsonArray list;
+        for (int i = 0; i < points.size(); ++i)
+            list.append(QJsonArray{rounded(points.at(i).x()), rounded(points.at(i).y()), visibility.value(i, int(PointVisibility::Visible))});
+        json["points"] = list;
+    } else if (type == ShapeType::Rect && std::abs(rotation) > 0.05 && points.size() == 2) {
+        const QRectF turned = QRectF(points.at(0), points.at(1)).normalized();
+        json["turned"] = QJsonArray{rounded(turned.x()), rounded(turned.y()), rounded(turned.width()), rounded(turned.height()), rounded(rotation)};
+    }
     return json;
 }
 
@@ -69,6 +92,16 @@ Prediction Prediction::fromJson(const QJsonObject &json)
         one.type = ShapeType::Polygon;
         for (int i = 0; i + 1 < outline.size(); i += 2)
             one.points.append(QPointF(outline.at(i).toDouble(), outline.at(i + 1).toDouble()));
+    } else if (const QJsonArray list = json["points"].toArray(); !list.isEmpty()) {
+        one.type = ShapeType::Skeleton;
+        for (const QJsonValue &point : list) {
+            one.points.append(QPointF(point.toArray().at(0).toDouble(), point.toArray().at(1).toDouble()));
+            one.visibility.append(std::clamp(point.toArray().at(2).toInt(int(PointVisibility::Visible)), 0, 2));
+        }
+    } else if (const QJsonArray turned = json["turned"].toArray(); turned.size() == 5) {
+        const QRectF rect(turned.at(0).toDouble(), turned.at(1).toDouble(), turned.at(2).toDouble(), turned.at(3).toDouble());
+        one.points = {rect.topLeft(), rect.bottomRight()};
+        one.rotation = turned.at(4).toDouble();
     } else {
         one.points = {one.box.topLeft(), one.box.bottomRight()};
     }

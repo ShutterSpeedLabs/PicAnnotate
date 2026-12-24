@@ -38,6 +38,8 @@ QString typeText(ShapeType type)
         return QObject::tr("Keypoint");
     case ShapeType::Skeleton:
         return QObject::tr("Skeleton");
+    case ShapeType::Ellipse:
+        return QObject::tr("Ellipse");
     }
     return QObject::tr("Shape");
 }

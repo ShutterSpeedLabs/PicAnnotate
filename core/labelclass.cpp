@@ -182,6 +182,8 @@ QJsonObject ClassField::toJson() const
         obj["choices"] = QJsonArray::fromStringList(choices);
     if (mayChange)
         obj["mayChange"] = true;
+    if (!onlyWhen.isEmpty())
+        obj["onlyWhen"] = onlyWhen;
     return obj;
 }
 
@@ -193,7 +195,36 @@ ClassField ClassField::fromJson(const QJsonObject &obj)
     for (const QJsonValue &choice : obj["choices"].toArray())
         field.choices.append(choice.toString());
     field.mayChange = obj["mayChange"].toBool();
+    field.onlyWhen = obj["onlyWhen"].toString();
     return field;
+}
+
+bool ClassField::readCondition(const QString &text, QString *field, QString *value)
+{
+    const qsizetype sign = text.indexOf(QLatin1Char('='));
+    if (sign < 0)
+        return false;
+    *field = text.left(sign).simplified();
+    *value = text.mid(sign + 1).simplified();
+    return !field->isEmpty() && !value->isEmpty();
+}
+
+bool ClassField::applies(const QVariantMap &values) const
+{
+    QString other, wanted;
+    if (!readCondition(onlyWhen, &other, &wanted))
+        return true;
+    for (auto it = values.constBegin(); it != values.constEnd(); ++it) {
+        if (it.key().compare(other, Qt::CaseInsensitive) != 0)
+            continue;
+        // "yes" and true are the same answer.
+        ClassField yesNo;
+        yesNo.kind = Kind::YesNo;
+        if (it.value().typeId() == QMetaType::Bool)
+            return yesNo.accepted(wanted) == it.value();
+        return it.value().toString().compare(wanted, Qt::CaseInsensitive) == 0;
+    }
+    return false;
 }
 
 const ClassField *LabelClass::field(const QString &fieldName) const
@@ -210,7 +241,7 @@ QStringList LabelClass::emptyFields(const AnnoShape &shape) const
     QStringList empty;
     const QVariantMap values = fields.isEmpty() ? QVariantMap() : shape.attributes();
     for (const ClassField &one : fields) {
-        if (!one.accepted(values.value(one.name)).isValid())
+        if (one.applies(values) && !one.accepted(values.value(one.name)).isValid())
             empty.append(one.name);
     }
     return empty;
@@ -264,6 +295,10 @@ QJsonObject LabelClass::toJson() const
     obj["name"] = name;
     obj["color"] = color.name();
     obj["allowedTypes"] = static_cast<int>(allowedTypes);
+    if (allowedTypes.testFlag(PolygonShapeFlag) && !allowedTypes.testFlag(EllipseShapeFlag))
+        obj["noEllipse"] = true;
+    if (parentId >= 0)
+        obj["parent"] = parentId;
     if (!keypointTemplateId.isEmpty())
         obj["keypointTemplateId"] = keypointTemplateId;
     if (exportIndex >= 0)
@@ -288,6 +323,11 @@ LabelClass LabelClass::fromJson(const QJsonObject &obj)
     // Projects saved before per-class type restrictions existed allowed every
     // geometry, so that is the right default when the field is absent.
     label.allowedTypes = ShapeTypeFlags(obj["allowedTypes"].toInt(AllShapeTypes));
+    // Before there were ellipses, they were drawn as outlines: where those may be, so may
+    // these, unless somebody has decided otherwise since.
+    if (label.allowedTypes.testFlag(PolygonShapeFlag) && !obj["noEllipse"].toBool())
+        label.allowedTypes |= EllipseShapeFlag;
+    label.parentId = obj["parent"].toInt(-1);
     label.keypointTemplateId = obj["keypointTemplateId"].toString();
     // Absent in older projects; LabelSchema assigns their list position, which
     // is what exports used then.

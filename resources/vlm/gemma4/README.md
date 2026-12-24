@@ -98,7 +98,7 @@ to `gemma4-lora/`, then the validation split is scored, one line per task.
 split. The default of 3 epochs suits captions and questions; boxes and outlines
 usually need more, so try `--epochs 10` and compare.
 
-The easiest way is *AI > Train a Model* in PicAnnotate, which runs this script and shows
+The easiest way is *AI > Train a Vision-Language Model* in PicAnnotate, which runs this script and shows
 how it goes. In a terminal, `--save-steps 200` keeps a checkpoint every 200 steps, a file
 named `STOP` in the output folder ends the training after the step it is at, and
 `--resume` goes on from the last checkpoint.

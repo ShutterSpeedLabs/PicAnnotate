@@ -61,6 +61,7 @@ public:
 
     bool isEmpty() const { return m_keyframes.isEmpty(); }
     bool hasKeyframeAt(int frame) const { return m_keyframes.contains(frame); }
+    TrackKeyframe keyframe(int frame) const { return m_keyframes.value(frame); }
     int firstFrame() const;
     int lastFrame() const;
     bool spans(int frame) const;

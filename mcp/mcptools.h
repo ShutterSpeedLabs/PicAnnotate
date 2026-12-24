@@ -7,6 +7,7 @@
 #include "../io/datasetdetector.h"
 
 #include <QHash>
+#include <QSet>
 #include <QObject>
 #include <QStringList>
 
@@ -61,6 +62,11 @@ private:
     void addTrackTools();
     void addModelTools();
     void addCurateTools();   // wrong labels, similar images, outlines, following
+    void addExploreTools();  // searching, statistics, quality, tags
+    void addSoundTools();
+    void addScreenTools();   // labelling screens and better answers
+    void addVersionTools();  // versions, history, merging
+    void addScoreTools();    // how good a model is, other labels, look-alikes
     void addDraftTools();
     void addMediaTools();
     void addWindowTools();
@@ -126,6 +132,8 @@ private:
     QHash<int, std::shared_ptr<Job>> m_jobs;
     std::shared_ptr<Job> m_active;
     int m_nextJob = 1;
+    QHash<int, QSet<QString>> m_lastFindings;   // of check_quality, for searching
+    QString m_findingsOf;                       // the source they are of
     std::unique_ptr<QThreadPool> m_pool;   // one thread: SAM keeps one image ready
     struct SamState;
     std::shared_ptr<SamState> m_sam;

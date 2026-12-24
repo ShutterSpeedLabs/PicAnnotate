@@ -13,10 +13,16 @@ void McpTools::addDraftTools()
 {
     const Prop serverProp{"server", str("The server's address, such as http://localhost:11434/v1 for Ollama. Default: the one "
                                         "set in the app. Only this computer and private networks are allowed.")};
+    const Prop serviceProp{"service", str("Instead of server: the id of a service from list_ai_models. Services on the internet work only when the user has "
+                                          "switched them on and allowed agents to use them.")};
     const auto settingsFrom = [](const QJsonObject &args) {
         ChatServer::Settings settings = ChatServer::Settings::saved();
-        if (args.contains("server"))
+        if (args.contains("server")) {
             settings.url = args.value("server").toString().trimmed();
+            settings.service.clear();
+        }
+        if (const AiService service = AiServices::byId(args.value("service").toString()); service.isValid())
+            settings.setService(service);
         if (args.contains("model"))
             settings.model = args.value("model").toString().trimmed();
         if (args.contains("images_at_once"))
@@ -26,7 +32,7 @@ void McpTools::addDraftTools()
 
     add("list_ai_models", "AI models for drafts",
         "The models of the local AI server (Ollama, LM Studio, llama.cpp, vLLM) that write_drafts can use.",
-        object({serverProp}), NeedNothing, true, false,
+        object({serverProp, serviceProp}), NeedNothing, true, false,
         Handler([this, settingsFrom](const QJsonObject &args, const McpDone &done) {
             auto *server = new ChatServer(this);
             const ChatServer::Settings settings = settingsFrom(args);
@@ -36,8 +42,11 @@ void McpTools::addDraftTools()
                     done(McpResult::fail(error));
                     return;
                 }
+                QJsonArray services;
+                for (const AiService &one : AiServices::all())
+                    services.append(QJsonObject{{"service", one.id}, {"name", one.name}, {"on_the_internet", !one.isLocal()}, {"agents_may_use_it", one.isLocal() || (one.enabled && one.forAgents)}});
                 done(McpResult::ok({{"server", settings.url}, {"models", QJsonArray::fromStringList(models)},
-                                    {"chosen", settings.model}}));
+                                    {"chosen", settings.model}, {"services", services}}));
             });
         }));
 
@@ -57,7 +66,7 @@ void McpTools::addDraftTools()
                 {"about", str("What the model should know about the images, such as \"thermal images from a car\".")},
                 {"only_missing", yes("Leave out what an image has already (default true).")},
                 {"use_labels", yes("Tell the model what is labelled (default true).")},
-                {"model", str("One of list_ai_models. Default: the one chosen in the app.")}, serverProp,
+                {"model", str("One of list_ai_models. Default: the one chosen in the app.")}, serverProp, serviceProp,
                 {"images_at_once", whole("How many images are sent at the same time.", 1, 32)}, wait()}),
         NeedBoth, false, false,
         Handler([this, settingsFrom](const QJsonObject &args, const McpDone &done) {

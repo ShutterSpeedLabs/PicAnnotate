@@ -5,12 +5,15 @@
 #include "../ai/modeldownload.h"
 #include "../ai/modelmanager.h"
 #include "../ai/onnxsession.h"
+#include "../ai/serverdetector.h"
 #include "recentpaths.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
 #include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -20,6 +23,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QTreeWidget>
@@ -36,6 +40,7 @@ const ModelTask kGroupedTasks[] = {
     ModelTask::Detection,
     ModelTask::Segmentation,
     ModelTask::TextDetection,
+    ModelTask::ExampleDetection,
     ModelTask::SamEncoder,
     ModelTask::SamDecoder,
     ModelTask::SamVideo,
@@ -231,6 +236,16 @@ ModelManagerDialog::ModelManagerDialog(QWidget *parent)
     actionColumn->addWidget(m_clearButton);
     actionColumn->addSpacing(12);
     actionColumn->addWidget(m_addButton);
+    auto *trained = new QPushButton(tr("Add a trained model..."), this);
+    trained->setObjectName(QStringLiteral("addTrainedModel"));
+    trained->setToolTip(tr("One that AI > Train a Detector made, here or on another computer: choose its model.json"));
+    connect(trained, &QPushButton::clicked, this, &ModelManagerDialog::onAddTrainedClicked);
+    actionColumn->addWidget(trained);
+    auto *server = new QPushButton(tr("Add a model server..."), this);
+    server->setObjectName(QStringLiteral("addModelServer"));
+    server->setToolTip(tr("A model of your own that runs as a server on this computer or network"));
+    connect(server, &QPushButton::clicked, this, &ModelManagerDialog::onAddServerClicked);
+    actionColumn->addWidget(server);
     actionColumn->addWidget(m_removeButton);
     actionColumn->addStretch();
 
@@ -667,6 +682,85 @@ void ModelManagerDialog::onAddCustomClicked()
     if (!chosen.isEmpty())
         ModelManager::instance().setUserPath(spec.id, chosen);
 
+    buildTree();
+    refreshDetails();
+}
+
+void ModelManagerDialog::onAddTrainedClicked()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("Add a Trained Model"), RecentPaths::dir(RecentPaths::Exports),
+                                                      tr("Trained model (model.json)"));
+    if (path.isEmpty())
+        return;
+    QString error;
+    const QString id = ModelManager::instance().addTrained(path, QString(), &error);
+    if (id.isEmpty()) {
+        QMessageBox::warning(this, tr("Add a Trained Model"), error);
+        return;
+    }
+    RecentPaths::remember(RecentPaths::Exports, QFileInfo(path).absolutePath());
+    buildTree();
+    refreshDetails();
+}
+
+void ModelManagerDialog::onAddServerClicked()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Add a Model Server"));
+    dialog.setObjectName(QStringLiteral("modelServerDialog"));
+    auto *intro = new QLabel(tr("Servers made with Label Studio's \"ML backend\" work, and a model of your own with a page of Python: "
+                                "<a href=\"save\">save the example</a>. The server gets the images, so it has to be on this computer or your own network."), &dialog);
+    intro->setWordWrap(true);
+    auto *url = new QLineEdit(QStringLiteral("http://localhost:9090"), &dialog);
+    url->setObjectName(QStringLiteral("modelServerUrl"));
+    auto *name = new QLineEdit(&dialog);
+    auto *classes = new QPlainTextEdit(m_projectClasses.join(QLatin1Char('\n')), &dialog);
+    classes->setObjectName(QStringLiteral("modelServerClasses"));
+    classes->setToolTip(tr("One on each line, as the model calls them"));
+    classes->setMaximumHeight(120);
+    auto *outlines = new QCheckBox(tr("It gives outlines"), &dialog);
+    auto *result = new QLabel(&dialog);
+    result->setWordWrap(true);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Add"));
+    auto *form = new QFormLayout;
+    form->addRow(tr("Address:"), url);
+    form->addRow(tr("Name:"), name);
+    form->addRow(tr("Classes:"), classes);
+    form->addRow(QString(), outlines);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(intro);
+    layout->addLayout(form);
+    layout->addWidget(result);
+    layout->addWidget(buttons);
+    dialog.resize(480, dialog.sizeHint().height());
+    connect(intro, &QLabel::linkActivated, &dialog, [&dialog, result] {
+        const QString path = QFileDialog::getSaveFileName(&dialog, tr("Save the Example"), RecentPaths::dir(RecentPaths::Exports) + QStringLiteral("/model_server.py"), tr("Python (*.py)"));
+        if (path.isEmpty())
+            return;
+        QFile example(QStringLiteral(":/modelserver/model_server.py"));
+        QFile out(path);
+        const bool ok = example.open(QIODevice::ReadOnly) && out.open(QIODevice::WriteOnly) && out.write(example.readAll()) > 0;
+        result->setText(ok ? tr("Saved. Put your model in place of find(), then start it with: python %1").arg(QFileInfo(path).fileName()) : out.errorString());
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        QStringList names;
+        for (const QString &line : classes->toPlainText().split(QLatin1Char('\n'))) {
+            if (!line.simplified().isEmpty())
+                names << line.simplified();
+        }
+        QString model, error;
+        const QString address = url->text().trimmed();
+        if (!ServerDetector::look(address, &model, &error)
+            || ModelManager::instance().addServer(address, name->text().trimmed().isEmpty() ? model : name->text().trimmed(), names, outlines->isChecked(), &error).isEmpty()) {
+            result->setText(QStringLiteral("<span style='color:#f0b95a'>%1</span>").arg(error.toHtmlEscaped()));
+            return;
+        }
+        dialog.accept();
+    });
+    if (dialog.exec() != QDialog::Accepted)
+        return;
     buildTree();
     refreshDetails();
 }

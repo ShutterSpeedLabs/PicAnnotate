@@ -181,7 +181,7 @@ IoReport ClassificationFormat::exportDataset(const Project &project, const Expor
     bool several = false;
     const QMap<int, FrameAnnotations> &stored = project.storedFrames();
     for (auto it = stored.constBegin(); it != stored.constEnd(); ++it) {
-        if (it->imageClasses().isEmpty())
+        if (it->imageClasses().isEmpty() || it->isLeftOut())
             continue;
         frames.append(it.key());
         several = several || it->imageClasses().size() > 1;

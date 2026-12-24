@@ -39,6 +39,7 @@ RemoveShapeCommand::RemoveShapeCommand(AnnotationController *controller, Project
 {
     if (const AnnoShape *existing = project->annotationsAt(frameIndex).shapeAt(shapeIndex)) {
         m_shape = *existing;
+        m_links = project->annotationsAt(frameIndex).links();
         m_valid = true;
         setText(QStringLiteral("Delete %1").arg(shapeTypeToString(m_shape.type())));
     }
@@ -53,6 +54,7 @@ void RemoveShapeCommand::redo()
 void RemoveShapeCommand::undo()
 {
     m_project->annotationsAt(m_frameIndex).insertShape(m_shapeIndex, m_shape);
+    m_project->annotationsAt(m_frameIndex).setLinks(m_links);
     m_controller->notifyFrameChanged(m_frameIndex);
 }
 

@@ -6,6 +6,8 @@
 #include <QJsonObject>
 #include <QObject>
 
+#include <algorithm>
+
 namespace {
 
 // Task <-> string in one table, so the two directions cannot drift apart.
@@ -28,6 +30,7 @@ const TaskName kTaskNames[] = {
     {ModelTask::TextFinder,     "text-finder"},
     {ModelTask::TextReader,     "text-reader"},
     {ModelTask::SamVideo,       "sam-video"},
+    {ModelTask::ExampleDetection, "example-detection"},
 };
 
 } // namespace
@@ -56,6 +59,7 @@ QString modelTaskDisplayName(ModelTask task)
     case ModelTask::TextFinder:     return QObject::tr("Text reader: finds lines");
     case ModelTask::TextReader:     return QObject::tr("Text reader: reads lines");
     case ModelTask::SamVideo:       return QObject::tr("Following in a video");
+    case ModelTask::ExampleDetection: return QObject::tr("Finding by example");
     case ModelTask::Unknown:        break;
     }
     return QObject::tr("Unknown");
@@ -103,6 +107,12 @@ QJsonObject LabelSet::toJson() const
     for (const QString &name : classNames)
         names.append(name);
     obj.insert(QStringLiteral("classes"), names);
+    if (!skeletons.isEmpty()) {
+        QJsonObject templates;
+        for (auto it = skeletons.constBegin(); it != skeletons.constEnd(); ++it)
+            templates.insert(it.key(), it.value().toJson());
+        obj.insert(QStringLiteral("skeletons"), templates);
+    }
     return obj;
 }
 
@@ -116,6 +126,9 @@ LabelSet LabelSet::fromJson(const QJsonObject &obj)
     set.classNames.reserve(names.size());
     for (const QJsonValue &value : names)
         set.classNames.append(value.toString());
+    const QJsonObject templates = obj.value(QStringLiteral("skeletons")).toObject();
+    for (auto it = templates.constBegin(); it != templates.constEnd(); ++it)
+        set.skeletons.insert(it.key(), KeypointTemplate::fromJson(it.value().toObject()));
 
     return set;
 }
@@ -146,6 +159,16 @@ QJsonObject ModelSpec::toJson() const
     }
     if (!labelSetId.isEmpty())
         obj.insert(QStringLiteral("labelSet"), labelSetId);
+    if (!pointsOfClass.isEmpty()) {
+        QJsonArray counts;
+        for (int count : pointsOfClass)
+            counts.append(count);
+        obj.insert(QStringLiteral("pointsOfClass"), counts);
+    }
+    if (turnedBoxes)
+        obj.insert(QStringLiteral("turnedBoxes"), true);
+    if (severalClasses)
+        obj.insert(QStringLiteral("severalClasses"), true);
     if (!companionId.isEmpty())
         obj.insert(QStringLiteral("companion"), companionId);
     if (!license.isEmpty())
@@ -196,6 +219,10 @@ ModelSpec ModelSpec::fromJson(const QJsonObject &obj)
         spec.inputSize = QSize(width, height);
 
     spec.labelSetId = obj.value(QStringLiteral("labelSet")).toString();
+    for (const QJsonValue &count : obj.value(QStringLiteral("pointsOfClass")).toArray())
+        spec.pointsOfClass.append(std::clamp(count.toInt(), 0, 1000));
+    spec.turnedBoxes = obj.value(QStringLiteral("turnedBoxes")).toBool();
+    spec.severalClasses = obj.value(QStringLiteral("severalClasses")).toBool();
     spec.companionId = obj.value(QStringLiteral("companion")).toString();
     spec.license = obj.value(QStringLiteral("license")).toString();
     spec.licenseUrl = obj.value(QStringLiteral("licenseUrl")).toString();

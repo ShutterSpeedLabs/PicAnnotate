@@ -1,7 +1,13 @@
 #include "imageclasspanel.h"
 
+#include "fieldspanel.h"
+#include "fieldtable.h"
+
+#include <QAbstractItemView>
 #include <QCheckBox>
 #include <QColorDialog>
+#include <QCompleter>
+#include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
@@ -10,6 +16,7 @@
 #include <QMessageBox>
 #include <QPixmap>
 #include <QPushButton>
+#include <QStringListModel>
 #include <QVBoxLayout>
 
 ImageClassPanel::ImageClassPanel(QWidget *parent)
@@ -22,6 +29,10 @@ ImageClassPanel::ImageClassPanel(QWidget *parent)
     , m_remove(new QPushButton(tr("Remove"), this))
     , m_onlyOne(new QCheckBox(tr("Only one class per image"), this))
     , m_hint(new QLabel(tr("Classes of the whole image, such as \"night\" or \"cat\"."), this))
+    , m_tags(new QLineEdit(this))
+    , m_knownTags(new QStringListModel(this))
+    , m_fields(new FieldsPanel(this))
+    , m_editFields(new QPushButton(tr("Fields of Images..."), this))
 {
     m_list->setMinimumHeight(60);
     m_list->setToolTip(tr("Tick the classes this image has. Alt+1 to Alt+9 tick the first nine."));
@@ -47,6 +58,44 @@ ImageClassPanel::ImageClassPanel(QWidget *parent)
     layout->addWidget(m_onlyOne);
     layout->addLayout(addRow);
     layout->addLayout(editRow);
+    auto *tagRow = new QHBoxLayout;
+    tagRow->addWidget(new QLabel(tr("Tags:"), this));
+    tagRow->addWidget(m_tags, 1);
+    layout->addLayout(tagRow);
+    layout->addWidget(m_fields);
+    layout->addWidget(m_editFields);
+    m_tags->setObjectName(QStringLiteral("imageTags"));
+    m_tags->setPlaceholderText(tr("to sort by, with commas between"));
+    m_tags->setToolTip(tr("Words of your own to find and sort images by, such as \"trip 3, check again\". They are no classes and "
+                          "are not exported."));
+    // The word after the last comma is what is being written.
+    auto *completer = new QCompleter(m_knownTags, this);
+    completer->setCaseSensitivity(Qt::CaseInsensitive);
+    completer->setFilterMode(Qt::MatchContains);
+    completer->setWidget(m_tags);
+    connect(m_tags, &QLineEdit::textEdited, this, [this, completer](const QString &text) {
+        const QString word = text.mid(text.lastIndexOf(QLatin1Char(',')) + 1).trimmed();
+        completer->setCompletionPrefix(word);
+        if (!word.isEmpty() && completer->completionCount() > 0)
+            completer->complete();
+        else
+            completer->popup()->hide();
+    });
+    connect(completer, qOverload<const QString &>(&QCompleter::activated), this, [this](const QString &tag) {
+        const qsizetype comma = m_tags->text().lastIndexOf(QLatin1Char(','));
+        m_tags->setText((comma < 0 ? QString() : m_tags->text().left(comma + 1) + QLatin1Char(' ')) + tag);
+        m_tags->setModified(true);
+    });
+    connect(m_tags, &QLineEdit::editingFinished, this, [this] {
+        if (!m_tags->isModified())
+            return;
+        m_tags->setModified(false);
+        emit tagsEdited(m_tags->text().split(QLatin1Char(','), Qt::SkipEmptyParts));
+    });
+    m_editFields->setObjectName(QStringLiteral("editImageFields"));
+    m_editFields->setToolTip(tr("What is said about every image besides its classes: a temperature, a place, yes or no"));
+    connect(m_editFields, &QPushButton::clicked, this, &ImageClassPanel::editFields);
+    connect(m_fields, &FieldsPanel::valueChanged, this, &ImageClassPanel::fieldEdited);
 
     connect(m_list, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
         if (m_updating)
@@ -100,6 +149,47 @@ void ImageClassPanel::setContents(bool available, const ImageClassSet &classes, 
     m_list->setCurrentRow(std::min(row, m_list->count() - 1));
     for (QPushButton *button : {m_rename, m_color, m_remove})
         button->setEnabled(m_list->currentRow() >= 0);
+}
+
+void ImageClassPanel::setSorting(const FrameAnnotations &frame, const QStringList &known)
+{
+    if (m_knownTags->stringList() != known)
+        m_knownTags->setStringList(known);
+    // Somebody is writing in it: their text stays.
+    if (!m_tags->hasFocus() || !m_tags->isModified()) {
+        m_tags->setText(frame.tags().join(QStringLiteral(", ")));
+        m_tags->setModified(false);
+    }
+    m_fields->setValues(m_classes.fields, isEnabled() ? QVector<QVariantMap>{frame.fields()} : QVector<QVariantMap>(), tr("Fields of this image"));
+}
+
+void ImageClassPanel::editFields()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Fields of Images"));
+    auto *table = new FieldTable(false, &dialog);
+    table->setFields(m_classes.fields);
+    auto *hint = new QLabel(tr("What is said about every image, such as temperature (a number) or place (a text)."), &dialog);
+    auto *problem = new QLabel(&dialog);
+    problem->setStyleSheet(QStringLiteral("color: #f0b95a;"));
+    problem->setWordWrap(true);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    auto *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(hint);
+    layout->addWidget(table, 1);
+    layout->addWidget(problem);
+    layout->addWidget(buttons);
+    connect(table, &FieldTable::changed, &dialog, [table, problem, buttons] {
+        problem->setText(table->problem());
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(table->problem().isEmpty());
+    });
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted || table->fields() == m_classes.fields)
+        return;
+    ImageClassSet edited = m_classes;
+    edited.fields = table->fields();
+    emit classesEdited(edited, -1, tr("Change the fields of images"));
 }
 
 int ImageClassPanel::selectedClass() const

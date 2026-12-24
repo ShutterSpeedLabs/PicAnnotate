@@ -109,12 +109,12 @@ static void testNaturalOrderAndNameMapping(const QString &root)
         QFile f(projectFile);
         f.open(QIODevice::ReadOnly);
         const QJsonObject rootObj = QJsonDocument::fromJson(f.readAll()).object();
-        CHECK(rootObj["version"].toInt() == 4);
+        CHECK(rootObj["version"].toInt() == 5);
         CHECK(rootObj["source"].toObject()["relativePath"].toString() == "images");
         CHECK(rootObj["source"].toObject()["files"].toArray().size() == 3);
         CHECK(rootObj["frames"].toObject().contains("2"));   // done-but-empty frame kept
     }
-    CHECK(Project::formatVersionOf(projectFile) == 4);
+    CHECK(Project::formatVersionOf(projectFile) == 5);
     CHECK(Project::isProjectFile(projectFile));
 
     // A new image sorts first: every index shifts, the annotation must follow a2.
@@ -243,7 +243,7 @@ static void testLegacyV3Migration(const QString &root)
     QString error;
     CHECK(p.save(file, &error));
     CHECK(QFile::exists(file + ".v3.bak"));
-    CHECK(Project::formatVersionOf(file) == 4);
+    CHECK(Project::formatVersionOf(file) == 5);
     CHECK(Project::formatVersionOf(file + ".v3.bak") == 3);
 
     // Saving again must not overwrite the original backup.
@@ -533,6 +533,17 @@ static void testSplits(const QString &root)
 
 static void testStableClassIds()
 {
+    {   // Ellipses may be drawn where outlines may, also in projects from before there were any.
+        LabelClass label;
+        label.name = "car";
+        label.allowedTypes = RectShapeFlag | PolygonShapeFlag;
+        QJsonObject stored = label.toJson();
+        CHECK(!LabelClass::fromJson(stored).allows(ShapeType::Ellipse));     // somebody took them out
+        stored.remove("noEllipse");
+        CHECK(LabelClass::fromJson(stored).allows(ShapeType::Ellipse));
+        stored["allowedTypes"] = int(RectShapeFlag);
+        CHECK(!LabelClass::fromJson(stored).allows(ShapeType::Ellipse));
+    }
     std::printf("-- stable class export ids (B21)\n");
     LabelSchema schema;
     const int a = schema.addClass("A", Qt::red);

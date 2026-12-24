@@ -42,6 +42,11 @@ public:
     // Fill opacity, 0-255, for boxes that are not interpolated.
     void setFillAlpha(int alpha);
 
+    // Drawn as the ellipse in the box; it is turned and resized by the same handles.
+    void setEllipse(bool ellipse);
+    // Partly hidden objects have a dashed outline.
+    void setPartlyHidden(bool hidden);
+
     // Class caption drawn above the box. An empty text removes it.
     //
     // A child QGraphicsSimpleTextItem rather than something painted in paint():
@@ -95,6 +100,8 @@ private:
     QColor m_color;
     bool m_interpolated = false;
     int m_fillAlpha = 50;
+    bool m_ellipse = false;
+    bool m_partlyHidden = false;
     QGraphicsSimpleTextItem *m_labelItem = nullptr;
     bool m_labelVisible = true;
     DragMode m_dragMode = DragMode::None;

@@ -49,6 +49,7 @@ private:
     int m_frameIndex;
     int m_shapeIndex;
     AnnoShape m_shape;
+    QVector<ShapeLink> m_links;   // go with it, and come back with it
     bool m_valid = false;
 };
 

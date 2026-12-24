@@ -89,3 +89,13 @@ void VertexHandle::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
     // Last: the owner may emit an edit that updates this handle.
     m_owner->handleReleased();
 }
+
+void VertexHandle::mouseDoubleClickEvent(QGraphicsSceneMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton) {
+        m_owner->toggleCurve(m_index);
+        event->accept();
+        return;
+    }
+    QGraphicsEllipseItem::mouseDoubleClickEvent(event);
+}

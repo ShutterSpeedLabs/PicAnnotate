@@ -24,5 +24,7 @@
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
     <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>To speak instead of typing. The recording goes to a speech server of your own and is not kept.</string>
 </dict>
 </plist>

@@ -58,14 +58,16 @@ let PicAnnotate through its firewall.
 
 | Area | Tools |
 |---|---|
-| Project | `get_state`, `inspect_folder`, `open_source`, `save_project`, `import_dataset`, `check_dataset`, `export_dataset`, `create_dataset`, `undo`, `redo` |
+| Project | `get_state`, `inspect_folder`, `open_source`, `save_project`, `import_dataset`, `check_dataset`, `export_dataset`, `create_dataset`, `merge_datasets`, `versions`, `undo`, `redo` |
 | Frames | `get_image`, `list_frames`, `go_to_frame`, `set_frame_status`, `set_boxes_complete`, `set_image_texts`, `set_image_classes` |
 | Classes | `edit_image_classes`, `add_class`, `edit_class`, `remove_class`, `list_question_wordings`, `set_question_wordings`, `list_skeletons`, `add_skeleton` |
-| Shapes | `get_annotations`, `add_shapes`, `edit_shapes`, `edit_outlines`, `delete_shapes`, `copy_shapes`, `convert_box_polygons` |
+| Quality and search | `search_dataset`, `sort_images`, `check_quality`, `check_quality_ai`, `dataset_statistics`, `image_history` |
+| Shapes | `get_annotations`, `add_shapes`, `edit_shapes`, `arrange_shapes`, `edit_outlines`, `delete_shapes`, `copy_shapes`, `convert_box_polygons` |
 | Video | `list_tracks`, `find_tracks`, `follow_objects`, `track_object`, `edit_track` |
 | Clips and chats | `list_chats_and_events`, `set_chat`, `set_events`, `remove_chats_and_events` |
 | Texts by a local AI model | `list_ai_models`, `write_drafts`, `discard_drafts` |
-| Models | `run_detection`, `get_predictions`, `resolve_predictions`, `segment_object`, `boxes_to_outlines`, `classify_shapes`, `find_label_mistakes`, `find_similar_images`, `list_models`, `manage_model`, `training_status`, `compare_model_answers` |
+| Models | `run_detection`, `get_predictions`, `resolve_predictions`, `segment_object`, `boxes_to_outlines`, `classify_shapes`, `classify_images`, `find_alike`, `find_label_mistakes`, `find_similar_images`, `score_model`, `list_model_runs`, `least_sure_images`, `compare_labels`, `list_models`, `manage_model`, `training_status`, `compare_model_answers` |
+| Screens and sound | `labelling_screens`, `better_answers`, `recordings` |
 | Window and settings | `control_window`, `see_window`, `get_settings`, `change_settings`, `list_commands`, `run_command`, `set_shortcut` |
 | Long work | `job_status`, `cancel_job` |
 
@@ -90,6 +92,17 @@ follows given ones with SAM. `run_detection` with `only_new` goes on with a run 
 `edit_outlines` paints, erases, joins and cuts polygons.
 [More](FINDING_AND_REVIEW.md).
 
+**Quality and search.** `search_dataset` takes the same rules as the window, such as
+`car >= 3 and part = val`, and `sort_images` gives what it found a tag, a class, a part, or leaves it
+out. `check_quality` measures images and labels; `check_quality_ai` asks a model on your computer
+or network. `score_model` measures a model by COCO's rules, `least_sure_images` says which images
+to label next, and `compare_labels` finds where two sets of labels differ.
+[More](QUALITY.md).
+
+**Versions.** `versions` keeps the labels under a name before a large change, compares and goes
+back; `image_history` lists what was changed on an image, also by the agent itself, and brings an
+earlier state back.
+
 **Fields and review.** `edit_class` gives a class `fields`; `edit_shapes` sets their values in
 `attributes` and refuses a value that a field cannot have. `set_frame_status` with `checked` or
 `needs_fix` and a `note` is what a review says.
@@ -100,9 +113,19 @@ vision-language models until you press *Accept* in the Text panel or edit them. 
 that a text is yours (`written_by: person`) or that you have checked it
 (`reviewed: true`), and `include_unreviewed_text` exports drafts anyway.
 
+**Screens and recordings.** `labelling_screens` designs screens, reads and sets their answers;
+`better_answers` collects questions with several answers and saves the decided ones for TRL.
+`recordings` marks sound in time. [Screens](SCREENS.md), [Recordings](SOUND.md).
+
+**AI services.** `list_ai_models` also lists the services. Agents cannot switch one on, see a key
+or unlock a project, and use a service on the internet only when you ticked that for it
+([AI services](AI_SERVICES.md)).
+
 **Texts by a model of your own.** `write_drafts` has the model of your AI server write
 captions, questions and phrases, or reads the text in images. They are drafts as well.
 Agents can discard drafts but not accept them for you.
+
+**Public datasets.** Agents cannot download them; that button is yours.
 
 **Training.** Agents can read how a training goes and compare its result with the labels.
 Starting one is left to you, as it runs a program from a folder that agents may write to.

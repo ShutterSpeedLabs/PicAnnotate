@@ -169,7 +169,19 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
         if (it.value().hasImageSize())
             target.setImageSize(it.value().imageSize());
         target.setTexts(it.value().texts());
+        target.setTags(it.value().tags());
+        target.setFields(it.value().fields());
         target.setImageClasses(mappedClasses(it.value()));
+        // Links between tracks would need the numbers that these get here.
+        QVector<ShapeLink> links = it.value().links();
+        links.removeIf([&it](const ShapeLink &link) { return it.value().indexOfShapeId(link.from) < 0 || it.value().indexOfShapeId(link.to) < 0; });
+        target.setLinks(links);
+        if (dataset.keepReview) {
+            target.setStatus(it.value().status());
+            target.setReviewNote(it.value().reviewNote());
+            if (it.value().isLeftOut())
+                target.setLeftOut(true, it.value().leftOutWhy());
+        }
         target.setBoxesComplete(it.value().boxesComplete());
         ++touchedFrames;
 
@@ -210,8 +222,18 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
     // complete, unless the project already had classes the dataset knows nothing
     // about.
     const bool onlyThisDataset = replaceExisting || project.totalShapeCount() == 0;
-    if (replaceExisting)
+    // How the user sorted the images outlives their labels.
+    const QMap<int, FrameAnnotations> before = replaceExisting ? project.storedFrames() : QMap<int, FrameAnnotations>();
+    if (replaceExisting) {
         project.clearAllAnnotations();
+        for (auto it = before.constBegin(); it != before.constEnd(); ++it) {
+            if (it->isLeftOut() || !it->tags().isEmpty()) {
+                FrameAnnotations sorted;
+                sorted.keepSortingOf(it.value());
+                project.setAnnotations(it.key(), sorted);
+            }
+        }
+    }
 
     int updatedShapes = 0;
 
@@ -243,11 +265,20 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
                 classes += merged.imageClasses();
             merged.setImageClasses(classes);
         }
+        if (replaceExisting) {
+            if (before.contains(it.key()))
+                merged.keepSortingOf(before.value(it.key()));
+        } else {
+            QVariantMap fields = merged.fields();
+            fields.insert(it.value().fields());
+            merged.setFields(fields);
+        }
+        merged.setTags(merged.tags() + it.value().tags());
 
         if (!merged.hasContent() && !merged.hasImageSize())
             continue;
 
-        if (merged.hasContent())
+        if (merged.hasContent() && !dataset.keepReview)
             merged.setStatus(ReviewStatus::InProgress);
         project.setAnnotations(it.key(), merged);
         if (merged.hasContent())

@@ -29,7 +29,9 @@ enum class ShapeType {
     Polygon,
     Polyline,
     Keypoint,
-    Skeleton
+    Skeleton,
+    // Kept as the box around it, which can be turned like a rectangle.
+    Ellipse
 };
 
 // Bitmask mirror of ShapeType, so a LabelClass can declare which geometries it
@@ -42,7 +44,8 @@ enum ShapeTypeFlag {
     PolylineShapeFlag  = 0x04,
     KeypointShapeFlag  = 0x08,
     SkeletonShapeFlag  = 0x10,
-    AllShapeTypes      = 0x1f
+    EllipseShapeFlag   = 0x20,
+    AllShapeTypes      = 0x3f
 };
 Q_DECLARE_FLAGS(ShapeTypeFlags, ShapeTypeFlag)
 Q_DECLARE_OPERATORS_FOR_FLAGS(ShapeTypeFlags)
@@ -81,6 +84,16 @@ inline constexpr const char *kConfidenceAttribute = "confidence";
 // exporters with an attribute channel (COCO) carry it without knowing tracks.
 inline constexpr const char *kOccludedAttribute = "occluded";
 
+// Cut off by the edge of the image, or of what the camera sees.
+inline constexpr const char *kTruncatedAttribute = "truncated";
+
+// Shapes with the same number here belong together, whatever their classes: a rider and
+// the bicycle. Unlike ShapeAttribute::kObjectGroup they stay objects of their own.
+inline constexpr const char *kTogetherAttribute = "group_id";
+
+// Which shape lies over which where they overlap: the higher over the lower; 0 without it.
+inline constexpr const char *kOrderAttribute = "z_order";
+
 // Attribute key recording which model produced a shape.
 inline constexpr const char *kModelAttribute = "model";
 
@@ -111,11 +124,15 @@ public:
     static AnnoShape makePolygon(const QVector<QPointF> &points, int labelId);
     static AnnoShape makePolyline(const QVector<QPointF> &points, int labelId);
     static AnnoShape makeKeypoint(const QPointF &point, int labelId);
+    static AnnoShape makeEllipse(const QRectF &rect, int labelId, double rotation = 0.0);
     static AnnoShape makeSkeleton(const QVector<QPointF> &points, int labelId,
                                   const QVector<int> &visibilityFlags = QVector<int>());
 
     ShapeType type() const { return m_type; }
     void setType(ShapeType type) { m_type = type; }
+
+    // A rectangle or an ellipse: two corners and a rotation, rather than an outline.
+    bool isBoxLike() const { return m_type == ShapeType::Rect || m_type == ShapeType::Ellipse; }
 
     QVector<QPointF> points() const { return m_points; }
     void setPoints(const QVector<QPointF> &points);
@@ -127,6 +144,9 @@ public:
     void setLabelId(int labelId) { m_labelId = labelId; }
 
     int trackId() const { return m_trackId; }
+    // What names this shape on its image from one look to the next: its id, or "track:N"
+    // for one that a track shows, whose id is new every time.
+    QString ref() const { return m_trackId >= 0 ? QStringLiteral("track:%1").arg(m_trackId) : m_id; }
     void setTrackId(int trackId) { m_trackId = trackId; }
 
     ShapeSource source() const { return m_source; }
@@ -155,8 +175,27 @@ public:
     void cycleVisibilityAt(int index);
     int labeledPointCount() const;
 
+    // Curves: for each point where the outline comes in and where it goes out, as offsets
+    // from the point (cubic Bezier handles). Empty for straight lines. Only polygons and
+    // polylines have them; setPoints() with another number of points drops them.
+    const QVector<QPointF> &curve() const { return m_curve; }
+    void setCurve(const QVector<QPointF> &curve);
+    bool isCurved() const { return !m_curve.isEmpty(); }
+    // Handles that lead smoothly through all points.
+    static QVector<QPointF> smoothCurve(const QVector<QPointF> &points, bool closed);
+    // Points close enough together to stand for a curve; `tolerance` in pixels.
+    static QVector<QPointF> flattened(const QVector<QPointF> &points, const QVector<QPointF> &curve, bool closed, double tolerance = 0.25);
+
+    // The outline as straight lines: of a turned box, an ellipse or a curve too.
+    QVector<QPointF> outline() const;
+    // The same shape for whom ellipses and curves mean nothing: as a polygon or polyline.
+    // Exporters, models and measuring see shapes this way.
+    AnnoShape plain() const;
+
+    int order() const { return m_attributes.value(QLatin1String(kOrderAttribute)).toInt(); }
+
     // Clockwise rotation in degrees about the rect centre. Only meaningful for
-    // ShapeType::Rect; other types keep it at 0.
+    // boxes and ellipses; other types keep it at 0.
     double rotation() const { return m_rotation; }
     void setRotation(double degrees) { m_rotation = degrees; }
     bool isRotated() const;
@@ -186,6 +225,7 @@ private:
     ShapeText m_text;
     QString m_id;
     double m_rotation = 0.0;
+    QVector<QPointF> m_curve;
     QVariantMap m_attributes;
 };
 

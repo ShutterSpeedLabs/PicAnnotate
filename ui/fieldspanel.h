@@ -21,6 +21,8 @@ public:
 
     // Shapes of one class, or none: then there is nothing to show.
     void setShapes(const LabelClass *label, const QVector<AnnoShape> &shapes);
+    // The same for things that are no shapes: what each has by the names of the fields.
+    void setValues(const QVector<ClassField> &fields, const QVector<QVariantMap> &values, const QString &title);
 
 signals:
     // An invalid value takes the field's value away.
@@ -28,7 +30,7 @@ signals:
 
 private:
     QWidget *editorFor(const ClassField &field);
-    void fill(QWidget *editor, const ClassField &field, const QVector<AnnoShape> &shapes);
+    void fill(QWidget *editor, const ClassField &field, const QVector<QVariantMap> &values);
 
     QFormLayout *m_form;
     QLabel *m_title;

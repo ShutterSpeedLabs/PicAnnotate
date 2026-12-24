@@ -1,0 +1,40 @@
+# Trains the real RF-DETR for a few steps with the scripts that PicAnnotate writes beside a
+# dataset, and reads the result the way the program does. On the processor: whether it works,
+# not how good it gets.
+name: Training a detector
+
+on:
+  push:
+    branches: [master, "feat/**"]
+    paths: ["resources/detector/**", "tests/heavy/try_detector.py", "tests/heavy/ready_rfdetr.py", ".github/workflows/train-detector.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [boxes, outlines, turned, keypoints, classes]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Packages
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          python -m pip install --quiet torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --quiet -r resources/detector/requirements.txt
+          python -m pip list | grep -iE '^(torch|torchvision|rfdetr|onnx|onnxruntime|pytorch-lightning|transformers|numpy) '
+      - name: The ready model against the original
+        if: matrix.kind == 'classes'
+        run: |
+          python tools/bundle_models.py --out ready --fetch rfdetr-nano
+          python tests/heavy/ready_rfdetr.py "$(find ready -name 'rfdetr-nano*.onnx' | head -1)"
+      - name: ${{ matrix.kind }}
+        run: python tests/heavy/try_detector.py ${{ matrix.kind }} work

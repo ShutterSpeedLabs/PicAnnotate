@@ -39,7 +39,7 @@ QString LabelMistake::key() const
 
 QString LabelMistakes::refOf(const AnnoShape &shape)
 {
-    return shape.trackId() >= 0 ? QStringLiteral("track:%1").arg(shape.trackId()) : shape.id();
+    return shape.ref();
 }
 
 QVector<LabelMistake> LabelMistakes::onFrame(int frame, const QVector<AnnoShape> &shapes, const QVector<Prediction> &found,

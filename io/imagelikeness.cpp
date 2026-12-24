@@ -9,13 +9,17 @@
 
 ImageLikeness ImageLikeness::ofFile(const QString &path)
 {
-    ImageLikeness like;
     QImageReader reader(path);
     // JPEG decodes straight to a small size, many times faster than in full.
     const QSize full = reader.size();
     if (full.width() > 256 && full.height() > 256)
         reader.setScaledSize(QSize(128, 128));
-    const QImage image = reader.read();
+    return ofImage(reader.read());
+}
+
+ImageLikeness ImageLikeness::ofImage(const QImage &image)
+{
+    ImageLikeness like;
     if (image.isNull())
         return like;
     const QImage grey = image.convertToFormat(QImage::Format_Grayscale8);
@@ -70,4 +74,25 @@ bool ImageLikeness::nearlySame(const ImageLikeness &a, const ImageLikeness &b)
         bb += int(b.tones[i]) * b.tones[i];
     }
     return aa > 0 && bb > 0 && double(both) / std::sqrt(double(aa) * double(bb)) > 0.985;
+}
+
+bool ImageLikeness::somethingMoved(const ImageLikeness &a, const ImageLikeness &b)
+{
+    if (!a.valid || !b.valid || a.flat || b.flat)
+        return false;
+    // Noise, wind and a camera that shakes a little change many spots by a little; an object
+    // changes the few where it is and was by much. Measured on thermal images: the second
+    // largest difference was at most 17 between copies, and 19 to 38 where people had moved.
+    int most = 0;
+    int second = 0;
+    for (int i = 0; i < 256; ++i) {
+        const int apart = std::abs(int(a.tones[i]) - int(b.tones[i]));
+        if (apart > most) {
+            second = most;
+            most = apart;
+        } else {
+            second = std::max(second, apart);
+        }
+    }
+    return second > 18;
 }

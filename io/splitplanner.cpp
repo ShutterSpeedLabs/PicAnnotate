@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <limits>
 #include <optional>
 #include <random>
 
@@ -311,10 +313,105 @@ private:
     std::mt19937 m_rng;
 };
 
+// How evenly the classes are spread over the parts.
+class ClassShares
+{
+public:
+    ClassShares(const Project &project, const QList<int> &frames)
+        : m_project(project)
+    {
+        for (int frame : frames) {
+            QHash<int, int> here;
+            for (const AnnoShape &shape : project.resolvedShapes(frame))
+                ++here[shape.labelId()];
+            // Those of whole images beside them, as numbers of their own.
+            for (int id : project.annotationsAt(frame).imageClasses())
+                ++here[-2 - id];
+            for (auto it = here.constBegin(); it != here.constEnd(); ++it)
+                m_total[it.key()] += it.value();
+            m_counts.append(here);
+        }
+    }
+
+    double unevenness(const QVector<DatasetPart> &parts) const
+    {
+        double sum = 0.0;
+        for (DatasetPart part : {DatasetPart::Val, DatasetPart::Test}) {
+            const QHash<int, int> held = countIn(parts, part);
+            const auto images = std::count(parts.cbegin(), parts.cend(), part);
+            if (images == 0)
+                continue;
+            const double share = double(images) / double(parts.size());
+            // Rare classes count as much as common ones; one that is missing counts double.
+            for (auto it = m_total.constBegin(); it != m_total.constEnd(); ++it) {
+                const double wanted = share * it.value();
+                const double there = held.value(it.key());
+                sum += std::abs(there - wanted) / std::max(1.0, wanted) + (there == 0 && it.value() >= 2 ? 1.0 : 0.0);
+            }
+        }
+        return sum;
+    }
+
+    // Names of the classes that no validation image shows.
+    QStringList missing(const QVector<DatasetPart> &parts) const
+    {
+        QStringList names;
+        const QHash<int, int> held = countIn(parts, DatasetPart::Val);
+        if (!parts.contains(DatasetPart::Val))
+            return names;
+        for (auto it = m_total.constBegin(); it != m_total.constEnd(); ++it) {
+            if (held.contains(it.key()))
+                continue;
+            const LabelClass *label = it.key() <= -2 ? m_project.imageClasses().schema.findClass(-2 - it.key()) : m_project.labelSchema().findClass(it.key());
+            if (label)
+                names << label->name;
+        }
+        names.sort();
+        return names;
+    }
+
+private:
+    QHash<int, int> countIn(const QVector<DatasetPart> &parts, DatasetPart part) const
+    {
+        QHash<int, int> out;
+        for (int i = 0; i < parts.size(); ++i) {
+            if (parts.at(i) != part)
+                continue;
+            for (auto it = m_counts.at(i).constBegin(); it != m_counts.at(i).constEnd(); ++it)
+                out[it.key()] += it.value();
+        }
+        return out;
+    }
+
+    const Project &m_project;
+    QVector<QHash<int, int>> m_counts;
+    QHash<int, int> m_total;
+};
+
 } // namespace
 
 SplitPlan planSplit(const Project &project, const QList<int> &frames, const ExportOptions &options)
 {
+    // Images that a model has made only train: what a model scores on them says nothing
+    // about real ones.
+    if (options.hasSplits()) {
+        const auto isMade = [&project](int frame) { return project.annotationsAt(frame).hasTag(QStringLiteral("AI-made")); };
+        QList<int> real;
+        std::copy_if(frames.cbegin(), frames.cend(), std::back_inserter(real), [&isMade](int frame) { return !isMade(frame); });
+        if (real.size() < frames.size()) {
+            const SplitPlan inner = planSplit(project, real, options);
+            SplitPlan plan = inner;
+            plan.parts.clear();
+            qsizetype at = 0;
+            for (int frame : frames) {
+                plan.parts.append(isMade(frame) ? DatasetPart::Train : inner.parts.at(at++));
+                if (isMade(frame))
+                    plan.record.frames.insert(frame, DatasetPart::Train);
+            }
+            plan.notes << QStringLiteral("%1 image(s) made by AI are used for training only.").arg(frames.size() - real.size());
+            return plan;
+        }
+    }
     const DatasetSplit &stored = project.datasetSplit();
     const int n = int(frames.size());
     SplitPlan plan;
@@ -349,8 +446,21 @@ SplitPlan planSplit(const Project &project, const QList<int> &frames, const Expo
     const bool sameFractions = qFuzzyCompare(1.0 + stored.val, 1.0 + val)
                                && qFuzzyCompare(1.0 + stored.test, 1.0 + test);
     quint32 seed = repeat ? stored.seed : options.splitSeed;
-    if (options.newSplit && !stored.isEmpty() && seed == stored.seed)
-        ++seed;   // the same seed would only give the old split back
+    // Of a number of tries, this far apart, the most even one was taken: the stored seed
+    // need not be the one it began with.
+    constexpr quint32 kNextTry = 7919;
+    constexpr quint32 kTries = 60;
+    const auto beganWith = [&stored](quint32 by) {
+        return stored.seed >= by && (stored.seed - by) % kNextTry == 0 && (stored.seed - by) / kNextTry < kTries;
+    };
+    if (options.newSplit && !stored.isEmpty()) {
+        // The same seed would only give the old split back. Without a wish it goes on from
+        // the last one, or pressing the button again and again would show the same two.
+        if (seed == 0)
+            seed = stored.seed % kNextTry + 1;
+        else if (beganWith(seed))
+            ++seed;
+    }
 
     QVector<std::optional<DatasetPart>> known(n);
     if (repeat) {
@@ -362,10 +472,42 @@ SplitPlan planSplit(const Project &project, const QList<int> &frames, const Expo
     }
 
     const QVector<Series> series = findSeries(project, frames);
-    Planner planner(series, known, valTarget, testTarget, seed, repeat && !sameFractions);
-    if (!planner.run(true))
-        planner.run(false);
-    plan.parts = planner.parts();
+    const auto divided = [&](quint32 by) {
+        Planner planner(series, known, valTarget, testTarget, by, repeat && !sameFractions);
+        if (!planner.run(true))
+            planner.run(false);
+        return planner.parts();
+    };
+    plan.parts = divided(seed);
+    if (!repeat && options.keepClassShares) {
+        // By chance a rare class may be missing in validation. Of a number of ways to divide
+        // them, each of which keeps videos together, the one with the most even shares.
+        const ClassShares shares(project, frames);
+        const auto isTheOldOne = [&](const QVector<DatasetPart> &parts) {
+            if (stored.isEmpty())
+                return false;
+            for (int i = 0; i < n; ++i) {
+                const auto it = stored.frames.constFind(frames.at(i));
+                if (it == stored.frames.constEnd() || it.value() != parts.at(i))
+                    return false;
+            }
+            return true;
+        };
+        double best = isTheOldOne(plan.parts) ? std::numeric_limits<double>::max() : shares.unevenness(plan.parts);
+        const quint32 first = seed;
+        for (quint32 more = 1; more < kTries && best > 0.0; ++more) {
+            const QVector<DatasetPart> other = divided(first + more * kNextTry);
+            const double uneven = shares.unevenness(other);
+            if (uneven < best - 1e-9 && !isTheOldOne(other)) {
+                best = uneven;
+                plan.parts = other;
+                seed = first + more * kNextTry;
+            }
+        }
+        if (const QStringList missing = shares.missing(plan.parts); !missing.isEmpty())
+            plan.notes << QStringLiteral("No validation image shows %1: there are too few of them. Their scores will say nothing.")
+                              .arg(missing.mid(0, 8).join(QStringLiteral(", ")));
+    }
 
     if (!repeat)
         plan.record = DatasetSplit();

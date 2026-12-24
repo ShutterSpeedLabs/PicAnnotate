@@ -30,6 +30,7 @@ struct LabelMistake
     QString shape;       // the label in question, see LabelMistakes::refOf(); empty for Missing
     int labelId = -1;    // its class; for Missing the class that the object would get
     Prediction found;    // what the model sees; without a box for NothingThere
+    AnnoShape theirs;    // the other label itself, when two sets of labels are compared
     double likely = 0.0; // 0 to 1, for the order
 
     // The same place in another run has the same key.

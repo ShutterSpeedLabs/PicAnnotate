@@ -37,6 +37,8 @@ public:
     // Built-in ids can be shadowed this way, which is how someone points the app
     // at their own re-export of a stock model.
     bool addUserModel(const ModelSpec &spec, QString *error);
+    // The classes of a model of one's own; written with the next addUserModel().
+    void addUserLabelSet(const LabelSet &set);
     bool removeUserModel(const QString &id, QString *error);
     bool isUserModel(const QString &id) const;
 
@@ -56,6 +58,7 @@ private:
     QHash<QString, ModelSpec> m_models;
     QHash<QString, LabelSet> m_labelSets;
     QSet<QString> m_userIds;
+    QSet<QString> m_userSets;
 };
 
 #endif // MODELREGISTRY_H

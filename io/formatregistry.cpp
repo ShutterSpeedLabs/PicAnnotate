@@ -7,6 +7,7 @@
 #include "labelmeformat.h"
 #include "labelstudioformat.h"
 #include "maskformat.h"
+#include "moreformats.h"
 #include "motformat.h"
 #include "scalabelformat.h"
 #include "vlmformat.h"
@@ -19,7 +20,7 @@ namespace {
 
 const QVector<std::shared_ptr<IDatasetFormat>> &registeredFormats()
 {
-    static const QVector<std::shared_ptr<IDatasetFormat>> formats = {
+    static const QVector<std::shared_ptr<IDatasetFormat>> formats = QVector<std::shared_ptr<IDatasetFormat>>{
         std::make_shared<CocoFormat>(),
         std::make_shared<YoloFormat>(),
         std::make_shared<VocFormat>(),
@@ -31,6 +32,7 @@ const QVector<std::shared_ptr<IDatasetFormat>> &registeredFormats()
         std::make_shared<ScalabelFormat>(),
         std::make_shared<CvatFormat>(),
         std::make_shared<LabelStudioFormat>(),
+    } + MoreFormats::all() + QVector<std::shared_ptr<IDatasetFormat>>{
         std::make_shared<ImagesOnlyFormat>(),
         std::make_shared<VlmFormat>(VlmFormat::Model::PaliGemma),
         std::make_shared<VlmFormat>(VlmFormat::Model::Gemma4),

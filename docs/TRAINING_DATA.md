@@ -170,7 +170,7 @@ gives the model 2 frames a second and at most 32 of a clip; both can be changed.
 
 ## Train
 
-*AI > Train a Model* runs the script that lies beside an export, with the Python
+*AI > Train a Vision-Language Model* runs the script that lies beside an export, with the Python
 environment that the [workstation's setup script](WORKSTATION_UBUNTU.md) makes.
 
 1. Choose the exported folder, or export one from there.

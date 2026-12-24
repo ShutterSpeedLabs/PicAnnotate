@@ -30,6 +30,8 @@ bool writeFrameImage(const Project &project, int index, const QString &destPath,
             return true;
         if (QFile::exists(destPath))
             QFile::remove(destPath);
+        if (project.imagesAreTemporary() && QFile::rename(sourceFile, destPath))
+            return true;
         if (QFile::copy(sourceFile, destPath))
             return true;
         if (error)
@@ -56,8 +58,9 @@ QList<int> framesToExport(const Project &project, const ExportOptions &options)
 {
     const int step = std::max(1, options.everyNth);
     const auto isKeptBack = [&](int frame) {
-        const ReviewStatus status = project.annotationsAt(frame).status();
-        return (options.leaveOutNeedsFix && status == ReviewStatus::NeedsFix)
+        const FrameAnnotations &stored = project.annotationsAt(frame);
+        const ReviewStatus status = stored.status();
+        return stored.isLeftOut() || (options.leaveOutNeedsFix && status == ReviewStatus::NeedsFix)
                || (options.onlyChecked && status != ReviewStatus::Checked);
     };
     if (options.emptyFrames == ExportOptions::EmptyFrames::All) {

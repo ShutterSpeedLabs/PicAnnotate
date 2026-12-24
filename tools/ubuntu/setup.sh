@@ -17,6 +17,7 @@
 #   opencv     OpenCV 4.14, compiled here: about 5 minutes
 #   onnx       ONNX Runtime 1.32 with its parts for graphics cards, 20 MB; for NVIDIA 260 MB
 #   training   Python with PyTorch for your card, about 8 GB
+#   detector   a second Python environment, for training detectors: about 8 GB
 #   build      PicAnnotate, with its small AI models built in (200 MB, unless they are here)
 #   app        the folder that is ready to run, with an entry in the applications menu
 #   models     the strong models for your card, 1.9 GB; without one the small ones, 360 MB
@@ -38,6 +39,7 @@ OPENCV="$HOME_DIR/opencv"
 DEPS="$HOME_DIR/deps"
 ORT="$DEPS/onnxruntime"
 ENV_DIR="$HOME_DIR/training-env"
+DETECTOR_DIR="$HOME_DIR/detector-env"
 BUILD="$HOME_DIR/build"
 APP="$HOME_DIR/app"
 JOBS="$(nproc)"
@@ -45,7 +47,7 @@ JOBS="$(nproc)"
 QT_VERSION=6.11.0
 OPENCV_VERSION=4.14.0
 LEAST_DRIVER=580        # of NVIDIA, for CUDA 13
-ALL_STEPS="look packages qt opencv onnx training build app models tests ollama try"
+ALL_STEPS="look packages qt opencv onnx training detector build app models tests ollama try"
 
 yes=0
 sam3=0
@@ -54,7 +56,7 @@ for argument in "$@"; do
     case "$argument" in
         --yes|-y) yes=1 ;;
         --sam3) sam3=1 ;;
-        -h|--help) sed -n '2,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) case " $ALL_STEPS " in
                *" $argument "*) steps+=("$argument") ;;
                *) echo "There is no step called $argument. The steps: $ALL_STEPS"; exit 2 ;;
@@ -155,7 +157,7 @@ step_packages() {
         libgl1-mesa-dev libegl1-mesa-dev libfontconfig1 libfreetype6 libdbus-1-3 libglib2.0-0t64 libxkbcommon0
         libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0
         libxcb-shape0 libxcb-shm0 libxcb-sync1 libxcb-util1 libxcb-xfixes0 libxcb-xinerama0 libxcb-xkb1 libx11-xcb1
-        libsm6 libice6 fonts-noto-core libvulkan1 mesa-vulkan-drivers"
+        libsm6 libice6 fonts-noto-core libvulkan1 mesa-vulkan-drivers libpulse0"
     # What PyTorch needs for Intel's cards.
     [ "$(maker)" = intel ] && list="$list libze1 libze-intel-gpu1 intel-opencl-icd"
     local wanted=() missing=() package
@@ -174,11 +176,12 @@ step_packages() {
 }
 
 step_qt() {
-    if [ -x "$QT/bin/qmake6" ] || [ -x "$QT/bin/qmake" ]; then good "Qt $QT_VERSION is there"; return 0; fi
+    # With the part for sound, which older runs of this script did not fetch.
+    if { [ -x "$QT/bin/qmake6" ] || [ -x "$QT/bin/qmake" ]; } && [ -d "$QT/include/QtMultimedia" ]; then good "Qt $QT_VERSION is there"; return 0; fi
     ask "Download Qt $QT_VERSION from download.qt.io (1.5 GB unpacked)?" || { bad "Qt is missing"; return 1; }
     [ -x "$HOME_DIR/tools-env/bin/python" ] || log qt python3 -m venv "$HOME_DIR/tools-env" || return 1
     log qt "$HOME_DIR/tools-env/bin/pip" install --upgrade pip aqtinstall || return 1
-    log qt "$HOME_DIR/tools-env/bin/python" -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -O "$HOME_DIR/Qt" \
+    log qt "$HOME_DIR/tools-env/bin/python" -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qtmultimedia -O "$HOME_DIR/Qt" \
         && good "Qt $QT_VERSION" || { bad "Qt could not be installed"; return 1; }
 }
 
@@ -253,6 +256,32 @@ PYTHON
     fi
 }
 
+# RF-DETR asks for other versions of some packages than the language models do.
+step_detector() {
+    local python="$DETECTOR_DIR/bin/python" index
+    case "$(maker)" in
+        nvidia) index=cu132 ;;
+        amd) index=rocm10.2 ;;
+        intel) index=xpu ;;
+        *) index=cpu ;;
+    esac
+    if ! "$python" -c 'import rfdetr, onnxruntime' 2> /dev/null; then
+        ask "Make the environment for training detectors with RF-DETR ($index, up to 8 GB)?" || { note "training detectors is left out"; return 0; }
+        [ -x "$python" ] || log detector python3 -m venv "$DETECTOR_DIR" || { bad "Python could not make an environment"; return 1; }
+        echo "  installing PyTorch and RF-DETR; this takes a while ..."
+        log detector "$DETECTOR_DIR/bin/pip" install --upgrade pip || return 1
+        log detector "$DETECTOR_DIR/bin/pip" install torch torchvision --index-url "https://download.pytorch.org/whl/$index" || { bad "PyTorch could not be installed"; return 1; }
+        log detector "$DETECTOR_DIR/bin/pip" install -r "$PROJECT/resources/detector/requirements.txt" || { bad "RF-DETR could not be installed"; return 1; }
+    fi
+    if "$python" -c 'import torch, rfdetr; from importlib.metadata import version; print("RF-DETR", version("rfdetr"), "with PyTorch", torch.__version__, "- card:", torch.cuda.is_available())' \
+            > "$LOGS/detector-card.log" 2>> "$LOGS/detector.log"; then
+        good "$(tail -1 "$LOGS/detector-card.log")"
+    else
+        bad "RF-DETR does not start"
+        return 1
+    fi
+}
+
 step_build() {
     local qmake="$QT/bin/qmake6"
     [ -x "$qmake" ] || qmake="$QT/bin/qmake"
@@ -299,10 +328,11 @@ step_app() {
     cp "$BUILD/app/PicAnnotate" "$APP/"
     cp -R "$BUILD/app/models" "$APP/" 2> /dev/null || true
     local group
-    for group in platforms platforminputcontexts xcbglintegrations imageformats iconengines styles platformthemes tls \
+    for group in platforms platforminputcontexts xcbglintegrations imageformats iconengines styles platformthemes tls multimedia \
                  wayland-shell-integration wayland-decoration-client wayland-graphics-integration-client; do
         [ -d "$QT/plugins/$group" ] && cp -R "$QT/plugins/$group" "$APP/plugins/"
     done
+    rm -f "$APP"/plugins/multimedia/*gstreamer*    # its other way needs GStreamer; FFmpeg is there
     cp -L "$ORT"/lib/libonnxruntime.so.1 "$APP/lib/"
     cp -R "$BUILD/app/gpu" "$APP/"
     # Twice: the libraries that were copied need others.
@@ -414,6 +444,8 @@ step_models() {
 
 step_tests() {
     export QT_DIR="$QT" ONNXRUNTIME_DIR="$ORT" PYTHON="$ENV_DIR/bin/python" PKG_CONFIG_PATH="$OPENCV/lib/pkgconfig"
+    # Training detectors and classes of images needs packages that the other environment lacks.
+    if [ -x "$DETECTOR_DIR/bin/python" ]; then export PICANNOTATE_DETECTOR_PYTHON="$DETECTOR_DIR/bin/python"; fi
     export PICANNOTATE_TEST_BUILD="$BUILD/tests" JOBS
     export PICANNOTATE_MODELS="${XDG_DATA_HOME:-$HOME/.local/share}/ShutterSpeedLabs/PicAnnotate/models"
     # MobileSAM is exported with PyTorch on another computer; SAM 2.1 takes its place here.
