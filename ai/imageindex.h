@@ -99,6 +99,21 @@ public:
 
     bool isRunning() const { return m_running; }
 
+    // An object on an image, to be looked at by itself. `name` is another one when the box
+    // or its image has changed.
+    struct Object
+    {
+        int frame = -1;
+        QRectF box;
+        QString name;
+    };
+    // Looks at these, at those that were not looked at before; finished() comes without
+    // matches, and objectIndex() has them by their place in `objects`.
+    bool lookAt(const QVector<Object> &objects, QString *error);
+    const ImageIndex &objectIndex() const { return m_objectIndex; }
+    // Of the images, for when a question was answered.
+    const ImageIndex &index() const { return m_index; }
+
     // The frames that take part: every image, and one a second of a video.
     QList<int> frames() const;
     // How many of them were not looked at yet.
@@ -117,6 +132,8 @@ signals:
 private:
     void ensureWorker();
     void ensureIndex();
+    QString modelName() const;
+    bool begin(QString *error);
     QString stampOf(int frame) const;
     QString cachePath() const;
     void sendNext();
@@ -135,7 +152,9 @@ private:
 
     ImageIndex m_index;
     Question m_question;
-    QList<int> m_queue;
+    QVector<Object> m_objects;     // what is looked at instead of whole images, if any
+    ImageIndex m_objectIndex;
+    QList<int> m_queue;            // frames, or places in m_objects
     int m_sent = 0;
     int m_done = 0;
     QList<quint64> m_inFlight;

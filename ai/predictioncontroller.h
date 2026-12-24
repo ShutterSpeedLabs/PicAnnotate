@@ -4,6 +4,8 @@
 #include <QObject>
 #include <QString>
 
+class AnnoShape;
+struct Prediction;
 class AnnotationController;
 class PredictionStore;
 class Project;
@@ -65,6 +67,8 @@ private:
     // Shared by all three accept entry points. Assumes the caller has opened a
     // compound undo step when more than one frame is involved.
     int acceptFrameInternal(int frame);
+    // As it goes onto the image. Of a skeleton the class gets its points, if it has none.
+    AnnoShape shapeOf(const Prediction &prediction, int labelId);
 
     Project *m_project;
     AnnotationController *m_annotations;

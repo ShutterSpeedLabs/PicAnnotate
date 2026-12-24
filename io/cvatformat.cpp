@@ -1,8 +1,19 @@
 #include "cvatformat.h"
 
 #include "datasetassembler.h"
+#include "exportloop.h"
+#include "frameexporter.h"
+#include "../core/imagefoldersource.h"
+#include "../core/project.h"
 #include "maskpolygons.h"
 
+#include <cmath>
+#include <QXmlStreamWriter>
+#include <QSet>
+#include <QMap>
+#include <QHash>
+#include <QFileInfo>
+#include <QDir>
 #include <QFile>
 #include <QXmlStreamReader>
 #include <QtMath>
@@ -172,14 +183,8 @@ private:
                 shapes.append(AnnoShape::makeKeypoint(p, id));
         } else if (kind == QLatin1String("ellipse")) {
             const QPointF centre(number("cx"), number("cy"));
-            const double turn = qDegreesToRadians(number("rotation"));
-            QVector<QPointF> ring;
-            for (int k = 0; k < 32; ++k) {
-                const QPointF p(number("rx") * qCos(k * M_PI / 16.0), number("ry") * qSin(k * M_PI / 16.0));
-                ring.append(centre + QPointF(p.x() * qCos(turn) - p.y() * qSin(turn),
-                                             p.x() * qSin(turn) + p.y() * qCos(turn)));
-            }
-            shapes.append(AnnoShape::makePolygon(ring, id));
+            const QPointF radii(number("rx"), number("ry"));
+            shapes.append(AnnoShape::makeEllipse(QRectF(centre - radii, centre + radii).normalized(), id, number("rotation")));
         } else if (kind == QLatin1String("mask")) {
             // Runs row by row within the mask's own rectangle, background first.
             const int width = int(number("width"));
@@ -376,5 +381,209 @@ IoReport CvatFormat::importDataset(const ImportOptions &options, ImportedDataset
         report.warn(QStringLiteral("%1 shape(s) of a kind PicAnnotate does not have, such as cuboids, "
                                    "were skipped.").arg(reader.skipped()));
     }
+    return report;
+}
+
+// ---- writing ------------------------------------------------------------------------------
+
+namespace {
+
+QString coordinates(const QVector<QPointF> &points)
+{
+    QStringList parts;
+    for (const QPointF &p : points)
+        parts << QStringLiteral("%1,%2").arg(p.x(), 0, 'f', 2).arg(p.y(), 0, 'f', 2);
+    return parts.join(QLatin1Char(';'));
+}
+
+QString partFile(const ExportOptions &options, DatasetPart part)
+{
+    return options.hasSplits() ? FrameExporter::splitName(part) + QStringLiteral("/annotations.xml") : QStringLiteral("annotations.xml");
+}
+
+} // namespace
+
+QStringList CvatFormat::filesReplacedByExport(const Project &project, const ExportOptions &options) const
+{
+    QStringList files;
+    for (const char *part : {"", "train", "val", "test"}) {
+        const QString folder = QLatin1String(part);
+        files += ExportLoop::leftovers(project, options.outputDir, {folder}, {QStringLiteral("annotations.xml")});
+        if (options.copyImages)
+            files += ExportLoop::leftovers(project, options.outputDir, {folder.isEmpty() ? QStringLiteral("images") : folder + QStringLiteral("/images")},
+                                           ImageFolderSource::supportedNameFilters());
+    }
+    return files;
+}
+
+// "CVAT for images 1.1": create a task with the images, then upload this file as its
+// annotations.
+IoReport CvatFormat::exportDataset(const Project &project, const ExportOptions &options) const
+{
+    IoReport report;
+    if (!ExportLoop::ready(project, options, &report))
+        return report;
+    const QList<int> frames = FrameExporter::framesToExport(project, options);
+    if (frames.isEmpty()) {
+        report.fail(QStringLiteral("Nothing to export: no annotated frames."));
+        return report;
+    }
+    if (options.replacePreviousExport) {
+        for (const QString &path : filesReplacedByExport(project, options))
+            QFile::remove(path);
+    }
+    struct Part
+    {
+        QByteArray images;
+        int count = 0;
+    };
+    QMap<int, Part> parts;
+    const LabelSchema &schema = project.labelSchema();
+    const auto write = [&](const ExportLoop::Frame &frame) {
+        Part &part = parts[int(frame.part)];
+        QByteArray text;
+        QXmlStreamWriter xml(&text);
+        xml.setAutoFormatting(true);
+        xml.writeStartElement(QStringLiteral("image"));
+        xml.writeAttribute(QStringLiteral("id"), QString::number(part.count++));
+        xml.writeAttribute(QStringLiteral("name"), frame.fileName);
+        xml.writeAttribute(QStringLiteral("width"), QString::number(frame.size.width()));
+        xml.writeAttribute(QStringLiteral("height"), QString::number(frame.size.height()));
+        for (int id : frame.stored->imageClasses()) {
+            if (const LabelClass *label = project.imageClasses().schema.findClass(id)) {
+                xml.writeStartElement(QStringLiteral("tag"));
+                xml.writeAttribute(QStringLiteral("label"), label->name);
+                xml.writeAttribute(QStringLiteral("source"), QStringLiteral("manual"));
+                xml.writeEndElement();
+            }
+        }
+        int group = 0;
+        QHash<QString, int> groups;
+        // CVAT has ellipses of its own, so the shapes are taken as they are.
+        for (const AnnoShape &shape : project.resolvedShapes(frame.index)) {
+            const LabelClass *label = schema.findClass(shape.labelId());
+            if (!label)
+                continue;
+            const char *kind = nullptr;
+            switch (shape.type()) {
+            case ShapeType::Rect:     kind = "box"; break;
+            case ShapeType::Ellipse:  kind = "ellipse"; break;
+            case ShapeType::Polygon:  kind = "polygon"; break;
+            case ShapeType::Polyline: kind = "polyline"; break;
+            case ShapeType::Keypoint: kind = "points"; break;
+            case ShapeType::Skeleton: kind = "skeleton"; break;
+            default: break;
+            }
+            if (!kind)
+                continue;
+            xml.writeStartElement(QLatin1String(kind));
+            xml.writeAttribute(QStringLiteral("label"), label->name);
+            xml.writeAttribute(QStringLiteral("source"), shape.source() == ShapeSource::Predicted ? QStringLiteral("auto") : QStringLiteral("manual"));
+            const QVariantMap &attributes = shape.attributes();
+            xml.writeAttribute(QStringLiteral("occluded"), attributes.value(QLatin1String(kOccludedAttribute)).toBool() ? QStringLiteral("1") : QStringLiteral("0"));
+            const auto number = [&xml](const char *name, double value) { xml.writeAttribute(QLatin1String(name), QString::number(value, 'f', 2)); };
+            const QRectF rect = shape.rect();
+            if (shape.type() == ShapeType::Rect) {
+                number("xtl", rect.left());
+                number("ytl", rect.top());
+                number("xbr", rect.right());
+                number("ybr", rect.bottom());
+            } else if (shape.type() == ShapeType::Ellipse) {
+                number("cx", rect.center().x());
+                number("cy", rect.center().y());
+                number("rx", rect.width() / 2);
+                number("ry", rect.height() / 2);
+            } else if (shape.type() != ShapeType::Skeleton) {
+                xml.writeAttribute(QStringLiteral("points"), coordinates(shape.type() == ShapeType::Keypoint ? shape.points() : shape.outline()));
+            }
+            if (shape.isBoxLike() && std::abs(shape.rotation()) > 0.005)
+                number("rotation", std::fmod(shape.rotation() + 360.0, 360.0));
+            xml.writeAttribute(QStringLiteral("z_order"), QString::number(shape.order()));
+            const QString tied = attributes.value(QLatin1String(ShapeAttribute::kObjectGroup)).toString();
+            const QString together = tied.isEmpty() && attributes.contains(QLatin1String(kTogetherAttribute)) ? QStringLiteral("t") + attributes.value(QLatin1String(kTogetherAttribute)).toString() : tied;
+            if (!together.isEmpty()) {
+                if (!groups.contains(together))
+                    groups.insert(together, ++group);
+                xml.writeAttribute(QStringLiteral("group_id"), QString::number(groups.value(together)));
+            }
+            if (shape.type() == ShapeType::Skeleton) {
+                const QStringList names = schema.templateForClass(shape.labelId()).pointNames;
+                const QVector<QPointF> points = shape.points();
+                for (int i = 0; i < points.size(); ++i) {
+                    const PointVisibility seen = shape.visibilityAt(i);
+                    xml.writeStartElement(QStringLiteral("points"));
+                    xml.writeAttribute(QStringLiteral("label"), names.value(i, QString::number(i + 1)));
+                    xml.writeAttribute(QStringLiteral("source"), QStringLiteral("manual"));
+                    xml.writeAttribute(QStringLiteral("outside"), seen == PointVisibility::NotLabeled ? QStringLiteral("1") : QStringLiteral("0"));
+                    xml.writeAttribute(QStringLiteral("occluded"), seen == PointVisibility::Occluded ? QStringLiteral("1") : QStringLiteral("0"));
+                    xml.writeAttribute(QStringLiteral("points"), coordinates({points.at(i)}));
+                    xml.writeEndElement();
+                }
+            }
+            for (const ClassField &field : label->fields) {
+                const QVariant value = attributes.value(field.name);
+                if (!value.isValid())
+                    continue;
+                xml.writeStartElement(QStringLiteral("attribute"));
+                xml.writeAttribute(QStringLiteral("name"), field.name);
+                xml.writeCharacters(field.kind == ClassField::Kind::YesNo ? (value.toBool() ? QStringLiteral("true") : QStringLiteral("false")) : value.toString());
+                xml.writeEndElement();
+            }
+            xml.writeEndElement();
+            ++report.shapes;
+        }
+        xml.writeEndElement();
+        part.images += text.trimmed() + '\n';
+        return true;
+    };
+    if (!ExportLoop::run(project, options, frames, &report,
+                         [&](const ExportLoop::Frame &frame) { return options.hasSplits() ? FrameExporter::splitName(frame.part) + QStringLiteral("/images") : QStringLiteral("images"); }, write))
+        return report;
+
+    for (auto it = parts.constBegin(); it != parts.constEnd(); ++it) {
+        QByteArray head;
+        QXmlStreamWriter xml(&head);
+        xml.setAutoFormatting(true);
+        xml.writeStartElement(QStringLiteral("meta"));
+        xml.writeStartElement(QStringLiteral("task"));
+        xml.writeTextElement(QStringLiteral("name"), QStringLiteral("PicAnnotate"));
+        xml.writeTextElement(QStringLiteral("size"), QString::number(it->count));
+        xml.writeTextElement(QStringLiteral("mode"), QStringLiteral("annotation"));
+        xml.writeStartElement(QStringLiteral("labels"));
+        const auto writeLabel = [&xml](const LabelClass &label, const QString &type) {
+            xml.writeStartElement(QStringLiteral("label"));
+            xml.writeTextElement(QStringLiteral("name"), label.name);
+            xml.writeTextElement(QStringLiteral("color"), label.color.name());
+            xml.writeTextElement(QStringLiteral("type"), type);
+            xml.writeStartElement(QStringLiteral("attributes"));
+            for (const ClassField &field : label.fields) {
+                xml.writeStartElement(QStringLiteral("attribute"));
+                xml.writeTextElement(QStringLiteral("name"), field.name);
+                xml.writeTextElement(QStringLiteral("mutable"), field.mayChange ? QStringLiteral("True") : QStringLiteral("False"));
+                static const char *const kinds[] = {"select", "checkbox", "number", "text"};
+                const int kind = field.kind == ClassField::Kind::Choice ? 0 : field.kind == ClassField::Kind::YesNo ? 1 : field.kind == ClassField::Kind::Number ? 2 : 3;
+                xml.writeTextElement(QStringLiteral("input_type"), QLatin1String(kinds[kind]));
+                xml.writeTextElement(QStringLiteral("default_value"), kind == 0 ? field.choices.value(0) : kind == 1 ? QStringLiteral("false") : kind == 2 ? QStringLiteral("0") : QString());
+                xml.writeTextElement(QStringLiteral("values"), kind == 0 ? field.choices.join(QLatin1Char('\n')) : kind == 1 ? QStringLiteral("false") : kind == 2 ? QStringLiteral("0\n1000000\n1") : QString());
+                xml.writeEndElement();
+            }
+            xml.writeEndElement();
+            xml.writeEndElement();
+        };
+        for (const LabelClass &label : schema.classes())
+            writeLabel(label, QStringLiteral("any"));
+        for (const LabelClass &label : project.imageClasses().schema.classes())
+            writeLabel(label, QStringLiteral("tag"));
+        xml.writeEndElement();
+        xml.writeEndElement();
+        xml.writeEndElement();
+        const QByteArray all = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<annotations>\n<version>1.1</version>\n" + head.trimmed() + '\n' + it->images + "</annotations>\n";
+        const QString name = partFile(options, DatasetPart(it.key()));
+        if (!ExportLoop::writeFile(QDir(options.outputDir).filePath(name), all, &report))
+            return report;
+        report.outputs << name;
+    }
+    report.note(QStringLiteral("In CVAT, make a task with the images first, then choose Upload annotations, format CVAT 1.1."));
+    report.ok = true;
     return report;
 }

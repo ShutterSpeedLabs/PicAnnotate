@@ -10,6 +10,8 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 
+#include <algorithm>
+
 namespace {
 
 const char *kBuiltInCatalog = ":/ai/models.json";
@@ -65,6 +67,7 @@ void ModelRegistry::reload()
     m_models.clear();
     m_labelSets.clear();
     m_userIds.clear();
+    m_userSets.clear();
 
     loadBuiltIn();
     loadUserCatalog();
@@ -99,7 +102,7 @@ void ModelRegistry::loadUserCatalog()
         return;
 
     for (const LabelSet &set : labelSets)
-        m_labelSets.insert(set.id, set);
+        addUserLabelSet(set);
     for (const ModelSpec &spec : models)
         mergeSpec(spec, true);
 }
@@ -162,6 +165,12 @@ bool ModelRegistry::isUserModel(const QString &id) const
     return m_userIds.contains(id);
 }
 
+void ModelRegistry::addUserLabelSet(const LabelSet &set)
+{
+    m_labelSets.insert(set.id, set);
+    m_userSets.insert(set.id);
+}
+
 bool ModelRegistry::addUserModel(const ModelSpec &spec, QString *error)
 {
     if (!spec.isValid()) {
@@ -182,9 +191,15 @@ bool ModelRegistry::removeUserModel(const QString &id, QString *error)
         return false;
     }
 
+    const QString classes = m_models.value(id).labelSetId;
     m_userIds.remove(id);
     m_models.remove(id);
     m_order.removeAll(id);
+    if (m_userSets.contains(classes)
+        && std::none_of(m_models.cbegin(), m_models.cend(), [&classes](const ModelSpec &other) { return other.labelSetId == classes; })) {
+        m_userSets.remove(classes);
+        m_labelSets.remove(classes);
+    }
 
     if (!saveUserCatalog(error))
         return false;
@@ -212,7 +227,16 @@ bool ModelRegistry::saveUserCatalog(QString *error) const
             models.append(it.value().toJson());
     }
 
+    // Those that a model still uses, and those that somebody wrote in by hand.
+    QJsonArray sets;
+    for (const QString &id : m_userSets) {
+        if (const LabelSet *set = labelSet(id))
+            sets.append(set->toJson());
+    }
+
     QJsonObject root;
+    if (!sets.isEmpty())
+        root.insert(QStringLiteral("labelSets"), sets);
     root.insert(QStringLiteral("models"), models);
 
     QSaveFile file(path);

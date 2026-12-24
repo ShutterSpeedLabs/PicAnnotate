@@ -31,11 +31,13 @@ void DetectionWorker::detect(quint64 requestId, int frameIndex, const cv::Mat &i
     QVector<Detection> detections;
     if (m_detector)
         detections = m_detector->detect(image, options, &error);
+    if (m_detector && !m_detector->warning().isEmpty())
+        emit warned(m_detector->warning());
     if (m_outliner.isReady() && error.isEmpty()
         && std::any_of(detections.cbegin(), detections.cend(), [](const Detection &d) { return !d.hasPolygon(); })
         && m_outliner.setImage(image, &error)) {
         for (Detection &one : detections) {
-            if (one.hasPolygon())
+            if (one.hasPolygon() || !one.keypoints.isEmpty() || one.isTurned())
                 continue;
             // Where SAM finds no good outline the box stays.
             QString why;
@@ -80,7 +82,8 @@ AutoAnnotator::~AutoAnnotator()
 
 void AutoAnnotator::setTask(ModelTask task)
 {
-    if (task != ModelTask::Detection && task != ModelTask::Segmentation && task != ModelTask::TextDetection)
+    if (task != ModelTask::Detection && task != ModelTask::Segmentation && task != ModelTask::TextDetection
+        && task != ModelTask::ExampleDetection)
         return;
     if (m_task == task)
         return;
@@ -102,6 +105,7 @@ void AutoAnnotator::ensureWorker()
     connect(m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
     connect(m_worker, &DetectionWorker::configured, this, &AutoAnnotator::onConfigured);
     connect(m_worker, &DetectionWorker::detected, this, &AutoAnnotator::onDetected);
+    connect(m_worker, &DetectionWorker::warned, this, [this](const QString &warning) { m_warning = warning; });
 
     m_thread->start();
 }
@@ -141,6 +145,11 @@ QString AutoAnnotator::runKey() const
         parts << QStringLiteral("outlines");
     if (m_task == ModelTask::TextDetection)
         parts << m_options.phrases.join(QStringLiteral(", "));
+    if (m_task == ModelTask::ExampleDetection) {
+        for (const DetectionExample &one : m_options.examples)
+            parts << QStringLiteral("%1%2 %3 %4 %5 %6").arg(one.counter ? QStringLiteral("not ") : QString(), one.className).arg(int(one.box.x()))
+                         .arg(int(one.box.y())).arg(int(one.box.width())).arg(int(one.box.height()));
+    }
     return parts.join(QStringLiteral(" | "));
 }
 
@@ -175,6 +184,12 @@ bool AutoAnnotator::runOnFrames(const QList<int> &frames, QString *error)
             *error = tr("Write what to look for first, such as \"forklift, yellow helmet\".");
         return false;
     }
+    if (m_task == ModelTask::ExampleDetection
+        && std::none_of(m_options.examples.cbegin(), m_options.examples.cend(), [](const DetectionExample &one) { return !one.counter; })) {
+        if (error)
+            *error = tr("Show an example first: select an object on the image.");
+        return false;
+    }
     if (!resolveModel(&spec, &path, &classNames, error))
         return false;
     SamSegmenter::Config outlines;
@@ -194,6 +209,7 @@ bool AutoAnnotator::runOnFrames(const QList<int> &frames, QString *error)
     m_detectionCount = 0;
     m_running = true;
     m_cancelled = false;
+    m_warning.clear();
 
     emit started(m_queue.size());
 
@@ -286,7 +302,20 @@ void AutoAnnotator::onDetected(quint64 requestId, int frameIndex,
 
     QVector<Prediction> predictions;
     predictions.reserve(detections.size());
+    // More of the same is wanted, not what is labelled already; the example itself first
+    // of all.
+    QVector<QRectF> labelled;
+    if (m_task == ModelTask::ExampleDetection) {
+        for (const AnnoShape &shape : std::as_const(*m_project).resolvedShapes(frameIndex))
+            labelled.append(shape.boundingRect());
+    }
     for (const Detection &detection : detections) {
+        if (std::any_of(labelled.cbegin(), labelled.cend(), [&detection](const QRectF &box) {
+                const QRectF both = box.intersected(detection.box);
+                const double shared = both.isEmpty() ? 0.0 : both.width() * both.height();
+                return shared > 0.5 * (box.width() * box.height() + detection.box.width() * detection.box.height() - shared);
+            }))
+            continue;
         Prediction prediction;
         prediction.box = detection.box;
         prediction.score = detection.score;
@@ -294,7 +323,16 @@ void AutoAnnotator::onDetected(quint64 requestId, int frameIndex,
         prediction.modelClassName = detection.className;
         prediction.modelId = m_activeModelId;
 
-        if (detection.hasPolygon() && !m_dropOutlines) {
+        if (!detection.keypoints.isEmpty()) {
+            prediction.type = ShapeType::Skeleton;
+            prediction.points = detection.keypoints;
+            for (float sure : detection.keypointScores)
+                prediction.visibility.append(int(sure >= 0.5f ? PointVisibility::Visible : sure >= 0.2f ? PointVisibility::Occluded : PointVisibility::NotLabeled));
+        } else if (detection.isTurned()) {
+            prediction.type = ShapeType::Rect;
+            prediction.points = {detection.turned.topLeft(), detection.turned.bottomRight()};
+            prediction.rotation = detection.rotation;
+        } else if (detection.hasPolygon() && !m_dropOutlines) {
             prediction.type = ShapeType::Polygon;
             prediction.points = detection.polygon;
         } else {

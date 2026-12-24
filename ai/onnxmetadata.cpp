@@ -269,4 +269,19 @@ QSize inputSize(const QHash<QString, QString> &metadata)
     return QSize(width, height);
 }
 
+QString task(const QHash<QString, QString> &metadata)
+{
+    return metadata.value(QStringLiteral("task")).trimmed().toLower();
+}
+
+QSize pointShape(const QHash<QString, QString> &metadata)
+{
+    static const QRegularExpression pair(QStringLiteral(R"([\[\(]\s*(\d+)\s*,\s*(\d+)\s*[\]\)])"));
+    const QRegularExpressionMatch match = pair.match(metadata.value(QStringLiteral("kpt_shape")));
+    if (!match.hasMatch())
+        return QSize(0, 0);
+    const int points = match.captured(1).toInt(), numbers = match.captured(2).toInt();
+    return points > 0 && points < 1000 && (numbers == 2 || numbers == 3) ? QSize(points, numbers) : QSize(0, 0);
+}
+
 } // namespace OnnxMetadata

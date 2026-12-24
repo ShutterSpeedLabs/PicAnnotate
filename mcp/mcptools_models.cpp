@@ -512,7 +512,7 @@ void McpTools::addModelTools()
         "add registers your own ONNX model; remove takes an added one out of the list (its file stays).",
         object({{"action", str("What to do.", {"select", "download", "locate", "add", "remove"})},
                 {"model_id", str("The model, from list_models. For add: a new id such as my-detector.")},
-                {"path", str("For locate and add: full path of the model file. locate without it goes back to the model's own file.")}, {"name", str("For add: name to show.")},
+                {"path", str("For locate and add: full path of the model file, or of the model.json of a detector that was trained here. locate without it goes back to the model's own file.")}, {"name", str("For add: name to show.")},
                 {"task", str("For add: what it does.", {"detection", "segmentation"})},
                 {"input_size", whole("For add: input width and height in pixels (default 640).", 32, 4096)}, wait()},
                {"action", "model_id"}),
@@ -552,6 +552,13 @@ void McpTools::addModelTools()
             } else if (action == "remove") {
                 if (!manager.registry().isUserModel(id) || !manager.registry().removeUserModel(id, &error)) {
                     done(McpResult::fail(error.isEmpty() ? "Only models that were added can be removed." : error));
+                    return;
+                }
+            } else if (action == "add" && QFileInfo(path).fileName() == "model.json") {
+                // One that PicAnnotate's training made: it says itself what it is.
+                id = manager.addTrained(path, args.value("name").toString(), &error);
+                if (id.isEmpty()) {
+                    done(McpResult::fail(error));
                     return;
                 }
             } else if (action == "add") {

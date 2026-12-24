@@ -22,7 +22,7 @@ class QPushButton;
 class QSpinBox;
 class QTableWidget;
 
-// AI > Train a Model: trains a vision-language model on an exported dataset with the
+// AI > Train a Vision-Language Model: trains a vision-language model on an exported dataset with the
 // script that lies beside it, and shows how it goes. The training is a program of
 // its own and goes on when this window, or all of PicAnnotate, is closed.
 class TrainWindow : public QDialog

@@ -64,7 +64,7 @@ scores a saved model again, and `--eval-split test` uses the test split.
 Every image is squeezed to 768 x 768 pixels, whatever its shape. *Check Dataset* in
 PicAnnotate says how many of your objects are too small for that.
 
-The easiest way is *AI > Train a Model* in PicAnnotate, which runs this script and shows
+The easiest way is *AI > Train a Vision-Language Model* in PicAnnotate, which runs this script and shows
 how it goes. In a terminal, `--save-steps 200` keeps a checkpoint every 200 steps, a file
 named `STOP` in the output folder ends the training after the step it is at, and
 `--resume` goes on from the last checkpoint.

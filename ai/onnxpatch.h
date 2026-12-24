@@ -25,6 +25,9 @@ struct NewInput
 // What only served to work them out stays in the file and is left out by ONNX Runtime.
 QByteArray withInputs(const QByteArray &model, const QVector<NewInput> &inputs, QString *error);
 
+// The model with these values, which it works out anyway, as further outputs of floats.
+QByteArray withOutputs(const QByteArray &model, const QStringList &tensors, QString *error);
+
 } // namespace OnnxPatch
 
 #endif // ONNXPATCH_H

@@ -27,6 +27,11 @@ QStringList classNames(const QHash<QString, QString> &metadata);
 // The `imgsz` entry, written as [height, width]. Invalid when absent.
 QSize inputSize(const QHash<QString, QString> &metadata);
 
+// "detect", "segment", "pose", "obb" or "classify", as Ultralytics writes it; may be empty.
+QString task(const QHash<QString, QString> &metadata);
+// The `kpt_shape` entry, [points, numbers for each]: 17 and 3. Zeros when absent.
+QSize pointShape(const QHash<QString, QString> &metadata);
+
 } // namespace OnnxMetadata
 
 #endif // ONNXMETADATA_H

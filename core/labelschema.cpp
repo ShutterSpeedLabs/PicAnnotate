@@ -1,5 +1,7 @@
 #include "labelschema.h"
 
+#include <functional>
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
@@ -95,6 +97,74 @@ bool LabelSchema::setClassFields(int id, const QVector<ClassField> &fields)
         }
     }
     return false;
+}
+
+bool LabelSchema::setClassParent(int id, int parentId)
+{
+    if (parentId >= 0 && (!findClass(parentId) || isKindOf(parentId, id)))
+        return false;
+    for (LabelClass &label : m_classes) {
+        if (label.id == id) {
+            label.parentId = parentId;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool LabelSchema::isKindOf(int id, int ancestor) const
+{
+    // A file may hold a ring of parents; it is followed no further than there are classes.
+    for (qsizetype step = 0; id >= 0 && step <= m_classes.size(); ++step) {
+        if (id == ancestor)
+            return true;
+        const LabelClass *label = findClass(id);
+        id = label ? label->parentId : -1;
+    }
+    return false;
+}
+
+int LabelSchema::depthOf(int id) const
+{
+    int depth = 0;
+    const LabelClass *label = findClass(id);
+    while (label && label->parentId >= 0 && findClass(label->parentId) && depth < m_classes.size()) {
+        label = findClass(label->parentId);
+        ++depth;
+    }
+    return depth;
+}
+
+QString LabelSchema::pathOf(int id) const
+{
+    QStringList names;
+    const LabelClass *label = findClass(id);
+    while (label && names.size() <= m_classes.size()) {
+        names.prepend(label->name);
+        label = label->parentId >= 0 ? findClass(label->parentId) : nullptr;
+    }
+    return names.join(QStringLiteral(" > "));
+}
+
+QVector<int> LabelSchema::treeOrder() const
+{
+    QVector<int> order;
+    const std::function<void(int)> take = [&](int parent) {
+        for (const LabelClass &label : m_classes) {
+            const int above = label.parentId >= 0 && findClass(label.parentId) ? label.parentId : -1;
+            if (above == parent && !order.contains(label.id)) {
+                order.append(label.id);
+                take(label.id);
+            }
+        }
+    };
+    take(-1);
+    // Those in a ring of parents hang nowhere.
+    for (const LabelClass &label : m_classes) {
+        if (!order.contains(label.id))
+            order.append(label.id);
+    }
+    return order;
 }
 
 bool LabelSchema::setClassColor(int id, const QColor &color)

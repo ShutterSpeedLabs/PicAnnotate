@@ -4,7 +4,9 @@
 
 #include "../ai/predictioncontroller.h"
 #include "../ai/predictionstore.h"
+#include "../ai/aiservices.h"
 #include "../core/annotationcontroller.h"
+#include "../core/edithistory.h"
 #include "../core/appsettings.h"
 #include "../io/datasetformat.h"
 #include "../picannotate.h"
@@ -67,6 +69,11 @@ McpTools::McpTools(PicAnnotate *window, McpServer *server, bool headless, QObjec
     addTrackTools();
     addModelTools();
     addCurateTools();
+    addExploreTools();
+    addScoreTools();
+    addVersionTools();
+    addScreenTools();
+    addSoundTools();
     addDraftTools();
     addMediaTools();
     addWindowTools();
@@ -151,6 +158,8 @@ void McpTools::add(const QString &name, const QString &title, const QString &des
             }
         }
         ++m_toolDepth;
+        w->editHistory->setAgentAtWork(true);
+        AiServices::setAgentAtWork(true);
         handler(args, [this, done](const McpResult &result) {
             McpResult out = result;
             if (!m_active && !m_notices.isEmpty()) {
@@ -163,6 +172,8 @@ void McpTools::add(const QString &name, const QString &title, const QString &des
             done(out);
         });
         --m_toolDepth;
+        w->editHistory->setAgentAtWork(m_toolDepth > 0);
+        AiServices::setAgentAtWork(m_toolDepth > 0);
     };
     m_server->addTool(tool);
 }
@@ -360,7 +371,7 @@ QJsonObject McpTools::shapeJson(const AnnoShape &shape, int number) const
                     {QStringLiteral("class"), label ? QJsonValue(label->name) : QJsonValue()},
                     {QStringLiteral("type"), typeName(shape.type())},
                     {QStringLiteral("source"), sourceName(shape.source())}};
-    if (shape.type() == ShapeType::Rect) {
+    if (shape.isBoxLike()) {
         const QRectF r = shape.rect();
         const QJsonArray a = pointJson(r.topLeft());
         const QJsonArray b = pointJson(QPointF(r.width(), r.height()));
@@ -372,6 +383,12 @@ QJsonObject McpTools::shapeJson(const AnnoShape &shape, int number) const
         for (const QPointF &p : shape.points())
             points.append(pointJson(p));
         out.insert(QStringLiteral("points"), points);
+        if (shape.isCurved()) {
+            QJsonArray curve;
+            for (const QPointF &p : shape.curve())
+                curve.append(pointJson(p));
+            out.insert(QStringLiteral("curve"), curve);
+        }
         if (shape.type() == ShapeType::Skeleton) {
             QJsonArray flags;
             for (int flag : shape.visibilityFlags())
@@ -407,6 +424,12 @@ QJsonObject McpTools::frameJson(int frame, bool withShapes) const
                     {QStringLiteral("shape_count"), int(shapes.size())}};
     if (!stored.reviewNote().isEmpty())
         out.insert(QStringLiteral("review_note"), stored.reviewNote());
+    if (!stored.tags().isEmpty())
+        out.insert(QStringLiteral("tags"), QJsonArray::fromStringList(stored.tags()));
+    if (!stored.fields().isEmpty())
+        out.insert(QStringLiteral("fields"), QJsonObject::fromVariantMap(stored.fields()));
+    if (stored.isLeftOut())
+        out.insert(QStringLiteral("left_out"), stored.leftOutWhy().isEmpty() ? QJsonValue(true) : QJsonValue(stored.leftOutWhy()));
     if (!withShapes) {
         if (!stored.texts().isEmpty())
             out.insert(QStringLiteral("text_count"), int(stored.texts().size()));
@@ -426,6 +449,11 @@ QJsonObject McpTools::frameJson(int frame, bool withShapes) const
     }
     if (!imageClasses.isEmpty())
         out.insert(QStringLiteral("image_classes"), imageClasses);
+    QJsonArray links;
+    for (const ShapeLink &link : stored.links())
+        links.append(QJsonObject{{"from", link.from}, {"to", link.to}, {"name", link.name}});
+    if (!links.isEmpty())
+        out.insert(QStringLiteral("links"), links);
     QJsonArray texts;
     for (const ImageText &text : stored.texts()) {
         QJsonObject t{{QStringLiteral("kind"), text.kind == ImageText::Kind::Caption
@@ -460,7 +488,7 @@ QJsonObject McpTools::classesJson() const
     for (const LabelClass &label : schema.classes()) {
         QJsonArray types;
         for (ShapeType type : {ShapeType::Rect, ShapeType::Polygon, ShapeType::Polyline,
-                               ShapeType::Keypoint, ShapeType::Skeleton}) {
+                               ShapeType::Keypoint, ShapeType::Skeleton, ShapeType::Ellipse}) {
             if (label.allows(type))
                 types.append(typeName(type));
         }
@@ -593,7 +621,7 @@ bool McpTools::placeInImage(int frame, AnnoShape *shape, QString *error) const
         return outside();
     if (!AppSettings::clampShapesToImage() || image.contains(shape->boundingRect()))
         return true;
-    if (shape->type() == ShapeType::Rect) {
+    if (shape->isBoxLike()) {
         if (shape->isRotated())
             return true;   // cutting a tilted box would change its shape
         const QRectF inside = shape->rect() & image;
@@ -617,7 +645,7 @@ bool McpTools::readShape(const QJsonObject &from, AnnoShape *shape, bool isNew, 
         {QStringLiteral("box"), ShapeType::Rect}, {QStringLiteral("polygon"), ShapeType::Polygon},
         {QStringLiteral("polyline"), ShapeType::Polyline},
         {QStringLiteral("keypoint"), ShapeType::Keypoint},
-        {QStringLiteral("skeleton"), ShapeType::Skeleton}};
+        {QStringLiteral("skeleton"), ShapeType::Skeleton}, {QStringLiteral("ellipse"), ShapeType::Ellipse}};
 
     QVector<QPointF> points;
     for (const QJsonValue &v : from.value(QStringLiteral("points")).toArray())
@@ -631,14 +659,15 @@ bool McpTools::readShape(const QJsonObject &from, AnnoShape *shape, bool isNew, 
         const QString wanted = from.value(QStringLiteral("type")).toString(
             box.isEmpty() ? QStringLiteral("polygon") : QStringLiteral("box"));
         type = kTypes.value(wanted);
-        if ((type == ShapeType::Rect) == box.isEmpty() || (type != ShapeType::Rect && points.isEmpty()))
-            return fail(type == ShapeType::Rect
-                            ? QStringLiteral("A box needs box: [x, y, width, height].")
+        const bool boxLike = type == ShapeType::Rect || type == ShapeType::Ellipse;
+        if (boxLike == box.isEmpty() || (!boxLike && points.isEmpty()))
+            return fail(boxLike
+                            ? QStringLiteral("A %1 needs box: [x, y, width, height].").arg(wanted)
                             : QStringLiteral("A %1 needs points: [[x, y], ...].").arg(wanted));
-    } else if ((!box.isEmpty() && type != ShapeType::Rect) || (!points.isEmpty() && type == ShapeType::Rect)) {
+    } else if (box.isEmpty() ? !points.isEmpty() && shape->isBoxLike() : !shape->isBoxLike()) {
         return fail(QStringLiteral("This shape is a %1; give %2.")
-                        .arg(typeName(type), type == ShapeType::Rect ? QStringLiteral("box")
-                                                                     : QStringLiteral("points")));
+                        .arg(typeName(type), shape->isBoxLike() ? QStringLiteral("box")
+                                                                : QStringLiteral("points")));
     }
 
     LabelSchema &schema = w->project.labelSchema();
@@ -671,14 +700,14 @@ bool McpTools::readShape(const QJsonObject &from, AnnoShape *shape, bool isNew, 
         return fail(QStringLiteral("Class \"%1\" cannot be drawn as a %2. Change that with "
                                    "edit_class (can_be).").arg(label->name, typeName(type)));
 
-    if (type == ShapeType::Rect) {
+    if (type == ShapeType::Rect || type == ShapeType::Ellipse) {
         if (!box.isEmpty()) {
             const QRectF r(box.at(0).toDouble(), box.at(1).toDouble(), box.at(2).toDouble(),
                            box.at(3).toDouble());
             if (r.width() < 1 || r.height() < 1)
                 return fail(QStringLiteral("A box needs a width and height of at least 1 pixel."));
             if (isNew)
-                *shape = AnnoShape::makeRect(r, labelId);
+                *shape = type == ShapeType::Ellipse ? AnnoShape::makeEllipse(r, labelId) : AnnoShape::makeRect(r, labelId);
             else
                 shape->setRect(r);
         }
@@ -842,8 +871,7 @@ QImage McpTools::renderFrame(int frame, const QJsonObject &args, QJsonObject *in
             const AnnoShape &shape = shapes.at(i);
             const LabelClass *label = schema.findClass(shape.labelId());
             const QColor color = label && label->color.isValid() ? label->color : QColor(Qt::yellow);
-            draw(shape.type(), shape.type() == ShapeType::Rect ? shape.rotatedRectCorners()
-                                                               : shape.points(), color, Qt::SolidLine);
+            draw(shape.type() == ShapeType::Ellipse ? ShapeType::Polygon : shape.type(), shape.outline(), color, Qt::SolidLine);
             tag(map(shape.boundingRect().topLeft()),
                 QStringLiteral("%1 %2").arg(i + 1).arg(label ? label->name : QStringLiteral("?")), color);
         }

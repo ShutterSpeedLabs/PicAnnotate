@@ -33,6 +33,8 @@ signals:
     void startTrackingRequested();
     void stopTrackingRequested();
     void followRequested();   // with SAM
+    // "split", "join", "swap" of the selected track, or "boxes": make one of single shapes.
+    void editRequested(const QString &what);
 
     void trackSelected(int trackId);
     void frameRequested(int frameIndex);
@@ -68,6 +70,7 @@ private:
     QPushButton *m_outsideButton;
     QPushButton *m_occludedButton;
     QPushButton *m_deleteTrackButton;
+    QPushButton *m_editButton;
 
     const TrackTimeline *m_timeline = nullptr;
     int m_currentFrame = -1;

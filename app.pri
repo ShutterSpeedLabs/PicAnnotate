@@ -1,7 +1,7 @@
 # Everything of the app but main.cpp, for the app itself and for its tests, which
 # link the same files as a library (tests/applib).
 
-QT += core gui widgets network svg
+QT += core gui widgets network svg core-private
 CONFIG += c++17
 INCLUDEPATH += $$PWD
 
@@ -16,9 +16,19 @@ SOURCES += \
     $$PWD/mainwindowactions.cpp \
     $$PWD/picannotate_ai.cpp \
     $$PWD/picannotate_curate.cpp \
+    $$PWD/picannotate_explore.cpp \
     $$PWD/picannotate_find.cpp \
     $$PWD/picannotate_paint.cpp \
     $$PWD/picannotate_review.cpp \
+    $$PWD/picannotate_scores.cpp \
+    $$PWD/picannotate_screens.cpp \
+    $$PWD/picannotate_services.cpp \
+    $$PWD/picannotate_shapes.cpp \
+    $$PWD/picannotate_sound.cpp \
+    $$PWD/picannotate_train.cpp \
+    $$PWD/picannotate_versions.cpp \
+    $$PWD/ai/aiservices.cpp \
+    $$PWD/ai/answerrun.cpp \
     $$PWD/ai/autoannotator.cpp \
     $$PWD/ai/autotrackrun.cpp \
     $$PWD/ai/bundledmodels.cpp \
@@ -31,12 +41,17 @@ SOURCES += \
     $$PWD/ai/detrdetector.cpp \
     $$PWD/ai/draftprompts.cpp \
     $$PWD/ai/draftwriter.cpp \
+    $$PWD/ai/exampledetector.cpp \
     $$PWD/ai/followrun.cpp \
     $$PWD/ai/gputrials.cpp \
     $$PWD/ai/graphicscards.cpp \
     $$PWD/ai/imageblob.cpp \
+    $$PWD/ai/imageclassifier.cpp \
     $$PWD/ai/imageindex.cpp \
+    $$PWD/ai/imagemaker.cpp \
     $$PWD/ai/inferencetypes.cpp \
+    $$PWD/ai/keystore.cpp \
+    $$PWD/ai/labelcomparison.cpp \
     $$PWD/ai/labelmistakes.cpp \
     $$PWD/ai/maskoutline.cpp \
     $$PWD/ai/modeldownload.cpp \
@@ -50,23 +65,33 @@ SOURCES += \
     $$PWD/ai/paligemmamaskencoder.cpp \
     $$PWD/ai/predictioncontroller.cpp \
     $$PWD/ai/predictionstore.cpp \
+    $$PWD/ai/rfdetrdetector.cpp \
     $$PWD/ai/sam3detector.cpp \
     $$PWD/ai/samcontroller.cpp \
     $$PWD/ai/samsegmenter.cpp \
     $$PWD/ai/samvideo.cpp \
+    $$PWD/ai/scorerun.cpp \
+    $$PWD/ai/serverdetector.cpp \
+    $$PWD/ai/speechserver.cpp \
     $$PWD/ai/tensor.cpp \
     $$PWD/ai/textdetector.cpp \
     $$PWD/ai/textreader.cpp \
     $$PWD/ai/trainrun.cpp \
+    $$PWD/ai/transcriber.cpp \
+    $$PWD/ai/vlmcheck.cpp \
+    $$PWD/ai/vlmfinder.cpp \
     $$PWD/ai/wordpieces.cpp \
     $$PWD/ai/yolodetector.cpp \
     $$PWD/core/annoshape.cpp \
     $$PWD/core/annotationcommands.cpp \
     $$PWD/core/annotationcontroller.cpp \
     $$PWD/core/appsettings.cpp \
+    $$PWD/core/datasetchange.cpp \
+    $$PWD/core/edithistory.cpp \
     $$PWD/core/fileio.cpp \
     $$PWD/core/frameannotations.cpp \
     $$PWD/core/framecache.cpp \
+    $$PWD/core/framequery.cpp \
     $$PWD/core/framesearch.cpp \
     $$PWD/core/imagefoldersource.cpp \
     $$PWD/core/imagetext.cpp \
@@ -76,9 +101,14 @@ SOURCES += \
     $$PWD/core/mediatexts.cpp \
     $$PWD/core/prediction.cpp \
     $$PWD/core/project.cpp \
+    $$PWD/core/projectnotes.cpp \
     $$PWD/core/questionwordings.cpp \
+    $$PWD/core/screens.cpp \
+    $$PWD/core/shapeedits.cpp \
     $$PWD/core/skeletontemplate.cpp \
+    $$PWD/core/soundproject.cpp \
     $$PWD/core/tracktimeline.cpp \
+    $$PWD/core/tsne.cpp \
     $$PWD/core/videoframesource.cpp \
     $$PWD/io/classificationformat.cpp \
     $$PWD/io/cocoformat.cpp \
@@ -90,23 +120,40 @@ SOURCES += \
     $$PWD/io/datasetdetector.cpp \
     $$PWD/io/datasetformat.cpp \
     $$PWD/io/datasetimporter.cpp \
+    $$PWD/io/datasetmerge.cpp \
+    $$PWD/io/datasetrecipe.cpp \
+    $$PWD/io/datasetstatistics.cpp \
+    $$PWD/io/detectionscores.cpp \
+    $$PWD/io/detectordataset.cpp \
     $$PWD/io/dotaformat.cpp \
+    $$PWD/io/edgepath.cpp \
     $$PWD/io/exportloop.cpp \
     $$PWD/io/folderscan.cpp \
     $$PWD/io/formatregistry.cpp \
     $$PWD/io/frameexporter.cpp \
     $$PWD/io/imagelikeness.cpp \
+    $$PWD/io/imagepairs.cpp \
     $$PWD/io/imageparts.cpp \
     $$PWD/io/imagesonlyformat.cpp \
     $$PWD/io/iogeometry.cpp \
     $$PWD/io/labelmeformat.cpp \
     $$PWD/io/labelstudioformat.cpp \
+    $$PWD/io/leastsure.cpp \
     $$PWD/io/maskformat.cpp \
     $$PWD/io/maskpaint.cpp \
     $$PWD/io/maskpolygons.cpp \
     $$PWD/io/modelanswers.cpp \
+    $$PWD/io/modelruns.cpp \
+    $$PWD/io/moreformats.cpp \
     $$PWD/io/motformat.cpp \
+    $$PWD/io/projectversions.cpp \
+    $$PWD/io/publicdatasets.cpp \
+    $$PWD/io/qualitycheck.cpp \
+    $$PWD/io/qualityreport.cpp \
     $$PWD/io/scalabelformat.cpp \
+    $$PWD/io/screenexport.cpp \
+    $$PWD/io/soundexport.cpp \
+    $$PWD/io/soundsamples.cpp \
     $$PWD/io/splitplanner.cpp \
     $$PWD/io/vlmdataset.cpp \
     $$PWD/io/vlmformat.cpp \
@@ -125,10 +172,15 @@ SOURCES += \
     $$PWD/mcp/mcptools.cpp \
     $$PWD/mcp/mcptools_curate.cpp \
     $$PWD/mcp/mcptools_drafts.cpp \
+    $$PWD/mcp/mcptools_explore.cpp \
     $$PWD/mcp/mcptools_media.cpp \
     $$PWD/mcp/mcptools_models.cpp \
     $$PWD/mcp/mcptools_project.cpp \
+    $$PWD/mcp/mcptools_scores.cpp \
+    $$PWD/mcp/mcptools_screens.cpp \
     $$PWD/mcp/mcptools_shapes.cpp \
+    $$PWD/mcp/mcptools_sound.cpp \
+    $$PWD/mcp/mcptools_versions.cpp \
     $$PWD/trackers/cvimageconvert.cpp \
     $$PWD/trackers/detectionlinker.cpp \
     $$PWD/trackers/objecttracker.cpp \
@@ -136,26 +188,42 @@ SOURCES += \
     $$PWD/ui/aboutdialog.cpp \
     $$PWD/ui/actionregistry.cpp \
     $$PWD/ui/agentsdialog.cpp \
+    $$PWD/ui/aifinddialog.cpp \
+    $$PWD/ui/aiservicesdialog.cpp \
     $$PWD/ui/annotationgraphicsview.cpp \
     $$PWD/ui/branding.cpp \
+    $$PWD/ui/charts.cpp \
     $$PWD/ui/classeditdialog.cpp \
+    $$PWD/ui/classifydialog.cpp \
     $$PWD/ui/classpicker.cpp \
     $$PWD/ui/comparedialog.cpp \
     $$PWD/ui/datasetcheckdialog.cpp \
     $$PWD/ui/datasetsummarydialog.cpp \
     $$PWD/ui/datasetwizard.cpp \
+    $$PWD/ui/detectortrainwindow.cpp \
+    $$PWD/ui/dictation.cpp \
     $$PWD/ui/draftsdialog.cpp \
+    $$PWD/ui/explorerwindow.cpp \
     $$PWD/ui/exportdatasetdialog.cpp \
     $$PWD/ui/fieldspanel.cpp \
+    $$PWD/ui/fieldtable.cpp \
+    $$PWD/ui/fieldwalkbar.cpp \
+    $$PWD/ui/findingsview.cpp \
     $$PWD/ui/findtracksdialog.cpp \
     $$PWD/ui/followdialog.cpp \
     $$PWD/ui/framelistpanel.cpp \
     $$PWD/ui/framenavigator.cpp \
+    $$PWD/ui/gallery.cpp \
+    $$PWD/ui/historydialog.cpp \
     $$PWD/ui/imageadjustpanel.cpp \
     $$PWD/ui/imageclasspanel.cpp \
+    $$PWD/ui/imagepane.cpp \
     $$PWD/ui/importdatasetdialog.cpp \
     $$PWD/ui/labelpanel.cpp \
+    $$PWD/ui/lookalikesdialog.cpp \
+    $$PWD/ui/makeimagesdialog.cpp \
     $$PWD/ui/mediapanel.cpp \
+    $$PWD/ui/mergedialog.cpp \
     $$PWD/ui/mistakesdialog.cpp \
     $$PWD/ui/modelmanagerdialog.cpp \
     $$PWD/ui/multipointshapeitem.cpp \
@@ -163,25 +231,42 @@ SOURCES += \
     $$PWD/ui/predictionpanel.cpp \
     $$PWD/ui/preferencesdialog.cpp \
     $$PWD/ui/progressrunner.cpp \
+    $$PWD/ui/publicdatasetsdialog.cpp \
     $$PWD/ui/recentpaths.cpp \
+    $$PWD/ui/recipedialog.cpp \
     $$PWD/ui/rectshapeitem.cpp \
     $$PWD/ui/reviewbar.cpp \
     $$PWD/ui/runonwidget.cpp \
+    $$PWD/ui/scattermap.cpp \
+    $$PWD/ui/scorespage.cpp \
+    $$PWD/ui/screendesigner.cpp \
+    $$PWD/ui/screensdialog.cpp \
+    $$PWD/ui/screenview.cpp \
+    $$PWD/ui/screenwindow.cpp \
+    $$PWD/ui/serverchooser.cpp \
     $$PWD/ui/shapetablepanel.cpp \
     $$PWD/ui/shortcutsdialog.cpp \
     $$PWD/ui/similardialog.cpp \
+    $$PWD/ui/soundstrip.cpp \
+    $$PWD/ui/soundview.cpp \
+    $$PWD/ui/soundwindow.cpp \
     $$PWD/ui/statusinfo.cpp \
     $$PWD/ui/textpanel.cpp \
     $$PWD/ui/theme.cpp \
+    $$PWD/ui/thumbnails.cpp \
     $$PWD/ui/trackpanel.cpp \
     $$PWD/ui/trainingwordsdialog.cpp \
     $$PWD/ui/trainwindow.cpp \
+    $$PWD/ui/versionsdialog.cpp \
     $$PWD/ui/vertexhandle.cpp \
+    $$PWD/ui/vlmcheckpage.cpp \
     $$PWD/ui/welcomeoverlay.cpp
 
 HEADERS += \
     $$PWD/picannotate.h \
     $$PWD/mainwindowactions.h \
+    $$PWD/ai/aiservices.h \
+    $$PWD/ai/answerrun.h \
     $$PWD/ai/autoannotator.h \
     $$PWD/ai/autotrackrun.h \
     $$PWD/ai/bundledmodels.h \
@@ -194,12 +279,17 @@ HEADERS += \
     $$PWD/ai/detrdetector.h \
     $$PWD/ai/draftprompts.h \
     $$PWD/ai/draftwriter.h \
+    $$PWD/ai/exampledetector.h \
     $$PWD/ai/followrun.h \
     $$PWD/ai/gputrials.h \
     $$PWD/ai/graphicscards.h \
     $$PWD/ai/imageblob.h \
+    $$PWD/ai/imageclassifier.h \
     $$PWD/ai/imageindex.h \
+    $$PWD/ai/imagemaker.h \
     $$PWD/ai/inferencetypes.h \
+    $$PWD/ai/keystore.h \
+    $$PWD/ai/labelcomparison.h \
     $$PWD/ai/labelmistakes.h \
     $$PWD/ai/maskoutline.h \
     $$PWD/ai/modeldownload.h \
@@ -213,24 +303,34 @@ HEADERS += \
     $$PWD/ai/paligemmamaskencoder.h \
     $$PWD/ai/predictioncontroller.h \
     $$PWD/ai/predictionstore.h \
+    $$PWD/ai/rfdetrdetector.h \
     $$PWD/ai/sam3detector.h \
     $$PWD/ai/samcontroller.h \
     $$PWD/ai/samsegmenter.h \
     $$PWD/ai/samvideo.h \
+    $$PWD/ai/scorerun.h \
+    $$PWD/ai/serverdetector.h \
+    $$PWD/ai/speechserver.h \
     $$PWD/ai/tensor.h \
     $$PWD/ai/textdetector.h \
     $$PWD/ai/textreader.h \
     $$PWD/ai/trainrun.h \
+    $$PWD/ai/transcriber.h \
+    $$PWD/ai/vlmcheck.h \
+    $$PWD/ai/vlmfinder.h \
     $$PWD/ai/wordpieces.h \
     $$PWD/ai/yolodetector.h \
     $$PWD/core/annoshape.h \
     $$PWD/core/annotationcommands.h \
     $$PWD/core/annotationcontroller.h \
     $$PWD/core/appsettings.h \
+    $$PWD/core/datasetchange.h \
     $$PWD/core/datasetsplit.h \
+    $$PWD/core/edithistory.h \
     $$PWD/core/fileio.h \
     $$PWD/core/frameannotations.h \
     $$PWD/core/framecache.h \
+    $$PWD/core/framequery.h \
     $$PWD/core/framesearch.h \
     $$PWD/core/framesource.h \
     $$PWD/core/imagefoldersource.h \
@@ -242,9 +342,14 @@ HEADERS += \
     $$PWD/core/naturalorder.h \
     $$PWD/core/prediction.h \
     $$PWD/core/project.h \
+    $$PWD/core/projectnotes.h \
     $$PWD/core/questionwordings.h \
+    $$PWD/core/screens.h \
+    $$PWD/core/shapeedits.h \
     $$PWD/core/skeletontemplate.h \
+    $$PWD/core/soundproject.h \
     $$PWD/core/tracktimeline.h \
+    $$PWD/core/tsne.h \
     $$PWD/core/videoframesource.h \
     $$PWD/io/classificationformat.h \
     $$PWD/io/cocoformat.h \
@@ -256,24 +361,41 @@ HEADERS += \
     $$PWD/io/datasetdetector.h \
     $$PWD/io/datasetformat.h \
     $$PWD/io/datasetimporter.h \
+    $$PWD/io/datasetmerge.h \
+    $$PWD/io/datasetrecipe.h \
+    $$PWD/io/datasetstatistics.h \
+    $$PWD/io/detectionscores.h \
+    $$PWD/io/detectordataset.h \
     $$PWD/io/dotaformat.h \
+    $$PWD/io/edgepath.h \
     $$PWD/io/exportloop.h \
     $$PWD/io/folderscan.h \
     $$PWD/io/formatregistry.h \
     $$PWD/io/frameexporter.h \
     $$PWD/io/imagelikeness.h \
+    $$PWD/io/imagepairs.h \
     $$PWD/io/imageparts.h \
     $$PWD/io/imagesonlyformat.h \
     $$PWD/io/iogeometry.h \
     $$PWD/io/labelmeformat.h \
     $$PWD/io/labelstudioformat.h \
+    $$PWD/io/leastsure.h \
     $$PWD/io/maskformat.h \
     $$PWD/io/maskpaint.h \
     $$PWD/io/maskpolygons.h \
     $$PWD/io/modelanswers.h \
+    $$PWD/io/modelruns.h \
+    $$PWD/io/moreformats.h \
     $$PWD/io/motformat.h \
     $$PWD/io/parallelfor.h \
+    $$PWD/io/projectversions.h \
+    $$PWD/io/publicdatasets.h \
+    $$PWD/io/qualitycheck.h \
+    $$PWD/io/qualityreport.h \
     $$PWD/io/scalabelformat.h \
+    $$PWD/io/screenexport.h \
+    $$PWD/io/soundexport.h \
+    $$PWD/io/soundsamples.h \
     $$PWD/io/splitplanner.h \
     $$PWD/io/vlmdataset.h \
     $$PWD/io/vlmformat.h \
@@ -298,27 +420,44 @@ HEADERS += \
     $$PWD/ui/aboutdialog.h \
     $$PWD/ui/actionregistry.h \
     $$PWD/ui/agentsdialog.h \
+    $$PWD/ui/aifinddialog.h \
+    $$PWD/ui/aiservicesdialog.h \
     $$PWD/ui/annotationgraphicsview.h \
     $$PWD/ui/branding.h \
     $$PWD/ui/canvasutil.h \
+    $$PWD/ui/charts.h \
     $$PWD/ui/classeditdialog.h \
+    $$PWD/ui/classifydialog.h \
     $$PWD/ui/classpicker.h \
     $$PWD/ui/comparedialog.h \
     $$PWD/ui/datasetcheckdialog.h \
     $$PWD/ui/datasetsummarydialog.h \
     $$PWD/ui/datasetwizard.h \
+    $$PWD/ui/detectortrainwindow.h \
+    $$PWD/ui/dictation.h \
     $$PWD/ui/draftsdialog.h \
+    $$PWD/ui/explorerwindow.h \
     $$PWD/ui/exportdatasetdialog.h \
     $$PWD/ui/fieldspanel.h \
+    $$PWD/ui/fieldtable.h \
+    $$PWD/ui/fieldwalkbar.h \
+    $$PWD/ui/findingsview.h \
     $$PWD/ui/findtracksdialog.h \
     $$PWD/ui/followdialog.h \
     $$PWD/ui/framelistpanel.h \
     $$PWD/ui/framenavigator.h \
+    $$PWD/ui/gallery.h \
+    $$PWD/ui/historydialog.h \
     $$PWD/ui/imageadjustpanel.h \
     $$PWD/ui/imageclasspanel.h \
+    $$PWD/ui/imagepane.h \
     $$PWD/ui/importdatasetdialog.h \
     $$PWD/ui/labelpanel.h \
+    $$PWD/ui/lookalikesdialog.h \
+    $$PWD/ui/losschart.h \
+    $$PWD/ui/makeimagesdialog.h \
     $$PWD/ui/mediapanel.h \
+    $$PWD/ui/mergedialog.h \
     $$PWD/ui/mistakesdialog.h \
     $$PWD/ui/modelmanagerdialog.h \
     $$PWD/ui/multipointshapeitem.h \
@@ -326,20 +465,35 @@ HEADERS += \
     $$PWD/ui/predictionpanel.h \
     $$PWD/ui/preferencesdialog.h \
     $$PWD/ui/progressrunner.h \
+    $$PWD/ui/publicdatasetsdialog.h \
     $$PWD/ui/recentpaths.h \
+    $$PWD/ui/recipedialog.h \
     $$PWD/ui/rectshapeitem.h \
     $$PWD/ui/reviewbar.h \
     $$PWD/ui/runonwidget.h \
+    $$PWD/ui/scattermap.h \
+    $$PWD/ui/scorespage.h \
+    $$PWD/ui/screendesigner.h \
+    $$PWD/ui/screensdialog.h \
+    $$PWD/ui/screenview.h \
+    $$PWD/ui/screenwindow.h \
+    $$PWD/ui/serverchooser.h \
     $$PWD/ui/shapetablepanel.h \
     $$PWD/ui/shortcutsdialog.h \
     $$PWD/ui/similardialog.h \
+    $$PWD/ui/soundstrip.h \
+    $$PWD/ui/soundview.h \
+    $$PWD/ui/soundwindow.h \
     $$PWD/ui/statusinfo.h \
     $$PWD/ui/textpanel.h \
     $$PWD/ui/theme.h \
+    $$PWD/ui/thumbnails.h \
     $$PWD/ui/trackpanel.h \
     $$PWD/ui/trainingwordsdialog.h \
     $$PWD/ui/trainwindow.h \
+    $$PWD/ui/versionsdialog.h \
     $$PWD/ui/vertexhandle.h \
+    $$PWD/ui/vlmcheckpage.h \
     $$PWD/ui/welcomeoverlay.h
 
 FORMS += \
@@ -348,6 +502,20 @@ FORMS += \
 }
 
 win32: LIBS += -ldwmapi
+
+# Recordings: playing, speaking into the microphone, and all kinds of files but WAV.
+qtHaveModule(multimedia) {
+    QT += multimedia
+    DEFINES += PICANNOTATE_WITH_MULTIMEDIA
+}
+
+# Keys of AI services go into the system's own password store (ai/keystore).
+win32: LIBS += -ladvapi32
+macx: LIBS += -framework Security -framework CoreFoundation
+linux:qtHaveModule(dbus) {
+    QT += dbus
+    DEFINES += PICANNOTATE_WITH_DBUS
+}
 
 # Qt 6.11.0 uses an instruction of Apple's chips whose header it does not include, which
 # compilers since Xcode 26 no longer forgive.

@@ -79,7 +79,7 @@ QByteArray bytes(int field, const QByteArray &content)
 }
 
 // The fields of ONNX's messages that matter here.
-constexpr int kModelGraph = 7, kGraphNode = 1, kGraphInput = 11;
+constexpr int kModelGraph = 7, kGraphNode = 1, kGraphInput = 11, kGraphOutput = 12;
 constexpr int kNodeInput = 1, kNodeOutput = 2, kNodeName = 3, kNodeType = 4, kNodeAttribute = 5;
 
 QByteArray castNode(const OnnxPatch::NewInput &input)
@@ -173,5 +173,50 @@ QByteArray OnnxPatch::withInputs(const QByteArray &model, const QVector<NewInput
         from = node.end;
     }
     out.append(model.constData() + from, model.size() - from);
+    return out;
+}
+
+QByteArray OnnxPatch::withOutputs(const QByteArray &model, const QStringList &tensors, QString *error)
+{
+    const auto fail = [error](const QString &why) {
+        if (error)
+            *error = why;
+        return QByteArray();
+    };
+    const QString broken = QObject::tr("The model file is damaged.");
+    Field graph;
+    for (qsizetype at = 0; at < model.size(); at = graph.end) {
+        if (!readField(model, at, model.size(), &graph))
+            return fail(broken);
+        if (graph.number == kModelGraph && graph.kind == Bytes)
+            break;
+    }
+    if (graph.number != kModelGraph)
+        return fail(broken);
+    QStringList missing = tensors;
+    Field field, part;
+    for (qsizetype at = graph.content; at < graph.end && !missing.isEmpty(); at = field.end) {
+        if (!readField(model, at, graph.end, &field))
+            return fail(broken);
+        if (field.number != kGraphNode || field.kind != Bytes)
+            continue;
+        for (qsizetype inside = field.content; inside < field.end; inside = part.end) {
+            if (!readField(model, inside, field.end, &part))
+                return fail(broken);
+            if (part.number == kNodeOutput && part.kind == Bytes)
+                missing.removeOne(QString::fromUtf8(model.constData() + part.content, part.end - part.content));
+        }
+    }
+    if (!missing.isEmpty())
+        return fail(QObject::tr("The model has no value %1.").arg(missing.join(QStringLiteral(", "))));
+    QByteArray added;
+    for (const QString &tensor : tensors)
+        added += bytes(kGraphOutput, bytes(1, tensor.toUtf8()) + bytes(2, bytes(1, number(1, Float))));
+    const qsizetype size = graph.end - graph.content + added.size();
+    QByteArray out;
+    out.reserve(model.size() + added.size() + 16);
+    out.append(model.constData(), graph.start);
+    out.append(varint(quint64(kModelGraph) << 3 | Bytes) + varint(quint64(size)) + added);
+    out.append(model.constData() + graph.content, model.size() - graph.content);
     return out;
 }

@@ -20,30 +20,6 @@ QJsonObject stringSchema()
     return QJsonObject{{"type", "string"}};
 }
 
-QJsonObject objectSchema(const QJsonObject &properties)
-{
-    QJsonArray required;
-    for (auto it = properties.begin(); it != properties.end(); ++it)
-        required.append(it.key());
-    return QJsonObject{{"type", "object"}, {"properties", properties}, {"required", required},
-                       {"additionalProperties", false}};
-}
-
-// The JSON in an answer, also when the model wrapped it in words or a code block.
-bool readObject(const QString &answer, QJsonObject *object)
-{
-    const qsizetype from = answer.indexOf(QLatin1Char('{'));
-    const qsizetype to = answer.lastIndexOf(QLatin1Char('}'));
-    if (from < 0 || to <= from)
-        return false;
-    QJsonParseError error;
-    const QJsonDocument document = QJsonDocument::fromJson(answer.mid(from, to - from + 1).toUtf8(), &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject())
-        return false;
-    *object = document.object();
-    return true;
-}
-
 // What compares two texts: the words, without case and punctuation.
 QString plain(const QString &text)
 {
@@ -82,6 +58,29 @@ QString joinedProblems(const QStringList &problems)
 }
 
 } // namespace
+
+QJsonObject DraftPrompts::objectSchema(const QJsonObject &properties)
+{
+    QJsonArray required;
+    for (auto it = properties.begin(); it != properties.end(); ++it)
+        required.append(it.key());
+    return QJsonObject{{"type", "object"}, {"properties", properties}, {"required", required},
+                       {"additionalProperties", false}};
+}
+
+bool DraftPrompts::readObject(const QString &answer, QJsonObject *object)
+{
+    const qsizetype from = answer.indexOf(QLatin1Char('{'));
+    const qsizetype to = answer.lastIndexOf(QLatin1Char('}'));
+    if (from < 0 || to <= from)
+        return false;
+    QJsonParseError error;
+    const QJsonDocument document = QJsonDocument::fromJson(answer.mid(from, to - from + 1).toUtf8(), &error);
+    if (error.error != QJsonParseError::NoError || !document.isObject())
+        return false;
+    *object = document.object();
+    return true;
+}
 
 bool DraftPrompts::inScriptOf(const QString &text, const QString &language)
 {
@@ -194,7 +193,7 @@ ChatServer::Request DraftPrompts::textsRequest(const QImage &image, const Wanted
                                  "how things relate. Do not ask how many there are of something or whether something is "
                                  "there.").arg(wanted.questions);
         QJsonObject questions{{"type", "array"},
-                              {"items", objectSchema({{"question", stringSchema()}, {"reply", stringSchema()}})},
+                              {"items", DraftPrompts::objectSchema({{"question", stringSchema()}, {"reply", stringSchema()}})},
                               {"minItems", 1},
                               {"maxItems", wanted.questions}};
         properties["questions"] = questions;
@@ -208,7 +207,7 @@ ChatServer::Request DraftPrompts::textsRequest(const QImage &image, const Wanted
     }
     prompt << QStringLiteral("Write in %1. Answer with JSON only.").arg(languageForPrompt(wanted.language));
     request.prompt = prompt.join(QLatin1Char('\n'));
-    request.schema = objectSchema(properties);
+    request.schema = DraftPrompts::objectSchema(properties);
     // Devanagari takes several tokens a word.
     request.mostTokens = (200 + 120 * wanted.questions) * (wanted.language == QLatin1String("en") ? 1 : 3);
     return request;
@@ -218,7 +217,7 @@ QVector<ImageText> DraftPrompts::readTexts(const QString &answer, const Wanted &
                                            QString *problem)
 {
     QJsonObject object;
-    if (!readObject(answer, &object)) {
+    if (!DraftPrompts::readObject(answer, &object)) {
         if (problem)
             *problem = QObject::tr("the model's answer was not in the form asked for");
         return {};
@@ -281,7 +280,7 @@ ChatServer::Request DraftPrompts::wordsRequest(const QImage &image, const QStrin
                      + QStringLiteral("Copy all text that can be read in the image into \"text\", in reading order, "
                                       "with a line break after each line. Leave \"text\" empty if there is none. "
                                       "Answer with JSON only.");
-    request.schema = objectSchema({{"text", stringSchema()}});
+    request.schema = DraftPrompts::objectSchema({{"text", stringSchema()}});
     request.mostTokens = 3000;
     return request;
 }
@@ -289,7 +288,7 @@ ChatServer::Request DraftPrompts::wordsRequest(const QImage &image, const QStrin
 QString DraftPrompts::readWords(const QString &answer, QString *problem)
 {
     QJsonObject object;
-    if (!readObject(answer, &object) || !object.value(QStringLiteral("text")).isString()) {
+    if (!DraftPrompts::readObject(answer, &object) || !object.value(QStringLiteral("text")).isString()) {
         if (problem)
             *problem = QObject::tr("the model's answer was not in the form asked for");
         return QString();
@@ -368,9 +367,9 @@ ChatServer::Request DraftPrompts::phrasesRequest(const QImage &image, const QVec
                              "left\". The boxes and numbers are not part of the image: do not mention them.");
     prompt << QStringLiteral("Write in %1. Answer with JSON only.").arg(languageForPrompt(language));
     request.prompt = prompt.join(QLatin1Char('\n'));
-    request.schema = objectSchema(
+    request.schema = DraftPrompts::objectSchema(
         {{"phrases", QJsonObject{{"type", "array"},
-                                 {"items", objectSchema({{"number", QJsonObject{{"type", "integer"}}},
+                                 {"items", DraftPrompts::objectSchema({{"number", QJsonObject{{"type", "integer"}}},
                                                          {"phrase", stringSchema()}})},
                                  {"maxItems", int(boxes.size())}}}});
     request.mostTokens = 60 + int(boxes.size()) * (language == QLatin1String("en") ? 45 : 110);
@@ -381,7 +380,7 @@ QMap<int, QString> DraftPrompts::readPhrases(const QString &answer, int count, c
                                              QString *problem)
 {
     QJsonObject object;
-    if (!readObject(answer, &object)) {
+    if (!DraftPrompts::readObject(answer, &object)) {
         if (problem)
             *problem = QObject::tr("the model's answer was not in the form asked for");
         return {};

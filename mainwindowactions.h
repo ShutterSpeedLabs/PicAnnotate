@@ -1,7 +1,9 @@
 #ifndef MAINWINDOWACTIONS_H
 #define MAINWINDOWACTIONS_H
 
+#include <QKeySequence>
 #include <QList>
+#include <QString>
 
 class ActionRegistry;
 class QAction;
@@ -46,6 +48,16 @@ struct CodeActions
     QAction *acceptDrafts = nullptr;
     QAction *discardDrafts = nullptr;
     QAction *discardAllDrafts = nullptr;
+
+    // Commands that say themselves where they belong and which keys they have.
+    struct More
+    {
+        QAction *action = nullptr;
+        QString category;
+        QList<QKeySequence> keys;
+        QString icon;
+    };
+    QList<More> more;
 };
 
 // The table of every main-window command: category, default shortcuts and

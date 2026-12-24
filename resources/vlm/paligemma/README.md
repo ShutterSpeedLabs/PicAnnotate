@@ -88,7 +88,7 @@ segmentation. Try `--epochs 10` and compare the scores.
 Boxes and masks are put in a new random order each time they are trained on, as
 in Google's detection recipe. `--keep-box-order` keeps them from top to bottom.
 
-The easiest way is *AI > Train a Model* in PicAnnotate, which runs this script and shows
+The easiest way is *AI > Train a Vision-Language Model* in PicAnnotate, which runs this script and shows
 how it goes. In a terminal, `--save-steps 200` keeps a checkpoint every 200 steps, a file
 named `STOP` in the output folder ends the training after the step it is at, and
 `--resume` goes on from the last checkpoint.

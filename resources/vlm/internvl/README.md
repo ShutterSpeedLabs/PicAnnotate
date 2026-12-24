@@ -102,7 +102,7 @@ These commands follow the two programs' documentation of December 2026 and have 
 run by PicAnnotate's authors. If ms-swift does not find the images, set the environment
 variable `ROOT_IMAGE_DIR` to the full path of this folder.
 
-The easiest way is *AI > Train a Model* in PicAnnotate, which runs this script and shows
+The easiest way is *AI > Train a Vision-Language Model* in PicAnnotate, which runs this script and shows
 how it goes. In a terminal, `--save-steps 200` keeps a checkpoint every 200 steps, a file
 named `STOP` in the output folder ends the training after the step it is at, and
 `--resume` goes on from the last checkpoint.

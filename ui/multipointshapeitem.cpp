@@ -221,7 +221,11 @@ QRectF MultiPointShapeItem::boundingRect() const
     double minY = m_points.first().y();
     double maxY = minY;
 
-    for (const QPointF &p : m_points) {
+    // A curve stays within its points and handles.
+    QVector<QPointF> reach = m_points;
+    for (int i = 0; isCurved() && i < m_config.curve.size(); ++i)
+        reach.append(m_points.at(i / 2) + m_config.curve.at(i));
+    for (const QPointF &p : std::as_const(reach)) {
         minX = qMin(minX, p.x());
         maxX = qMax(maxX, p.x());
         minY = qMin(minY, p.y());
@@ -254,6 +258,15 @@ QPainterPath MultiPointShapeItem::outlinePath() const
     }
 
     path.moveTo(m_points.first());
+    if (isCurved()) {
+        const int n = m_points.size();
+        const int edges = m_config.closed && n >= 3 ? n : n - 1;
+        for (int i = 0; i < edges; ++i) {
+            const int next = (i + 1) % n;
+            path.cubicTo(m_points.at(i) + m_config.curve.at(2 * i + 1), m_points.at(next) + m_config.curve.at(2 * next), m_points.at(next));
+        }
+        return path;
+    }
     for (int i = 1; i < m_points.size(); ++i)
         path.lineTo(m_points.at(i));
     if (m_config.closed && m_points.size() >= 3)
@@ -273,7 +286,12 @@ QPainterPath MultiPointShapeItem::shape() const
     QPainterPath hit = stroker.createStroke(outlinePath());
     hit.setFillRule(Qt::WindingFill);
     if (m_config.closed && m_points.size() >= 3)
-        hit.addPolygon(QPolygonF(m_points));
+        hit.addPath(isCurved() ? outlinePath() : [this] { QPainterPath p; p.addPolygon(QPolygonF(m_points)); return p; }());
+    if (isSelected() && isCurved() && m_activeVertex >= 0) {
+        const double radius = kHitTolerancePx * CanvasUtil::scenePerPixel(this);
+        for (int side : {0, 1})
+            hit.addEllipse(m_points.at(m_activeVertex) + m_config.curve.at(2 * m_activeVertex + side), radius, radius);
+    }
     return hit;
 }
 
@@ -288,7 +306,7 @@ void MultiPointShapeItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
     // a zoomed-out 4K frame and do not turn into bars when zoomed in.
     const qreal width = (m_config.interpolated ? 1.0 : 2.0) + (selected ? 1.0 : 0.0);
     QPen solidPen(selected ? m_color.lighter(130) : m_color, width,
-                  m_config.interpolated ? Qt::DashLine : Qt::SolidLine);
+                  m_config.interpolated ? Qt::DashLine : m_config.partlyHidden ? Qt::DashDotLine : Qt::SolidLine);
     solidPen.setCosmetic(true);
     // An edge touching an occluded joint is drawn dotted so the annotator can see
     // at a glance which parts of the pose are inferred rather than observed.
@@ -317,11 +335,31 @@ void MultiPointShapeItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
                                             : std::min(255, m_fillAlpha + (selected ? 30 : 0)));
         painter->setPen(solidPen);
         painter->setBrush(fill);
-        painter->drawPolygon(QPolygonF(m_points));
+        if (isCurved())
+            painter->drawPath(outlinePath());
+        else
+            painter->drawPolygon(QPolygonF(m_points));
     } else {
         painter->setPen(solidPen);
         painter->setBrush(Qt::NoBrush);
-        painter->drawPolyline(QPolygonF(m_points));
+        if (isCurved())
+            painter->drawPath(outlinePath());
+        else
+            painter->drawPolyline(QPolygonF(m_points));
+    }
+    if (selected && isCurved() && m_activeVertex >= 0 && m_activeVertex < m_points.size()) {
+        // The handles of the point that was clicked: pull them to bend the curve.
+        const double radius = 3.5 * CanvasUtil::scenePerPixel(this);
+        QPen thin(Qt::white, 1);
+        thin.setCosmetic(true);
+        const QPointF at = m_points.at(m_activeVertex);
+        for (int side : {0, 1}) {
+            const QPointF end = at + m_config.curve.at(2 * m_activeVertex + side);
+            painter->setPen(thin);
+            painter->drawLine(at, end);
+            painter->setBrush(m_color);
+            painter->drawEllipse(end, radius, radius);
+        }
     }
 
     if (m_config.showPointNames && !m_config.pointNames.isEmpty()) {
@@ -371,6 +409,35 @@ void MultiPointShapeItem::handleReleased()
         emit geometryChanged(m_shapeIndex, m_points);
 }
 
+int MultiPointShapeItem::curveHandleAt(const QPointF &pos) const
+{
+    if (!isCurved() || m_locked || m_activeVertex < 0 || m_activeVertex >= m_points.size())
+        return -1;
+    const double radius = (kHitTolerancePx + 1.0) * CanvasUtil::scenePerPixel(this);
+    for (int side : {1, 0}) {
+        const QPointF offset = m_config.curve.at(2 * m_activeVertex + side);
+        if (!offset.isNull() && distance(m_points.at(m_activeVertex) + offset, pos) <= radius)
+            return side;
+    }
+    return -1;
+}
+
+void MultiPointShapeItem::toggleCurve(int index)
+{
+    if (m_locked || !canEditPoints() || index < 0 || index >= m_points.size() || m_points.size() < 3)
+        return;
+    QVector<QPointF> curve = isCurved() ? m_config.curve : QVector<QPointF>(2 * m_points.size());
+    if (!curve.at(2 * index).isNull() || !curve.at(2 * index + 1).isNull()) {
+        curve[2 * index] = curve[2 * index + 1] = QPointF();
+    } else {
+        const QVector<QPointF> smooth = AnnoShape::smoothCurve(m_points, m_config.closed);
+        curve[2 * index] = smooth.at(2 * index);
+        curve[2 * index + 1] = smooth.at(2 * index + 1);
+    }
+    // Not from inside the click, as in removeVertex().
+    QTimer::singleShot(0, this, [this, curve] { emit curveChanged(m_shapeIndex, m_points, curve); });
+}
+
 bool MultiPointShapeItem::removeVertex(int index)
 {
     if (m_locked || !canEditPoints() || index < 0 || index >= m_points.size()
@@ -380,6 +447,12 @@ bool MultiPointShapeItem::removeVertex(int index)
     QVector<QPointF> points = m_points;
     points.remove(index);
     m_activeVertex = -1;
+    if (isCurved()) {
+        QVector<QPointF> curve = m_config.curve;
+        curve.remove(2 * index, 2);
+        QTimer::singleShot(0, this, [this, points, curve] { emit curveChanged(m_shapeIndex, points, curve); });
+        return true;
+    }
     // Not emitted from inside the click that asked for it: the edit rebuilds
     // the handles, and the clicked one must not leave the scene while the
     // scene is still delivering that click to it.
@@ -427,6 +500,12 @@ bool MultiPointShapeItem::insertVertexAt(const QPointF &pos)
     QVector<QPointF> points = m_points;
     points.insert(edge + 1, CanvasUtil::clamp(onEdge, m_config.bounds));
     m_activeVertex = edge + 1;
+    if (isCurved()) {
+        QVector<QPointF> curve = m_config.curve;
+        curve.insert(2 * (edge + 1), 2, QPointF());
+        emit curveChanged(m_shapeIndex, points, curve);
+        return true;
+    }
     emit geometryChanged(m_shapeIndex, points);
     return true;
 }
@@ -441,6 +520,15 @@ void MultiPointShapeItem::mousePressEvent(QGraphicsSceneMouseEvent *event)
     if (event->modifiers().testFlag(Qt::AltModifier) && insertVertexAt(event->pos())) {
         event->accept();
         return;
+    }
+
+    if (isSelected()) {
+        m_curveHandle = curveHandleAt(event->pos());
+        if (m_curveHandle >= 0) {
+            m_curveAtPress = m_config.curve;
+            event->accept();
+            return;
+        }
     }
 
     CanvasUtil::selectOnPress(this, event->modifiers());
@@ -460,6 +548,18 @@ void MultiPointShapeItem::mousePressEvent(QGraphicsSceneMouseEvent *event)
 
 void MultiPointShapeItem::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
 {
+    if (m_curveHandle >= 0) {
+        prepareGeometryChange();
+        const QPointF offset = event->pos() - m_points.at(m_activeVertex);
+        m_config.curve[2 * m_activeVertex + m_curveHandle] = offset;
+        // The other side stays in line, so that the curve has no kink; Alt makes one.
+        QPointF &other = m_config.curve[2 * m_activeVertex + 1 - m_curveHandle];
+        const double length = std::hypot(offset.x(), offset.y());
+        if (!event->modifiers().testFlag(Qt::AltModifier) && length > 1e-6 && !other.isNull())
+            other = -offset * std::hypot(other.x(), other.y()) / length;
+        update();
+        return;
+    }
     if (!m_movingBody)
         return;
 
@@ -487,6 +587,12 @@ void MultiPointShapeItem::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
 void MultiPointShapeItem::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
 {
     Q_UNUSED(event);
+    if (m_curveHandle >= 0) {
+        m_curveHandle = -1;
+        if (m_config.curve != m_curveAtPress)
+            emit curveChanged(m_shapeIndex, m_points, m_config.curve);
+        return;
+    }
     if (!m_movingBody)
         return;
     m_movingBody = false;
@@ -507,6 +613,7 @@ void MultiPointShapeItem::mouseDoubleClickEvent(QGraphicsSceneMouseEvent *event)
 QVariant MultiPointShapeItem::itemChange(GraphicsItemChange change, const QVariant &value)
 {
     if (change == ItemSelectedHasChanged && !value.toBool() && m_activeVertex >= 0) {
+        prepareGeometryChange();
         m_activeVertex = -1;
         applyHandleStyles();
     }

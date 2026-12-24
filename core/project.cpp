@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
+#include <QMutex>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
@@ -22,7 +23,9 @@ namespace {
 //    is also stored relative to the project file, empty frames with a review
 //    status are kept, and annotations for missing images survive in
 //    orphanFrames.
-constexpr int kProjectFormatVersion = 4;
+// 5: tags, fields and left-out marks of images, notes (saved searches), and the shapes and
+//    marks that came with them.
+constexpr int kProjectFormatVersion = 5;
 
 QStringList toStringList(const QJsonArray &array)
 {
@@ -209,6 +212,8 @@ void Project::resetAnnotations()
     m_frameSizeCache.clear();
     m_orphanFrames = QJsonObject();
     m_datasetSplit = DatasetSplit();
+    m_notes = ProjectNotes();
+    m_screens = ScreenBook();
 }
 
 QVector<AnnoShape> Project::resolvedShapes(int index) const
@@ -221,6 +226,16 @@ QVector<AnnoShape> Project::resolvedShapes(int index) const
             continue;
         if (const std::optional<AnnoShape> shape = track->shapeAt(index))
             shapes.append(*shape);
+    }
+    return shapes;
+}
+
+QVector<AnnoShape> Project::plainShapes(int index) const
+{
+    QVector<AnnoShape> shapes = resolvedShapes(index);
+    for (AnnoShape &shape : shapes) {
+        if (shape.type() == ShapeType::Ellipse || shape.isCurved())
+            shape = shape.plain();
     }
     return shapes;
 }
@@ -343,16 +358,23 @@ QSize Project::frameSize(int index) const
     if (stored != m_annotations.constEnd() && stored.value().hasImageSize())
         return stored.value().imageSize();
 
-    const auto cached = m_frameSizeCache.constFind(index);
-    if (cached != m_frameSizeCache.constEnd())
-        return cached.value();
+    // A check may ask on its own thread while the window paints.
+    static QMutex mutex;
+    {
+        const QMutexLocker lock(&mutex);
+        const auto cached = m_frameSizeCache.constFind(index);
+        if (cached != m_frameSizeCache.constEnd())
+            return cached.value();
+    }
 
     if (!m_source || index < 0 || index >= m_source->frameCount())
         return QSize();
 
     const QSize size = m_source->frameSize(index);
-    if (size.isValid() && !size.isEmpty())
+    if (size.isValid() && !size.isEmpty()) {
+        const QMutexLocker lock(&mutex);
         m_frameSizeCache.insert(index, size);
+    }
     return size;
 }
 
@@ -688,6 +710,8 @@ ProjectSnapshot Project::snapshot(const QString &filePath) const
     snap.frames = m_annotations;
     snap.orphanFrames = m_orphanFrames;
     snap.split = m_datasetSplit;
+    snap.notes = m_notes;
+    snap.screens = m_screens;
     return snap;
 }
 
@@ -697,9 +721,15 @@ bool Project::writeSnapshot(const ProjectSnapshot &snap, const QString &filePath
     root["version"] = kProjectFormatVersion;
     root["source"] = snap.source;
     root["labels"] = snap.schema.toJsonObject();
-    if (!snap.imageClasses.schema.classes().isEmpty()) {
+    if (!snap.imageClasses.isEmpty()) {
         QJsonObject imageClasses = snap.imageClasses.schema.toJsonObject();
         imageClasses["onlyOne"] = snap.imageClasses.onlyOne;
+        if (!snap.imageClasses.fields.isEmpty()) {
+            QJsonArray fields;
+            for (const ClassField &field : snap.imageClasses.fields)
+                fields.append(field.toJson());
+            imageClasses["fields"] = fields;
+        }
         root["imageClasses"] = imageClasses;
     }
     if (!snap.wordings.isEmpty())
@@ -722,6 +752,10 @@ bool Project::writeSnapshot(const ProjectSnapshot &snap, const QString &filePath
         root["orphanFrames"] = snap.orphanFrames;
     if (!snap.split.isEmpty())
         root["splits"] = splitToJson(snap.split);
+    if (!snap.notes.isEmpty())
+        root["notes"] = snap.notes.toJson();
+    if (!snap.screens.isEmpty())
+        root["screens"] = snap.screens.toJson();
     if (!snap.predictions.isEmpty())
         root["predictions"] = snap.predictions.toJson();
 
@@ -871,6 +905,12 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
     const QJsonObject imageClasses = root["imageClasses"].toObject();
     m_imageClasses.schema = LabelSchema::fromJsonObject(imageClasses);
     m_imageClasses.onlyOne = imageClasses["onlyOne"].toBool();
+    m_imageClasses.fields.clear();
+    for (const QJsonValue &v : imageClasses["fields"].toArray()) {
+        const ClassField field = ClassField::fromJson(v.toObject());
+        if (ClassField::isGoodName(field.name))
+            m_imageClasses.fields.append(field);
+    }
     m_wordings = QuestionWordings::fromJson(root["questionWordings"].toObject());
 
     resetAnnotations();
@@ -1020,6 +1060,8 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
 
     m_datasetSplit = splitFromJson(root["splits"].toObject(),
                                    byName ? int(savedFiles.size()) : count, mapFrame);
+    m_notes = ProjectNotes::fromJson(root["notes"].toObject());
+    m_screens = ScreenBook::fromJson(root["screens"].toObject());
 
     if (!warnings)
         return;

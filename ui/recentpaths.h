@@ -22,6 +22,7 @@ inline constexpr char Projects[]    = "projects";
 inline constexpr char Datasets[]    = "datasets";
 inline constexpr char Exports[]     = "exports";
 inline constexpr char Models[]      = "models";
+inline constexpr char Reports[]     = "reports";
 
 // Directory a dialog for `key` should open at, once the user has used that
 // dialog before.

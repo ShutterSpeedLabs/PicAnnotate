@@ -13,7 +13,9 @@
 #include "ai/predictioncontroller.h"
 #include "ai/predictionstore.h"
 #include "ai/outlinerun.h"
+#include "ai/imageclassifier.h"
 #include "ai/samcontroller.h"
+#include "ai/scorerun.h"
 #include "core/annotationcontroller.h"
 #include "core/annoshape.h"
 #include "core/appsettings.h"
@@ -28,7 +30,18 @@
 #include "ui/aboutdialog.h"
 #include "ui/agentsdialog.h"
 #include "ui/actionregistry.h"
+#include "ai/vlmfinder.h"
+#include "core/edithistory.h"
+#include "ui/aifinddialog.h"
+#include "ui/screensdialog.h"
+#include "ui/screenwindow.h"
+#include "ui/dictation.h"
+#include "ui/soundwindow.h"
+#include "ui/historydialog.h"
+#include "ui/versionsdialog.h"
 #include "ui/annotationgraphicsview.h"
+#include "ui/classifydialog.h"
+#include "ui/detectortrainwindow.h"
 #include "ui/classpicker.h"
 #include "ui/datasetwizard.h"
 #include "ui/comparedialog.h"
@@ -37,7 +50,10 @@
 #include "ui/exportdatasetdialog.h"
 #include "ui/trainwindow.h"
 #include "ui/imageclasspanel.h"
+#include "ui/explorerwindow.h"
 #include "ui/framelistpanel.h"
+#include "ai/vlmcheck.h"
+#include "core/datasetchange.h"
 #include "ui/framenavigator.h"
 #include "ui/imageadjustpanel.h"
 #include "ui/importdatasetdialog.h"
@@ -150,6 +166,8 @@ QString shapeTypeName(ShapeType type)
         return "Keypoint";
     case ShapeType::Skeleton:
         return "Skeleton";
+    case ShapeType::Ellipse:
+        return "Ellipse";
     }
     return "Shape";
 }
@@ -213,6 +231,8 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     // action that would be undone ("Undo Add polygon").
     QAction *undoAction = annotations->createUndoAction(this);
     QAction *redoAction = annotations->createRedoAction(this);
+    undoAction->setObjectName(QStringLiteral("actionUndo"));
+    redoAction->setObjectName(QStringLiteral("actionRedo"));
     ui->menuEdit->insertAction(ui->menuEdit->actions().value(0), undoAction);
     ui->menuEdit->insertAction(ui->menuEdit->actions().value(1), redoAction);
     ui->menuEdit->insertSeparator(ui->menuEdit->actions().value(2));
@@ -579,6 +599,21 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     connect(annotations, &AnnotationController::mediaTextsChanged, this, &PicAnnotate::refreshMediaPanel);
     connect(imageClassPanel, &ImageClassPanel::classToggled, this, &PicAnnotate::toggleImageClass);
     connect(imageClassPanel, &ImageClassPanel::classesEdited, this, &PicAnnotate::onImageClassesEdited);
+    connect(imageClassPanel, &ImageClassPanel::tagsEdited, this, [this](const QStringList &tags) {
+        FrameAnnotations updated = std::as_const(project).annotationsAt(project.currentIndex());
+        updated.setTags(tags);
+        if (updated.tags() != std::as_const(project).annotationsAt(project.currentIndex()).tags())
+            annotations->setFrameAnnotations(project.currentIndex(), updated, tr("Change tags"));
+        refreshImageClassPanel();
+    });
+    connect(imageClassPanel, &ImageClassPanel::fieldEdited, this, [this](const QString &field, const QVariant &value) {
+        DatasetChange change;
+        change.kind = DatasetChange::Kind::SetImageField;
+        change.frames = {project.currentIndex()};
+        change.text = field;
+        change.value = value;
+        changeDataset(change);
+    });
     connect(ui->graphicsView, &AnnotationGraphicsView::selectionChanged, this,
             [this] { refreshTextPanel(); });
     connect(labelPanel, &LabelPanel::hiddenClassesChanged, this, [this] { refreshShapes(); });
@@ -591,7 +626,15 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     setupAiCommands();
     setupFindCommands();
     setupCurateCommands();
+    setupExploreCommands();
     setupPaintCommands();
+    setupShapeCommands();
+    setupScoreCommands();
+    setupTrainCommands();
+    setupVersionCommands();
+    setupServiceCommands();
+    setupScreenCommands();
+    setupSoundCommands();
     setupReviewCommands();
 
     // After every action exists: registers icons and default shortcuts, then
@@ -635,6 +678,55 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     codeActions.acceptDrafts = findChild<QAction *>(QStringLiteral("actionAccept_Drafts"));
     codeActions.discardDrafts = findChild<QAction *>(QStringLiteral("actionDiscard_Drafts"));
     codeActions.discardAllDrafts = findChild<QAction *>(QStringLiteral("actionDiscard_All_Drafts"));
+    const auto more = [&](const char *name, const QString &category, const QList<QKeySequence> &keys, const QString &icon = QString()) {
+        codeActions.more.append({findChild<QAction *>(QLatin1String(name)), category, keys, icon});
+    };
+    const QString toolKeys = tr("Tools"), editKeys = tr("Edit"), viewKeys = tr("View"), datasetKeys = tr("Dataset"), fileKeys = tr("File");
+    more("actionScissors", toolKeys, {QKeySequence(Qt::Key_I)}, QStringLiteral("edge-line"));
+    more("actionCut_Line", toolKeys, {QKeySequence(Qt::Key_X)}, QStringLiteral("cut-line"));
+    more("actionSnap", toolKeys, {QKeySequence(Qt::Key_G)});
+    more("actionOne_Each", toolKeys, {});
+    more("actionFill_Fields", toolKeys, {QKeySequence(Qt::Key_T)});
+    more("actionOutlines_Curve", editKeys, {});
+    more("actionOutlines_Straight", editKeys, {});
+    more("actionOutlines_Polygon", editKeys, {});
+    more("actionGroup", editKeys, {QKeySequence(Qt::CTRL | Qt::Key_G)});
+    more("actionUngroup", editKeys, {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_G)});
+    more("actionSelect_Group", editKeys, {});
+    more("actionLink", editKeys, {QKeySequence(Qt::CTRL | Qt::Key_L)});
+    more("actionUnlink", editKeys, {});
+    more("actionTo_Front", editKeys, {QKeySequence(Qt::CTRL | Qt::Key_BracketRight)});
+    more("actionTo_Back", editKeys, {QKeySequence(Qt::CTRL | Qt::Key_BracketLeft)});
+    more("actionPartly_Hidden", editKeys, {QKeySequence(Qt::Key_Q)});
+    more("actionTruncated", editKeys, {QKeySequence(Qt::SHIFT | Qt::Key_Q)});
+    more("actionCopy_Ahead", editKeys, {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_V)});
+    more("actionTurn_Right", viewKeys, {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Right)});
+    more("actionTurn_Left", viewKeys, {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Left)});
+    more("actionTurn_By", viewKeys, {});
+    more("actionTurn_Upright", viewKeys, {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Up)});
+    more("actionExplore", datasetKeys, {QKeySequence(Qt::CTRL | Qt::Key_F)});
+    more("actionDataset_Map", datasetKeys, {});
+    more("actionStatistics", datasetKeys, {});
+    more("actionCheck_Quality", datasetKeys, {});
+    more("actionCheck_Quality_AI", datasetKeys, {});
+    more("actionTrain_Detector", tr("AI"), {});
+    more("actionClassify_Images", tr("AI"), {});
+    more("actionPublic_Datasets", fileKeys, {});
+    more("actionAI_Find", tr("AI"), {});
+    more("actionAI_Services", tr("AI"), {});
+    more("actionMake_Images", tr("AI"), {});
+    more("actionImages_Stay_Here", datasetKeys, {});
+    more("actionScreens", datasetKeys, {});
+    more("actionRecordings", fileKeys, {});
+    more("actionVideo_Sound", fileKeys, {});
+    more("actionSpeech_Server", tr("AI"), {});
+    more("actionVersions", datasetKeys, {});
+    more("actionMerge_Datasets", datasetKeys, {});
+    more("actionImage_History", editKeys, {QKeySequence(Qt::CTRL | Qt::Key_H)});
+    more("actionScores", datasetKeys, {});
+    more("actionCompare_Labels", datasetKeys, {});
+    more("actionFind_Alike", tr("AI"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F)});
+    more("actionLeave_Out", datasetKeys, {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_X)});
     registerMainWindowActions(actionRegistry, ui, codeActions);
 
     // The empty canvas offers the ways to start, until something is open.
@@ -723,6 +815,11 @@ PicAnnotate::~PicAnnotate()
     const QList<QObject *> children = findChildren<QObject *>();
     for (QObject *child : children)
         child->disconnect(this);
+    // It has the canvas of this window.
+    delete screenWindow;
+    // It listens to the undo stack, which says that it is empty when it goes.
+    delete editHistory;
+    editHistory = nullptr;
     // An autosave still writing must finish before the window goes away.
     if (autoSavePool)
         autoSavePool->waitForDone();
@@ -887,6 +984,13 @@ void PicAnnotate::restoreLayout()
 
 void PicAnnotate::closeEvent(QCloseEvent *event)
 {
+    // Its answers go into the project, and the canvas comes back.
+    if (screenWindow)
+        screenWindow->close();
+    if (soundWindow && !soundWindow->close()) {
+        event->ignore();
+        return;
+    }
     if (!confirmDiscardChanges()) {
         event->ignore();
         return;
@@ -938,6 +1042,9 @@ bool PicAnnotate::saveProjectTo(const QString &filePath)
     const QString staleAutoSave = autoSavePath();
 
     currentProjectPath = filePath;
+    QString historyError;
+    if (!editHistory->projectSaved(filePath, &historyError))
+        statusBar()->showMessage(historyError, 10000);
 
     // The single place a save is recorded: the undo stack's clean marker moves
     // here, the recovery copies are no longer needed, and the title's modified
@@ -1201,6 +1308,7 @@ void PicAnnotate::refreshShapes()
 
     refreshTrackPanel();
     refreshPredictions();
+    refreshLinks();
 }
 
 void PicAnnotate::refreshTrackPanel()
@@ -1305,6 +1413,7 @@ void PicAnnotate::refreshImageClassPanel()
     imageClassPanel->setContents(project.hasSource(), std::as_const(project).imageClasses(),
                           frameIndex >= 0 ? std::as_const(project).annotationsAt(frameIndex).imageClasses()
                                           : QVector<int>());
+    imageClassPanel->setSorting(std::as_const(project).annotationsAt(frameIndex), knownTags());
 }
 
 void PicAnnotate::toggleImageClass(int classId)
@@ -1412,6 +1521,11 @@ void PicAnnotate::updateFrameDoneAction()
     ui->actionBoxes_Complete->setChecked(
         frameIndex >= 0 && std::as_const(project).annotationsAt(frameIndex).boxesComplete());
     ui->actionAll_Boxes_Complete->setEnabled(project.hasSource());
+    if (leaveOutAction) {
+        const QSignalBlocker leaveBlocker(leaveOutAction);
+        leaveOutAction->setEnabled(project.hasSource() && frameIndex >= 0);
+        leaveOutAction->setChecked(frameIndex >= 0 && std::as_const(project).annotationsAt(frameIndex).isLeftOut());
+    }
     updateReviewBar();
 }
 
@@ -1493,6 +1607,8 @@ void PicAnnotate::onSourceOpened(const ProjectPredictions &predictions)
     outlineRun->abort();
     autoTrackRun->abort();
     mistakeRun->abort();
+    scoreRun->abort();
+    imageClassRun->abort();
     followRun->abort();
     similarImages->abort();
     clipController->cancel();
@@ -1506,6 +1622,28 @@ void PicAnnotate::onSourceOpened(const ProjectPredictions &predictions)
         mistakesDialog->close();
     if (similarDialog)
         similarDialog->close();
+    if (alikeDialog)
+        alikeDialog->close();
+    if (classifyDialog)
+        classifyDialog->close();
+    if (versionsDialog)
+        versionsDialog->close();
+    if (historyDialog)
+        historyDialog->close();
+    editHistory->openProject(currentProjectPath);
+    if (aiFindDialog)
+        aiFindDialog->close();
+    if (screensDialog)
+        screensDialog->close();
+    if (screenWindow)
+        screenWindow->close();
+    findRun->stop();
+    takeProjectLock();
+    if (detectorTrainWindow)
+        detectorTrainWindow->close();   // a training goes on, and is found again
+    if (explorer)
+        explorer->close();
+    vlmCheckRun->abort();
     rightLabels.clear();
     suggestionFrame = -1;
 
@@ -1756,7 +1894,8 @@ void PicAnnotate::onPredictionRunFinished(int framesProcessed, int totalDetectio
     // screen; put the display back in step and show whatever landed here.
     displayCurrentFrame();
 
-    if (!error.isEmpty())
+    // The window for look-alikes says it itself.
+    if (!error.isEmpty() && !alikeRunning)
         QMessageBox::warning(this, "Run Model", error);
 }
 
@@ -2416,6 +2555,13 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
         return;
     }
     textPanel->commitPending();
+    exportProject(project, QString());
+}
+
+// `project`: the open one, or an earlier version of it.
+void PicAnnotate::exportProject(Project &project, const QString &title)
+{
+    const bool isOpenOne = &project == &this->project;
     // Text alone is enough for a caption or Q&A dataset.
     if (!project.hasLabels()) {
         QMessageBox::information(this, "Export", "There are no annotations to export.");
@@ -2432,19 +2578,28 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
     ExportDatasetDialog dialog(project.isVideoSource(), this);
     dialog.setMaskEncoderAvailable(maskEncoder != nullptr);
     dialog.setProject(project);
+    if (!title.isEmpty())
+        dialog.setWindowTitle(title);
     connect(&dialog, &ExportDatasetDialog::trainingWordsRequested, this,
-            [this, &dialog] { editTrainingWords(&dialog); });
-    connect(&dialog, &ExportDatasetDialog::checkRequested, this, [this, &dialog] {
+            [this, &dialog, isOpenOne] {
+                if (isOpenOne)
+                    editTrainingWords(&dialog);
+            });
+    connect(&dialog, &ExportDatasetDialog::checkRequested, this, [this, &dialog, &project, isOpenOne] {
+        if (!isOpenOne) {
+            QMessageBox::information(&dialog, tr("Check First"), tr("This looks at the open project. Go back to the version first to check it."));
+            return;
+        }
         const auto *format = dynamic_cast<const VlmFormat *>(dialog.selectedFormat());
         if (!format)
             return;
         DatasetCheckDialog check([this](const DatasetCheck::Options &o) { return runDatasetCheck(o); },
-                                 [this](int frame) { return project.framePath(frame); }, &dialog);
+                                 [&project](int frame) { return project.framePath(frame); }, &dialog);
         const VlmFormat::Model model = format->model();
         check.setExporting(dialog.options(), &model);
         connect(&check, &DatasetCheckDialog::frameRequested, this, &PicAnnotate::showCheckedFrame);
         connect(&check, &DatasetCheckDialog::moveToTrainingRequested, this,
-                [this, &check, &dialog](const QVector<QPair<int, int>> &pairs) {
+                [this, &check, &dialog, &project](const QVector<QPair<int, int>> &pairs) {
                     trainOnPairs(check.result(), pairs);
                     dialog.setProject(project);
                     check.setExporting(dialog.options());
@@ -2492,13 +2647,16 @@ void PicAnnotate::on_actionExport_Dataset_triggered()
 
     const DraftWriter::Hold hold(draftWriter);
     IoReport report;
+    const DatasetRecipe recipe = dialog.recipe();
     ProgressRunner::run(this, tr("Export %1").arg(format->displayName()),
                         tr("Exporting frame %1 of %2..."),
                         [&](const ProgressRunner::Progress &progress) {
                             options.progress = progress;
-                            report = format->exportDataset(project, options);
+                            report = recipe.isEmpty() ? format->exportDataset(project, options)
+                                                      : DatasetTransform::exportWith(*format, project, options, recipe);
                         });
-    keepDatasetSplit(report);
+    if (isOpenOne)
+        keepDatasetSplit(report);
     showIoReport(QStringLiteral("Export %1").arg(format->displayName()), report);
     if (report.ok && trainWindow && dynamic_cast<const VlmFormat *>(format))
         trainWindow->setFolder(options.outputDir);
@@ -2979,7 +3137,7 @@ void PicAnnotate::updateDrawToolsForLabel(int labelId)
         {ui->actionSAM_Segment, ShapeType::Polygon},
     };
     for (QAction *tool : std::as_const(paintTools))
-        bindings.append({tool, ShapeType::Polygon});
+        bindings.append({tool, tool->objectName() == QLatin1String("actionEllipse") ? ShapeType::Ellipse : ShapeType::Polygon});
 
     bool activeToolDisabled = false;
     for (const ToolBinding &binding : std::as_const(bindings)) {
@@ -3049,6 +3207,10 @@ void PicAnnotate::onShortcutsTriggered()
 void PicAnnotate::on_actionModel_Manager_triggered()
 {
     ModelManagerDialog dialog(this);
+    QStringList names;
+    for (const LabelClass &label : std::as_const(project).labelSchema().classes())
+        names << label.trainingName();
+    dialog.setProjectClasses(names);
     dialog.exec();
 }
 
@@ -3094,8 +3256,13 @@ void PicAnnotate::onFrameListContextMenu(int frameIndex, const QPoint &globalPos
     QMenu menu(this);
     QAction *deleteAction = menu.addAction("Delete Annotations for This Frame");
     deleteAction->setEnabled(project.hasAnnotations(frameIndex));
+    const bool isOut = std::as_const(project).annotationsAt(frameIndex).isLeftOut();
+    QAction *outAction = menu.addAction(isOut ? tr("Take Back into Exports") : tr("Leave Out of Exports"));
 
-    if (menu.exec(globalPos) != deleteAction)
+    const QAction *chosen = menu.exec(globalPos);
+    if (chosen == outAction)
+        leaveOut({frameIndex}, !isOut);
+    if (chosen != deleteAction)
         return;
 
     const auto reply = QMessageBox::question(
@@ -3146,6 +3313,7 @@ void PicAnnotate::onMultiPointShapeDrawn(ShapeType type, const QVector<QPointF> 
         shape = AnnoShape::makeSkeleton(points, labelId);
         break;
     case ShapeType::Rect:
+    case ShapeType::Ellipse:
         return;
     }
 
@@ -3299,12 +3467,12 @@ int PicAnnotate::relabelShapes(const QVector<int> &shapeIndices, int labelId,
 
 void PicAnnotate::applyClassKey(int number)
 {
-    const QVector<LabelClass> &classes = project.labelSchema().classes();
+    const QVector<int> classes = project.labelSchema().treeOrder();   // as the Labels list has them
     if (number < 1 || number > classes.size()) {
         statusBar()->showMessage(tr("There is no class %1 in the Labels list.").arg(number), 3000);
         return;
     }
-    const LabelClass &label = classes.at(number - 1);
+    const LabelClass label = *project.labelSchema().findClass(classes.at(number - 1));
     labelPanel->setCurrentLabelId(label.id);
 
     const QVector<int> selected = ui->graphicsView->selectedShapeIndices();

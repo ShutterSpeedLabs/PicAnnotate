@@ -7,6 +7,7 @@
 #include <QRectF>
 
 #include <algorithm>
+#include <cmath>
 
 // Small helpers shared by the canvas's shape items.
 namespace CanvasUtil {
@@ -35,7 +36,8 @@ inline qreal scenePerPixel(const QGraphicsItem *item)
     const QGraphicsScene *scene = item ? item->scene() : nullptr;
     if (!scene || scene->views().isEmpty())
         return 1.0;
-    const qreal scale = scene->views().first()->transform().m11();
+    const QTransform view = scene->views().first()->transform();
+    const qreal scale = std::hypot(view.m11(), view.m12());   // also when the view is turned
     return scale > 1e-6 ? 1.0 / scale : 1.0;
 }
 

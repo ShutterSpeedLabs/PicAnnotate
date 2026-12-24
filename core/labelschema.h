@@ -34,6 +34,15 @@ public:
     bool setClassKeypointTemplate(int id, const QString &templateId);
     bool setClassWords(int id, const ClassWords &words);
     bool setClassFields(int id, const QVector<ClassField> &fields);
+    // False when it would become its own ancestor.
+    bool setClassParent(int id, int parentId);
+    // "vehicle > car > van"; just the name for a class without a parent.
+    QString pathOf(int id) const;
+    // Whether `id` is `ancestor`, or a kind of it.
+    bool isKindOf(int id, int ancestor) const;
+    int depthOf(int id) const;
+    // Every parent followed by its kinds, otherwise in the order they were made.
+    QVector<int> treeOrder() const;
 
     const LabelClass *findClass(int id) const;
     const LabelClass *findClassByName(const QString &name) const;

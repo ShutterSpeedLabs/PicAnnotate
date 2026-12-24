@@ -412,7 +412,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
     if (options.task == DatasetTask::Keypoints) {
         QSet<int> distinctCounts;
         for (int frameIndex : frameIndices) {
-            for (const AnnoShape &shape : project.resolvedShapes(frameIndex)) {
+            for (const AnnoShape &shape : project.plainShapes(frameIndex)) {
                 if (shape.type() != ShapeType::Skeleton)
                     continue;
                 const int count = schema.templateForClass(shape.labelId()).pointCount();
@@ -524,7 +524,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
 
         QStringList rows;
         // The resolved view, so interpolated track frames get labels too.
-        for (const AnnoShape &shape : project.resolvedShapes(frameIndex)) {
+        for (const AnnoShape &shape : project.plainShapes(frameIndex)) {
             const int classIndex = schema.exportIndex(shape.labelId());
             if (classIndex < 0) {
                 report.warn(QStringLiteral("Shape with no label skipped on frame %1.").arg(frameIndex));

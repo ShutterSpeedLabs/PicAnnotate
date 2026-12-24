@@ -6,6 +6,7 @@
 #include <QGridLayout>
 #include <QLabel>
 #include <QListWidget>
+#include <QMenu>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
@@ -29,6 +30,7 @@ TrackPanel::TrackPanel(QWidget *parent)
     , m_outsideButton(new QPushButton("Toggle Absent", this))
     , m_occludedButton(new QPushButton("Toggle Occluded", this))
     , m_deleteTrackButton(new QPushButton("Delete Track", this))
+    , m_editButton(new QPushButton(tr("Correct Tracks"), this))
 {
     m_trackList->setSelectionMode(QAbstractItemView::SingleSelection);
     m_prevKeyframeButton->setToolTip(QStringLiteral("Jump to the previous keyframe of this track"));
@@ -46,6 +48,21 @@ TrackPanel::TrackPanel(QWidget *parent)
     keyframeRow->addWidget(m_occludedButton, 2, 1);
     keyframeRow->addWidget(m_endTrackButton, 3, 0, 1, 2);
     keyframeRow->addWidget(m_deleteTrackButton, 4, 0, 1, 2);
+    auto *edits = new QMenu(this);
+    edits->setToolTipsVisible(true);
+    edits->setObjectName(QStringLiteral("menuTrackEdits"));
+    for (const auto &[what, text, tip] : {
+             std::tuple(QStringLiteral("split"), tr("Cut It Here"), tr("From this image on it is a track of its own: where a track went over to another object")),
+             std::tuple(QStringLiteral("join"), tr("Join with Another..."), tr("Two tracks of the same object become one")),
+             std::tuple(QStringLiteral("swap"), tr("Swap with Another from Here..."), tr("Two objects passed each other, and their tracks were mixed up")),
+             std::tuple(QStringLiteral("boxes"), tr("Track from Single Shapes"), tr("The selected shape and those that follow it on the next images become one track"))}) {
+        QAction *action = edits->addAction(text);
+        action->setObjectName(QStringLiteral("trackEdit_") + what);
+        action->setToolTip(tip);
+        connect(action, &QAction::triggered, this, [this, what = what] { emit editRequested(what); });
+    }
+    m_editButton->setMenu(edits);
+    keyframeRow->addWidget(m_editButton, 5, 0, 1, 2);
 
     // This panel carries a lot of controls. Without the scroll area their
     // combined minimum height becomes the dock's minimum, which in turn forces a

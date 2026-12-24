@@ -259,6 +259,11 @@ QVariant FrameListModel::data(const QModelIndex &index, int role) const
         const QString classes = imageClassNames(frame);
         if (!classes.isEmpty())
             text += QStringLiteral(" \u00b7 ") + classes;
+        const FrameAnnotations &stored = m_project->annotationsAt(frame);
+        if (stored.isLeftOut())
+            text = (stored.leftOutWhy().isEmpty() ? tr("Left out of exports") : tr("Left out of exports: %1").arg(stored.leftOutWhy())) + QStringLiteral(" \u00b7 ") + text;
+        if (!stored.tags().isEmpty())
+            text += tr(" · tags: %1").arg(stored.tags().join(QStringLiteral(", ")));
         if (hasDraftText(frame))
             text += tr(" · text waiting for review");
         if (hasPredictions(frame))
@@ -266,12 +271,16 @@ QVariant FrameListModel::data(const QModelIndex &index, int role) const
         return QStringLiteral("%1\n%2").arg(m_project->frameLabel(frame), text);
     }
     case Qt::FontRole: {
-        if (frame != m_currentFrame)
+        const bool leftOut = m_project->annotationsAt(frame).isLeftOut();
+        if (frame != m_currentFrame && !leftOut)
             return QVariant();
         QFont font;
-        font.setBold(true);
+        font.setBold(frame == m_currentFrame);
+        font.setStrikeOut(leftOut);
         return font;
     }
+    case LeftOutRole:
+        return m_project->annotationsAt(frame).isLeftOut();
     case StatusRole:
         return static_cast<int>(statusOf(frame));
     case ShapeCountRole:
@@ -387,6 +396,10 @@ bool FrameFilterProxy::filterAcceptsRow(int sourceRow, const QModelIndex &) cons
         if (!model->hasDraftText(sourceRow))
             return false;
         break;
+    case StatusFilter::LeftOut:
+        if (!model->data(model->index(sourceRow), FrameListModel::LeftOutRole).toBool())
+            return false;
+        break;
     case StatusFilter::Listed:
         if (!m_listed.contains(sourceRow))
             return false;
@@ -433,6 +446,7 @@ FrameListPanel::FrameListPanel(const Project *project, const PredictionStore *pr
                             static_cast<int>(FrameFilterProxy::StatusFilter::BoxesNotComplete));
     m_statusFilter->addItem(tr("Text to review"),
                             static_cast<int>(FrameFilterProxy::StatusFilter::TextToReview));
+    m_statusFilter->addItem(tr("Left out of exports"), static_cast<int>(FrameFilterProxy::StatusFilter::LeftOut));
     m_classFilter->setToolTip(tr("Only frames showing a shape of this class"));
 
     auto *filters = new QHBoxLayout;

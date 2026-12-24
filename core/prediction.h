@@ -24,7 +24,9 @@ struct Prediction
     QString id;              // stable within a session, for accept/reject by id
 
     ShapeType type = ShapeType::Rect;
-    QVector<QPointF> points; // rect corners, or the polygon ring
+    QVector<QPointF> points; // rect corners, the polygon ring, or the points of a skeleton
+    double rotation = 0.0;   // of a rect about its middle, in degrees
+    QVector<int> visibility; // of a skeleton's points, as PointVisibility
     QRectF box;              // always set, even for a polygon: the panel lists by box
 
     float score = 0.0f;
@@ -40,6 +42,9 @@ struct Prediction
     QString modelId;         // which model produced this
 
     bool hasPolygon() const { return type == ShapeType::Polygon && points.size() >= 3; }
+    bool isSkeleton() const { return type == ShapeType::Skeleton && !points.isEmpty(); }
+    // Of a turned box the four corners, else nothing.
+    QVector<QPointF> turnedCorners() const;
 
     // The shape this becomes when accepted, tagged with its provenance so the
     // dataset can still be audited for how much a human actually drew.

@@ -54,7 +54,7 @@ bool run(const Project &project, const ExportOptions &options, const QList<int> 
             continue;
         }
         frame.part = plan.parts.at(ordinal);
-        frame.shapes = project.resolvedShapes(frame.index);
+        frame.shapes = project.plainShapes(frame.index);
         frame.stored = &project.annotationsAt(frame.index);
 
         const QString folder = imageFolder(frame);

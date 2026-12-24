@@ -68,6 +68,12 @@ public:
         QString answersPath;
         QVector<Score> scores;
         double secondsPerStep = 0.0;
+        // Of detectors and of classes of images: how good it was after each epoch, on
+        // images that it was not trained on (step, 0 to 1), and what that number is.
+        QVector<QPointF> measured;
+        QString measure;             // "AP", "accuracy", "F1"
+        QJsonObject detectorScores;  // at the end
+        QString modelPath;           // model.json of the finished model
     };
 
     explicit TrainRun(QObject *parent = nullptr);
@@ -92,11 +98,14 @@ public:
 
     // ---- the Python environment ------------------------------------------------
     // The one chosen before, or one in the places the setup script puts it. May be empty.
-    static QString findPython();
-    static void rememberPython(const QString &path);
+    // Detectors have one of their own: their packages need other versions.
+    static QString findPython(bool forDetectors = false);
+    static void rememberPython(const QString &path, bool forDetectors = false);
     // Asks it what is installed: {"python", "torch", "gpu", "gpu_gb", "missing": [...]},
     // or an "error". `done` is called later.
-    static void examine(const QString &python, QObject *context, const std::function<void(const QJsonObject &)> &done);
+    // `wanted` are the packages that must be there; empty for those of language models.
+    static void examine(const QString &python, QObject *context, const std::function<void(const QJsonObject &)> &done,
+                        const QStringList &wanted = {});
 
     // Whether something was saved there that a training can go on from.
     static bool canContinue(const QString &output);

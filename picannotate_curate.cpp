@@ -15,6 +15,7 @@
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QStatusBar>
+#include <QUuid>
 
 void PicAnnotate::setupCurateCommands()
 {
@@ -70,6 +71,11 @@ void PicAnnotate::setupCurateCommands()
         closeRunProgress();
         setModelRunUiActive(false);
         displayCurrentFrame();
+        if (similarAnswer) {
+            const auto answer = std::exchange(similarAnswer, nullptr);
+            answer(matches, stopped ? tr("Stopped. What was looked at is kept.") : error);
+            return;
+        }
         if (!similarDialog || runsForAgent)
             return;
         if (stopped) {
@@ -101,6 +107,12 @@ void PicAnnotate::findMistakes()
     }
     mistakesDialog = new MistakesDialog(project, this);
     mistakesDialog->setAttribute(Qt::WA_DeleteOnClose);
+    connectMistakes();
+    mistakesDialog->show();
+}
+
+void PicAnnotate::connectMistakes()
+{
     connect(mistakesDialog, &MistakesDialog::lookRequested, this, [this] {
         if (runInProgress)
             return;
@@ -121,12 +133,18 @@ void PicAnnotate::findMistakes()
         mistakesDialog->removeCurrent();
     });
     connect(mistakesDialog, &MistakesDialog::rightRequested, this, [this](const LabelMistake &mistake) {
-        rightLabels.insert(mistake.key());
+        if (!mistakesDialog->comparesLabels())
+            rightLabels.insert(mistake.key());
         setSuggestion(-1, {});
         mistakesDialog->removeCurrent();
     });
+    connect(mistakesDialog, &MistakesDialog::takeAllRequested, this, [this](const QVector<LabelMistake> &differences) {
+        const int taken = takeTheirs(differences);
+        setSuggestion(-1, {});
+        mistakesDialog->removeListed();
+        statusBar()->showMessage(tr("%n label(s) taken over. Undo takes them all back.", nullptr, taken), 8000);
+    });
     connect(mistakesDialog, &QObject::destroyed, this, [this] { setSuggestion(-1, {}); });
-    mistakesDialog->show();
 }
 
 int PicAnnotate::shapeByRef(int frame, const QString &ref) const
@@ -164,9 +182,22 @@ bool PicAnnotate::correctMistake(const LabelMistake &mistake)
         return false;
     const AnnoShape shape = index >= 0 ? project.resolvedShapes(mistake.frame).at(index) : AnnoShape();
     switch (mistake.kind) {
-    case LabelMistake::Kind::Missing:
-        annotations->addShape(mistake.frame, mistake.found.toShape(mistake.labelId));
+    case LabelMistake::Kind::Missing: {
+        const int labelId = mistake.labelId >= 0 ? mistake.labelId : predictionController->resolveLabelId(mistake.found.modelClassName);
+        if (labelId < 0)
+            return false;
+        if (mistake.theirs.points().isEmpty()) {
+            annotations->addShape(mistake.frame, mistake.found.toShape(labelId));
+        } else {
+            // Another person's label as it is, but a shape of its own.
+            AnnoShape copy = mistake.theirs;
+            copy.setId(QUuid::createUuid().toString(QUuid::WithoutBraces));
+            copy.setLabelId(labelId);
+            copy.setTrackId(-1);
+            annotations->addShape(mistake.frame, copy);
+        }
         return true;
+    }
     case LabelMistake::Kind::OtherClass: {
         const int labelId = predictionController->resolveLabelId(mistake.found.modelClassName);
         if (labelId < 0)
@@ -182,7 +213,11 @@ bool PicAnnotate::correctMistake(const LabelMistake &mistake)
     }
     case LabelMistake::Kind::Loose: {
         AnnoShape changed = shape;
-        if (shape.type() == ShapeType::Polygon && mistake.found.hasPolygon()) {
+        if (!mistake.theirs.points().isEmpty() && mistake.theirs.type() == shape.type()) {
+            changed.setPoints(mistake.theirs.points());
+            changed.setCurve(mistake.theirs.curve());
+            changed.setRotation(mistake.theirs.rotation());
+        } else if (shape.type() == ShapeType::Polygon && mistake.found.hasPolygon()) {
             changed.setPoints(mistake.found.points);
         } else if (shape.type() == ShapeType::Rect) {
             changed.setRotation(0.0);

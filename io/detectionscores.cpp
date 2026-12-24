@@ -1,0 +1,690 @@
+#include "detectionscores.h"
+
+#include "../core/project.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHash>
+#include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMap>
+#include <QPainter>
+#include <QPolygonF>
+#include <QSet>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace DetectionScores {
+
+namespace {
+
+constexpr int kOverlaps = 10;           // 0.50, 0.55 ... 0.95
+constexpr int kRecalls = 101;           // 0, 0.01 ... 1
+constexpr int kMostPerImage = 100;      // of one class, as COCO does it
+
+QString tr(const char *text)
+{
+    return QCoreApplication::translate("DetectionScores", text);
+}
+
+double areaOf(const QRectF &box)
+{
+    return std::max(0.0, box.width()) * std::max(0.0, box.height());
+}
+
+struct Label
+{
+    QRectF box;
+    QVector<QPointF> outline;
+    double area = 0.0;
+    bool crowd = false;
+    QString ref;
+    int labelId = -1;
+};
+
+// The pixels of an outline within `area`, whose bits are packed for counting.
+QImage pixelsOf(const QVector<QPointF> &outline, const QRectF &box, const QRect &area)
+{
+    QImage mask(area.size(), QImage::Format_Grayscale8);
+    mask.fill(0);
+    QPainter p(&mask);
+    p.translate(-area.topLeft());
+    p.setPen(Qt::NoPen);
+    p.setBrush(Qt::white);
+    if (outline.size() >= 3)
+        p.drawPolygon(QPolygonF(outline), Qt::OddEvenFill);
+    else
+        p.drawRect(box);
+    return mask;
+}
+
+// COCO's rule for crowds: only the share of what was found counts, as nobody can say which
+// of the crowd it is.
+double overlapOf(const Found &found, const Label &label, bool byOutline)
+{
+    const QRectF both = found.box.intersected(label.box);
+    if (both.width() <= 0.0 || both.height() <= 0.0)
+        return 0.0;
+    if (!byOutline || (found.outline.size() < 3 && label.outline.size() < 3)) {
+        const double shared = areaOf(both);
+        const double all = label.crowd ? areaOf(found.box) : areaOf(found.box) + areaOf(label.box) - shared;
+        return all > 0.0 ? shared / all : 0.0;
+    }
+    const QRect area = found.box.united(label.box).toAlignedRect();
+    if (area.width() > 8000 || area.height() > 8000)
+        return 0.0;
+    const QImage a = pixelsOf(found.outline, found.box, area);
+    const QImage b = pixelsOf(label.outline, label.box, area);
+    qint64 shared = 0, inFound = 0, inLabel = 0;
+    for (int y = 0; y < area.height(); ++y) {
+        const uchar *p = a.constScanLine(y);
+        const uchar *q = b.constScanLine(y);
+        for (int x = 0; x < area.width(); ++x) {
+            inFound += p[x] ? 1 : 0;
+            inLabel += q[x] ? 1 : 0;
+            shared += p[x] && q[x] ? 1 : 0;
+        }
+    }
+    const qint64 all = label.crowd ? inFound : inFound + inLabel - shared;
+    return all > 0 ? double(shared) / double(all) : 0.0;
+}
+
+// One class on one image: what was found with the best score first, and how much of each
+// label it covers.
+struct Pairing
+{
+    QVector<const Found *> found;
+    QVector<const Label *> labels;
+    std::vector<double> overlaps;       // found x labels
+    double at(qsizetype f, qsizetype l) const { return overlaps[size_t(f * labels.size() + l)]; }
+};
+
+struct Judged
+{
+    double score = 0.0;
+    std::array<bool, kOverlaps> right{};
+    std::array<bool, kOverlaps> ignored{};
+};
+
+struct AreaRange
+{
+    double least;
+    double most;
+    bool leavesOut(double area) const { return area < least || area > most; }
+};
+
+// As pycocotools' evaluateImg(): each found one takes the label it covers best that is still
+// free; labels outside of the range and crowds neither help nor hurt.
+int judge(const Pairing &pairing, const AreaRange &range, QVector<Judged> *out)
+{
+    const qsizetype labels = pairing.labels.size();
+    const qsizetype found = std::min<qsizetype>(kMostPerImage, pairing.found.size());
+    QVector<bool> skipped(labels);
+    int counted = 0;
+    for (qsizetype l = 0; l < labels; ++l) {
+        skipped[l] = pairing.labels.at(l)->crowd || range.leavesOut(pairing.labels.at(l)->area);
+        counted += skipped.at(l) ? 0 : 1;
+    }
+    // Those that count come first.
+    QVector<qsizetype> order(labels);
+    for (qsizetype l = 0; l < labels; ++l)
+        order[l] = l;
+    std::stable_sort(order.begin(), order.end(), [&](qsizetype a, qsizetype b) { return !skipped.at(a) && skipped.at(b); });
+    const qsizetype first = out->size();
+    for (qsizetype f = 0; f < found; ++f) {
+        Judged one;
+        one.score = pairing.found.at(f)->score;
+        out->append(one);
+    }
+    for (int t = 0; t < kOverlaps; ++t) {
+        QVector<bool> taken(labels, false);
+        for (qsizetype f = 0; f < found; ++f) {
+            double best = std::min(0.5 + 0.05 * t, 1.0 - 1e-10);
+            qsizetype match = -1;
+            for (qsizetype l : std::as_const(order)) {
+                if (taken.at(l) && !pairing.labels.at(l)->crowd)
+                    continue;
+                if (match >= 0 && !skipped.at(match) && skipped.at(l))
+                    break;
+                if (pairing.at(f, l) < best)
+                    continue;
+                best = pairing.at(f, l);
+                match = l;
+            }
+            Judged &one = (*out)[first + f];
+            if (match >= 0) {
+                taken[match] = true;
+                one.right[size_t(t)] = true;
+                one.ignored[size_t(t)] = skipped.at(match);
+            } else {
+                const Found &what = *pairing.found.at(f);
+                one.ignored[size_t(t)] = range.leavesOut(areaOf(what.box));
+            }
+        }
+    }
+    return counted;
+}
+
+// The area under precision by recall; -1 when there is no label.
+double averagePrecision(const QVector<Judged> &sorted, int labels, int t, QVector<double> *curve = nullptr)
+{
+    if (labels == 0)
+        return -1.0;
+    std::vector<double> recall, precision;
+    int right = 0, wrong = 0;
+    for (const Judged &one : sorted) {
+        if (one.ignored[size_t(t)])
+            continue;
+        (one.right[size_t(t)] ? right : wrong) += 1;
+        recall.push_back(double(right) / labels);
+        precision.push_back(double(right) / (right + wrong));
+    }
+    for (size_t i = precision.size(); i-- > 1;)
+        precision[i - 1] = std::max(precision[i - 1], precision[i]);
+    double sum = 0.0;
+    for (int r = 0; r < kRecalls; ++r) {
+        const auto at = std::lower_bound(recall.begin(), recall.end(), r / 100.0 - 1e-12);
+        const double value = at == recall.end() ? 0.0 : precision[size_t(at - recall.begin())];
+        sum += value;
+        if (curve)
+            curve->append(value);
+    }
+    return sum / kRecalls;
+}
+
+double meanOf(const QVector<double> &values)
+{
+    double sum = 0.0;
+    int count = 0;
+    for (double value : values) {
+        if (value >= 0.0) {
+            sum += value;
+            ++count;
+        }
+    }
+    return count > 0 ? sum / count : -1.0;
+}
+
+} // namespace
+
+int Result::count(Mistake::Kind kind) const
+{
+    return int(std::count_if(mistakes.begin(), mistakes.end(), [kind](const Mistake &one) { return one.kind == kind; }));
+}
+
+const ClassScore *Result::of(int labelId) const
+{
+    for (const ClassScore &one : classes) {
+        if (one.labelId == labelId)
+            return &one;
+    }
+    return nullptr;
+}
+
+QHash<int, int> Result::mistakesByFrame() const
+{
+    QHash<int, int> out;
+    for (const Mistake &one : mistakes)
+        ++out[one.frame];
+    return out;
+}
+
+Result compute(const Project &project, const QVector<Found> &found, const QList<int> &frames, const Options &options)
+{
+    Result result;
+    result.frames = frames;
+    result.images = int(frames.size());
+
+    // ---- by image and class -----------------------------------------------------------
+    QHash<int, QVector<Label>> labels;
+    QHash<int, QVector<const Found *>> foundOn;
+    QMap<int, int> labelledCount;
+    const QSet<int> wanted(frames.begin(), frames.end());
+    QSet<int> classes;
+    for (int frame : frames) {
+        QVector<Label> &here = labels[frame];
+        QHash<QString, int> objectOf;
+        for (const AnnoShape &shape : project.plainShapes(frame)) {
+            if (shape.type() != ShapeType::Rect && shape.type() != ShapeType::Polygon)
+                continue;
+            if (!options.classes.isEmpty() && !options.classes.contains(shape.labelId())) {
+                const LabelClass *label = project.labelSchema().findClass(shape.labelId());
+                if (label && !result.notKnown.contains(label->name))
+                    result.notKnown << label->name;
+                continue;
+            }
+            Label label;
+            label.box = shape.boundingRect();
+            if (label.box.width() <= 0.0 || label.box.height() <= 0.0)
+                continue;
+            label.labelId = shape.labelId();
+            label.ref = shape.ref();
+            label.crowd = shape.attributes().value(QLatin1String(ShapeAttribute::kCrowd)).toInt() == 1;
+            if (options.byOutline && shape.type() == ShapeType::Polygon)
+                label.outline = shape.points();
+            // The parts of one object are one label.
+            const QString group = shape.attributes().value(QLatin1String(ShapeAttribute::kObjectGroup)).toString();
+            const QString key = QStringLiteral("%1 %2").arg(shape.labelId()).arg(group);
+            if (!group.isEmpty() && objectOf.contains(key)) {
+                Label &whole = here[objectOf.value(key)];
+                whole.box = whole.box.united(label.box);
+                whole.outline += label.outline;
+                whole.area = areaOf(whole.box);
+                continue;
+            }
+            label.area = areaOf(label.box);
+            if (label.outline.size() >= 3) {
+                double twice = 0.0;
+                for (qsizetype i = 0; i < label.outline.size(); ++i) {
+                    const QPointF &a = label.outline.at(i);
+                    const QPointF &b = label.outline.at((i + 1) % label.outline.size());
+                    twice += a.x() * b.y() - a.y() * b.x();
+                }
+                label.area = std::abs(twice) / 2.0;
+            }
+            if (!group.isEmpty())
+                objectOf.insert(key, int(here.size()));
+            here.append(label);
+            classes.insert(label.labelId);
+            if (!label.crowd) {
+                ++labelledCount[label.labelId];
+                ++result.labelled;
+            }
+        }
+    }
+    for (const Found &one : found) {
+        if (!wanted.contains(one.frame))
+            continue;
+        ++result.found;
+        if (one.labelId < 0 || (!options.classes.isEmpty() && !options.classes.contains(one.labelId))) {
+            ++result.unknown;
+            continue;
+        }
+        foundOn[one.frame].append(&one);
+        classes.insert(one.labelId);
+    }
+    for (auto it = foundOn.begin(); it != foundOn.end(); ++it)
+        std::stable_sort(it->begin(), it->end(), [](const Found *a, const Found *b) { return a->score > b->score; });
+
+    // ---- average precision, class by class -----------------------------------------------
+    static const AreaRange ranges[] = {{0.0, 1e10}, {0.0, 32.0 * 32.0}, {32.0 * 32.0, 96.0 * 96.0}, {96.0 * 96.0, 1e10}};
+    QVector<double> means[4];
+    QVector<double> at50, at75;
+    QList<int> ordered(classes.begin(), classes.end());
+    std::sort(ordered.begin(), ordered.end(), [&](int a, int b) {
+        return labelledCount.value(a) != labelledCount.value(b) ? labelledCount.value(a) > labelledCount.value(b) : a < b;
+    });
+    int done = 0;
+    for (int labelId : std::as_const(ordered)) {
+        ClassScore score;
+        score.labelId = labelId;
+        score.labelled = labelledCount.value(labelId);
+        const LabelClass *label = project.labelSchema().findClass(labelId);
+        score.name = label ? label->name : tr("(no class)");
+        score.color = label ? label->color : QColor(Qt::gray);
+        QVector<Judged> judged[4];
+        int counted[4] = {0, 0, 0, 0};
+        for (int frame : frames) {
+            if (options.progress && ++done % 200 == 0 && !options.progress(done, int(ordered.size() * frames.size())))
+                return result;
+            Pairing pairing;
+            const auto there = foundOn.constFind(frame);
+            if (there != foundOn.constEnd()) {
+                for (const Found *one : *there) {
+                    if (one->labelId == labelId)
+                        pairing.found.append(one);
+                }
+            }
+            for (const Label &one : *labels.constFind(frame)) {
+                if (one.labelId == labelId)
+                    pairing.labels.append(&one);
+            }
+            if (pairing.found.isEmpty() && pairing.labels.isEmpty())
+                continue;
+            for (const Found *f : std::as_const(pairing.found)) {
+                for (const Label *l : std::as_const(pairing.labels))
+                    pairing.overlaps.push_back(overlapOf(*f, *l, options.byOutline));
+            }
+            for (int r = 0; r < 4; ++r)
+                counted[r] += judge(pairing, ranges[r], &judged[r]);
+        }
+        for (int r = 0; r < 4; ++r) {
+            std::stable_sort(judged[r].begin(), judged[r].end(), [](const Judged &a, const Judged &b) { return a.score > b.score; });
+            QVector<double> overlaps;
+            for (int t = 0; t < kOverlaps; ++t)
+                overlaps.append(averagePrecision(judged[r], counted[r], t, r == 0 && t == 0 ? &score.precision : nullptr));
+            means[r].append(overlaps);
+            if (r == 0) {
+                score.ap = meanOf(overlaps);
+                score.ap50 = overlaps.at(0);
+                score.ap75 = overlaps.at(5);
+                at50.append(score.ap50);
+                at75.append(score.ap75);
+            }
+        }
+        // Where F1 is highest, with an overlap of a half.
+        int right = 0, wrong = 0;
+        for (qsizetype i = 0; i < judged[0].size(); ++i) {
+            const Judged &one = judged[0].at(i);
+            if (one.ignored[0])
+                continue;
+            (one.right[0] ? right : wrong) += 1;
+            if (i + 1 < judged[0].size() && judged[0].at(i + 1).score == one.score)
+                continue;
+            const double f1 = 2.0 * right / std::max(1, right + wrong + counted[0]);
+            if (f1 > score.bestF1) {
+                score.bestF1 = f1;
+                score.bestThreshold = one.score;
+            }
+        }
+        result.classes.append(score);
+    }
+    result.ap = meanOf(means[0]);
+    result.ap50 = meanOf(at50);
+    result.ap75 = meanOf(at75);
+    result.small = meanOf(means[1]);
+    result.medium = meanOf(means[2]);
+    result.large = meanOf(means[3]);
+
+    // ---- one threshold for all: mistakes, and which class is taken for which ----------------
+    QHash<int, int> place;
+    for (int i = 0; i < result.classes.size(); ++i)
+        place.insert(result.classes.at(i).labelId, i);
+    const auto sweep = [&](double threshold, bool keep) {
+        QVector<int> right(result.classes.size(), 0), wrong(result.classes.size(), 0), missed(result.classes.size(), 0);
+        for (int frame : frames) {
+            const QVector<Label> &here = *labels.constFind(frame);
+            QVector<const Found *> there;
+            for (const Found *one : foundOn.value(frame)) {
+                if (one->score >= threshold)
+                    there.append(one);
+            }
+            QVector<int> taker(here.size(), -1);
+            QVector<bool> used(there.size(), false);
+            const auto shared = [&](qsizetype f, qsizetype l) { return overlapOf(*there.at(f), here.at(l), options.byOutline); };
+            // The right class first, then what lies there under another name.
+            for (int turn = 0; turn < 2; ++turn) {
+                for (qsizetype f = 0; f < there.size(); ++f) {
+                    if (used.at(f))
+                        continue;
+                    double best = options.overlap;
+                    qsizetype match = -1;
+                    for (qsizetype l = 0; l < here.size(); ++l) {
+                        if (taker.at(l) >= 0 || here.at(l).crowd || (turn == 0) != (here.at(l).labelId == there.at(f)->labelId))
+                            continue;
+                        const double covers = shared(f, l);
+                        if (covers >= best) {
+                            best = covers;
+                            match = l;
+                        }
+                    }
+                    if (match < 0)
+                        continue;
+                    taker[match] = int(f);
+                    used[f] = true;
+                    const int found = place.value(there.at(f)->labelId);
+                    const int labelled = place.value(here.at(match).labelId);
+                    if (turn == 0) {
+                        ++right[found];
+                        if (keep)
+                            ++result.table[labelled][found];
+                    } else {
+                        ++wrong[found];
+                        ++missed[labelled];
+                        if (keep) {
+                            ++result.table[labelled][found];
+                            result.mistakes.append({Mistake::Kind::OtherClass, frame, here.at(match).ref, here.at(match).labelId, *there.at(f)});
+                        }
+                    }
+                }
+            }
+            for (qsizetype f = 0; f < there.size(); ++f) {
+                if (used.at(f))
+                    continue;
+                bool inCrowd = false;
+                Mistake mistake{Mistake::Kind::NothingThere, frame, QString(), -1, *there.at(f)};
+                double most = 0.1;
+                for (qsizetype l = 0; l < here.size(); ++l) {
+                    const double covers = shared(f, l);
+                    if (here.at(l).crowd) {
+                        inCrowd = inCrowd || (covers >= 0.5 && here.at(l).labelId == there.at(f)->labelId);
+                    } else if (here.at(l).labelId == there.at(f)->labelId && covers > most) {
+                        most = covers;
+                        mistake.kind = taker.at(l) >= 0 ? Mistake::Kind::Doubled : Mistake::Kind::Place;
+                        mistake.shape = here.at(l).ref;
+                        mistake.labelId = here.at(l).labelId;
+                    }
+                }
+                if (inCrowd)
+                    continue;
+                ++wrong[place.value(there.at(f)->labelId)];
+                if (keep) {
+                    ++result.table[result.classes.size()][place.value(there.at(f)->labelId)];
+                    result.mistakes.append(mistake);
+                }
+            }
+            for (qsizetype l = 0; l < here.size(); ++l) {
+                if (taker.at(l) >= 0 || here.at(l).crowd)
+                    continue;
+                ++missed[place.value(here.at(l).labelId)];
+                if (keep) {
+                    ++result.table[place.value(here.at(l).labelId)][result.classes.size()];
+                    result.mistakes.append({Mistake::Kind::Missed, frame, here.at(l).ref, here.at(l).labelId, {}});
+                }
+            }
+        }
+        double f1 = 0.0;
+        int counted = 0;
+        for (int i = 0; i < result.classes.size(); ++i) {
+            if (keep) {
+                result.classes[i].right = right.at(i);
+                result.classes[i].wrong = wrong.at(i);
+                result.classes[i].missed = missed.at(i);
+            }
+            if (result.classes.at(i).labelled == 0)
+                continue;
+            ++counted;
+            f1 += 2.0 * right.at(i) / std::max(1, 2 * right.at(i) + wrong.at(i) + missed.at(i));
+        }
+        return counted > 0 ? f1 / counted : 0.0;
+    };
+    result.threshold = options.threshold;
+    if (result.threshold < 0.0) {
+        double best = -1.0;
+        for (int step = 1; step < 20; ++step) {
+            if (options.progress && !options.progress(step, 20))
+                return result;
+            const double f1 = sweep(step * 0.05, false);
+            if (f1 > best + 1e-9) {
+                best = f1;
+                result.threshold = step * 0.05;
+            }
+        }
+    }
+    result.table.fill(QVector<int>(result.classes.size() + 1, 0), result.classes.size() + 1);
+    sweep(result.threshold, true);
+    std::stable_sort(result.mistakes.begin(), result.mistakes.end(), [](const Mistake &a, const Mistake &b) { return a.found.score > b.found.score; });
+    result.finished = true;
+    return result;
+}
+
+QVector<Found> read(const Project &project, const QString &path, QList<int> *frames, QString *error)
+{
+    QVector<Found> out;
+    QSet<int> seen;
+    QHash<QString, int> byName;
+    for (int frame = 0; frame < project.frameCount(); ++frame) {
+        const QFileInfo file(project.frameLabel(frame));
+        byName.insert(file.fileName().toLower(), frame);
+        byName.insert(file.completeBaseName().toLower(), frame);
+    }
+    const auto frameOf = [&](const QString &name) {
+        const QFileInfo file(name);
+        const int frame = byName.value(file.fileName().toLower(), -1);
+        return frame >= 0 ? frame : byName.value(file.completeBaseName().toLower(), -1);
+    };
+    // As this project's own exports number them.
+    QHash<int, int> byIndex;
+    for (const LabelClass &label : project.labelSchema().classes())
+        byIndex.insert(label.exportIndex, label.id);
+    const auto fail = [error](const QString &why) {
+        if (error)
+            *error = why;
+        return QVector<Found>();
+    };
+
+    const QFileInfo info(path);
+    if (info.isDir()) {
+        const QDir dir(QFileInfo::exists(info.filePath() + QStringLiteral("/labels")) ? info.filePath() + QStringLiteral("/labels") : info.filePath());
+        const QStringList files = dir.entryList({QStringLiteral("*.txt")}, QDir::Files);
+        int scored = 0;
+        for (const QString &name : files) {
+            const int frame = frameOf(name);
+            if (frame < 0)
+                continue;
+            QFile file(dir.filePath(name));
+            if (!file.open(QIODevice::ReadOnly))
+                continue;
+            seen.insert(frame);
+            const QSize size = project.frameSize(frame);
+            while (!file.atEnd()) {
+                const QList<QByteArray> parts = file.readLine().simplified().split(' ');
+                if (parts.size() < 5)
+                    continue;
+                Found one;
+                one.frame = frame;
+                one.labelId = byIndex.value(parts.at(0).toInt(), -1);
+                QVector<double> numbers;
+                for (const QByteArray &part : parts.mid(1))
+                    numbers.append(part.toDouble());
+                // A box, or the points of an outline; an odd number ends with the score.
+                const bool hasScore = numbers.size() % 2 == 1;
+                one.score = hasScore ? numbers.takeLast() : 1.0;
+                scored += hasScore ? 1 : 0;
+                if (numbers.size() == 4) {
+                    one.box = QRectF((numbers.at(0) - numbers.at(2) / 2) * size.width(), (numbers.at(1) - numbers.at(3) / 2) * size.height(),
+                                     numbers.at(2) * size.width(), numbers.at(3) * size.height());
+                } else {
+                    for (qsizetype i = 0; i + 1 < numbers.size(); i += 2)
+                        one.outline.append(QPointF(numbers.at(i) * size.width(), numbers.at(i + 1) * size.height()));
+                    one.box = QPolygonF(one.outline).boundingRect();
+                }
+                out.append(one);
+            }
+        }
+        if (seen.isEmpty())
+            return fail(tr("No .txt file here belongs to an image of this project."));
+        if (scored == 0 && !out.isEmpty())
+            return fail(tr("These files have no scores. Let the program write them too, in Ultralytics with save_conf=True."));
+        // An image where nothing was found often has no file.
+        for (int frame = 0; frame < project.frameCount(); ++frame) {
+            if (project.annotationsAt(frame).boxesComplete())
+                seen.insert(frame);
+        }
+    } else {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            return fail(tr("Could not read %1: %2").arg(path, file.errorString()));
+        QJsonParseError problem;
+        const QJsonDocument document = QJsonDocument::fromJson(file.readAll(), &problem);
+        if (document.isNull())
+            return fail(tr("This is no JSON file: %1").arg(problem.errorString()));
+        const QJsonObject root = document.object();
+        const QJsonArray list = document.isArray() ? document.array()
+                                : root.contains("predictions") ? root["predictions"].toArray() : root["annotations"].toArray();
+        QHash<int, int> imageFrames;
+        for (const QJsonValue &image : root["images"].toArray()) {
+            const int frame = image.isString() ? frameOf(image.toString()) : frameOf(image["file_name"].toString());
+            if (frame < 0)
+                continue;
+            if (image.isObject())
+                imageFrames.insert(image["id"].toInt(), frame);
+            seen.insert(frame);
+        }
+        QHash<int, int> categories;
+        for (const QJsonValue &category : root["categories"].toArray()) {
+            if (const LabelClass *label = project.labelSchema().findClassByAnyName(category["name"].toString()))
+                categories.insert(category["id"].toInt(), label->id);
+        }
+        int strangers = 0;
+        for (const QJsonValue &value : list) {
+            Found one;
+            if (value["image"].isString() || value["file_name"].isString())
+                one.frame = frameOf(value["image"].isString() ? value["image"].toString() : value["file_name"].toString());
+            else if (value["image_id"].isString())
+                one.frame = frameOf(value["image_id"].toString());
+            else if (!imageFrames.isEmpty())
+                one.frame = imageFrames.value(value["image_id"].toInt(-1), -1);
+            else
+                one.frame = value["image_id"].toInt(0) - 1;
+            if (one.frame < 0 || one.frame >= project.frameCount()) {
+                ++strangers;
+                continue;
+            }
+            const QString name = value["class"].isString() ? value["class"].toString() : value["category"].toString();
+            if (!name.isEmpty()) {
+                const LabelClass *label = project.labelSchema().findClassByAnyName(name);
+                one.labelId = label ? label->id : -1;
+            } else {
+                const int category = value["category_id"].toInt(-1);
+                one.labelId = categories.isEmpty() ? byIndex.value(category - 1, -1) : categories.value(category, -1);
+            }
+            const QJsonArray box = value["bbox"].toArray();
+            one.box = QRectF(box.at(0).toDouble(), box.at(1).toDouble(), box.at(2).toDouble(), box.at(3).toDouble());
+            const QJsonArray ring = value["segmentation"].toArray().at(0).toArray();
+            for (qsizetype i = 0; i + 1 < ring.size(); i += 2)
+                one.outline.append(QPointF(ring.at(i).toDouble(), ring.at(i + 1).toDouble()));
+            if (box.size() < 4 && one.outline.size() >= 3)
+                one.box = QPolygonF(one.outline).boundingRect();
+            one.score = value["score"].toDouble(1.0);
+            if (one.box.width() <= 0 || one.box.height() <= 0)
+                continue;
+            seen.insert(one.frame);
+            out.append(one);
+        }
+        if (seen.isEmpty())
+            return fail(strangers > 0 ? tr("None of it is about an image of this project.")
+                                      : tr("There are no results in this file. It should be a list with image_id, category_id, bbox and score."));
+    }
+    if (frames) {
+        *frames = seen.values();
+        std::sort(frames->begin(), frames->end());
+    }
+    return out;
+}
+
+QByteArray toCsv(const Result &r)
+{
+    const auto number = [](double value) { return value < 0.0 ? QByteArray() : QByteArray::number(value, 'f', 4); };
+    const auto name = [](QString text) {
+        return text.contains(QLatin1Char(',')) || text.contains(QLatin1Char('"'))
+                   ? ('"' + text.replace(QLatin1Char('"'), QStringLiteral("\"\"")) + '"').toUtf8() : text.toUtf8();
+    };
+    QByteArray out = "class,labels,AP,AP50,AP75,precision,recall,right,wrong,missed,best threshold,best F1\n";
+    for (const ClassScore &one : r.classes) {
+        out += name(one.name) + ',' + QByteArray::number(one.labelled) + ',' + number(one.ap) + ',' + number(one.ap50) + ',' + number(one.ap75) + ','
+               + number(one.precisionThere()) + ',' + number(one.recallThere()) + ',' + QByteArray::number(one.right) + ','
+               + QByteArray::number(one.wrong) + ',' + QByteArray::number(one.missed) + ',' + number(one.bestThreshold) + ',' + number(one.bestF1) + '\n';
+    }
+    out += "all," + QByteArray::number(r.labelled) + ',' + number(r.ap) + ',' + number(r.ap50) + ',' + number(r.ap75) + '\n';
+    out += "\nsmall,medium,large,threshold\n" + number(r.small) + ',' + number(r.medium) + ',' + number(r.large) + ',' + number(r.threshold) + '\n';
+    out += "\nlabelled as / found as";
+    for (const ClassScore &one : r.classes)
+        out += ',' + name(one.name);
+    out += "," + tr("nothing").toUtf8() + '\n';
+    for (int row = 0; row < r.table.size(); ++row) {
+        out += row < r.classes.size() ? name(r.classes.at(row).name) : tr("nothing").toUtf8();
+        for (int n : r.table.at(row))
+            out += ',' + QByteArray::number(n);
+        out += '\n';
+    }
+    return out;
+}
+
+} // namespace DetectionScores

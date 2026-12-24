@@ -4,7 +4,12 @@
 #include "gputrials.h"
 #include "modeldownload.h"
 #include "onnxsession.h"
+#include "serverdetector.h"
 
+#include <QFile>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QJsonArray>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDateTime>
@@ -12,6 +17,7 @@
 #include <QNetworkAccessManager>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QUrl>
 
 #ifdef HAVE_ONNXRUNTIME
 #include <onnxruntime_cxx_api.h>
@@ -292,6 +298,128 @@ void ModelManager::use(const QString &modelId)
     const ModelSpec *other = m_registry.model(spec->companionId);
     if (other && isUsable(other->id))
         setSelectedModelId(other->task, other->id);
+}
+
+QString ModelManager::addServer(const QString &url, const QString &name, const QStringList &classes, bool outlines, QString *error)
+{
+    if (classes.isEmpty()) {
+        *error = tr("Name the classes that the model knows.");
+        return QString();
+    }
+    ModelSpec spec;
+    spec.displayName = name.isEmpty() ? QUrl(url).authority() : name;
+    spec.id = QStringLiteral("server-%1").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss-zzz")));
+    spec.family = QStringLiteral("server");
+    spec.runtime = ModelRuntime::OpenCvDnn;      // nothing runs here, so ONNX Runtime is not needed
+    spec.task = outlines ? ModelTask::Segmentation : ModelTask::Detection;
+    spec.description = tr("Runs as a server at %1.").arg(url);
+    spec.fileName = QStringLiteral("servers/%1.json").arg(spec.id);
+    LabelSet set;
+    set.id = spec.id;
+    set.displayName = spec.displayName;
+    set.classNames = classes;
+    spec.labelSetId = set.id;
+    const QString target = downloadDirectory() + QLatin1Char('/') + spec.fileName;
+    if (!QDir().mkpath(QFileInfo(target).absolutePath())) {
+        *error = tr("Could not write %1.").arg(QDir::toNativeSeparators(target));
+        return QString();
+    }
+    ServerDetector::Address address;
+    address.url = url;
+    address.classNames = classes;
+    address.outlines = outlines;
+    if (!ServerDetector::write(target, address, error))
+        return QString();
+    m_registry.addUserLabelSet(set);
+    if (!m_registry.addUserModel(spec, error)) {
+        QFile::remove(target);
+        return QString();
+    }
+    emit availabilityChanged(spec.id);
+    use(spec.id);
+    return spec.id;
+}
+
+QString ModelManager::addTrained(const QString &about, const QString &name, QString *error)
+{
+    QFile file(about);
+    if (!file.open(QIODevice::ReadOnly)) {
+        *error = tr("There is no trained model at %1.").arg(QDir::toNativeSeparators(about));
+        return QString();
+    }
+    const QJsonObject json = QJsonDocument::fromJson(file.readAll()).object();
+    const QString onnx = QFileInfo(about).absoluteDir().filePath(QStringLiteral("model.onnx"));
+    const QString task = json.value(QStringLiteral("task")).toString();
+    const QString family = json.value(QStringLiteral("family")).toString();
+    LabelSet set;
+    for (const QJsonValue &one : json.value(QStringLiteral("classes")).toArray())
+        set.classNames << one.toString();
+    if (set.classNames.isEmpty() || (family != QLatin1String("rfdetr") && family != QLatin1String("classes")) || !QFileInfo::exists(onnx)) {
+        *error = tr("This is no model that PicAnnotate has trained: model.json and model.onnx belong together.");
+        return QString();
+    }
+
+    ModelSpec spec;
+    spec.displayName = name.isEmpty() ? json.value(QStringLiteral("name")).toString(tr("My detector")) : name;
+    QString slug;
+    for (const QChar c : spec.displayName.toLower())
+        slug += c.isLetterOrNumber() && c.unicode() < 128 ? c : QLatin1Char('-');
+    spec.id = QStringLiteral("own-%1-%2").arg(slug.left(40), QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss")));
+    spec.family = family;
+    spec.runtime = ModelRuntime::OnnxRuntime;
+    spec.task = task == QLatin1String("classes") ? ModelTask::Classification
+                : task == QLatin1String("outlines") ? ModelTask::Segmentation : ModelTask::Detection;
+    spec.turnedBoxes = task == QLatin1String("turned");
+    spec.severalClasses = !json.value(QStringLiteral("only_one")).toBool(true);
+    spec.inputSize = QSize(json.value(QStringLiteral("width")).toInt(), json.value(QStringLiteral("height")).toInt());
+    spec.license = json.value(QStringLiteral("license")).toString();
+    const QJsonObject scores = json.value(QStringLiteral("scores")).toObject();
+    QStringList numbers;
+    for (const auto &[key, text] : {std::pair("ap", tr("AP %1")), std::pair("ap50", tr("AP50 %1")), std::pair("accuracy", tr("accuracy %1")), std::pair("f1", tr("F1 %1"))}) {
+        const double value = scores.value(QLatin1String(key)).toDouble(-1.0);
+        if (value >= 0.0)
+            numbers << text.arg(100.0 * value, 0, 'f', 1);
+    }
+    spec.description = tr("Trained by you from RF-DETR or torchvision (%1), %2.%3").arg(json.value(QStringLiteral("base")).toString(),
+                                                                                     json.value(QStringLiteral("trained")).toString().left(10),
+                                                                                     numbers.isEmpty() ? QString() : QLatin1Char(' ') + numbers.join(QStringLiteral(", ")) + QLatin1Char('.'));
+    if (family == QLatin1String("classes"))
+        spec.description = tr("Trained by you for classes of images, from %1, %2.%3").arg(json.value(QStringLiteral("base")).toString(),
+                                                                                      json.value(QStringLiteral("trained")).toString().left(10),
+                                                                                      numbers.isEmpty() ? QString() : QLatin1Char(' ') + numbers.join(QStringLiteral(", ")) + QLatin1Char('.'));
+    // The points of each class, by its number.
+    if (task == QLatin1String("keypoints")) {
+        spec.pointsOfClass.fill(0, set.classNames.size());
+        for (const QJsonValue &one : json.value(QStringLiteral("keypoints")).toArray()) {
+            QStringList points;
+            for (const QJsonValue &point : one[QStringLiteral("points")].toArray())
+                points << point.toString();
+            QVector<QPair<int, int>> edges;
+            for (const QJsonValue &edge : one[QStringLiteral("edges")].toArray())
+                edges.append({edge.toArray().at(0).toInt(), edge.toArray().at(1).toInt()});
+            const QString label = one[QStringLiteral("class")].toString();
+            set.skeletons.insert(label, KeypointTemplate::fromNames(QString(), label, points, edges));
+            if (const qsizetype index = set.classNames.indexOf(label); index >= 0)
+                spec.pointsOfClass[index] = int(points.size());
+        }
+    }
+    set.id = spec.id;
+    set.displayName = spec.displayName;
+    spec.labelSetId = set.id;
+    spec.fileName = QStringLiteral("trained/%1.onnx").arg(spec.id);
+    const QString target = downloadDirectory() + QLatin1Char('/') + spec.fileName;
+    if (!QDir().mkpath(QFileInfo(target).absolutePath()) || !QFile::copy(onnx, target)) {
+        *error = tr("Could not write %1.").arg(QDir::toNativeSeparators(target));
+        return QString();
+    }
+    m_registry.addUserLabelSet(set);
+    if (!m_registry.addUserModel(spec, error)) {
+        QFile::remove(target);
+        return QString();
+    }
+    emit availabilityChanged(spec.id);
+    use(spec.id);
+    return spec.id;
 }
 
 QStringList ModelManager::toDownload(const QString &modelId) const

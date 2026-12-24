@@ -303,12 +303,17 @@ QString SimilarImages::cachePath() const
            + QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha1).toHex()) + QStringLiteral(".index");
 }
 
-void SimilarImages::ensureIndex()
+QString SimilarImages::modelName() const
 {
     const ModelManager &manager = ModelManager::instance();
     const QString id = manager.selectedModelId(ModelTask::ClipImage);
     // Not its date: a model that is built in is unpacked anew now and then.
-    const QString model = QStringLiteral("%1 %2").arg(id).arg(QFileInfo(manager.localPath(id)).size());
+    return QStringLiteral("%1 %2").arg(id).arg(QFileInfo(manager.localPath(id)).size());
+}
+
+void SimilarImages::ensureIndex()
+{
+    const QString model = modelName();
     const QString path = cachePath();
     if (m_indexOf == path && m_model == model)
         return;
@@ -357,6 +362,7 @@ bool SimilarImages::ask(const Question &question, QString *error)
     if (!ClipClassifier::resolveConfig(&config, error))
         return false;
     ensureIndex();
+    m_objects.clear();
     m_question = question;
     m_queue.clear();
     for (int frame : frames()) {
@@ -367,6 +373,41 @@ bool SimilarImages::ask(const Question &question, QString *error)
     if (question.kind == Question::Kind::LikeFrame && !m_queue.contains(question.frame)
         && !m_index.isCurrent(question.frame, stampOf(question.frame)))
         m_queue.append(question.frame);
+    return begin(error);
+}
+
+bool SimilarImages::lookAt(const QVector<Object> &objects, QString *error)
+{
+    if (m_running) {
+        *error = tr("A search is already in progress.");
+        return false;
+    }
+    ClipClassifier::Config config;
+    if (!ClipClassifier::resolveConfig(&config, error))
+        return false;
+    if (objects.isEmpty()) {
+        *error = tr("There are no objects yet.");
+        return false;
+    }
+    m_objects = objects;
+    m_question = {Question::Kind::LikeFrame, -1, QString(), 0};
+    QHash<QString, int> placeOf;
+    for (int i = 0; i < objects.size(); ++i)
+        placeOf.insert(objects.at(i).name, i);
+    m_objectIndex.load(cachePath() + QStringLiteral(".objects"), modelName(), [&](const QString &name) { return placeOf.value(name, -1); });
+    m_queue.clear();
+    for (int i = 0; i < objects.size(); ++i) {
+        if (!m_objectIndex.isCurrent(i, objects.at(i).name))
+            m_queue.append(i);
+    }
+    return begin(error);
+}
+
+bool SimilarImages::begin(QString *error)
+{
+    ClipClassifier::Config config;
+    if (!ClipClassifier::resolveConfig(&config, error))
+        return false;
     m_sent = 0;
     m_done = 0;
     m_inFlight.clear();
@@ -374,7 +415,7 @@ bool SimilarImages::ask(const Question &question, QString *error)
     m_running = true;
     ensureWorker();
     emit started(int(m_queue.size()));
-    if (m_queue.isEmpty() && question.kind != Question::Kind::Words) {
+    if (m_queue.isEmpty() && m_question.kind != Question::Kind::Words) {
         // Nobody expects the answer before the question has returned.
         QMetaObject::invokeMethod(this, [this] { if (m_running) answer(); }, Qt::QueuedConnection);
         return true;
@@ -399,8 +440,15 @@ void SimilarImages::sendNext()
     }
     constexpr int kWithWorker = 2;
     while (m_inFlight.size() < kWithWorker && m_sent < m_queue.size()) {
-        const int frame = m_queue.at(m_sent++);
-        const QImage image = m_project->frameAt(frame);
+        const int place = m_queue.at(m_sent++);
+        const int frame = m_objects.isEmpty() ? place : m_objects.at(place).frame;
+        QImage image = m_project->frameAt(frame);
+        if (!m_objects.isEmpty() && !image.isNull()) {
+            // Squared and with a little around it, as CLIP knows photographs.
+            const QRectF box = m_objects.at(place).box;
+            const double side = 1.3 * std::max({box.width(), box.height(), 8.0});
+            image = image.copy(QRectF(box.center().x() - side / 2, box.center().y() - side / 2, side, side).toAlignedRect().intersected(image.rect()));
+        }
         if (image.isNull()) {
             ++m_done;
             continue;
@@ -408,11 +456,11 @@ void SimilarImages::sendNext()
         m_inFlight.append(m_nextRequestId++);
         // CLIP looks at 224 pixels; the whole image would only be carried around.
         const QImage small = image.width() > 640 ? image.scaledToWidth(448, Qt::SmoothTransformation) : image;
-        QMetaObject::invokeMethod(m_worker, "look", Qt::QueuedConnection, Q_ARG(quint64, m_inFlight.last()), Q_ARG(int, frame),
+        QMetaObject::invokeMethod(m_worker, "look", Qt::QueuedConnection, Q_ARG(quint64, m_inFlight.last()), Q_ARG(int, place),
                                   Q_ARG(cv::Mat, qImageToBgrMat(small)));
     }
     if (!m_inFlight.isEmpty()) {
-        if (m_sent < m_queue.size())
+        if (m_sent < m_queue.size() && m_objects.isEmpty())
             m_project->frameCache().prefetch(m_queue.mid(m_sent, 2));
         return;
     }
@@ -434,7 +482,10 @@ void SimilarImages::onLooked(quint64 requestId, int frame, const QVector<float> 
         stop({}, error);
         return;
     }
-    m_index.set(frame, vector, stampOf(frame));
+    if (m_objects.isEmpty())
+        m_index.set(frame, vector, stampOf(frame));
+    else
+        m_objectIndex.set(frame, vector, m_objects.at(frame).name);
     m_changed = true;
     ++m_done;
     // A long look is not lost when the computer goes down.
@@ -455,6 +506,10 @@ void SimilarImages::onWordsRead(quint64 requestId, const QVector<float> &vector,
 void SimilarImages::answer()
 {
     QVector<ImageIndex::Match> matches;
+    if (!m_objects.isEmpty()) {
+        stop(matches, QString());
+        return;
+    }
     if (m_question.kind == Question::Kind::LikeFrame) {
         matches = m_index.like(m_index.vectorOf(m_question.frame), m_question.count, {m_question.frame});
     } else {
@@ -479,7 +534,11 @@ void SimilarImages::cancel()
 
 void SimilarImages::abort()
 {
+    if (!m_objects.isEmpty())
+        m_changed = false;   // under the name of the new source it would be wrong
     stop({}, tr("Stopped: a different source was opened."));
+    m_objects.clear();
+    m_objectIndex.clear();
     m_index.clear();
     m_indexOf.clear();
 }
@@ -488,6 +547,11 @@ void SimilarImages::saveIndex()
 {
     if (!m_changed)
         return;
+    if (!m_objects.isEmpty()) {
+        m_objectIndex.save(cachePath() + QStringLiteral(".objects"), modelName(), [this](int place) { return m_objects.at(place).name; });
+        m_changed = false;
+        return;
+    }
     const bool video = m_project->isVideoSource();
     m_index.save(m_indexOf, m_model, [&](int frame) { return video ? QString::number(frame) : m_project->frameLabel(frame); });
     m_changed = false;
@@ -501,7 +565,7 @@ void SimilarImages::stop(const QVector<ImageIndex::Match> &matches, const QStrin
     m_inFlight.clear();
     m_queue.clear();
     // The project may be another one by now, whose names would be written.
-    if (cachePath() == m_indexOf)
+    if (!m_objects.isEmpty() || cachePath() == m_indexOf)
         saveIndex();
     emit finished(matches, error);
 }

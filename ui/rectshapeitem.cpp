@@ -36,6 +36,23 @@ void RectShapeItem::setFillAlpha(int alpha)
     applyStyle(m_color, m_interpolated);
 }
 
+void RectShapeItem::setEllipse(bool ellipse)
+{
+    if (ellipse == m_ellipse)
+        return;
+    prepareGeometryChange();
+    m_ellipse = ellipse;
+    update();
+}
+
+void RectShapeItem::setPartlyHidden(bool hidden)
+{
+    if (hidden == m_partlyHidden)
+        return;
+    m_partlyHidden = hidden;
+    applyStyle(m_color, m_interpolated);
+}
+
 void RectShapeItem::applyStyle(const QColor &color, bool interpolated)
 {
     m_color = color;
@@ -50,7 +67,7 @@ void RectShapeItem::applyStyle(const QColor &color, bool interpolated)
     } else {
         QColor fillColor = color;
         fillColor.setAlpha(m_fillAlpha);
-        QPen pen(color, 2);
+        QPen pen(color, 2, m_partlyHidden ? Qt::DashDotLine : Qt::SolidLine);
         pen.setCosmetic(true);
         setPen(pen);
         setBrush(fillColor);
@@ -93,7 +110,11 @@ QPainterPath RectShapeItem::shape() const
     // Without the handle in the shape, clicks on it fall through to the scene and
     // rotation becomes unreachable.
     QPainterPath path;
-    path.addRect(rect());
+    // The corners of an ellipse are its handles, once it is selected.
+    if (m_ellipse && !isSelected())
+        path.addEllipse(rect());
+    else
+        path.addRect(rect());
 
     const QPointF handle = rotationHandlePos();
     path.addEllipse(handle, kRotateHandleRadius + 3.0, kRotateHandleRadius + 3.0);
@@ -102,7 +123,20 @@ QPainterPath RectShapeItem::shape() const
 
 void RectShapeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget)
 {
-    QGraphicsRectItem::paint(painter, option, widget);
+    if (m_ellipse) {
+        painter->setPen(pen());
+        painter->setBrush(brush());
+        painter->drawEllipse(rect());
+        if (option->state & QStyle::State_Selected) {
+            QPen frame(pen().color(), 1, Qt::DotLine);
+            frame.setCosmetic(true);
+            painter->setPen(frame);
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRect(rect());
+        }
+    } else {
+        QGraphicsRectItem::paint(painter, option, widget);
+    }
 
     // Only on the selected box: drawn for every box at once it is just clutter.
     if (!(option->state & QStyle::State_Selected))

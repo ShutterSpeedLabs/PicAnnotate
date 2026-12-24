@@ -84,6 +84,13 @@ public:
     // encoder of SAM or CLIP works with its own partner only.
     void use(const QString &modelId);
 
+    // Takes in a model that PicAnnotate's training made: `about` is its model.json, with
+    // model.onnx beside it. The file is copied, so the training folder can go. Returns its
+    // id and selects it for its task; empty with `error` set when it cannot be taken.
+    QString addTrained(const QString &about, const QString &name, QString *error);
+    // A model that runs as a server on the own network (see ServerDetector).
+    QString addServer(const QString &url, const QString &name, const QStringList &classes, bool outlines, QString *error);
+
     // ---- downloading --------------------------------------------------------
 
     // What has to be fetched to use a model: it and its other half, where they are not

@@ -5,6 +5,7 @@
 
 #include "../core/imagetext.h"
 
+#include <QJsonObject>
 #include <QMap>
 #include <QRectF>
 #include <QStringList>
@@ -47,6 +48,11 @@ ChatServer::Request phrasesRequest(const QImage &image, const QVector<QRectF> &b
                                    const QString &language, const QString &about);
 // By number, from 0. Phrases that fit several of the objects are dropped.
 QMap<int, QString> readPhrases(const QString &answer, int count, const QString &language, QString *problem);
+
+// The JSON schema of an object that has all of `properties` and nothing else.
+QJsonObject objectSchema(const QJsonObject &properties);
+// The JSON in an answer, also when the model wrapped it in words or a code block.
+bool readObject(const QString &answer, QJsonObject *object);
 
 QImage withNumberedBoxes(const QImage &image, const QVector<QRectF> &boxes);
 

@@ -18,6 +18,7 @@
 #include <QPolygonF>
 
 #include <array>
+#include <climits>
 
 namespace {
 
@@ -599,6 +600,7 @@ IoReport MaskFormat::exportDataset(const Project &project, const ExportOptions &
             QVector<QPointF> ring;
             uchar value;
             double area;
+            int order;      // what somebody put in front stays in front
         };
         QVector<Fill> fills;
         for (const AnnoShape &shape : frame.shapes) {
@@ -606,16 +608,18 @@ IoReport MaskFormat::exportDataset(const Project &project, const ExportOptions &
             if (value <= 0)
                 continue;
             if (shape.type() == ShapeType::Polygon && shape.points().size() >= 3) {
-                fills.append({shape.points(), uchar(value), IoGeometry::polygonArea(shape.points())});
+                fills.append({shape.points(), uchar(value), IoGeometry::polygonArea(shape.points()), shape.order()});
                 ++report.shapes;
             } else if (shape.type() == ShapeType::Rect) {
                 // Somewhere in the box is the object, and its outline is not
                 // known: training skips these pixels.
-                fills.append({shape.rotatedRectCorners(), 255, 1e12});
+                fills.append({shape.rotatedRectCorners(), 255, 1e12, INT_MIN});
                 ++boxes;
             }
         }
-        std::stable_sort(fills.begin(), fills.end(), [](const Fill &a, const Fill &b) { return a.area > b.area; });
+        std::stable_sort(fills.begin(), fills.end(), [](const Fill &a, const Fill &b) {
+            return a.order != b.order ? a.order < b.order : a.area > b.area;
+        });
         for (const Fill &fill : std::as_const(fills)) {
             const QRect area = QPolygonF(fill.ring).boundingRect().toAlignedRect() & mask.rect();
             if (area.isEmpty())

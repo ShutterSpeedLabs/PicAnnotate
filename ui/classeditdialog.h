@@ -10,10 +10,11 @@ class LabelSchema;
 
 class QCheckBox;
 class QComboBox;
+class QFormLayout;
 class QLineEdit;
 class QPushButton;
 class QLabel;
-class QTableWidget;
+class FieldTable;
 
 // Creates or edits one LabelClass.
 //
@@ -39,8 +40,14 @@ public:
 
     QString className() const;
     QColor color() const { return m_color; }
+    // For classes of sounds, which have no shape.
+    void hideShapes();
     ShapeTypeFlags allowedTypes() const;
     QString keypointTemplateId() const;
+
+    // The class it is a kind of, or -1.
+    void setParentClass(int id);
+    int parentClass() const;
 
     // What is said about every object of the class.
     void setFields(const QVector<ClassField> &fields);
@@ -51,7 +58,6 @@ private slots:
     void onAllowedTypesChanged();
 
 private:
-    void addFieldRow(const ClassField &field, bool existing);
     void updateColorButton();
     void updateOkEnabled();
 
@@ -61,8 +67,10 @@ private:
     QLineEdit *m_nameEdit;
     QPushButton *m_colorButton;
     QComboBox *m_templateCombo;
+    QFormLayout *m_form = nullptr;
+    QComboBox *m_parent;
     QPushButton *m_okButton = nullptr;
-    QTableWidget *m_fields;
+    FieldTable *m_fields;
     QLabel *m_reason;      // why it cannot be accepted yet
 
     // Index order matches ShapeType, so the checkbox list and the flag list stay

@@ -5,6 +5,7 @@
 #include <QTransform>
 #include <QUuid>
 
+#include <algorithm>
 #include <cmath>
 
 namespace {
@@ -79,6 +80,8 @@ ShapeTypeFlag shapeTypeToFlag(ShapeType type)
         return KeypointShapeFlag;
     case ShapeType::Skeleton:
         return SkeletonShapeFlag;
+    case ShapeType::Ellipse:
+        return EllipseShapeFlag;
     case ShapeType::Rect:
     default:
         return RectShapeFlag;
@@ -96,6 +99,8 @@ QString shapeTypeToString(ShapeType type)
         return "keypoint";
     case ShapeType::Skeleton:
         return "skeleton";
+    case ShapeType::Ellipse:
+        return "ellipse";
     case ShapeType::Rect:
     default:
         return "rect";
@@ -112,6 +117,8 @@ ShapeType shapeTypeFromString(const QString &s)
         return ShapeType::Keypoint;
     if (s == "skeleton")
         return ShapeType::Skeleton;
+    if (s == "ellipse")
+        return ShapeType::Ellipse;
     return ShapeType::Rect;
 }
 
@@ -189,6 +196,14 @@ AnnoShape AnnoShape::makeRect(const QRectF &rect, int labelId)
     return shape;
 }
 
+AnnoShape AnnoShape::makeEllipse(const QRectF &rect, int labelId, double rotation)
+{
+    AnnoShape shape = makeRect(rect, labelId);
+    shape.m_type = ShapeType::Ellipse;
+    shape.m_rotation = rotation;
+    return shape;
+}
+
 AnnoShape AnnoShape::makePolygon(const QVector<QPointF> &points, int labelId)
 {
     AnnoShape shape;
@@ -238,6 +253,9 @@ void AnnoShape::setPoints(const QVector<QPointF> &points)
 
     // Keep the visibility vector in lock-step with the geometry; new points are
     // visible until the user says otherwise.
+    if (m_curve.size() != 2 * points.size())
+        m_curve.clear();
+
     const int visibleFlag = static_cast<int>(PointVisibility::Visible);
     if (m_visibility.size() > points.size())
         m_visibility.resize(points.size());
@@ -309,7 +327,113 @@ void AnnoShape::setRect(const QRectF &rect)
 
 bool AnnoShape::isRotated() const
 {
-    return m_type == ShapeType::Rect && !qFuzzyIsNull(m_rotation);
+    return isBoxLike() && !qFuzzyIsNull(m_rotation);
+}
+
+void AnnoShape::setCurve(const QVector<QPointF> &curve)
+{
+    const bool canCurve = m_type == ShapeType::Polygon || m_type == ShapeType::Polyline;
+    const bool straight = std::all_of(curve.begin(), curve.end(), [](const QPointF &p) { return p.isNull(); });
+    m_curve = canCurve && curve.size() == 2 * m_points.size() && !straight ? curve : QVector<QPointF>();
+}
+
+QVector<QPointF> AnnoShape::smoothCurve(const QVector<QPointF> &points, bool closed)
+{
+    const qsizetype n = points.size();
+    QVector<QPointF> curve(2 * n);
+    if (n < 3)
+        return curve;
+    for (qsizetype i = 0; i < n; ++i) {
+        if (!closed && (i == 0 || i == n - 1))
+            continue;
+        const QPointF before = points.at((i + n - 1) % n) - points.at(i);
+        const QPointF after = points.at((i + 1) % n) - points.at(i);
+        const double a = std::hypot(before.x(), before.y());
+        const double b = std::hypot(after.x(), after.y());
+        if (a < 1e-9 || b < 1e-9)
+            continue;
+        // Along the line between the neighbours, a third of the way to each.
+        QPointF along = after - before;
+        const double length = std::hypot(along.x(), along.y());
+        if (length < 1e-9)
+            continue;
+        along /= length;
+        curve[2 * i] = -along * a / 3.0;
+        curve[2 * i + 1] = along * b / 3.0;
+    }
+    return curve;
+}
+
+QVector<QPointF> AnnoShape::flattened(const QVector<QPointF> &points, const QVector<QPointF> &curve, bool closed, double tolerance)
+{
+    const qsizetype n = points.size();
+    if (curve.size() != 2 * n || n < 2)
+        return points;
+    QVector<QPointF> out;
+    const qsizetype edges = closed ? n : n - 1;
+    for (qsizetype i = 0; i < edges; ++i) {
+        const QPointF a = points.at(i);
+        const QPointF d = points.at((i + 1) % n);
+        const QPointF b = a + curve.at(2 * i + 1);
+        const QPointF c = d + curve.at(2 * ((i + 1) % n));
+        out.append(a);
+        if (curve.at(2 * i + 1).isNull() && curve.at(2 * ((i + 1) % n)).isNull())
+            continue;
+        // As many steps as keep the lines within the tolerance of the curve.
+        const QPointF bend1 = a - 2 * b + c;
+        const QPointF bend2 = b - 2 * c + d;
+        const double bend = std::max(std::hypot(bend1.x(), bend1.y()), std::hypot(bend2.x(), bend2.y()));
+        const int steps = std::clamp(int(std::ceil(std::sqrt(0.75 * bend / std::max(tolerance, 0.01)))), 1, 200);
+        for (int k = 1; k < steps; ++k) {
+            const double t = double(k) / steps;
+            const double u = 1.0 - t;
+            out.append(u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d);
+        }
+    }
+    if (!closed)
+        out.append(points.last());
+    return out;
+}
+
+QVector<QPointF> AnnoShape::outline() const
+{
+    if (m_type == ShapeType::Ellipse) {
+        const QRectF box = rect();
+        if (box.isNull())
+            return {};
+        const double a = box.width() / 2.0;
+        const double b = box.height() / 2.0;
+        // Lines that stay within a quarter of a pixel of it.
+        const int steps = std::clamp(int(std::ceil(M_PI / std::acos(1.0 - std::min(0.5, 0.25 / std::max({a, b, 0.5}))))), 12, 180);
+        const double turn = m_rotation * M_PI / 180.0;
+        QVector<QPointF> points;
+        points.reserve(steps);
+        for (int i = 0; i < steps; ++i) {
+            const double t = 2.0 * M_PI * i / steps;
+            const double x = a * std::cos(t);
+            const double y = b * std::sin(t);
+            points.append(box.center() + QPointF(x * std::cos(turn) - y * std::sin(turn), x * std::sin(turn) + y * std::cos(turn)));
+        }
+        return points;
+    }
+    if (m_type == ShapeType::Rect)
+        return rotatedRectCorners();
+    return isCurved() ? flattened(m_points, m_curve, m_type == ShapeType::Polygon) : m_points;
+}
+
+AnnoShape AnnoShape::plain() const
+{
+    if (m_type != ShapeType::Ellipse && !isCurved())
+        return *this;
+    AnnoShape shape = *this;
+    const QVector<QPointF> points = outline();
+    shape.m_curve.clear();
+    shape.m_rotation = 0.0;
+    if (m_type == ShapeType::Ellipse)
+        shape.m_type = ShapeType::Polygon;
+    shape.m_visibility.clear();
+    shape.setPoints(points);
+    return shape;
 }
 
 QVector<QPointF> AnnoShape::rotatedRectCorners() const
@@ -332,6 +456,19 @@ QVector<QPointF> AnnoShape::rotatedRectCorners() const
 
 QRectF AnnoShape::boundingRect() const
 {
+    if (m_type == ShapeType::Ellipse) {
+        const QRectF box = rect();
+        if (!isRotated())
+            return box;
+        const double turn = m_rotation * M_PI / 180.0;
+        const double a = box.width() / 2.0;
+        const double b = box.height() / 2.0;
+        const double x = std::hypot(a * std::cos(turn), b * std::sin(turn));
+        const double y = std::hypot(a * std::sin(turn), b * std::cos(turn));
+        return QRectF(box.center().x() - x, box.center().y() - y, 2 * x, 2 * y);
+    }
+    if (isCurved())
+        return boundsOf(outline());
     if (m_type == ShapeType::Rect)
         return isRotated() ? boundsOf(rotatedRectCorners()) : rect();
 
@@ -366,6 +503,12 @@ QJsonObject AnnoShape::toJson() const
     obj["source"] = sourceToString(m_source);
     if (!qFuzzyIsNull(m_rotation))
         obj["rotation"] = m_rotation;
+    if (isCurved()) {
+        QJsonArray curve;
+        for (const QPointF &p : m_curve)
+            curve.append(QJsonArray{p.x(), p.y()});
+        obj["curve"] = curve;
+    }
     if (!m_attributes.isEmpty())
         obj["attributes"] = QJsonObject::fromVariantMap(m_attributes);
     if (m_locked)
@@ -389,6 +532,13 @@ AnnoShape AnnoShape::fromJson(const QJsonObject &obj)
             points.append(QPointF(pair.at(0).toDouble(), pair.at(1).toDouble()));
     }
     shape.setPoints(points);
+
+    if (obj.contains("curve")) {
+        QVector<QPointF> curve;
+        for (const QJsonValue &v : obj["curve"].toArray())
+            curve.append(QPointF(v.toArray().at(0).toDouble(), v.toArray().at(1).toDouble()));
+        shape.setCurve(curve);
+    }
 
     // Projects written before visibility flags existed simply have every point
     // visible, which setPoints() already arranged.

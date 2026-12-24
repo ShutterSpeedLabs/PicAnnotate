@@ -128,6 +128,13 @@ void PicAnnotate::setupPaintCommands()
     command(tr("Fill Holes"), "actionOutlines_Fill", tr("Closes the holes in the selected outlines"), [this] { fillOutlines(); });
     command(tr("Simplify..."), "actionOutlines_Simplify", tr("Takes points away that hardly change the selected outlines"),
             [this] { simplifyOutlines(); });
+    menu->addSeparator();
+    command(tr("Make Curved"), "actionOutlines_Curve",
+            tr("A smooth curve through the points of the selected outlines. Double-click a point to make it a corner or a curve."),
+            [this] { bendOutlines(true); });
+    command(tr("Make Straight"), "actionOutlines_Straight", tr("Straight lines from point to point again"), [this] { bendOutlines(false); });
+    command(tr("Turn into Polygon"), "actionOutlines_Polygon", tr("Selected ellipses and curves become polygons that look the same"),
+            [this] { turnIntoPolygons(); });
     ui->menuEdit->insertMenu(findChild<QAction *>(QStringLiteral("actionConvert_Box_Polygons")), menu);
 }
 
@@ -137,7 +144,8 @@ QList<QVector<int>> PicAnnotate::selectedOutlines(bool *locked) const
     QList<QVector<int>> objects;
     QSet<int> taken;
     for (int index : ui->graphicsView->selectedShapeIndices()) {
-        if (index < 0 || index >= shapes.size() || taken.contains(index) || shapes.at(index).type() != ShapeType::Polygon)
+        if (index < 0 || index >= shapes.size() || taken.contains(index)
+            || (shapes.at(index).type() != ShapeType::Polygon && shapes.at(index).type() != ShapeType::Ellipse))
             continue;
         // The parts of one object go together, whichever of them is selected.
         QVector<int> parts{index};
@@ -172,7 +180,7 @@ Rings PicAnnotate::ringsOf(const QVector<int> &parts) const
     const QVector<AnnoShape> shapes = project.resolvedShapes(project.currentIndex());
     Rings rings;
     for (int part : parts)
-        rings.append(shapes.value(part).points());
+        rings.append(shapes.value(part).outline());   // an ellipse and a curve as what they look like
     return rings;
 }
 
@@ -194,9 +202,9 @@ void PicAnnotate::paint(const std::function<Rings(const Rings &)> &change, bool 
                 under.append(path.at(i - 1) + way * k / parts);
         }
         for (int i = int(shapes.size()) - 1; i >= 0 && objects.isEmpty(); --i) {
-            if (shapes.at(i).type() != ShapeType::Polygon || !ui->graphicsView->isShapeShown(i))
+            if ((shapes.at(i).type() != ShapeType::Polygon && shapes.at(i).type() != ShapeType::Ellipse) || !ui->graphicsView->isShapeShown(i))
                 continue;
-            const QPolygonF outline(shapes.at(i).points());
+            const QPolygonF outline(shapes.at(i).outline());
             if (std::any_of(under.cbegin(), under.cend(), [&outline](const QPointF &p) { return outline.containsPoint(p, Qt::OddEvenFill); })) {
                 ui->graphicsView->selectShapes({i});
                 objects = selectedOutlines(&locked);
@@ -264,7 +272,7 @@ QStringList PicAnnotate::setOutline(const QVector<int> &parts, const Rings &ring
         if (rings.isEmpty()) {
             statusBar()->showMessage(tr("Nothing would be left of it. Press Delete to take the object off this frame."), 6000);
         } else {
-            AnnoShape shape = shapes.at(parts.first());
+            AnnoShape shape = shapes.at(parts.first()).plain();
             shape.setPoints(rings.first());
             annotations->editShape(frame, parts.first(), shape, text);
             if (rings.size() > 1)
@@ -286,7 +294,7 @@ QStringList PicAnnotate::setOutline(const QVector<int> &parts, const Rings &ring
         };
         for (int i = 0; i < rings.size(); ++i) {
             if (i < parts.size()) {
-                AnnoShape shape = shapes.at(parts.at(i));
+                AnnoShape shape = shapes.at(parts.at(i)).plain();
                 shape.setPoints(rings.at(i));
                 annotations->editShape(frame, parts.at(i), withGroup(shape), text);
                 ids << shape.id();
@@ -441,7 +449,7 @@ std::pair<int, int> PicAnnotate::simplifySelected(double tolerance)
     annotations->beginCompound(tr("Simplify outlines"));
     for (const QVector<int> &parts : selectedOutlines()) {
         for (int part : parts) {
-            AnnoShape shape = shapes.at(part);
+            AnnoShape shape = shapes.at(part).plain();
             before += int(shape.points().size());
             shape.setPoints(MaskPaint::simplified(shape.points(), tolerance));
             after += int(shape.points().size());

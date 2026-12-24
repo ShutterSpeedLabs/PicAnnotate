@@ -44,6 +44,10 @@ public:
         // Points are kept inside this rectangle while editing; empty means
         // anywhere.
         QRectF bounds;
+
+        // Bezier handles, see AnnoShape::curve(); empty for straight lines.
+        QVector<QPointF> curve;
+        bool partlyHidden = false;
     };
 
     MultiPointShapeItem(const QVector<QPointF> &points, const QVector<int> &visibility,
@@ -61,7 +65,7 @@ public:
     // points are left alone while a vertex or the body is being dragged.
     void applyShape(const QVector<QPointF> &points, const QVector<int> &visibility,
                     const QColor &color, const Config &config);
-    bool isInteracting() const { return m_draggingHandle || m_movingBody; }
+    bool isInteracting() const { return m_draggingHandle || m_movingBody || m_curveHandle >= 0; }
 
     QRectF boundingRect() const override;
     QPainterPath shape() const override;
@@ -95,6 +99,8 @@ public:
     void handleMoved(int index, const QPointF &newPos);
     void handlePressed(int index, Qt::KeyboardModifiers modifiers);
     void handleReleased();
+    // A corner becomes a smooth curve through the point, and a curve a corner.
+    void toggleCurve(int index);
 
     void cycleVisibility(int index);
     void setShowPointNames(bool show);
@@ -102,6 +108,8 @@ public:
 
 signals:
     void geometryChanged(int shapeIndex, const QVector<QPointF> &points);
+    // The handles of a curve; `points` as well, since both can change at once.
+    void curveChanged(int shapeIndex, const QVector<QPointF> &points, const QVector<QPointF> &curve);
     void visibilityChanged(int shapeIndex, const QVector<int> &visibility);
 
 protected:
@@ -131,6 +139,9 @@ private:
     // The outline as drawn: the ring for a polygon, the chain for a polyline,
     // the edges for a skeleton.
     QPainterPath outlinePath() const;
+    bool isCurved() const { return m_config.curve.size() == 2 * m_points.size() && !m_points.isEmpty(); }
+    // Which handle of the active point is under `pos`: 0 in, 1 out, -1 none.
+    int curveHandleAt(const QPointF &pos) const;
 
     int m_shapeIndex;
     QString m_shapeId;
@@ -147,6 +158,8 @@ private:
     bool m_movingBody = false;
     QPointF m_moveStartScene;
     int m_activeVertex = -1;
+    int m_curveHandle = -1;        // being dragged
+    QVector<QPointF> m_curveAtPress;
     bool m_locked = false;
     int m_fillAlpha = 40;
 

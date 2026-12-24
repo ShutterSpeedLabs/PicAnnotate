@@ -9,7 +9,6 @@
 
 #include <QFileInfo>
 #include <QImage>
-#include <QNetworkReply>
 
 #include <algorithm>
 
@@ -61,7 +60,7 @@ struct DraftWriter::Work
     QVector<Shape> shapesLeft;
     int asked = 0;
     int answered = 0;
-    QPointer<QNetworkReply> reply;
+    QPointer<ChatCall> reply;
     Draft draft;
 };
 
@@ -79,10 +78,8 @@ DraftWriter::~DraftWriter()
 {
     m_run = 0;
     for (const std::shared_ptr<Work> &work : std::as_const(m_working)) {
-        if (work->reply) {
-            work->reply->setProperty("cancelled", true);
-            work->reply->abort();
-        }
+        if (work->reply)
+            work->reply->cancel();
     }
     m_readerThread->clear();
     m_readerThread->waitForDone();
@@ -115,7 +112,7 @@ bool DraftWriter::start(const QList<int> &frames, const Options &options, const 
         return refuse(tr("There is nothing to write."));
     if (options.needsServer()) {
         QString why;
-        if (!ChatServer::isLocal(QUrl(server.url), &why))
+        if (!ChatServer::mayAsk(server, &why))
             return refuse(why);
         if (server.model.isEmpty())
             return refuse(tr("Choose the AI model that writes the drafts."));
@@ -152,10 +149,8 @@ void DraftWriter::stop()
     const QList<std::shared_ptr<Work>> working = m_working;
     m_working.clear();
     for (const std::shared_ptr<Work> &work : working) {
-        if (work->reply) {
-            work->reply->setProperty("cancelled", true);
-            work->reply->abort();
-        }
+        if (work->reply)
+            work->reply->cancel();
     }
     end();
 }

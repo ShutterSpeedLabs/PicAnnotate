@@ -5,6 +5,7 @@
 
 #include "../core/fileio.h"
 
+#include <numeric>
 #include <QFileInfo>
 #include <QObject>
 
@@ -86,6 +87,11 @@ bool YoloDetector::load(const ModelSpec &spec, const QString &modelPath,
         m_nameSource = classNames.isEmpty() ? NameSource::Generic : NameSource::Catalogue;
     }
     m_segmentation = spec.task == ModelTask::Segmentation;
+    const QString kind = OnnxMetadata::task(metadata);
+    const QSize points = OnnxMetadata::pointShape(metadata);
+    m_points = !m_segmentation && kind == QLatin1String("pose") ? points.width() : 0;
+    m_pointNumbers = m_points > 0 ? points.height() : 0;
+    m_turned = !m_segmentation && kind == QLatin1String("obb");
     const QSize size = spec.inputSize.isValid() ? spec.inputSize
                        : metadataSize.isValid() ? metadataSize
                                                 : QSize(640, 640);
@@ -186,6 +192,8 @@ void YoloDetector::unload()
     m_modelId.clear();
     m_classNames.clear();
     m_classCount = 0;
+    m_points = m_pointNumbers = 0;
+    m_turned = false;
     m_protoScale = 0.25;
 }
 
@@ -210,13 +218,19 @@ bool YoloDetector::probeOutputLayout(QString *error)
 
     const int dim1 = head.size[1];
     const int dim2 = head.size[2];
-    const int extra = m_segmentation ? kMaskCoefficients : 0;
+    const int extra = extraCount();
     const int anchors = anchorCountFor(m_inputSize);
 
     // End-to-end heads emit one row per final detection rather than one column
     // per anchor. Decoding one as an anchor grid produces garbage boxes, so
     // tell them apart before anything else.
     if (dim1 != anchors && dim2 != anchors && dim2 == 6 + extra) {
+        if (m_turned) {
+            if (error)
+                *error = QObject::tr("%1 is an end-to-end model for turned boxes, which cannot be read yet. Export it with end2end=False.")
+                             .arg(QFileInfo(m_modelPath).fileName());
+            return false;
+        }
         m_endToEnd = true;
         m_classCount = m_nameSource == NameSource::Generic ? 0 : int(m_classNames.size());
         if (m_segmentation) {
@@ -249,7 +263,7 @@ bool YoloDetector::probeOutputLayout(QString *error)
     else
         attributes = looksLikeAttributeMajor(dim1, dim2) ? dim1 : dim2;
 
-    m_classCount = attributes - 4 - (m_segmentation ? kMaskCoefficients : 0);
+    m_classCount = attributes - 4 - extra;
     if (m_classCount <= 0) {
         if (error) {
             *error = QObject::tr("%1 produced a %2x%3 head, which implies %4 classes. "
@@ -318,7 +332,7 @@ cv::Mat YoloDetector::headAsAttributeMajor(const cv::Mat &head) const
 {
     const int dim1 = head.size[1];
     const int dim2 = head.size[2];
-    const int attributes = 4 + m_classCount + (m_segmentation ? kMaskCoefficients : 0);
+    const int attributes = 4 + m_classCount + extraCount();
 
     // Drop the batch dimension: a 3-D [1, a, b] Mat is contiguous, so this is a
     // reinterpretation rather than a copy.
@@ -419,6 +433,34 @@ QVector<Detection> YoloDetector::detect(const cv::Mat &bgrImage, const Options &
     // to a place of its own first. OpenCV has a function for this since 4.7, but
     // Ubuntu 24.04 comes with 4.6.
     std::vector<int> keep;
+    if (m_turned) {
+        // Ships side by side at an angle: their straight boxes overlap, they do not.
+        std::vector<int> order(boxes.size());
+        std::iota(order.begin(), order.end(), 0);
+        std::sort(order.begin(), order.end(), [&scores](int a, int b) { return scores[size_t(a)] > scores[size_t(b)]; });
+        const auto turned = [&](int i) {
+            const cv::Rect2d &box = boxes[size_t(i)];
+            return cv::RotatedRect(cv::Point2f(float(box.x + box.width / 2), float(box.y + box.height / 2)), cv::Size2f(float(box.width), float(box.height)),
+                                   float(double(attributes.at<float>(coefficientOffset, anchors[size_t(i)])) * 180.0 / CV_PI));
+        };
+        for (int i : order) {
+            const cv::RotatedRect one = turned(i);
+            const bool twice = std::any_of(keep.begin(), keep.end(), [&](int other) {
+                if (classIds[size_t(other)] != classIds[size_t(i)])
+                    return false;
+                std::vector<cv::Point2f> shared;
+                const cv::RotatedRect kept = turned(other);
+                if (cv::rotatedRectangleIntersection(one, kept, shared) == cv::INTERSECT_NONE || shared.size() < 3)
+                    return false;
+                std::vector<cv::Point2f> hull;
+                cv::convexHull(shared, hull);
+                const double both = cv::contourArea(hull);
+                return both > double(options.nmsThreshold) * (double(one.size.area()) + double(kept.size.area()) - both);
+            });
+            if (!twice)
+                keep.push_back(i);
+        }
+    }
     std::vector<cv::Rect> apart;
     apart.reserve(boxes.size());
     const int place = 2 * std::max(m_inputSize.width, m_inputSize.height);
@@ -427,7 +469,8 @@ QVector<Detection> YoloDetector::detect(const cv::Mat &bgrImage, const Options &
         box.x += classIds[i] * place;
         apart.push_back(box);
     }
-    cv::dnn::NMSBoxes(apart, scores, options.confidenceThreshold, options.nmsThreshold, keep);
+    if (!m_turned)
+        cv::dnn::NMSBoxes(apart, scores, options.confidenceThreshold, options.nmsThreshold, keep);
 
     const QRectF sourceBounds(0, 0, bgrImage.cols, bgrImage.rows);
 
@@ -449,6 +492,15 @@ QVector<Detection> YoloDetector::detect(const cv::Mat &bgrImage, const Options &
         detection.className = classNameFor(detection.classIndex);
         detection.score = scores[static_cast<size_t>(index)];
 
+        if (m_turned || m_points > 0) {
+            const int anchor = anchors[static_cast<size_t>(index)];
+            if (m_turned) {
+                const QRectF straight = transform.toSource(boxInNetwork);
+                detection.setTurned(straight.center(), straight.size(), double(attributes.at<float>(coefficientOffset, anchor)) * 180.0 / CV_PI);
+            } else {
+                readPoints([&](int i) { return attributes.at<float>(coefficientOffset + i, anchor); }, transform, &detection);
+            }
+        }
         if (m_segmentation && !proto.empty()) {
             const int anchor = anchors[static_cast<size_t>(index)];
             std::vector<float> coefficients(kMaskCoefficients);
@@ -463,6 +515,15 @@ QVector<Detection> YoloDetector::detect(const cv::Mat &bgrImage, const Options &
     }
 
     return results;
+}
+
+void YoloDetector::readPoints(const std::function<float(int)> &number, const ImageBlob::LetterboxTransform &transform, Detection *detection) const
+{
+    for (int i = 0; i < m_points; ++i) {
+        const int at = i * m_pointNumbers;
+        detection->keypoints.append(transform.toSource(QPointF(double(number(at)), double(number(at + 1)))));
+        detection->keypointScores.append(m_pointNumbers > 2 ? number(at + 2) : 1.0f);
+    }
 }
 
 QString YoloDetector::classNameFor(int classIndex) const
@@ -511,6 +572,8 @@ QVector<Detection> YoloDetector::decodeEndToEnd(const cv::Mat &head, const cv::M
         detection.className = classNameFor(classIndex);
         detection.score = score;
 
+        if (m_points > 0 && columns >= 6 + extraCount())
+            readPoints([row](int i) { return row[6 + i]; }, transform, &detection);
         if (m_segmentation && !proto.empty() && columns >= 6 + kMaskCoefficients) {
             detection.polygon = decodeMask(proto, row + 6, kMaskCoefficients, boxInNetwork,
                                            transform, options.polygonEpsilon);

@@ -24,6 +24,8 @@ class ModelManagerDialog : public QDialog
     Q_OBJECT
 public:
     explicit ModelManagerDialog(QWidget *parent = nullptr);
+    // Offered as the classes of a model server.
+    void setProjectClasses(const QStringList &names) { m_projectClasses = names; }
 
     // Goes to the models for a task, for someone who lacks one.
     void showTask(ModelTask task);
@@ -36,6 +38,8 @@ private slots:
     void onClearOverrideClicked();
     void onOpenFolderClicked();
     void onAddCustomClicked();
+    void onAddTrainedClicked();
+    void onAddServerClicked();
     void onRemoveCustomClicked();
     void onAvailabilityChanged(const QString &modelId);
 
@@ -73,6 +77,7 @@ private:
     QString m_downloadingId;
     QStringList m_toDownload;   // after that one
     QString m_wantedId;         // what the user asked for
+    QStringList m_projectClasses;
 };
 
 #endif // MODELMANAGERDIALOG_H

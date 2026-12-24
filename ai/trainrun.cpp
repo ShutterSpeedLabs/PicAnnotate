@@ -25,6 +25,7 @@
 namespace {
 
 const char kPythonKey[] = "training/python";
+const char kDetectorPythonKey[] = "training/detectorPython";
 const char kRunFile[] = "train_run.json";
 const char kLogFile[] = "train_log.txt";
 const char kErrorFile[] = "train_errors.txt";
@@ -253,6 +254,11 @@ void TrainRun::read(const QString &line)
         p.scored = said[QStringLiteral("done")].toInt();
         p.toScore = said[QStringLiteral("total")].toInt();
         setState(State::Scoring);
+    } else if (event == QLatin1String("measured")) {
+        p.measured.append(QPointF(said[QStringLiteral("step")].toInt(), said[QStringLiteral("value")].toDouble()));
+        p.measure = said[QStringLiteral("what")].toString();
+    } else if (event == QLatin1String("model")) {
+        p.modelPath = QDir(m_output).filePath(QStringLiteral("model.json"));
     } else if (event == QLatin1String("answers")) {
         p.answersPath = said[QStringLiteral("path")].toString();
     } else if (event == QLatin1String("stopped")) {
@@ -262,6 +268,7 @@ void TrainRun::read(const QString &line)
             return QString::number(row[QLatin1String(key)].toDouble(), 'f', 2);
         };
         p.scores.clear();
+        p.detectorScores = said[QStringLiteral("detector")].toObject();
         for (const QJsonValue &value : said[QStringLiteral("scores")].toArray()) {
             const QJsonObject row = value.toObject();
             Score score;
@@ -343,9 +350,9 @@ QString TrainRun::explain(const QString &errors)
     return rows.isEmpty() ? tr("It ended without saying why.") : tr("It failed:\n%1").arg(rows.join(QLatin1Char('\n')));
 }
 
-QString TrainRun::findPython()
+QString TrainRun::findPython(bool forDetectors)
 {
-    const QString chosen = QSettings().value(QLatin1String(kPythonKey)).toString();
+    const QString chosen = QSettings().value(QLatin1String(forDetectors ? kDetectorPythonKey : kPythonKey)).toString();
     if (!chosen.isEmpty() && QFileInfo::exists(chosen))
         return chosen;
     const QString inside = QStringLiteral(
@@ -355,12 +362,13 @@ QString TrainRun::findPython()
         "bin/python"
 #endif
     );
-    const QString fromEnvironment = qEnvironmentVariable("PICANNOTATE_PYTHON");
+    const QString fromEnvironment = qEnvironmentVariable(forDetectors ? "PICANNOTATE_DETECTOR_PYTHON" : "PICANNOTATE_PYTHON");
     if (!fromEnvironment.isEmpty() && QFileInfo::exists(fromEnvironment))
         return fromEnvironment;
     const QString app = QCoreApplication::applicationDirPath();
-    for (const QString &folder : {app + QStringLiteral("/training-env"), app + QStringLiteral("/../training-env"),
-                                  QDir::homePath() + QStringLiteral("/picannotate/training-env")}) {
+    const QString own = forDetectors ? QStringLiteral("detector-env") : QStringLiteral("training-env");
+    for (const QString &folder : {app + QLatin1Char('/') + own, app + QStringLiteral("/../") + own,
+                                  QDir::homePath() + QStringLiteral("/picannotate/") + own}) {
         const QString python = QDir::cleanPath(folder + QLatin1Char('/') + inside);
         if (QFileInfo::exists(python))
             return python;
@@ -368,17 +376,17 @@ QString TrainRun::findPython()
     return QString();
 }
 
-void TrainRun::rememberPython(const QString &path)
+void TrainRun::rememberPython(const QString &path, bool forDetectors)
 {
-    QSettings().setValue(QLatin1String(kPythonKey), path);
+    QSettings().setValue(QLatin1String(forDetectors ? kDetectorPythonKey : kPythonKey), path);
 }
 
-void TrainRun::examine(const QString &python, QObject *context, const std::function<void(const QJsonObject &)> &done)
+void TrainRun::examine(const QString &python, QObject *context, const std::function<void(const QJsonObject &)> &done, const QStringList &wanted)
 {
     static const char kQuestions[] = R"(
 import importlib.util as u, json, sys
 out = {"python": sys.version.split()[0]}
-out["missing"] = [m for m in ("torch", "transformers", "peft", "accelerate", "PIL", "numpy") if u.find_spec(m) is None]
+out["missing"] = [m for m in (sys.argv[1:] or ("torch", "transformers", "peft", "accelerate", "PIL", "numpy")) if u.find_spec(m) is None]
 out["four_bit"] = u.find_spec("bitsandbytes") is not None and sys.platform != "darwin"
 out["fast_qwen"] = u.find_spec("fla") is not None
 if "torch" not in out["missing"]:
@@ -400,7 +408,14 @@ if "torch" not in out["missing"]:
             out["gpu_error"] = str(e).split("\n")[0]
 print("@@" + json.dumps(out))
 )";
-    auto *process = new QProcess(context);
+    // Not a child of `context`: a window deletes its children while it is half gone itself, and a
+    // process that is ended there still tells so, to whoever listens.
+    auto *process = new QProcess;
+    connect(context, &QObject::destroyed, process, [process] {
+        process->disconnect();
+        connect(process, &QProcess::finished, process, &QObject::deleteLater);
+        process->kill();
+    });
     const auto finish = [process, done](const QJsonObject &answer) {
         process->disconnect();
         process->deleteLater();
@@ -417,12 +432,14 @@ print("@@" + json.dumps(out))
         finish(answer.isEmpty() ? QJsonObject{{"error", explain(QString::fromUtf8(process->readAllStandardError()))}} : answer);
     });
     QTimer::singleShot(90000, process, [process] { process->kill(); });
-    process->start(python, {QStringLiteral("-c"), QString::fromLatin1(kQuestions)});
+    process->start(python, QStringList{QStringLiteral("-c"), QString::fromLatin1(kQuestions)} + wanted);
 }
 
 bool TrainRun::canContinue(const QString &output)
 {
-    return !QDir(output).entryList({QStringLiteral("checkpoint-*")}, QDir::Dirs).isEmpty();
+    const QDir folder(output);
+    return !folder.entryList({QStringLiteral("checkpoint-*")}, QDir::Dirs).isEmpty()
+           || !folder.entryList({QStringLiteral("last.ckpt"), QStringLiteral("stopped.ckpt"), QStringLiteral("last.pt")}, QDir::Files).isEmpty();
 }
 
 std::optional<VlmModel> TrainRun::modelIn(const QString &folder, QString *script)

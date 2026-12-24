@@ -2,8 +2,17 @@
 
 #include "cocorle.h"
 #include "datasetassembler.h"
+#include "exportloop.h"
+#include "frameexporter.h"
+#include "../core/imagefoldersource.h"
+#include "../core/project.h"
 #include "maskpolygons.h"
 
+#include <QSet>
+#include <QMap>
+#include <QHash>
+#include <QFileInfo>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -222,5 +231,111 @@ IoReport ScalabelFormat::importDataset(const ImportOptions &options, ImportedDat
         report.warn(QStringLiteral("%1 label(s) without a box, outline or mask were skipped.")
                         .arg(nothingUsable));
     }
+    return report;
+}
+
+// ---- writing ------------------------------------------------------------------------------
+
+QStringList ScalabelFormat::filesReplacedByExport(const Project &project, const ExportOptions &options) const
+{
+    QStringList files = ExportLoop::leftovers(project, options.outputDir, {QStringLiteral("labels")}, {QStringLiteral("labels_*.json")});
+    for (const char *part : {"train", "val", "test"}) {
+        if (options.copyImages)
+            files += ExportLoop::leftovers(project, options.outputDir, {QStringLiteral("images/") + QLatin1String(part)}, ImageFolderSource::supportedNameFilters());
+    }
+    return files;
+}
+
+IoReport ScalabelFormat::exportDataset(const Project &project, const ExportOptions &options) const
+{
+    IoReport report;
+    if (!ExportLoop::ready(project, options, &report))
+        return report;
+    const QList<int> frames = FrameExporter::framesToExport(project, options);
+    if (frames.isEmpty()) {
+        report.fail(QStringLiteral("Nothing to export: no annotated frames."));
+        return report;
+    }
+    if (options.replacePreviousExport) {
+        for (const QString &path : filesReplacedByExport(project, options))
+            QFile::remove(path);
+    }
+    QMap<int, QJsonArray> parts;
+    int next = 0;
+    // Its tracks belong to a video: that of the source, or the folder of the images.
+    const QString video = QFileInfo(project.sourcePath()).completeBaseName();
+    const auto write = [&](const ExportLoop::Frame &frame) {
+        QJsonArray labels;
+        QHash<QString, int> tied;
+        for (const AnnoShape &shape : frame.shapes) {
+            const LabelClass *label = project.labelSchema().findClass(shape.labelId());
+            if (!label)
+                continue;
+            const QRectF box = shape.boundingRect();
+            QJsonObject poly;
+            if (shape.type() == ShapeType::Polygon || shape.type() == ShapeType::Polyline || (shape.type() == ShapeType::Rect && shape.isRotated())) {
+                const QVector<QPointF> points = shape.type() == ShapeType::Rect ? shape.rotatedRectCorners() : shape.points();
+                QJsonArray vertices;
+                for (const QPointF &p : points)
+                    vertices.append(QJsonArray{p.x(), p.y()});
+                poly = {{"vertices", vertices}, {"types", QString(points.size(), QLatin1Char('L'))}, {"closed", shape.type() != ShapeType::Polyline}};
+            } else if (shape.type() != ShapeType::Rect) {
+                ++report.skipped;
+                continue;
+            }
+            // Parts of one object are the outlines of one label.
+            const QString group = shape.attributes().value(QLatin1String(ShapeAttribute::kObjectGroup)).toString();
+            const QString key = QStringLiteral("%1 %2").arg(shape.labelId()).arg(group);
+            if (!group.isEmpty() && tied.contains(key) && !poly.isEmpty()) {
+                QJsonObject whole = labels.at(tied.value(key)).toObject();
+                QJsonArray outlines = whole["poly2d"].toArray();
+                outlines.append(poly);
+                whole["poly2d"] = outlines;
+                const QJsonObject b = whole["box2d"].toObject();
+                const QRectF both = QRectF(QPointF(b["x1"].toDouble(), b["y1"].toDouble()), QPointF(b["x2"].toDouble(), b["y2"].toDouble())).united(box);
+                whole["box2d"] = QJsonObject{{"x1", both.left()}, {"y1", both.top()}, {"x2", both.right()}, {"y2", both.bottom()}};
+                labels.replace(tied.value(key), whole);
+                continue;
+            }
+            const auto is = [&shape](const char *name) { return shape.attributes().value(QLatin1String(name)).toBool() || shape.attributes().value(QLatin1String(name)).toInt() > 0; };
+            QJsonObject attributes{{"occluded", is(kOccludedAttribute)}, {"truncated", is(kTruncatedAttribute)}, {"crowd", is(ShapeAttribute::kCrowd)}};
+            for (const ClassField &field : label->fields) {
+                if (shape.attributes().contains(field.name))
+                    attributes[field.name] = QJsonValue::fromVariant(shape.attributes().value(field.name));
+            }
+            QJsonObject one{{"id", shape.trackId() >= 0 ? QStringLiteral("t%1").arg(shape.trackId()) : QString::number(next++)}, {"category", label->name}, {"attributes", attributes},
+                            {"box2d", QJsonObject{{"x1", box.left()}, {"y1", box.top()}, {"x2", box.right()}, {"y2", box.bottom()}}}};
+            if (!poly.isEmpty())
+                one["poly2d"] = QJsonArray{poly};
+            if (!group.isEmpty())
+                tied.insert(key, int(labels.size()));
+            labels.append(one);
+            ++report.shapes;
+        }
+        QJsonObject about;
+        const QVector<int> classes = frame.stored->imageClasses();
+        for (int i = 0; i < classes.size(); ++i) {
+            if (const LabelClass *label = project.imageClasses().schema.findClass(classes.at(i)))
+                about[i == 0 ? QStringLiteral("scene") : QStringLiteral("class%1").arg(i + 1)] = label->name;
+        }
+        QJsonObject entry{{"name", frame.fileName}, {"size", QJsonObject{{"width", frame.size.width()}, {"height", frame.size.height()}}}, {"attributes", about}, {"labels", labels}};
+        if (!project.tracks().isEmpty()) {
+            entry["videoName"] = video;
+            entry["frameIndex"] = frame.index;
+        }
+        parts[int(frame.part)].append(entry);
+        return true;
+    };
+    if (!ExportLoop::run(project, options, frames, &report, [](const ExportLoop::Frame &frame) { return QStringLiteral("images/") + FrameExporter::splitName(frame.part); }, write))
+        return report;
+    for (auto it = parts.constBegin(); it != parts.constEnd(); ++it) {
+        const QString name = QStringLiteral("labels/labels_%1.json").arg(FrameExporter::splitName(DatasetPart(it.key())));
+        if (!ExportLoop::writeFile(QDir(options.outputDir).filePath(name), QJsonDocument(it.value()).toJson(), &report))
+            return report;
+        report.outputs << name;
+    }
+    if (report.skipped > 0)
+        report.warn(QStringLiteral("%1 point(s) and skeleton(s) were left out: this format has no such labels.").arg(report.skipped));
+    report.ok = true;
     return report;
 }

@@ -127,10 +127,7 @@ IoReport LabelMeFormat::importDataset(const ImportOptions &given, ImportedDatase
             } else if (type == QLatin1String("circle") && points.size() >= 2) {
                 const double r = std::hypot(points.at(1).x() - points.at(0).x(),
                                             points.at(1).y() - points.at(0).y());
-                QVector<QPointF> ring;
-                for (int k = 0; k < 32; ++k)
-                    ring.append(points.at(0) + QPointF(r * qCos(k * M_PI / 16.0), r * qSin(k * M_PI / 16.0)));
-                shapes.append(AnnoShape::makePolygon(ring, labelId));
+                shapes.append(AnnoShape::makeEllipse(QRectF(points.at(0) - QPointF(r, r), points.at(0) + QPointF(r, r)), labelId));
             } else if (type == QLatin1String("mask") && points.size() >= 2) {
                 const QImage mask = QImage::fromData(QByteArray::fromBase64(obj["mask"].toString().toLatin1()))
                                         .convertToFormat(QImage::Format_Grayscale8);
@@ -250,6 +247,8 @@ IoReport LabelMeFormat::exportDataset(const Project &project, const ExportOption
             case ShapeType::Polygon:
                 add(shape, label->name, QStringLiteral("polygon"), shape.points(), group);
                 break;
+            case ShapeType::Ellipse:
+                break;   // plainShapes() gives them as polygons
             case ShapeType::Polyline:
                 add(shape, label->name, QStringLiteral("linestrip"), shape.points(), group);
                 break;

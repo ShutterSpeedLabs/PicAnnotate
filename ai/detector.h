@@ -5,6 +5,7 @@
 #include "modelspec.h"
 #include "tensor.h"
 
+#include <QRectF>
 #include <QSet>
 #include <QString>
 #include <QStringList>
@@ -13,6 +14,17 @@
 #include <opencv2/core.hpp>
 
 #include <memory>
+
+// An object to find more of, for models that find by example.
+struct DetectionExample
+{
+    cv::Mat image;               // the whole image that it is on
+    QRectF box;
+    QVector<QRectF> others;      // further objects there, which are not background
+    int classIndex = 0;          // what is found like it gets this class
+    QString className;
+    bool counter = false;        // something that must not be taken for one
+};
 
 struct DetectorOptions
 {
@@ -29,6 +41,9 @@ struct DetectorOptions
 
     // What to look for, for models that find by text. The others ignore it.
     QStringList phrases;
+
+    // The same for models that find by example.
+    QVector<DetectionExample> examples;
 };
 
 // A model that finds objects in an image. YOLO, D-FINE and Grounding DINO differ in
@@ -54,7 +69,12 @@ public:
     // Empty with `error` set on failure; empty without one means nothing was found.
     virtual QVector<Detection> detect(const cv::Mat &bgrImage, const DetectorOptions &options, QString *error) = 0;
 
+    // Something that a person should know about what detect() found last; mostly empty.
+    QString warning() const { return m_warning; }
+
 protected:
+    QString m_warning;
+
     // The image stretched to `size` as a 1x3xHxW tensor of RGB, 0 to 1 and then, when
     // `normalise` is set, by ImageNet's mean and deviation. What the DETR family takes.
     static Tensor stretched(const cv::Mat &bgrImage, const cv::Size &size, bool normalise);

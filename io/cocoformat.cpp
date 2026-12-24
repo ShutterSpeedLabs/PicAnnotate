@@ -41,6 +41,7 @@ struct SplitWriter
 {
     QJsonArray images;
     QJsonArray annotations;
+    QJsonArray relations;
     int frames = 0;
 };
 
@@ -189,7 +190,8 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
         QJsonObject category;
         category["id"] = categoryId;
         category["name"] = label.name;
-        category["supercategory"] = QString();
+        const LabelClass *parent = schema.findClass(label.parentId);
+        category["supercategory"] = parent ? parent->name : QString();
 
         if (options.task == DatasetTask::Keypoints) {
             const KeypointTemplate tmpl = schema.templateForClass(label.id);
@@ -283,10 +285,11 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
         // Annotation (index into target.annotations) already written for each
         // group of polygon parts on this frame.
         QHash<QString, int> groupAnnotations;
+        QHash<QString, int> written;   // the annotation each shape became
 
         // The resolved view, so interpolated track frames export as real
         // annotations rather than being silently dropped.
-        for (const AnnoShape &shape : project.resolvedShapes(frameIndex)) {
+        for (const AnnoShape &shape : project.plainShapes(frameIndex)) {
             const auto categoryIt = labelToCategory.constFind(shape.labelId());
             if (categoryIt == labelToCategory.constEnd()) {
                 report.warn(QStringLiteral("Shape with no label skipped on frame %1.").arg(frameIndex));
@@ -501,8 +504,17 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
             }
 
             target.annotations.append(annotation);
+            written.insert(shape.ref(), nextAnnotationId);
             ++nextAnnotationId;
             ++report.shapes;
+        }
+        // Links between objects: not part of COCO either, but written as the datasets for
+        // visual relations have them.
+        for (const ShapeLink &link : project.annotationsAt(frameIndex).links()) {
+            if (written.contains(link.from) && written.contains(link.to)) {
+                target.relations.append(QJsonObject{{"id", int(target.relations.size()) + 1}, {"image_id", imageId}, {"subject_id", written.value(link.from)},
+                                                    {"object_id", written.value(link.to)}, {"predicate", link.name}});
+            }
         }
     }
 
@@ -520,6 +532,8 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
         root["licenses"] = QJsonArray();
         root["images"] = writer.images;
         root["annotations"] = writer.annotations;
+        if (!writer.relations.isEmpty())
+            root["relations"] = writer.relations;
         root["categories"] = categories;
 
         const QString relativePath =

@@ -44,6 +44,7 @@ signals:
     void configured(bool ok, const QString &error);
     void detected(quint64 requestId, int frameIndex, const QVector<Detection> &detections,
                   const QString &error);
+    void warned(const QString &warning);
 
 private:
     std::unique_ptr<Detector> m_detector;
@@ -72,13 +73,17 @@ public:
     bool makesOutlines() const { return m_outlines; }
     void setMakesOutlines(bool outlines) { m_outlines = outlines; }
 
-    // Detection, Segmentation or TextDetection. Picks which of the selected models runs.
+    // Detection, Segmentation, TextDetection or ExampleDetection. Picks which of the
+    // selected models runs.
     ModelTask task() const { return m_task; }
     void setTask(ModelTask task);
 
     // What a run would do now: the model, how sure it has to be, and what it looks for.
     // The store remembers by this which frames were looked at.
     QString runKey() const;
+
+    // What a person should know about the last run although it went well; mostly empty.
+    QString warning() const { return m_warning; }
 
     // Replaces any predictions the frames already had. Both return false, with
     // a reason, when no usable model is selected.
@@ -126,6 +131,7 @@ private:
     DetectorOptions m_options;
     bool m_outlines = false;
     bool m_dropOutlines = false;   // the model gives them, and boxes are wanted
+    QString m_warning;
     QString m_activeModelId;
     // Model id, file and class list the worker has loaded. A run reuses the
     // loaded graph only when this matches exactly, so replacing the file or

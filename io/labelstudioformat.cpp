@@ -1,8 +1,18 @@
 #include "labelstudioformat.h"
 
 #include "datasetassembler.h"
+#include "exportloop.h"
+#include "frameexporter.h"
+#include "../core/imagefoldersource.h"
+#include "../core/project.h"
 #include "maskpolygons.h"
 
+#include <QUrl>
+#include <QSet>
+#include <QMap>
+#include <QHash>
+#include <QFileInfo>
+#include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -227,10 +237,7 @@ private:
         } else if (region.contains("radiusX")) {
             const double rx = region["radiusX"].toDouble() * sx;
             const double ry = region["radiusY"].toDouble() * sy;
-            QVector<QPointF> ring;
-            for (int k = 0; k < 32; ++k)
-                ring.append(QPointF(x + rx * std::cos(k * M_PI / 16.0), y + ry * std::sin(k * M_PI / 16.0)));
-            shapes.append(AnnoShape::makePolygon(ring, id));
+            shapes.append(AnnoShape::makeEllipse(QRectF(x - rx, y - ry, 2 * rx, 2 * ry), id, region["rotation"].toDouble()));
         } else if (region.contains("keypointlabels")) {
             shapes.append(AnnoShape::makeKeypoint(QPointF(x, y), id));
         } else if (region.contains("width") && region.contains("height")) {
@@ -326,5 +333,142 @@ IoReport LabelStudioFormat::importDataset(const ImportOptions &options, Imported
         return report;
     if (skipped > 0)
         report.warn(QStringLiteral("%1 region(s) of a kind PicAnnotate does not have were skipped.").arg(skipped));
+    return report;
+}
+
+// ---- writing ------------------------------------------------------------------------------
+
+QStringList LabelStudioFormat::filesReplacedByExport(const Project &project, const ExportOptions &options) const
+{
+    QStringList files = ExportLoop::leftovers(project, options.outputDir, {QString()}, {QStringLiteral("tasks*.json"), QStringLiteral("labeling_config.xml")});
+    if (options.copyImages)
+        files += ExportLoop::leftovers(project, options.outputDir, {QStringLiteral("images")}, ImageFolderSource::supportedNameFilters());
+    return files;
+}
+
+IoReport LabelStudioFormat::exportDataset(const Project &project, const ExportOptions &options) const
+{
+    IoReport report;
+    if (!ExportLoop::ready(project, options, &report))
+        return report;
+    const QList<int> frames = FrameExporter::framesToExport(project, options);
+    if (frames.isEmpty()) {
+        report.fail(QStringLiteral("Nothing to export: no annotated frames."));
+        return report;
+    }
+    if (options.replacePreviousExport) {
+        for (const QString &path : filesReplacedByExport(project, options))
+            QFile::remove(path);
+    }
+    QMap<int, QJsonArray> tasks;
+    const LabelSchema &schema = project.labelSchema();
+    QSet<ShapeType> used;
+    bool captions = false;
+    const auto write = [&](const ExportLoop::Frame &frame) {
+        QJsonArray results;
+        const double w = frame.size.width(), h = frame.size.height();
+        int number = 0;
+        const auto add = [&](const char *from, const char *type, QJsonObject value) {
+            results.append(QJsonObject{{"id", QStringLiteral("r%1").arg(++number)}, {"from_name", QLatin1String(from)}, {"to_name", "image"}, {"type", QLatin1String(type)},
+                                       {"original_width", frame.size.width()}, {"original_height", frame.size.height()}, {"image_rotation", 0}, {"value", value}});
+        };
+        // Positions are percent of the image.
+        const auto percent = [&](const QVector<QPointF> &points) {
+            QJsonArray out;
+            for (const QPointF &p : points)
+                out.append(QJsonArray{100.0 * p.x() / w, 100.0 * p.y() / h});
+            return out;
+        };
+        for (const AnnoShape &shape : project.resolvedShapes(frame.index)) {
+            const LabelClass *label = schema.findClass(shape.labelId());
+            if (!label)
+                continue;
+            const QJsonArray name{label->name};
+            const QRectF rect = shape.rect();
+            switch (shape.type()) {
+            case ShapeType::Rect: {
+                // Turned about its top left corner there, about its middle here.
+                const QPointF corner = shape.rotatedRectCorners().value(0, rect.topLeft());
+                add("box", "rectanglelabels", {{"x", 100.0 * corner.x() / w}, {"y", 100.0 * corner.y() / h}, {"width", 100.0 * rect.width() / w}, {"height", 100.0 * rect.height() / h},
+                                               {"rotation", shape.rotation()}, {"rectanglelabels", name}});
+                break;
+            }
+            case ShapeType::Ellipse:
+                add("ellipse", "ellipselabels", {{"x", 100.0 * rect.center().x() / w}, {"y", 100.0 * rect.center().y() / h}, {"radiusX", 50.0 * rect.width() / w},
+                                                 {"radiusY", 50.0 * rect.height() / h}, {"rotation", shape.rotation()}, {"ellipselabels", name}});
+                break;
+            case ShapeType::Polygon:
+                add("outline", "polygonlabels", {{"points", percent(shape.outline())}, {"closed", true}, {"polygonlabels", name}});
+                break;
+            case ShapeType::Keypoint:
+                add("point", "keypointlabels", {{"x", 100.0 * shape.points().value(0).x() / w}, {"y", 100.0 * shape.points().value(0).y() / h}, {"width", 0.5}, {"keypointlabels", name}});
+                break;
+            default:
+                ++report.skipped;
+                continue;
+            }
+            used.insert(shape.type());
+            ++report.shapes;
+        }
+        QJsonArray classes;
+        for (int id : frame.stored->imageClasses()) {
+            if (const LabelClass *label = project.imageClasses().schema.findClass(id))
+                classes.append(label->name);
+        }
+        if (!classes.isEmpty())
+            results.append(QJsonObject{{"id", QStringLiteral("r%1").arg(++number)}, {"from_name", "class"}, {"to_name", "image"}, {"type", "choices"}, {"value", QJsonObject{{"choices", classes}}}});
+        QJsonArray lines;
+        for (const ImageText &text : frame.stored->texts()) {
+            if (text.kind == ImageText::Kind::Caption && !text.isEmpty() && !text.origin.isDraft())
+                lines.append(text.text);
+        }
+        if (!lines.isEmpty()) {
+            captions = true;
+            results.append(QJsonObject{{"id", QStringLiteral("r%1").arg(++number)}, {"from_name", "caption"}, {"to_name", "image"}, {"type", "textarea"}, {"value", QJsonObject{{"text", lines}}}});
+        }
+        QJsonObject task{{"data", QJsonObject{{"image", QStringLiteral("/data/local-files/?d=images/") + QString::fromUtf8(QUrl::toPercentEncoding(frame.fileName))}}}};
+        task["annotations"] = QJsonArray{QJsonObject{{"result", results}, {"was_cancelled", false}, {"ground_truth", false}}};
+        tasks[int(frame.part)].append(task);
+        return true;
+    };
+    if (!ExportLoop::run(project, options, frames, &report, [](const ExportLoop::Frame &) { return QStringLiteral("images"); }, write))
+        return report;
+    const QDir root(options.outputDir);
+    for (auto it = tasks.constBegin(); it != tasks.constEnd(); ++it) {
+        const QString name = options.hasSplits() ? QStringLiteral("tasks_%1.json").arg(FrameExporter::splitName(DatasetPart(it.key()))) : QStringLiteral("tasks.json");
+        if (!ExportLoop::writeFile(root.filePath(name), QJsonDocument(it.value()).toJson(), &report))
+            return report;
+        report.outputs << name;
+    }
+    // The screen that belongs to these labels: Settings > Labeling Interface > Code.
+    QString config = QStringLiteral("<View>\n  <Image name=\"image\" value=\"$image\" zoom=\"true\"/>\n");
+    const auto control = [&](ShapeType type, const char *tag, const char *name) {
+        if (!used.contains(type))
+            return;
+        config += QStringLiteral("  <%1 name=\"%2\" toName=\"image\">\n").arg(QLatin1String(tag), QLatin1String(name));
+        for (const LabelClass &label : schema.classes())
+            config += QStringLiteral("    <Label value=\"%1\" background=\"%2\"/>\n").arg(label.name.toHtmlEscaped(), label.color.name());
+        config += QStringLiteral("  </%1>\n").arg(QLatin1String(tag));
+    };
+    control(ShapeType::Rect, "RectangleLabels", "box");
+    control(ShapeType::Polygon, "PolygonLabels", "outline");
+    control(ShapeType::Ellipse, "EllipseLabels", "ellipse");
+    control(ShapeType::Keypoint, "KeyPointLabels", "point");
+    if (!project.imageClasses().schema.classes().isEmpty()) {
+        config += QStringLiteral("  <Choices name=\"class\" toName=\"image\" choice=\"%1\">\n").arg(project.imageClasses().onlyOne ? QStringLiteral("single") : QStringLiteral("multiple"));
+        for (const LabelClass &label : project.imageClasses().schema.classes())
+            config += QStringLiteral("    <Choice value=\"%1\"/>\n").arg(label.name.toHtmlEscaped());
+        config += QStringLiteral("  </Choices>\n");
+    }
+    if (captions)
+        config += QStringLiteral("  <TextArea name=\"caption\" toName=\"image\" editable=\"true\"/>\n");
+    config += QStringLiteral("</View>\n");
+    if (!ExportLoop::writeFile(root.filePath(QStringLiteral("labeling_config.xml")), config.toUtf8(), &report))
+        return report;
+    report.outputs << QStringLiteral("labeling_config.xml");
+    report.note(QStringLiteral("In Label Studio, paste labeling_config.xml into the labeling interface, serve this folder as local files, then import the tasks."));
+    if (report.skipped > 0)
+        report.warn(QStringLiteral("%1 line(s) and skeleton(s) were left out: Label Studio has no such regions.").arg(report.skipped));
+    report.ok = true;
     return report;
 }

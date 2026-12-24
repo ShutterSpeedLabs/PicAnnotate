@@ -19,6 +19,16 @@ enum class ReviewStatus {
     Checked
 };
 
+// How two objects on one image belong together: "rides", "holds". From the first to the
+// second, by AnnoShape::ref().
+struct ShapeLink
+{
+    QString from;
+    QString to;
+    QString name;
+    bool operator==(const ShapeLink &other) const { return from == other.from && to == other.to && name == other.name; }
+};
+
 class FrameAnnotations
 {
 public:
@@ -41,10 +51,37 @@ public:
     const QVector<int> &imageClasses() const { return m_imageClasses; }
     void setImageClasses(QVector<int> classIds);
 
+    const QVector<ShapeLink> &links() const { return m_links; }
+    void setLinks(const QVector<ShapeLink> &links) { m_links = links; }
+
+    // Words to sort images by, such as "from the north" or "ask Ravi". They are no classes:
+    // no export writes them. Sorted, each at most once whatever its capitals.
+    const QStringList &tags() const { return m_tags; }
+    void setTags(const QStringList &tags);
+    bool hasTag(const QString &tag) const { return m_tags.contains(tag, Qt::CaseInsensitive); }
+
+    // What is said about the image as a whole, by the names in ImageClassSet::fields.
+    const QVariantMap &fields() const { return m_fields; }
+    void setFields(const QVariantMap &fields) { m_fields = fields; }
+
+    // Left out of every export and training, though it stays in the project: a blurred
+    // image, or one that is there twice. `why` is for people.
+    bool isLeftOut() const { return m_leftOut; }
+    const QString &leftOutWhy() const { return m_leftOutWhy; }
+    void setLeftOut(bool leftOut, const QString &why = QString())
+    {
+        m_leftOut = leftOut;
+        m_leftOutWhy = leftOut ? why : QString();
+    }
+
+    // Takes over what sorts the image rather than labels it: its tags, whether it is left
+    // out, its size. For when the labels are replaced or cleared.
+    void keepSortingOf(const FrameAnnotations &other);
+
     // Shapes, text or image classes: anything a person wrote on this frame.
     bool hasContent() const
     {
-        return !m_shapes.isEmpty() || !m_texts.isEmpty() || !m_imageClasses.isEmpty();
+        return !m_shapes.isEmpty() || !m_texts.isEmpty() || !m_imageClasses.isEmpty() || !m_fields.isEmpty();
     }
 
     // Every object of every class on this frame has its shape, so a class with
@@ -63,7 +100,7 @@ public:
     // looked at (which records its size).
     bool isWorthKeeping() const
     {
-        return hasContent() || m_boxesComplete || m_status != ReviewStatus::Unlabeled;
+        return hasContent() || m_boxesComplete || m_status != ReviewStatus::Unlabeled || m_leftOut || !m_tags.isEmpty();
     }
 
     // Pixel size of the frame these shapes were drawn on. Every dataset writer
@@ -92,6 +129,11 @@ private:
     QSize m_imageSize;
     ReviewStatus m_status = ReviewStatus::Unlabeled;
     QString m_reviewNote;
+    QVector<ShapeLink> m_links;
+    QStringList m_tags;
+    QVariantMap m_fields;
+    QString m_leftOutWhy;
+    bool m_leftOut = false;
     bool m_boxesComplete = false;
 };
 

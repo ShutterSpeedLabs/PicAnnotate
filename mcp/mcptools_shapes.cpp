@@ -2,12 +2,14 @@
 #include "mcptools_p.h"
 
 #include "../core/annotationcontroller.h"
+#include "../core/shapeedits.h"
 #include "../picannotate.h"
 #include "../trackers/trackcontroller.h"
 #include "../ui/annotationgraphicsview.h"
 #include "../ui/framenavigator.h"
 #include "ui_picannotate.h"
 
+#include <QUndoStack>
 #include <QUuid>
 
 using namespace McpSchema;
@@ -18,9 +20,9 @@ QList<Prop> shapeProps(bool isNew)
 {
     QList<Prop> props{
         {"class", str("Class name.")},
-        {"box", box("For a box: [x, y, width, height] in image pixels.")},
+        {"box", box("For a box or an ellipse: [x, y, width, height] in image pixels.")},
         {"points", points("For every other type: [[x, y], ...] in image pixels.")},
-        {"rotation", num("For a box: degrees clockwise about its centre.", -360, 360)},
+        {"rotation", num("For a box or an ellipse: degrees clockwise about its centre.", -360, 360)},
         {"visibility", list("For a skeleton, one per point: 0 not labelled, 1 hidden, 2 visible.",
                             whole("", 0, 2))},
         {"locked", yes("Protect the shape from changes.")},
@@ -35,7 +37,7 @@ QList<Prop> shapeProps(bool isNew)
                                                                              "{\"colour\": \"red\"}. null takes a value away."}}}};
     if (isNew)
         props.append({"type", str("Default: box when box is given, else polygon.",
-                                  {"box", "polygon", "polyline", "keypoint", "skeleton"})});
+                                  {"box", "polygon", "polyline", "keypoint", "skeleton", "ellipse"})});
     else
         props.append({"id", str("The shape's id from get_annotations.")});
     return props;
@@ -271,6 +273,85 @@ void McpTools::addShapeTools()
             return McpResult::ok({{"copied", int(picked.size())}, {"onto_frames", int(targets.size())}});
         }));
 
+    add("arrange_shapes", "Group, link, order or cut shapes",
+        "What shapes have to do with each other: group and ungroup them, link one to another with a word such as \"rides\", put them in "
+        "front of or behind others, mark them as partly hidden or cut off by the edge of the image; cut an outline or box in two along a "
+        "line, or make outlines curved or straight. One undo step.",
+        object({frame(), {"action", str("What to do.", {"group", "ungroup", "link", "unlink", "to_front", "to_back", "partly_hidden", "fully_visible",
+                                                        "cut_off", "not_cut_off", "cut", "curve", "straighten", "to_polygon"})},
+                {"ids", list("The shapes, by id from get_annotations; for link the first belongs to the second.", str("Id"), 1, 200)},
+                {"name", str("For link: the word between them.")}, {"line", points("For cut: a line that goes across the shape.", 2)}}, {"action", "ids"}),
+        NeedBoth, false, false, Simple([this](const QJsonObject &args) {
+            QString error;
+            const int f = frameFrom(args, &error);
+            if (f < 0)
+                return McpResult::fail(error);
+            QStringList refs;
+            QVector<int> indices;
+            for (const QJsonValue &v : args.value("ids").toArray()) {
+                const int index = findShape(f, v.toString());
+                if (index < 0)
+                    return McpResult::fail(QString("No shape \"%1\" on frame %2.").arg(v.toString()).arg(f + 1));
+                refs << v.toString();
+                indices << index;
+            }
+            const QString action = args.value("action").toString();
+            showFrame(f);
+            w->ui->graphicsView->selectShapes(indices);
+            const int before = w->annotations->undoStack()->count();
+            const QVector<AnnoShape> was = w->project.resolvedShapes(f);
+            const auto markAs = [&](const char *name, const QString &text, bool on) {
+                QVector<int> which;
+                for (int index : std::as_const(indices)) {
+                    if (was.at(index).attributes().value(QLatin1String(name)).toBool() != on)
+                        which << index;
+                }
+                w->ui->graphicsView->selectShapes(which);
+                if (!which.isEmpty())
+                    w->toggleMark(name, text);
+            };
+            if (action == "group" || action == "ungroup") {
+                if (action == "group" && refs.size() < 2)
+                    return McpResult::fail("A group needs two shapes at least.");
+                w->groupSelection(action == "group");
+            } else if (action == "link") {
+                const QString name = args.value("name").toString().simplified();
+                if (refs.size() != 2 || name.isEmpty())
+                    return McpResult::fail("link needs two ids and a name.");
+                FrameAnnotations updated = std::as_const(w->project).annotationsAt(f);
+                updated.setLinks(updated.links() + QVector<ShapeLink>{{refs.at(0), refs.at(1), name}});
+                w->annotations->setFrameAnnotations(f, updated, tr("Agent: link objects"));
+            } else if (action == "unlink") {
+                w->removeLinks();
+            } else if (action == "to_front" || action == "to_back") {
+                w->orderSelection(action == "to_front");
+            } else if (action == "partly_hidden" || action == "fully_visible") {
+                markAs(kOccludedAttribute, tr("partly hidden"), action == "partly_hidden");
+            } else if (action == "cut_off" || action == "not_cut_off") {
+                markAs(kTruncatedAttribute, tr("cut off"), action == "cut_off");
+            } else if (action == "cut") {
+                QVector<QPointF> line;
+                for (const QJsonValue &v : args.value("line").toArray())
+                    line.append(QPointF(v.toArray().at(0).toDouble(), v.toArray().at(1).toDouble()));
+                if (line.size() < 2)
+                    return McpResult::fail("cut needs a line: [[x, y], [x, y], ...].");
+                w->cutAlong(line);
+                if (w->project.resolvedShapes(f).size() == was.size())
+                    return McpResult::fail("The line has to go across the shape, from one side to the other. Tracks cannot be cut like this.");
+            } else if (action == "curve" || action == "straighten") {
+                w->bendOutlines(action == "curve");
+            } else {
+                w->turnIntoPolygons();
+            }
+            QJsonArray shapes;
+            const QVector<AnnoShape> now = w->project.resolvedShapes(f);
+            for (int i = 0; i < now.size(); ++i) {
+                if (refs.contains(shapeRef(now.at(i))) || i >= was.size())
+                    shapes.append(shapeJson(now.at(i), i + 1));
+            }
+            return McpResult::ok({{"changed", w->annotations->undoStack()->count() != before}, {"shapes", shapes}});
+        }));
+
     add("convert_box_polygons", "Turn box-shaped polygons into boxes",
         "On every frame, turns polygons that are only a box's four corners into boxes. One undo step.",
         object({}), NeedBoth, false, false, Simple([this](const QJsonObject &) {
@@ -359,10 +440,12 @@ void McpTools::addTrackTools()
     add("edit_track", "Edit a track",
         "Changes one track: set or delete a keyframe, mark the object absent, present, hidden or visible "
         "from a frame, end the track there, lock it, change its class, or delete it. create makes a track "
-        "from a shape.",
+        "from a shape, create_from_shapes from it and the shapes that follow it on the next frames. split makes a track of its own "
+        "of everything from the frame on; join puts another track of the same object to it, and swap exchanges the two from the frame on.",
         object({{"action", str("What to do.", {"create", "set_keyframe", "delete_keyframe", "mark_absent", "mark_present",
                                                "mark_occluded", "mark_visible", "end_here", "set_class", "lock", "unlock",
-                                               "delete"})},
+                                               "delete", "create_from_shapes", "split", "join", "swap"})},
+                {"other_track", whole("For join and swap: the other track.")},
                 {"track_id", whole("The track (not for create).")}, frame(),
                 {"id", str("For create: the shape's id.")}, {"box", box("For set_keyframe: [x, y, width, height].")},
                 {"points", points("For set_keyframe on a track that is not a box.")}, {"class", str("For set_class.")}},
@@ -380,10 +463,39 @@ void McpTools::addTrackTools()
                 const int id = w->annotations->promoteToTrack(f, index);
                 return id < 0 ? McpResult::fail("That shape cannot become a track.") : McpResult::ok(trackJson(id));
             }
+            if (action == "create_from_shapes") {
+                QString why = "Pass id: the first of the shapes.";
+                int made = -1;
+                w->editState(tr("Agent: make a track of shapes"), [&](ProjectAnnotationState &state, QString *) {
+                    made = ShapeEdits::gather(&state, ShapeEdits::following(state, f, args.value("id").toString(), w->project.frameCount()), &why);
+                    return made >= 0;
+                });
+                return made < 0 ? McpResult::fail(why) : McpResult::ok(trackJson(made));
+            }
             const int id = args.value("track_id").toInt(-1);
             const AnnoTrack *track = std::as_const(w->project).tracks().track(id);
             if (!track)
                 return McpResult::fail("There is no such track. See list_tracks.");
+            if (action == "split" || action == "join" || action == "swap") {
+                const int other = args.value("other_track").toInt(-1);
+                const AnnoTrack *second = std::as_const(w->project).tracks().track(other);
+                if (track->isLocked() || (second && second->isLocked()))
+                    return McpResult::fail("A track is locked. Use action unlock first.");
+                QString why;
+                int result = id;
+                const bool done = w->editState(tr("Agent: correct tracks"), [&](ProjectAnnotationState &state, QString *) {
+                    if (action == "split")
+                        return (result = ShapeEdits::splitTrack(&state, id, f, &why)) >= 0;
+                    if (action == "swap")
+                        return ShapeEdits::swapTracks(&state, id, other, f, &why);
+                    const AnnoTrack *a = state.tracks.track(id);
+                    const AnnoTrack *b = state.tracks.track(other);
+                    if (a && b && b->firstFrame() < a->firstFrame())
+                        result = other;
+                    return ShapeEdits::joinTracks(&state, id, other, &why);
+                });
+                return done ? McpResult::ok(trackJson(result)) : McpResult::fail(why);
+            }
             if (track->isLocked() && action != "unlock")
                 return McpResult::fail("That track is locked. Use action unlock first.");
             const bool spans = track->spans(f);

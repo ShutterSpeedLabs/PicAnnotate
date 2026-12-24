@@ -57,6 +57,9 @@ bool FrameAnnotations::removeShapeAt(int index)
 {
     if (index < 0 || index >= m_shapes.size())
         return false;
+    // A link with one end means nothing.
+    const QString gone = m_shapes.at(index).ref();
+    m_links.removeIf([&gone](const ShapeLink &link) { return link.from == gone || link.to == gone; });
     m_shapes.removeAt(index);
     return true;
 }
@@ -92,6 +95,26 @@ void FrameAnnotations::setImageClasses(QVector<int> classIds)
     std::sort(classIds.begin(), classIds.end());
     classIds.erase(std::unique(classIds.begin(), classIds.end()), classIds.end());
     m_imageClasses = classIds;
+}
+
+void FrameAnnotations::setTags(const QStringList &tags)
+{
+    m_tags.clear();
+    for (const QString &one : tags) {
+        const QString tag = one.simplified();
+        if (!tag.isEmpty() && !hasTag(tag))
+            m_tags.append(tag);
+    }
+    m_tags.sort(Qt::CaseInsensitive);
+}
+
+void FrameAnnotations::keepSortingOf(const FrameAnnotations &other)
+{
+    m_tags = other.m_tags;
+    m_leftOut = other.m_leftOut;
+    m_leftOutWhy = other.m_leftOutWhy;
+    if (!hasImageSize())
+        m_imageSize = other.m_imageSize;
 }
 
 void FrameAnnotations::markDone(bool done, bool shapesFromTracks)
@@ -138,6 +161,18 @@ QJsonObject FrameAnnotations::toJson() const
             classes.append(id);
         obj["imageClasses"] = classes;
     }
+    if (!m_links.isEmpty()) {
+        QJsonArray links;
+        for (const ShapeLink &link : m_links)
+            links.append(QJsonObject{{"from", link.from}, {"to", link.to}, {"name", link.name}});
+        obj["links"] = links;
+    }
+    if (!m_tags.isEmpty())
+        obj["tags"] = QJsonArray::fromStringList(m_tags);
+    if (!m_fields.isEmpty())
+        obj["fields"] = QJsonObject::fromVariantMap(m_fields);
+    if (m_leftOut)
+        obj["leftOut"] = m_leftOutWhy;
     return obj;
 }
 
@@ -162,6 +197,14 @@ FrameAnnotations FrameAnnotations::fromJson(const QJsonObject &obj)
         classes.append(v.toInt(-1));
     classes.removeAll(-1);
     frame.setImageClasses(classes);
+    for (const QJsonValue &v : obj["links"].toArray())
+        frame.m_links.append({v["from"].toString(), v["to"].toString(), v["name"].toString()});
+    QStringList tags;
+    for (const QJsonValue &v : obj["tags"].toArray())
+        tags.append(v.toString());
+    frame.setTags(tags);
+    frame.m_fields = obj["fields"].toObject().toVariantMap();
+    frame.setLeftOut(obj.contains("leftOut"), obj["leftOut"].toString());
 
     // Older files: done meant complete, except that a frame with only text says
     // nothing about boxes. Project does the same for frames with tracks.
