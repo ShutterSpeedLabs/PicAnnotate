@@ -2,6 +2,7 @@
 
 #include "recentpaths.h"
 #include "theme.h"
+#include "filechooser.h"
 
 #include <QComboBox>
 #include <QFileDialog>
@@ -146,7 +147,7 @@ void CompareDialog::open(const QString &path)
 {
     QString chosen = path;
     if (chosen.isEmpty()) {
-        chosen = QFileDialog::getOpenFileName(this, tr("Open a Trained Model's Answers"),
+        chosen = FileChooser::getOpenFileName(this, tr("Open a Trained Model's Answers"),
                                               m_path.isEmpty() ? RecentPaths::dir(RecentPaths::Exports)
                                                                : QFileInfo(m_path).absolutePath(),
                                               tr("Answers (answers_*.jsonl);;All files (*)"));

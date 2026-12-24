@@ -85,7 +85,8 @@ class DraftsDialog;
 class WelcomeOverlay;
 class McpHost;
 class QLabel;
-class QToolButton;
+class PlaceStatus;
+class ShortLabel;
 class PaliGemmaMaskEncoder;
 class TrackPanel;
 class TrackController;
@@ -474,7 +475,10 @@ private:
     // ---- AI services (picannotate_services.cpp) ----------------------------------
     void setupServiceCommands();
     void setupRemoteCommands();
-    void showWorkPlace();
+    // Labels of images that lie on another computer are kept on both: the project here has a
+    // copy beside the images, and one that is saved there has a copy here.
+    void keepSecondCopy(const QString &filePath);
+    QString ownProjectPath() const;
     // A locked project's images go to no service on the internet.
     void takeProjectLock();
     void openAiFind();
@@ -533,6 +537,7 @@ private:
     int suggestionFrame = -1;
     Prediction suggestion;
     QPointer<QProgressDialog> runProgress;
+    QString runTitle;                        // of the run that is going on
     bool runsForAgent = false;   // an agent started it: no windows over it
 
     // ---- checking what is done, and fields of shapes (picannotate_review.cpp) --
@@ -652,6 +657,8 @@ private:
 
     // Autosaves are written here, one at a time, off the UI thread.
     QThreadPool *autoSavePool = nullptr;
+    // The project's copy on another computer. Its own: a save must not wait for the network.
+    QThreadPool *copyPool = nullptr;
     bool autoSaveRunning = false;
 
     // Set when the annotations differ from the project file without the undo
@@ -681,8 +688,8 @@ private:
     friend class McpTools;
     McpHost *mcpHost = nullptr;
     QLabel *agentStatus = nullptr;
-    QToolButton *placeButton = nullptr;      // where heavy work is done
-    QLabel *remoteProgress = nullptr;
+    PlaceStatus *placeStatus = nullptr;      // where AI models run
+    ShortLabel *doingNow = nullptr;          // and what they do
 
     // Captured once the default arrangement is built, so Reset Layout has
     // something to go back to after the user has rearranged things.

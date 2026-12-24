@@ -360,6 +360,9 @@ void ComputersDialog::showAbout(const QJsonObject &about)
     if (!about.isEmpty()) {
         lines << (about[QStringLiteral("trying")].toBool() ? tr("Models run on: it is trying the graphics card; until then on the processor")
                                                            : tr("Models run on: %1").arg(executionProviderDisplayName(executionProviderFromString(about[QStringLiteral("provider")].toString()))));
+        if (about.contains(QStringLiteral("session")) && about[QStringLiteral("session")].toInt() == 0)
+            lines << tr("Windows runs it outside of the session at the screen, where the graphics card may be missing (%1). Log in at the screen of that computer, then press Send Anew.")
+                         .arg(about[QStringLiteral("why_there")].toString());
         lines << tr("Free on its disk: %1 GB").arg(about[QStringLiteral("disk_free_gb")].toDouble(), 0, 'f', 0);
     }
     if (m_current.isSetUp())

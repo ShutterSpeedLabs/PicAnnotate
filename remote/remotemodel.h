@@ -72,6 +72,11 @@ public:
     // one, "examples" is filled in as a list. Nothing with `error` set when it failed.
     std::optional<RemoteAnswer> ask(const QString &what, const QJsonObject &args, const cv::Mat &image, QString *error,
                                     const QVector<cv::Mat> &examples = {});
+    // The same about an image that lies on that computer already, so that it does not have to
+    // travel here and back. `small`: as SimilarImages makes it before CLIP looks at it.
+    std::optional<RemoteAnswer> askFile(const QString &what, const QJsonObject &args, const QString &path, bool small, QString *error);
+    // Whether models run on the computer that this file is on.
+    static bool isBeside(const QString &path);
 
     // Called when the model had to be loaded there again, before the question is repeated:
     // brings back what the object knew, such as the image that SAM is on. False: it cannot.
@@ -85,6 +90,7 @@ public:
 
 private:
     bool loadThere(QString *error);
+    std::optional<RemoteAnswer> run(const QString &what, const QJsonObject &args, const cv::Mat &image, const QVector<cv::Mat> &examples, const QJsonObject &file, QString *error);
 
     QString m_kind;
     QString m_object;

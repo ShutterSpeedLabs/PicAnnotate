@@ -9,6 +9,7 @@
 #include "../core/project.h"
 #include "../io/imagepairs.h"
 #include "../io/screenexport.h"
+#include "filechooser.h"
 
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -203,7 +204,7 @@ void ScreensDialog::saveAnswers()
     const Screen *screen = std::as_const(*m_host.project).screens().screen(chosen());
     if (!screen)
         return;
-    const QString path = QFileDialog::getSaveFileName(this, tr("Save Answers"), RecentPaths::dir(RecentPaths::Exports) + QStringLiteral("/answers.jsonl"), tr("JSON lines (*.jsonl);;Table (*.csv)"));
+    const QString path = FileChooser::getSaveFileName(this, tr("Save Answers"), RecentPaths::dir(RecentPaths::Exports) + QStringLiteral("/answers.jsonl"), tr("JSON lines (*.jsonl);;Table (*.csv)"));
     if (path.isEmpty())
         return;
     const IoReport report = ScreenExport::saveAnswers(*m_host.project, *screen, path);
@@ -272,14 +273,14 @@ QWidget *ScreensDialog::pairsPage()
     layout->addLayout(actions);
     layout->addStretch();
     connect(choose, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getExistingDirectory(this, tr("Folder of the Second Images"), RecentPaths::dir(RecentPaths::Datasets));
+        const QString path = FileChooser::getExistingDirectory(this, tr("Folder of the Second Images"), RecentPaths::dir(RecentPaths::Datasets));
         if (!path.isEmpty()) {
             m_folder->setText(QDir::toNativeSeparators(path));
             takePairs();
         }
     });
     connect(chooseTable, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getOpenFileName(this, tr("Table of Pairs"), RecentPaths::dir(RecentPaths::Datasets), tr("Tables (*.csv *.tsv *.txt)"));
+        const QString path = FileChooser::getOpenFileName(this, tr("Table of Pairs"), RecentPaths::dir(RecentPaths::Datasets), tr("Tables (*.csv *.tsv *.txt)"));
         if (!path.isEmpty()) {
             m_tableFile->setText(QDir::toNativeSeparators(path));
             m_byTable->setChecked(true);
@@ -336,7 +337,7 @@ void ScreensDialog::labelsForOthers()
 {
     takePairs();
     const PairRule rule = std::as_const(*m_host.project).screens().pairs;
-    const QString path = QFileDialog::getSaveFileName(this, tr("Project for the Second Images"), RecentPaths::dir(RecentPaths::Projects) + QStringLiteral("/second-images.json"), tr("Project (*.json)"));
+    const QString path = FileChooser::getSaveFileName(this, tr("Project for the Second Images"), RecentPaths::dir(RecentPaths::Projects) + QStringLiteral("/second-images.json"), tr("Project (*.json)"));
     if (path.isEmpty())
         return;
     QString error;
@@ -388,7 +389,7 @@ QWidget *ScreensDialog::comparisonsPage()
 
 void ScreensDialog::readComparisons()
 {
-    const QString path = QFileDialog::getOpenFileName(this, tr("Questions with Answers"), RecentPaths::dir(RecentPaths::Datasets), tr("Questions (*.json *.jsonl *.csv *.tsv)"));
+    const QString path = FileChooser::getOpenFileName(this, tr("Questions with Answers"), RecentPaths::dir(RecentPaths::Datasets), tr("Questions (*.json *.jsonl *.csv *.tsv)"));
     if (path.isEmpty())
         return;
     int missing = 0;
@@ -501,7 +502,7 @@ void ScreensDialog::askModels()
 
 void ScreensDialog::saveForTraining()
 {
-    const QString chosenFolder = QFileDialog::getExistingDirectory(this, tr("Folder for the Training Data"), RecentPaths::dir(RecentPaths::Exports));
+    const QString chosenFolder = FileChooser::getExistingDirectory(this, tr("Folder for the Training Data"), RecentPaths::dir(RecentPaths::Exports));
     if (chosenFolder.isEmpty())
         return;
     ScreenExport::TrlOptions options;

@@ -30,6 +30,7 @@
 
 #include <QActionGroup>
 #include <QDockWidget>
+#include <QDir>
 #include <QFileInfo>
 #include <QPointer>
 #include <QThreadPool>
@@ -533,6 +534,35 @@ void McpTools::addModelTools()
                 list.append(row);
             }
             return McpResult::ok({{"computers", list}});
+        }));
+
+    add("browse_folder", "Look into a folder",
+        "What is in a folder that the user lets agents use, on this computer or on one of the user's others. A path on another computer begins with its name, "
+        "such as workstation:/home/anna/images; every tool that takes a path takes such a one too. Without a path it lists the folders that may be used.",
+        object({{"path", str("The folder.")}, {"limit", whole("At most so many entries (default 500).", 1, 10000)}}),
+        NeedNothing, true, false, Simple([](const QJsonObject &args) {
+            const QString wanted = args.value("path").toString();
+            if (wanted.isEmpty())
+                return McpResult::ok({{"allowed_folders", QJsonArray::fromStringList(McpAccess::allowedFolders())}});
+            QString error;
+            if (!McpAccess::isAllowed(wanted, &error))
+                return McpResult::fail(error);
+            const QString path = McpAccess::resolved(wanted);
+            const QDir folder(path);
+            if (!folder.exists())
+                return McpResult::fail("There is no such folder.");
+            const int limit = args.value("limit").toInt(500);
+            QJsonArray out;
+            const QFileInfoList all = folder.entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::DirsFirst | QDir::Name);
+            for (const QFileInfo &one : all) {
+                if (out.size() >= limit)
+                    break;
+                QJsonObject row{{"name", one.fileName()}, {"folder", one.isDir()}};
+                if (!one.isDir())
+                    row.insert("bytes", one.size());
+                out.append(row);
+            }
+            return McpResult::ok({{"path", path}, {"entries", out}, {"total", int(all.size())}});
         }));
 
     add("manage_model", "Choose, add or download a model",

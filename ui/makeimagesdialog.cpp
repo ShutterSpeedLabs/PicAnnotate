@@ -4,6 +4,7 @@
 
 #include "../core/project.h"
 #include "placechooser.h"
+#include "filechooser.h"
 
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -234,7 +235,7 @@ QVector<ImageMaker::Made> MakeImagesDialog::kept() const
 
 void MakeImagesDialog::save()
 {
-    const QString chosen = QFileDialog::getExistingDirectory(this, tr("Folder for the New Images"), RecentPaths::dir(RecentPaths::Datasets));
+    const QString chosen = FileChooser::getExistingDirectory(this, tr("Folder for the New Images"), RecentPaths::dir(RecentPaths::Datasets));
     if (chosen.isEmpty())
         return;
     QString folder = chosen;

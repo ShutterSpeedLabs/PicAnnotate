@@ -1,6 +1,7 @@
 #include "thumbnails.h"
 
 #include "../core/project.h"
+#include "../remote/remotedisk.h"
 
 #include <QImageReader>
 #include <QPointer>
@@ -41,6 +42,9 @@ QRectF Thumbnails::shownPart(const QRectF &box, const QSize &imageSize)
 
 QImage Thumbnails::load(const QString &path, const std::function<QImage()> &decode, const QSize &size, const QRectF &part)
 {
+    // One on another computer is made there, unless the whole image is here already.
+    if (!path.isEmpty() && RemoteDisk::isRemote(path) && !RemoteDisk::isKept(path))
+        return RemoteDisk::thumbnail(path, size, part);
     QImage image;
     if (!path.isEmpty()) {
         QImageReader reader(path);

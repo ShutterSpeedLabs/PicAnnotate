@@ -163,6 +163,12 @@ std::shared_ptr<RemoteLink::Pending> RemoteLink::begin(const QJsonObject &reques
     return pending;
 }
 
+bool RemoteLink::isThere(const std::shared_ptr<Pending> &pending)
+{
+    QMutexLocker lock(&pending->mutex);
+    return pending->there;
+}
+
 RemoteAnswer RemoteLink::finish(const std::shared_ptr<Pending> &pending)
 {
     QMutexLocker lock(&pending->mutex);

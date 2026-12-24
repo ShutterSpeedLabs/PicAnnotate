@@ -32,6 +32,8 @@ public:
 
     // How sure it is of each class, 0 to 1, in the order of classNames().
     QVector<float> classify(const cv::Mat &bgrImage, QString *error);
+    // The same for a file on the computer where the model runs.
+    QVector<float> classifyFile(const QString &path, QString *error);
 
     // Numbers that are no shares yet are made such; `alone` when only one can be true.
     static QVector<float> asShares(QVector<float> values, bool alone);
@@ -53,6 +55,7 @@ class ImageClassWorker : public QObject
 public slots:
     void configure(const ModelSpec &spec, const QString &path, const QStringList &names, int provider);
     void classify(quint64 id, int frame, const cv::Mat &image);
+    void classifyFile(quint64 id, int frame, const QString &path);
 signals:
     void configured(const QStringList &names, const QString &error);
     void classified(quint64 id, int frame, const QVector<float> &shares, const QString &error);

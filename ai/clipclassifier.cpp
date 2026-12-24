@@ -3,7 +3,10 @@
 #include "imageblob.h"
 #include "modelmanager.h"
 
+#include "../core/fileio.h"
 #include "../remote/codec.h"
+#include "../trackers/cvimageconvert.h"
+#include "imageindex.h"
 #include "../remote/remotemodel.h"
 #include "../remote/workplace.h"
 
@@ -350,6 +353,19 @@ bool ClipClassifier::setCandidates(const QVector<Candidate> &candidates, QString
         return false;
     }
     return true;
+}
+
+std::optional<QVector<float>> ClipClassifier::embedFile(const QString &path, QString *error)
+{
+    if (!m_there)
+        return embedImage(qImageToBgrMat(SimilarImages::small(FileIO::readImage(path))), error);
+    QString why;
+    const auto answer = m_there->askFile(QStringLiteral("embed"), {}, path, true, &why);
+    if (answer && !answer->parts.isEmpty())
+        return RemoteCodec::toFloats(answer->parts.first());
+    if (error)
+        *error = why.isEmpty() ? QObject::tr("The other computer gave no answer.") : why;
+    return std::nullopt;
 }
 
 std::optional<QVector<float>> ClipClassifier::embedImage(const cv::Mat &bgrCrop, QString *error)

@@ -1,0 +1,420 @@
+// Folders of the other computer: looking, reading, writing, copying, projects, exports, and
+// the window for opening and saving. The other computer is this one in truth, so what is
+// "there" can be looked at from both sides. Everything is in a temporary folder.
+
+static bool samePixels(const QImage &a, const QImage &b)
+{
+    return !a.isNull() && a.convertToFormat(QImage::Format_RGB32) == b.convertToFormat(QImage::Format_RGB32);
+}
+
+static bool reachIt()
+{
+    return waitFor([] {
+        if (theLink()->state() != RemoteLink::State::Ready)
+            theLink()->connectNow();
+        return theLink()->state() == RemoteLink::State::Ready;
+    }, 40000);
+}
+
+// What must never be deleted from another computer. Only asked about; nothing is deleted.
+static void testProtection(const QString &root)
+{
+    Part part("what is never deleted");
+    const QString home = QDir::homePath();
+    CHECK(HelperDisk::isProtected(home, true) && HelperDisk::isProtected(home, false) && HelperDisk::isProtected(home + "/", true) && HelperDisk::isProtected(home + "/x/..", true));
+    CHECK(HelperDisk::isProtected(QFileInfo(home).absolutePath(), true) && HelperDisk::isProtected(QDir::rootPath(), true) && HelperDisk::isProtected("", true) && HelperDisk::isProtected("relative", true));
+    CHECK(HelperDisk::isProtected(QDir::rootPath() + "somewhere", false) && !HelperDisk::isProtected(home + "/some folder", true) && !HelperDisk::isProtected(home + "/some folder", false));
+    CHECK(!HelperDisk::isProtected(root + "/x", false));
+    // Of a link only the link goes, not what it leads to.
+    write(root + "/kept/file.txt", "kept");
+    write(root + "/going/deep/file.txt", "x");
+    write(root + "/going/only read.txt", "x");
+    CHECK(QFile::setPermissions(root + "/going/only read.txt", QFile::ReadUser | QFile::ReadOwner));
+#ifdef Q_OS_WIN
+    CHECK(QProcess::execute("cmd", {"/c", "mklink", "/J", QDir::toNativeSeparators(root + "/going/link"), QDir::toNativeSeparators(root + "/kept")}) == 0);
+#else
+    CHECK(QFile::link(root + "/kept", root + "/going/link"));
+#endif
+    CHECK(QFile::exists(root + "/going/link/file.txt") && HelperDisk::removeAll(root + "/going"));
+    CHECK(!QFileInfo::exists(root + "/going") && contentOf(root + "/kept/file.txt") == "kept");
+}
+
+static void testDisk(const QString &root)
+{
+    Part part("folders there");
+    const QString native = QFileInfo(root).canonicalFilePath() + "/disk";
+    QDir().mkpath(native + "/images");
+    for (int i = 0; i < 6; ++i)
+        CHECK(picture(i + 40).save(native + QStringLiteral("/images/i%1.jpg").arg(i), "JPG", 90));
+    const QString note = QString::fromUtf8("नोट.txt");
+    write(native + "/images/" + note, "first\nsecond\r\nthird");
+    write(native + "/images/.hidden", "h");
+    const QString there = RemoteDisk::pathFor("computer-1", native);
+
+    // Names.
+    CHECK(RemoteDisk::isRemote(there) && RemoteDisk::nativeOf(there) == native && RemoteDisk::computerOf(there) == "computer-1" && there.contains(":/"));
+    CHECK(!RemoteDisk::isRemote(native) && !RemoteDisk::isRemote(":/ai/models.json") && !RemoteDisk::isRemote("C:/x") && !RemoteDisk::isRemote("http://x/y") && !RemoteDisk::isRemote("nobody:/x"));
+    const QString prefix = there.left(there.indexOf(':'));
+    CHECK(RemoteDisk::nativeOf(prefix + ":/C:/Users") == "C:/Users" && RemoteDisk::nativeOf(prefix + ":/C:") == "C:/" && RemoteDisk::nativeOf(prefix + ":") == "/"
+          && RemoteDisk::nativeOf(prefix + ":/a/../b//c/") == "/b/c");
+    CHECK(reachIt());
+
+    // Looking.
+    const QDir folder(there + "/images");
+    CHECK(folder.exists() && folder.entryList({"*.jpg"}, QDir::Files, QDir::Name).size() == 6 && !folder.entryList(QDir::Files).contains(".hidden") && !QDir(folder.filePath("none")).exists());
+    const QFileInfo one(folder.filePath("i2.jpg")), same(native + "/images/i2.jpg");
+    CHECK(one.exists() && one.isFile() && !one.isDir() && one.size() == same.size() && one.lastModified() == same.lastModified() && one.suffix() == "jpg" && one.isReadable() && one.isAbsolute());
+    CHECK(one.absolutePath() == there + "/images" && one.fileName() == "i2.jpg" && one.completeBaseName() == "i2" && QFileInfo(there).isDir());
+    CHECK(QDir(there).relativeFilePath(one.absoluteFilePath()) == "images/i2.jpg");
+
+    // Reading: images, texts, parts of a file.
+    CHECK(samePixels(FileIO::readImage(folder.filePath("i3.jpg")), FileIO::readImage(native + "/images/i3.jpg")));
+    CHECK(FileIO::imageSize(folder.filePath("i3.jpg")) == QSize(640, 480));
+    QFile text(folder.filePath(note));
+    CHECK(text.open(QIODevice::ReadOnly) && text.readLine() == "first\n" && text.readLine() == "second\r\n" && text.readAll() == "third" && text.atEnd() && text.seek(2) && text.read(3) == "rst");
+    text.close();
+    QFile none(folder.filePath("none.txt"));
+    CHECK(!none.open(QIODevice::ReadOnly) && !none.errorString().isEmpty());
+    // Kept here until it changes there.
+    CHECK(RemoteDisk::isKept(folder.filePath("i3.jpg")) && !RemoteDisk::isKept(folder.filePath("i5.jpg")));
+    QTest::qWait(30);
+    CHECK(picture(99).save(native + "/images/i3.jpg", "JPG", 90));
+    RemoteDisk::forget(folder.filePath("i3.jpg"));
+    CHECK(samePixels(FileIO::readImage(folder.filePath("i3.jpg")), FileIO::readImage(native + "/images/i3.jpg")));
+    CHECK(RemoteDisk::thumbnail(folder.filePath("i4.jpg"), QSize(80, 60)).size() == QSize(80, 60));
+    CHECK(Thumbnails::load(folder.filePath("i4.jpg"), {}, QSize(80, 60), QRectF(10, 10, 100, 100)).size() == QSize(60, 60) && !RemoteDisk::isKept(folder.filePath("i4.jpg")));
+
+    // Writing.
+    QFile out(there + "/new.txt");
+    CHECK(out.open(QIODevice::WriteOnly) && out.write("one\n") == 4 && !QFile::exists(native + "/new.txt"));
+    out.close();
+    CHECK(out.error() == QFile::NoError && contentOf(native + "/new.txt") == "one\n" && QFileInfo::exists(there + "/new.txt"));
+    CHECK(out.open(QIODevice::Append) && out.write("two\n") == 4);
+    out.close();
+    CHECK(contentOf(native + "/new.txt") == "one\ntwo\n");
+    CHECK(out.open(QIODevice::ReadWrite) && out.seek(4) && out.write("TWO") == 3 && out.seek(0) && out.readAll() == "one\nTWO\n");
+    out.close();
+    CHECK(contentOf(native + "/new.txt") == "one\nTWO\n");
+    QFile denied(there + "/no/such/folder/x.txt");
+    CHECK(denied.open(QIODevice::WriteOnly) && denied.write("x") == 1);
+    denied.close();
+    CHECK(denied.error() != QFile::NoError && !denied.errorString().isEmpty());
+    CHECK(QDir().mkpath(there + "/deep/er/still") && QFileInfo(native + "/deep/er/still").isDir() && QFileInfo::exists(there + "/deep/er"));
+    CHECK(picture(7).save(there + "/deep/p.png") && samePixels(QImage(native + "/deep/p.png"), picture(7)));
+    {
+        SaveFile file(there + "/deep/safe.json");
+        CHECK(file.open(QIODevice::WriteOnly) && file.write("{}") == 2 && !QFile::exists(native + "/deep/safe.json") && file.commit());
+        CHECK(contentOf(native + "/deep/safe.json") == "{}" && file.fileName() == there + "/deep/safe.json");
+        SaveFile given(there + "/deep/given up.json");
+        CHECK(given.open(QIODevice::WriteOnly) && given.write("x") == 1);
+    }
+    CHECK(!QFile::exists(native + "/deep/given up.json"));
+
+    // More than one piece, in both directions.
+    QByteArray large(9 << 20, Qt::Uninitialized);
+    QRandomGenerator(3).fillRange(reinterpret_cast<quint32 *>(large.data()), large.size() / 4);
+    const QString here = root + "/large here.bin";
+    write(here, large);
+    QString error;
+    CHECK(RemoteDisk::copyFile(here, there + "/large.bin", false, &error) && contentOf(native + "/large.bin") == large);
+    CHECK(!RemoteDisk::copyFile(here, there + "/large.bin", false, &error) && error.contains("already"));
+    CHECK(FileIO::copyFile(there + "/large.bin", root + "/large back.bin") && contentOf(root + "/large back.bin") == large);
+    CHECK(QFileInfo(native + "/large.bin").lastModified().toSecsSinceEpoch() == QFileInfo(here).lastModified().toSecsSinceEpoch());
+    CHECK(QDir(native).entryList({".picannotate-*"}, QDir::Files | QDir::Hidden).isEmpty());     // no parts are left
+
+    // Renaming, copying there, and taking away what this test has made.
+    CHECK(QFile::rename(there + "/new.txt", there + "/newer.txt") && !QFile::exists(native + "/new.txt") && !QFileInfo::exists(there + "/new.txt") && QFileInfo::exists(there + "/newer.txt"));
+    CHECK(!QFile::rename(there + "/newer.txt", there + "/large.bin") && contentOf(native + "/large.bin") == large);
+    // Letters in another case: the same file on Windows and Mac, two files on Linux.
+    CHECK(QFile::rename(there + "/newer.txt", there + "/Newer.txt") && QDir(native).entryList(QDir::Files).contains("Newer.txt") && QFile::rename(there + "/Newer.txt", there + "/newer.txt"));
+#ifdef Q_OS_LINUX
+    write(native + "/NEWER.txt", "another one");
+    RemoteDisk::forget(there + "/NEWER.txt");
+    CHECK(!RemoteDisk::rename(there + "/newer.txt", there + "/NEWER.txt", &error) && contentOf(native + "/NEWER.txt") == "another one");
+    // A link stays one when the file behind it is written.
+    CHECK(QFile::link(native + "/NEWER.txt", native + "/a link.txt"));
+    RemoteDisk::forget(there + "/a link.txt");
+    CHECK(RemoteDisk::upload(native + "/newer.txt", there + "/a link.txt", &error) && QFileInfo(native + "/a link.txt").isSymLink() && contentOf(native + "/NEWER.txt") == "one\nTWO\n");
+#endif
+    CHECK(FileIO::copyFile(there + "/newer.txt", there + "/copy.txt") && contentOf(native + "/copy.txt") == "one\nTWO\n");
+    CHECK(QFile::remove(there + "/copy.txt") && !QFile::exists(native + "/copy.txt") && !QFile::exists(there + "/copy.txt"));
+    CHECK(!RemoteDisk::remove(there + "/deep", false, false, &error) && QFileInfo(native + "/deep").isDir());     // it is not empty
+
+    // Whole folders, there and back, with a question for what is there already.
+    away([&] {
+        QString problem;
+        int asked = 0;
+        const auto never = [&asked](const QString &) { ++asked; return false; };
+        CHECK(RemoteDisk::copyInto({there + "/images"}, root + "/taken", never, {}, &problem) && asked == 0);
+        CHECK(QDir(root + "/taken/images").entryList(QDir::Files | QDir::Hidden).size() == 8 && contentOf(root + "/taken/images/i1.jpg") == contentOf(native + "/images/i1.jpg"));
+        CHECK(RemoteDisk::copyInto({root + "/taken/images", here}, there + "/given", never, {}, &problem) && asked == 0);
+        CHECK(QDir(native + "/given/images").entryList(QDir::Files | QDir::Hidden).size() == 8 && contentOf(native + "/given/large here.bin") == large);
+        CHECK(RemoteDisk::copyInto({here}, there + "/given", never, {}, &problem) && asked == 1);
+        CHECK(RemoteDisk::copyInto({there + "/given/large here.bin"}, there + "/given", never, {}, &problem) && QFile::exists(native + "/given/large here (2).bin"));
+        CHECK(!RemoteDisk::copyInto({there + "/given"}, there + "/given/images", never, {}, &problem) && problem.contains("itself"));
+        CHECK(!RemoteDisk::places("computer-1", &problem).isEmpty());
+        if (!problem.isEmpty() && !problem.contains("itself"))
+            std::printf("     %s\n", qPrintable(problem));
+    });
+
+    // Links are followed for whoever may only use some folders.
+    CHECK(RemoteDisk::real(there + "/images/../images/i1.jpg") == there + "/images/i1.jpg" && RemoteDisk::real(there + "/not/yet/there") == there + "/not/yet/there");
+    McpAccess::setAllowedFolders({there + "/images"});
+    CHECK(McpAccess::isAllowed(there + "/images/i1.jpg", &error) && McpAccess::isAllowed(there + "/images", &error));
+    CHECK(!McpAccess::isAllowed(there + "/given", &error) && !McpAccess::isAllowed(there + "/images/../given/x", &error) && !McpAccess::isAllowed(there + "/images2", &error)
+          && !McpAccess::isAllowed(native + "/images", &error));
+#ifndef Q_OS_WIN
+    CHECK(QFile::link(native + "/given", native + "/images/out"));
+    CHECK(!McpAccess::isAllowed(there + "/images/out/x.txt", &error));
+    QFile::remove(native + "/images/out");
+#endif
+    McpAccess::setAllowedFolders({});
+
+    // Without a connection the window does not stand still.
+    theLink()->disconnectNow();
+    CHECK(waitFor([] { return theLink()->state() == RemoteLink::State::Off; }, 5000));
+    RemoteDisk::forget(there + "/images/i1.jpg");
+    QElapsedTimer clock;
+    clock.start();
+    CHECK(!QFileInfo::exists(there + "/images/i1.jpg") && clock.elapsed() < 1000);
+    CHECK(waitFor([&] { RemoteDisk::forget(there + "/images/i1.jpg"); return QFileInfo::exists(there + "/images/i1.jpg"); }, 40000));
+
+    // Another name; projects know the old one.
+    RemoteComputer computer = RemoteComputers::byId("computer-1");
+    const QString name = computer.name;
+    computer.name = "My Box";
+    RemoteComputers::save(computer);
+    CHECK(RemoteDisk::pathFor("computer-1", "/x") == "my-box:/x" && RemoteDisk::computerOf(there) == "computer-1" && QFileInfo::exists(there + "/images"));
+    computer = RemoteComputers::byId("computer-1");
+    computer.name = name;
+    RemoteComputers::save(computer);
+
+    // The oldest of what is kept goes.
+    const qint64 most = RemoteDisk::s_mostKept;
+    RemoteDisk::s_mostKept = 200000;
+    for (int i = 0; i < 6; ++i)
+        CHECK(!FileIO::readImage(there + QStringLiteral("/images/i%1.jpg").arg(i)).isNull());
+    RemoteDisk::tidyKept();
+    qint64 sum = 0;
+    QDirIterator kept(RemoteDisk::keptFolder(), QDir::Files, QDirIterator::Subdirectories);
+    while (kept.hasNext()) {
+        kept.next();
+        sum += kept.fileInfo().size();
+    }
+    CHECK(sum <= 200000);
+    RemoteDisk::s_mostKept = most;
+}
+
+// A project whose images lie there: opened, labelled, saved on both sides, measured, exported.
+static void testProjectThere(const QString &root)
+{
+    Part part("a project with images there");
+    const QString native = QFileInfo(root).canonicalFilePath() + "/there/set";
+    QDir().mkpath(native);
+    for (int i = 0; i < 10; ++i)
+        CHECK(picture(i + 60, i == 9 ? QSize(320, 240) : QSize(640, 480)).save(native + QStringLiteral("/f%1.jpg").arg(i), "JPG", 90));
+    CHECK(QFile::copy(native + "/f1.jpg", native + "/g1.jpg"));
+    const QString there = RemoteDisk::pathFor("computer-1", native);
+    CHECK(reachIt());
+    QString error;
+    Project project, local;
+    CHECK(project.openFolder(there, &error) && project.frameCount() == 11 && project.framePath(2) == there + "/f2.jpg" && local.openFolder(native, &error));
+    CHECK(samePixels(project.frameAt(2), local.frameAt(2)) && project.frameSize(9) == QSize(320, 240));
+    for (Project *p : {&project, &local}) {
+        const int thing = p->labelSchema().addClass("thing", Qt::red);
+        for (int i = 0; i < 11; ++i) {
+            FrameAnnotations a;
+            a.addShape(AnnoShape::makeRect(QRectF(20 + i, 30, 100, 80), thing));
+            a.setBoxesComplete(true);
+            p->setAnnotations(i, a);
+        }
+    }
+    // Beside its images, and here: each finds them, and the one there finds them there too.
+    const QString besides = there + "/labels.json", here = root + "/labels here.json";
+    CHECK(project.save(besides, &error) && project.save(here, &error));
+    const QJsonObject source = QJsonDocument::fromJson(contentOf(native + "/labels.json")).object()["source"].toObject();
+    CHECK(source["path"].toString() == native && source["relativePath"].toString() == ".");
+    Project again, fromHere, onItself;
+    CHECK(again.load(besides, &error) && again.sourcePath() == there && again.totalShapeCount() == 11);
+    CHECK(fromHere.load(here, &error) && fromHere.sourcePath() == there && fromHere.totalShapeCount() == 11);
+    CHECK(onItself.load(native + "/labels.json", &error) && QFileInfo(onItself.sourcePath()) == QFileInfo(native));
+    bool video = true;
+    CHECK(Project::sourceIn(besides, &video) == there && !video && Project::sourceIn(here, &video) == there);
+    QFile::remove(native + "/labels.json");
+    RemoteDisk::forget(besides);
+    // The type of a dataset is found out there as here.
+    CHECK(DatasetDetector::detect(there).sources.size() == DatasetDetector::detect(native).sources.size());
+
+    // Measured there, the numbers are those from here.
+    away([&] {
+        const QualityCheck::Measures a = QualityCheck::measureFile(there + "/f4.jpg"), b = QualityCheck::measureFile(native + "/f4.jpg");
+        CHECK(a.readable && a.size == b.size && a.blur == b.blur && a.dark == b.dark && a.content == b.content && a.like.gradient == b.like.gradient && a.like.tones == b.like.tones);
+        const auto c = QualityCheck::run(project, {}), d = QualityCheck::run(local, {});
+        CHECK(!d.findings.isEmpty() && c.findings.size() == d.findings.size() && c.find("copies") && d.find("copies") && c.find("copies")->frames() == d.find("copies")->frames());
+        for (qsizetype i = 0; i < std::min(c.findings.size(), d.findings.size()); ++i)
+            CHECK(c.findings[i].id == d.findings[i].id && c.findings[i].items.size() == d.findings[i].items.size());
+    });
+
+    // The connection is lost in the middle: the images are not called broken for that, and
+    // nothing wrong is kept for the next check.
+    {
+        QualityCheck::Options options;
+        options.labels = false;
+        if (const auto instead = RemoteLink::s_instead) {
+            RemoteWork::s_patienceMs = 2000;
+            RemoteLink::s_instead = [](const RemoteComputer &) { return QStringList{QStringLiteral("no-such-program")}; };
+            theLink()->disconnectNow();
+            CHECK(waitFor([] { return theLink()->state() == RemoteLink::State::Off; }, 5000));
+            QElapsedTimer clock;
+            clock.start();
+            away([&] {
+                const auto lost = QualityCheck::run(project, options);
+                CHECK(lost.measures.isEmpty() && lost.images == 0 && lost.find("not_looked_at") && !lost.find("unreadable"));
+            });
+            std::printf("     given up after %lld ms\n", clock.elapsed());
+            CHECK(clock.elapsed() < 40000);
+            RemoteWork::s_patienceMs = 90000;
+            RemoteLink::s_instead = instead;
+            CHECK(reachIt());
+        }
+    }
+
+    // An export with changed images: made there, for a folder there and for one here.
+    const IDatasetFormat *yolo = FormatRegistry::formatById("yolo");
+    CHECK(yolo != nullptr);
+    if (yolo) {
+        DatasetRecipe recipe;
+        recipe.fit = DatasetRecipe::Fit::Pad;
+        recipe.size = QSize(200, 200);
+        recipe.copies = 1;
+        ExportOptions options;
+        options.valSplit = 0.2;
+        const QString folders[3]{root + "/export local", QFileInfo(native).absolutePath() + "/export there", root + "/export taken here"};
+        away([&] {
+            const auto made = [&](const Project &from, const QString &to) {
+                options.outputDir = to;
+                const IoReport report = DatasetTransform::exportWith(*yolo, from, options, recipe);
+                if (!report.ok)
+                    std::printf("     %s\n", qPrintable(report.error));
+                CHECK(report.ok);
+                return report;
+            };
+            const IoReport a = made(local, folders[0]), b = made(project, RemoteDisk::pathFor("computer-1", folders[1])), c = made(project, folders[2]);
+            CHECK(a.frames == b.frames && a.frames == c.frames && a.shapes == b.shapes);
+        });
+        QStringList names[3];
+        for (int i = 0; i < 3; ++i) {
+            QDirIterator all(folders[i], QDir::Files, QDirIterator::Subdirectories);
+            while (all.hasNext()) {
+                all.next();
+                names[i] << QDir(folders[i]).relativeFilePath(all.filePath());
+            }
+            names[i].sort();
+        }
+        CHECK(names[0].size() > 20 && names[0] == names[1] && names[0] == names[2]);
+        int equal = 0, images = 0;
+        for (const QString &name : std::as_const(names[0])) {
+            if (!name.endsWith(".jpg"))
+                continue;
+            ++images;
+            const QByteArray first = contentOf(folders[0] + '/' + name);
+            equal += first == contentOf(folders[1] + '/' + name) && first == contentOf(folders[2] + '/' + name) ? 1 : 0;
+        }
+        CHECK(images > 10 && equal == images);
+        // Nothing of the making is left behind.
+        CHECK(QDir(theLink()->about()["folder"].toString() + "/exports").entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty() || g_home.isEmpty());
+    }
+
+    // Models run beside the images, and find what they find here; the images are not fetched for it.
+    ModelManager &manager = ModelManager::instance();
+    if (manager.pathHere("dfine-s").isEmpty())
+        return;
+    manager.use("dfine-s");
+    const auto run = [&](Project *from) {
+        PredictionStore store;
+        AutoAnnotator annotator(from, &store);
+        QString problem;
+        bool over = false;
+        QObject::connect(&annotator, &AutoAnnotator::finished, &annotator, [&](int, int, const QString &why) { problem = why; over = true; });
+        annotator.detectorOptions().confidenceThreshold = 0.05f;
+        CHECK(annotator.runOnFrames({3, 4, 5, 6, 7, 8}, &error) && waitFor([&] { return over; }, 180000) && problem.isEmpty());
+        if (!problem.isEmpty())
+            std::printf("     %s\n", qPrintable(problem));
+        QVector<QRectF> boxes;
+        for (int i = 3; i < 9; ++i) {
+            for (const Prediction &one : store.allPredictions(i))
+                boxes << one.box;
+        }
+        return boxes;
+    };
+    const QVector<QRectF> own = run(&local);
+    goThere();
+    const QVector<QRectF> beside = run(&project);
+    CHECK(!own.isEmpty() && own == beside && !RemoteDisk::isKept(there + "/f7.jpg"));
+    comeBack();
+}
+
+// The window for opening and saving, with the switch between the computers.
+static void testChooser(const QString &root)
+{
+    Part part("the window for opening and saving");
+    const QString native = QFileInfo(root).canonicalFilePath() + "/choose";
+    write(native + "/a folder/x.txt", "x");
+    write(native + "/img10.jpg", "x");
+    write(native + "/img9.jpg", "xx");
+    write(native + "/notes.md", "n");
+    const QString there = RemoteDisk::pathFor("computer-1", native);
+    CHECK(reachIt());
+    FileChooser open(nullptr, "Open", native, "Images (*.jpg);;All Files (*)", FileChooser::Wanted::Files);
+    open.show();
+    auto *view = open.findChild<QTreeView *>("fileView");
+    auto *place = open.findChild<QComboBox *>("filePlace");
+    auto *name = open.findChild<QLineEdit *>("fileName");
+    auto *ok = open.findChild<QPushButton *>("fileOk");
+    const auto rows = [view] {
+        QStringList list;
+        for (int i = 0; i < view->model()->rowCount(); ++i)
+            list << view->model()->index(i, 0).data().toString();
+        return list;
+    };
+    CHECK(waitFor([&] { return rows() == QStringList({"a folder", "img9.jpg", "img10.jpg"}); }, 10000) && place->count() == 2 && place->currentIndex() == 0 && !ok->isEnabled());
+    // Over to the other computer: into the folder that was used last there.
+    QSettings().setValue("fileChooser/last/computer-1", native);
+    place->setCurrentIndex(1);
+    emit place->activated(1);
+    CHECK(waitFor([&] { return open.folder() == there; }, 10000) && rows() == QStringList({"a folder", "img9.jpg", "img10.jpg"}));
+    if (const QString shots = TestPaths::shots(); !shots.isEmpty()) {
+        QTest::qWait(400);
+        open.grab().save(shots + "/chooser.png");
+    }
+    view->selectionModel()->select(view->model()->index(1, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    view->selectionModel()->select(view->model()->index(2, 0), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    CHECK(name->text() == "\"img9.jpg\" \"img10.jpg\"" && ok->isEnabled());
+    ok->click();
+    CHECK(open.result() == QDialog::Accepted && open.chosen() == QStringList({there + "/img9.jpg", there + "/img10.jpg"}));
+
+    FileChooser folder(nullptr, "Folder", there, {}, FileChooser::Wanted::Folder);
+    folder.show();
+    CHECK(waitFor([&] { return folder.folder() == there; }, 10000));
+    auto *folders = folder.findChild<QTreeView *>("fileView");
+    CHECK(folders->model()->rowCount() == 4 && !(folders->model()->flags(folders->model()->index(1, 0)) & Qt::ItemIsEnabled));
+    folders->setCurrentIndex(folders->model()->index(0, 0));
+    folder.findChild<QPushButton *>("fileOk")->click();
+    CHECK(folder.chosen() == QStringList{there + "/a folder"});
+
+    // Saving: the ending is added.
+    FileChooser save(nullptr, "Save", there + "/project.json", "PicAnnotate Project (*.json)", FileChooser::Wanted::NewFile);
+    save.show();
+    CHECK(waitFor([&] { return save.folder() == there; }, 10000) && save.findChild<QLineEdit *>("fileName")->text() == "project.json");
+    save.findChild<QLineEdit *>("fileName")->setText("other");
+    save.findChild<QPushButton *>("fileOk")->click();
+    CHECK(save.chosen() == QStringList{there + "/other.json"});
+    // A name that is not there is said, and the window stays.
+    FileChooser wrong(nullptr, "Open", there, {}, FileChooser::Wanted::File);
+    wrong.show();
+    CHECK(waitFor([&] { return wrong.folder() == there; }, 10000));
+    wrong.findChild<QLineEdit *>("fileName")->setText("nothing.jpg");
+    wrong.findChild<QPushButton *>("fileOk")->click();
+    CHECK(wrong.isVisible() && wrong.findChild<QLabel *>("fileState")->text().contains("no file"));
+    wrong.close();
+}

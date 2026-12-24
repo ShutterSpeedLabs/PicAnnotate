@@ -1,5 +1,7 @@
 #include "mcpaccess.h"
 
+#include "../remote/remotedisk.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -71,6 +73,9 @@ QString resolved(const QString &path)
         || path.startsWith(QStringLiteral("qrc:")))
         return {};
     const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
+    // On another computer of the user's: links are followed there.
+    if (RemoteDisk::isRemote(clean))
+        return RemoteDisk::real(clean);
     if (!QFileInfo(clean).isAbsolute())
         return {};
 #ifdef Q_OS_WIN
@@ -104,21 +109,27 @@ bool isAllowed(const QString &path, QString *error)
 {
     const QString target = resolved(path);
     if (target.isEmpty()) {
-        if (error)
+        if (error && RemoteDisk::isRemote(path))
+            *error = QCoreApplication::translate("McpAccess", "\"%1\" is on another computer that cannot be reached now, or there is no such place.").arg(path);
+        else if (error)
             *error = QCoreApplication::translate("McpAccess",
                          "\"%1\" is not a full path to a place on this PC.").arg(path);
         return false;
     }
     const QStringList folders = allowedFolders();
+    const Qt::CaseSensitivity letters = RemoteDisk::isRemote(target) ? Qt::CaseSensitive : kPathCase;
     for (const QString &folder : folders) {
+        // Another computer need not be asked about a folder that is not on it.
+        if (RemoteDisk::computerOf(folder) != RemoteDisk::computerOf(target))
+            continue;
         QString root = resolved(folder);
         if (root.isEmpty())
             continue;
-        if (target.compare(root, kPathCase) == 0)
+        if (target.compare(root, letters) == 0)
             return true;
         if (!root.endsWith(QLatin1Char('/')))
             root += QLatin1Char('/');
-        if (target.startsWith(root, kPathCase))
+        if (target.startsWith(root, letters))
             return true;
     }
     if (error) {

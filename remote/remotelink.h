@@ -65,6 +65,7 @@ public:
     class Pending;
     std::shared_ptr<Pending> begin(const QJsonObject &request, const QVector<QByteArray> &parts = {}, int timeoutMs = 300000);
     RemoteAnswer finish(const std::shared_ptr<Pending> &pending);
+    static bool isThere(const std::shared_ptr<Pending> &pending);     // finish() would not wait
     // Asks, and tells `done` on the thread of `context`, unless that is gone by then.
     void ask(const QJsonObject &request, const QVector<QByteArray> &parts, QObject *context,
              const std::function<void(const RemoteAnswer &)> &done, int timeoutMs = 60000);

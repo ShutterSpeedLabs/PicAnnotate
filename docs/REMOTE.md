@@ -7,13 +7,15 @@ any of the three.
 
 What runs there: detectors, finding by text and by example, SAM, following objects in videos,
 similar images, CLIP, classes of images, reading text, trainings of detectors, of classes of
-images and of vision-language models, and servers such as Ollama. **What stays here:** the
-window, the project, its images and labels, quality checks and exports.
+images and of vision-language models, and servers such as Ollama. **Images, datasets and videos may
+lie there too:** you open them in the usual windows, and quality checks and exports of them run
+beside them.
 
 - [1. Switch SSH on, on the other computer](#1-switch-ssh-on-on-the-other-computer)
 - [2. Connect once by hand](#2-connect-once-by-hand)
 - [3. Set it up](#3-set-it-up)
 - [4. Use it](#4-use-it)
+- [5. Folders of the other computer](#5-folders-of-the-other-computer)
 - [What goes there, and what stays there](#what-goes-there-and-what-stays-there)
 - [When something does not work](#when-something-does-not-work)
 
@@ -91,8 +93,12 @@ there is never ended for that.
 ## 4. Use it
 
 Choose the computer at the bottom of the window, or in the bar at the bottom of the main window.
-A green dot says that it is connected. From then on AI models run there. Everything else stays
-as you know it.
+From then on AI models run there. Everything else stays as you know it.
+
+**The bar at the bottom always says where AI models run,** also when that is this computer: its
+name, its address, the graphics card or the processor, and how much memory of an NVIDIA card is
+in use. Green: it works; orange: there is no connection, and the mouse shows why. Left of it
+stands what is being done, such as "D-FINE, image 12 of 400". A click offers your other computers.
 
 - **Models:** one that is only on this computer is sent there when it is used for the first time.
   **AI > Model Manager > Download** downloads right there.
@@ -113,6 +119,33 @@ as you know it.
 Agents that use PicAnnotate ([MCP](AGENTS_MCP.md)) can choose between computers that you have set
 up (tool `computers`). They cannot add or change one.
 
+## 5. Folders of the other computer
+
+As soon as a computer is set up, every window for opening and saving has a switch at the top:
+**this computer** or the other one. It shows all folders and disks that your account there may see.
+Open images, datasets, videos and projects there, and save projects, exports and reports there.
+
+- **Right-click for more:** copy, rename, delete, new folder. Copy (Ctrl+C) on one computer, change the
+  switch, and *Put Down Here* (Ctrl+V) copies files and whole folders to the other one. Deleting
+  asks first and uses the bin there; where there is none it asks once more, because then it is for
+  good. The home folder and whole disks cannot be deleted.
+- **Such paths begin with the name of the computer,** `workstation:/home/anna/images`. You can type them
+  too. When you give a computer another name, projects still find their images by the old one.
+- **Images come when you look at them,** small pictures for the lists first and the next few images
+  ahead. They are kept here, 20 GB at most, the oldest go first. A video is fetched as a whole when
+  you open it.
+- **Your labels are on both computers.** You save the project on this one, and a copy is put beside the
+  images at every save. When you save it there, the copy is here, in *Documents/PicAnnotate
+  projects*. Without a connection you can still save here; the copy follows with the next save. A file of
+  the same name that is there already is never replaced, nor a copy that somebody has worked on
+  since: the new copy gets a number.
+- **Large work is done beside the images:** the quality check measures them there. An export to a
+  folder there copies them there, and changed images of an export are made there. Models that run
+  on the same computer read them there. Only numbers, labels and small pictures travel.
+- **What needs the image here** fetches it: exports to a folder here, drafts by Ollama, masks and
+  parts of images. A training reads the images here too, and sends them from here.
+- Agents see only folders that you allow, as on this computer: AI > Agents (MCP) > Allowed folders.
+
 ## What goes there, and what stays there
 
 - **Images** that a model is asked about, and the dataset of a training. A project that is locked
@@ -123,9 +156,10 @@ up (tool `computers`). They cannot add or change one.
 - **Take PicAnnotate Away...** removes the program, the images and the trainings there. With
   *Models and Python Too* also the models that came from here and the Python that PicAnnotate
   made. What you installed there yourself stays.
-- No port is opened, and nothing of it can be reached from the network but through your SSH.
-  The program there does only what is listed above and writes only into folders of its own. The
-  one thing from outside that it starts is the training script that lies in your dataset.
+- No port is opened, and nothing of it can be reached from the network but through your SSH. The
+  program there can do what your account there can do with files, since you browse them through it,
+  and nothing more. The one thing from outside that it starts is the training script that lies in
+  your dataset.
 
 When no window has been connected for half an hour and nothing is being trained, the program
 there ends. It is started again when it is needed.

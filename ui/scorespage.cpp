@@ -7,6 +7,7 @@
 #include "../ai/scorerun.h"
 #include "../core/project.h"
 #include "../io/leastsure.h"
+#include "filechooser.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -193,7 +194,7 @@ ScoresPage::ScoresPage(const Project &project, const Host &host, QWidget *parent
     });
     connect(m_unsure, &QPushButton::clicked, this, &ScoresPage::leastSure);
     connect(m_save, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getSaveFileName(this, tr("Save Scores"), QDir(RecentPaths::dir(RecentPaths::Reports)).filePath(QStringLiteral("scores.csv")),
+        const QString path = FileChooser::getSaveFileName(this, tr("Save Scores"), QDir(RecentPaths::dir(RecentPaths::Reports)).filePath(QStringLiteral("scores.csv")),
                                                           tr("Table (*.csv)"));
         if (path.isEmpty() || !m_result)
             return;
@@ -328,8 +329,8 @@ void ScoresPage::newRun(ModelTask task)
 void ScoresPage::fromFile(bool folder)
 {
     const QString start = RecentPaths::dir(RecentPaths::Reports);
-    const QString path = folder ? QFileDialog::getExistingDirectory(this, tr("Folder of Results"), start)
-                                : QFileDialog::getOpenFileName(this, tr("Results File"), start, tr("COCO results (*.json)"));
+    const QString path = folder ? FileChooser::getExistingDirectory(this, tr("Folder of Results"), start)
+                                : FileChooser::getOpenFileName(this, tr("Results File"), start, tr("COCO results (*.json)"));
     if (path.isEmpty())
         return;
     ModelRun run;

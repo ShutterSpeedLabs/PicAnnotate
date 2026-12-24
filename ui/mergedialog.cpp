@@ -2,6 +2,7 @@
 
 #include "progressrunner.h"
 #include "recentpaths.h"
+#include "filechooser.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -95,17 +96,17 @@ MergeDialog::MergeDialog(QWidget *parent)
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(project, &QPushButton::clicked, this, [this] {
-        for (const QString &path : QFileDialog::getOpenFileNames(this, tr("Add Projects or Label Files"), RecentPaths::dir(RecentPaths::Projects),
+        for (const QString &path : FileChooser::getOpenFileNames(this, tr("Add Projects or Label Files"), RecentPaths::dir(RecentPaths::Projects),
                                                                  tr("Projects and label files (*.json *.xml *.csv *.ndjson);;All files (*)")))
             addSource(path);
     });
     connect(folder, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getExistingDirectory(this, tr("Add a Dataset's Folder"), RecentPaths::dir(RecentPaths::Datasets));
+        const QString path = FileChooser::getExistingDirectory(this, tr("Add a Dataset's Folder"), RecentPaths::dir(RecentPaths::Datasets));
         if (!path.isEmpty())
             addSource(path);
     });
     connect(choose, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getExistingDirectory(this, tr("Folder for the Merged Dataset"), RecentPaths::dir(RecentPaths::Datasets));
+        const QString path = FileChooser::getExistingDirectory(this, tr("Folder for the Merged Dataset"), RecentPaths::dir(RecentPaths::Datasets));
         if (!path.isEmpty())
             setFolder(QDir(path).isEmpty() ? path : path + QStringLiteral("/merged"));
     });

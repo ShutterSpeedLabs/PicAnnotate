@@ -38,6 +38,7 @@ public slots:
     void configure(const ModelSpec &spec, const QString &modelPath, const QStringList &classNames,
                    int provider, const SamSegmenter::Config &outlines);
     void detect(quint64 requestId, int frameIndex, const cv::Mat &image, const DetectorOptions &options);
+    void detectFile(quint64 requestId, int frameIndex, const QString &path, const DetectorOptions &options);
     void release();
 
 signals:

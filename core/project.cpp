@@ -1,7 +1,9 @@
+#include "fileio.h"
 #include "project.h"
 #include "annoshape.h"
 #include "imagefoldersource.h"
 #include "videoframesource.h"
+#include "../remote/remotedisk.h"
 
 #include <QDir>
 #include <QFile>
@@ -12,7 +14,6 @@
 #include <QJsonParseError>
 #include <QMutex>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QSet>
 
 #include <algorithm>
@@ -54,6 +55,12 @@ QString resolveSourcePath(const QJsonObject &source, const QString &projectDir)
     }
 
     const QString absolute = source["path"].toString();
+    // Written on another computer beside its images, it calls them as they are called there.
+    if (!absolute.isEmpty() && RemoteDisk::isRemote(projectDir) && !RemoteDisk::isRemote(absolute)) {
+        const QString there = RemoteDisk::pathFor(RemoteDisk::computerOf(projectDir), absolute);
+        if (QFileInfo::exists(there))
+            return there;
+    }
     if (!absolute.isEmpty() && QFileInfo::exists(absolute))
         return absolute;
     return QString();
@@ -672,13 +679,15 @@ ProjectSnapshot Project::snapshot(const QString &filePath) const
 
     QJsonObject source;
     source["type"] = sourceTypeName;
-    source["path"] = m_sourcePath;
+    // A project that lies on another computer with its images can be opened there as well.
+    source["path"] = RemoteDisk::sameComputer(filePath, m_sourcePath) ? RemoteDisk::nativeOf(m_sourcePath) : m_sourcePath;
 
     // Relative to the project file, so a project copied or moved together with
     // its images still finds them. relativeFilePath() returns an absolute path
     // across drives, which is no better than "path", so it is left out then.
     const QString projectDir = QFileInfo(filePath).absolutePath();
-    const QString relative = QDir(projectDir).relativeFilePath(m_sourcePath);
+    const bool together = RemoteDisk::computerOf(filePath) == RemoteDisk::computerOf(m_sourcePath);
+    const QString relative = together ? QDir(projectDir).relativeFilePath(m_sourcePath) : QString();
     if (!relative.isEmpty() && QDir::isRelativePath(relative))
         source["relativePath"] = relative;
 
@@ -766,7 +775,7 @@ bool Project::writeSnapshot(const ProjectSnapshot &snap, const QString &filePath
         if (oldVersion > 0 && oldVersion < kProjectFormatVersion) {
             const QString backup = filePath + QStringLiteral(".v%1.bak").arg(oldVersion);
             if (!QFileInfo::exists(backup))
-                QFile::copy(filePath, backup);
+                FileIO::copyFile(filePath, backup);
         }
     }
 
@@ -776,7 +785,7 @@ bool Project::writeSnapshot(const ProjectSnapshot &snap, const QString &filePath
     // to write and read, for a file people rarely open by hand.
     const QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Compact);
 
-    QSaveFile file(filePath);
+    SaveFile file(filePath);
     if (!file.open(QIODevice::WriteOnly)) {
         if (error)
             *error = "Could not write file: " + filePath;
@@ -797,6 +806,18 @@ bool Project::writeSnapshot(const ProjectSnapshot &snap, const QString &filePath
     }
 
     return true;
+}
+
+QString Project::sourceIn(const QString &filePath, bool *video)
+{
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly))
+        return QString();
+    const QJsonObject source = QJsonDocument::fromJson(file.readAll()).object()["source"].toObject();
+    *video = source["type"].toString() == QLatin1String("video");
+    const QString path = source["path"].toString();
+    const QString computer = RemoteDisk::computerOf(filePath);
+    return !computer.isEmpty() && !RemoteDisk::isRemote(path) ? RemoteDisk::pathFor(computer, path) : path;
 }
 
 bool Project::load(const QString &filePath, QString *error)
@@ -877,7 +898,7 @@ ProjectLoadResult Project::loadProject(const QString &filePath, const QString &s
     if (!opened)
         return result;
 
-    if (!samePath(sourcePath, result.recordedPath) && !result.recordedPath.isEmpty())
+    if (!samePath(sourcePath, result.recordedPath) && !samePath(RemoteDisk::nativeOf(sourcePath), result.recordedPath) && !result.recordedPath.isEmpty())
         result.warnings << QString("The %1 was found at %2 (the project recorded %3).")
                                .arg(result.sourceType, sourcePath, result.recordedPath);
 

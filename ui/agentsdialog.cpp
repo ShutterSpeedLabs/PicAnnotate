@@ -4,6 +4,7 @@
 #include "../mcp/mcphost.h"
 #include "recentpaths.h"
 #include "theme.h"
+#include "filechooser.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -232,7 +233,7 @@ void AgentsDialog::storeFolders()
 
 void AgentsDialog::addFolder()
 {
-    const QString picked = QFileDialog::getExistingDirectory(this, tr("Folder agents may use"),
+    const QString picked = FileChooser::getExistingDirectory(this, tr("Folder agents may use"),
                                                              RecentPaths::dir(RecentPaths::Images));
     if (picked.isEmpty())
         return;

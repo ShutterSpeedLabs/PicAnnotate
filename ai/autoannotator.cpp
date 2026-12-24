@@ -51,6 +51,15 @@ void DetectionWorker::detect(quint64 requestId, int frameIndex, const cv::Mat &i
     emit detected(requestId, frameIndex, detections, error);
 }
 
+void DetectionWorker::detectFile(quint64 requestId, int frameIndex, const QString &path, const DetectorOptions &options)
+{
+    QString error;
+    const QVector<Detection> detections = m_detector ? m_detector->detectFile(path, options, &error) : QVector<Detection>();
+    if (m_detector && !m_detector->warning().isEmpty())
+        emit warned(m_detector->warning());
+    emit detected(requestId, frameIndex, detections, error);
+}
+
 void DetectionWorker::release()
 {
     m_detector.reset();
@@ -267,6 +276,15 @@ void AutoAnnotator::sendFrames()
     constexpr int kWithWorker = 2;
     while (m_inFlight.size() < kWithWorker && m_sent < m_queue.size()) {
         const int frameIndex = m_queue.at(m_sent);
+        // An image beside the model need not come here first. SAM's outlines need it here.
+        if (const QString path = m_project->isVideoSource() ? QString() : m_project->framePath(frameIndex);
+            !m_outlines && m_options.examples.isEmpty() && !path.isEmpty() && RemoteModel::isBeside(path)) {
+            ++m_sent;
+            m_inFlight.append(m_nextRequestId++);
+            QMetaObject::invokeMethod(m_worker, "detectFile", Qt::QueuedConnection, Q_ARG(quint64, m_inFlight.last()), Q_ARG(int, frameIndex), Q_ARG(QString, path),
+                                      Q_ARG(DetectorOptions, m_options));
+            continue;
+        }
         const QImage frame = m_project->frameAt(frameIndex);
         ++m_sent;
         if (frame.isNull()) {
@@ -291,7 +309,7 @@ void AutoAnnotator::sendFrames()
         stop(QString());
         return;
     }
-    if (m_sent < m_queue.size())
+    if (m_sent < m_queue.size() && (m_outlines || !RemoteModel::isBeside(m_project->framePath(m_queue.at(m_sent)))))
         m_project->frameCache().prefetch(m_queue.mid(m_sent, 2));
 }
 

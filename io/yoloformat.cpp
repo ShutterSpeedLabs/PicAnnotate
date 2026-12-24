@@ -15,9 +15,9 @@
 #include <QImageReader>
 
 #include "../core/fileio.h"
+#include "../remote/remotedisk.h"
 #include <QMap>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QSet>
 #include <QTextStream>
 
@@ -856,7 +856,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
             labelsRelative + QLatin1Char('/') + QFileInfo(fileName).completeBaseName()
             + QStringLiteral(".txt"));
 
-        QSaveFile labelFile(labelPath);
+        SaveFile labelFile(labelPath);
         if (!labelFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
             report.fail(QStringLiteral("Could not write ") + labelPath);
             return report;
@@ -953,7 +953,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
     }
 
     const QString yamlPath = outputRoot.absoluteFilePath(QStringLiteral("data.yaml"));
-    QSaveFile yamlFile(yamlPath);
+    SaveFile yamlFile(yamlPath);
     if (!yamlFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
         report.fail(QStringLiteral("Could not write ") + yamlPath);
         return report;

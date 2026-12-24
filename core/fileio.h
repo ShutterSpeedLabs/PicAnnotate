@@ -27,7 +27,15 @@ QSize imageSize(const QString &path);
 // A narrow path OpenCV can open. ASCII paths are returned as they are; other
 // paths are given as their 8.3 short form on Windows when the volume has one,
 // otherwise as UTF-8 (which OpenCV's FFmpeg backend understands).
+// One on another computer is fetched for it.
 std::string narrowPath(const QString &path);
+
+// The file as one of this computer, for what cannot read any other: players, other programs.
+// One of another computer is fetched; empty when that does not work.
+QString localPath(const QString &path);
+
+// QFile::copy() for every path, also from one computer to another. Nothing is written over.
+bool copyFile(const QString &from, const QString &to);
 
 } // namespace FileIO
 

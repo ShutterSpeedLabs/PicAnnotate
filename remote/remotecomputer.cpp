@@ -1,5 +1,7 @@
 #include "remotecomputer.h"
 
+#include "remotedisk.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -47,6 +49,7 @@ QVector<RemoteComputer> RemoteComputers::all()
         one.program = settings.value(QStringLiteral("program")).toString();
         one.version = settings.value(QStringLiteral("version")).toString();
         one.card = settings.value(QStringLiteral("card")).toString();
+        one.formerNames = settings.value(QStringLiteral("formerNames")).toStringList();
         for (const QString &port : settings.value(QStringLiteral("ports")).toStringList())
             one.ports << port.toInt();
         settings.endGroup();
@@ -69,9 +72,14 @@ void RemoteComputers::save(const RemoteComputer &computer)
 {
     if (!computer.isValid())
         return;
+    QStringList former = computer.formerNames;
+    if (const RemoteComputer before = byId(computer.id); before.isValid() && RemoteDisk::prefixOf(before) != RemoteDisk::prefixOf(computer))
+        former << RemoteDisk::prefixOf(before);
+    former.removeDuplicates();
     QSettings settings;
     settings.beginGroup(kGroup);
     settings.beginGroup(computer.id);
+    settings.setValue(QStringLiteral("formerNames"), former);
     settings.setValue(QStringLiteral("name"), computer.name);
     settings.setValue(QStringLiteral("host"), computer.host);
     settings.setValue(QStringLiteral("user"), computer.user);
@@ -86,6 +94,8 @@ void RemoteComputers::save(const RemoteComputer &computer)
     for (int port : computer.ports)
         ports << QString::number(port);
     settings.setValue(QStringLiteral("ports"), ports);
+    settings.sync();
+    RemoteDisk::forgetComputers();
 }
 
 RemoteComputer RemoteComputers::add(const RemoteComputer &computer)
@@ -108,6 +118,8 @@ void RemoteComputers::remove(const QString &id)
     QSettings settings;
     settings.beginGroup(kGroup);
     settings.remove(id);
+    settings.sync();
+    RemoteDisk::forgetComputers();
 }
 
 QString RemoteComputers::problem(const RemoteComputer &computer)

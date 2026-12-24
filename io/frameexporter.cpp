@@ -1,6 +1,8 @@
 #include "frameexporter.h"
 #include "datasetformat.h"
 
+#include "../core/fileio.h"
+#include "../remote/remotedisk.h"
 #include "../core/project.h"
 
 #include <QFile>
@@ -30,9 +32,10 @@ bool writeFrameImage(const Project &project, int index, const QString &destPath,
             return true;
         if (QFile::exists(destPath))
             QFile::remove(destPath);
-        if (project.imagesAreTemporary() && QFile::rename(sourceFile, destPath))
+        const bool together = RemoteDisk::computerOf(sourceFile) == RemoteDisk::computerOf(destPath);
+        if (project.imagesAreTemporary() && together && QFile::rename(sourceFile, destPath))
             return true;
-        if (QFile::copy(sourceFile, destPath))
+        if (FileIO::copyFile(sourceFile, destPath))
             return true;
         if (error)
             *error = QStringLiteral("Could not copy %1").arg(sourceFile);

@@ -1,4 +1,5 @@
 #include "soundsamples.h"
+#include "../core/fileio.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -295,7 +296,7 @@ void SoundLoader::load(const QString &path)
     format.setChannelCount(1);
     format.setSampleFormat(QAudioFormat::Int16);
     decoder->setAudioFormat(format);
-    decoder->setSource(QUrl::fromLocalFile(path));
+    decoder->setSource(QUrl::fromLocalFile(FileIO::localPath(path)));
     connect(decoder, &QAudioDecoder::bufferReady, this, [this, decoder] {
         while (decoder->bufferAvailable()) {
             const QAudioBuffer buffer = decoder->read();

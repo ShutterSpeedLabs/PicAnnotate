@@ -9,6 +9,7 @@
 #include "picannotate.h"
 #include "remote/helper.h"
 #include "remote/relay.h"
+#include "remote/remotedisk.h"
 #include "remote/wire.h"
 #include "remote/workplace.h"
 #include "ui/branding.h"
@@ -235,6 +236,8 @@ int main(int argc, char *argv[])
     // Every window and dialog, and the taskbar button, take this icon.
     QApplication::setWindowIcon(Branding::appIcon());
 
+    // Paths such as "workstation:/home/anna/images" work from here on.
+    RemoteDisk::install();
     // Only the program itself can try a card; a test would start its tests again.
     GpuTrials::instance().setCommand(QCoreApplication::applicationFilePath(), {}, 120000);
 

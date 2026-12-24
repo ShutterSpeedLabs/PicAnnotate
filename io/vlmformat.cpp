@@ -5,6 +5,7 @@
 #include "vlmsyntax.h"
 
 #include "../core/project.h"
+#include "../remote/remotedisk.h"
 
 #include <QDir>
 #include <QDirIterator>
@@ -13,7 +14,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 #include <QSet>
 
 namespace {
@@ -59,7 +59,7 @@ bool writeTrainingFiles(VlmFormat::Model model, const QString &outputDir, QStrin
     for (const QString &source : std::as_const(sources)) {
         const QString target = QDir(outputDir).filePath(QFileInfo(source).fileName());
         QFile in(source);
-        QSaveFile out(target);
+        SaveFile out(target);
         if (!in.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly)
             || out.write(in.readAll()) < 0 || !out.commit()) {
             if (error)
@@ -118,7 +118,7 @@ QJsonObject about(const Project &project, const VlmDataset &dataset, VlmModel mo
 
 bool writeWhole(const QString &path, const QByteArray &content, IoReport *report)
 {
-    QSaveFile file(path);
+    SaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(content) < 0 || !file.commit()) {
         report->fail(QStringLiteral("Could not write %1").arg(path));
         return false;

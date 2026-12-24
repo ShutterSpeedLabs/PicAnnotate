@@ -37,7 +37,8 @@ keyframes; and let models propose annotations for you to accept or correct.
 - **Your own detector:** [train RF-DETR](docs/TRAIN_DETECTOR.md) on boxes, outlines, turned boxes or
   keypoints from the window, and use it at once.
 - **A stronger computer for the heavy work:** the window stays on your laptop, while AI models,
-  trainings and Ollama run on another computer of yours, through SSH ([how](docs/REMOTE.md)).
+  trainings and Ollama run on another computer of yours, through SSH. Images, datasets and projects
+  can lie there too ([how](docs/REMOTE.md)).
 - **Versions and history:** keep the labels under a name, compare, go back; and every change of each
   image.
 - **AI agents:** a built-in Model Context Protocol server lets Claude and other

@@ -237,6 +237,9 @@ public:
     bool imagesAreTemporary() const { return m_imagesAreTemporary; }
 
     QString sourcePath() const { return m_sourcePath; }
+    // What a project file is about, without opening it: another computer may have to be
+    // reached for it first.
+    static QString sourceIn(const QString &filePath, bool *video);
     QString sourceDirectory() const;
 
     // Writes the project. The source is recorded both absolutely and relative

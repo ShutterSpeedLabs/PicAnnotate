@@ -8,6 +8,7 @@
 
 #include "../core/fileio.h"
 #include "../core/project.h"
+#include "../remote/remotedisk.h"
 
 #include <QDir>
 #include <QFile>
@@ -16,7 +17,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
-#include <QSaveFile>
 #include <QSet>
 
 #include <opencv2/imgproc.hpp>
@@ -544,7 +544,7 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
         // truncated annotation file that looks complete.
         const QByteArray json = QJsonDocument(root).toJson();
 
-        QSaveFile file(path);
+        SaveFile file(path);
         if (!file.open(QIODevice::WriteOnly)) {
             report.fail(QStringLiteral("Could not write ") + path);
             return false;

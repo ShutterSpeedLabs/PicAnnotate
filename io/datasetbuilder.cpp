@@ -3,12 +3,12 @@
 #include "../core/fileio.h"
 #include "../core/imagefoldersource.h"
 #include "../trackers/cvimageconvert.h"
+#include "../remote/remotedisk.h"
 
 #include <QDir>
 #include <QFileInfo>
 #include <QImage>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QSet>
 
 #include <opencv2/imgcodecs.hpp>
@@ -379,7 +379,7 @@ void DatasetBuilder::run(const BuildOptions &options)
                 written = false;
             }
             if (written) {
-                QSaveFile out(outputPath);
+                SaveFile out(outputPath);
                 written = out.open(QIODevice::WriteOnly)
                           && out.write(reinterpret_cast<const char *>(encoded.data()),
                                        static_cast<qint64>(encoded.size()))

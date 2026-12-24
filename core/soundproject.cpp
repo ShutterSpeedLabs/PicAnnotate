@@ -1,4 +1,5 @@
 #include "soundproject.h"
+#include "../remote/remotedisk.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -7,7 +8,6 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
-#include <QSaveFile>
 #include <QUuid>
 
 #include <algorithm>
@@ -205,7 +205,7 @@ bool SoundProject::save(const QString &path, QString *error) const
     }
     const QJsonObject root{{"picannotate_sound", kFormat}, {"folder", m_folder}, {"folder_from_here", home.relativeFilePath(m_folder)}, {"one_file", m_oneFile}, {"classes", m_classes.toJson()},
                            {"classes_of_recordings", QJsonArray::fromStringList(m_fileClasses)}, {"lanes", QJsonArray::fromStringList(m_lanes)}, {"files", files}};
-    QSaveFile file(path);
+    SaveFile file(path);
     const QByteArray text = QJsonDocument(root).toJson();
     if (file.open(QIODevice::WriteOnly) && file.write(text) == text.size() && file.commit())
         return true;

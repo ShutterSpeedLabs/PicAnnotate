@@ -1,5 +1,8 @@
 #include "qualitycheck.h"
 
+#include "../remote/remotedisk.h"
+#include "../remote/remotework.h"
+
 #include "parallelfor.h"
 
 #include "../core/project.h"
@@ -19,6 +22,7 @@
 #include <QtEndian>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -226,8 +230,47 @@ Measures measureImage(const QImage &image)
     return m;
 }
 
+QDataStream &operator<<(QDataStream &stream, const Measures &m)
+{
+    stream << m.readable << m.cutOff << m.size << m.blur << m.dark << m.middle << m.bright << m.range << m.burnt << m.colour << m.content
+           << m.like.gradient << m.like.mean << m.like.flat << m.like.valid;
+    stream.writeRawData(reinterpret_cast<const char *>(m.like.tones.data()), int(m.like.tones.size()));
+    return stream;
+}
+
+QDataStream &operator>>(QDataStream &stream, Measures &m)
+{
+    stream >> m.readable >> m.cutOff >> m.size >> m.blur >> m.dark >> m.middle >> m.bright >> m.range >> m.burnt >> m.colour >> m.content
+        >> m.like.gradient >> m.like.mean >> m.like.flat >> m.like.valid;
+    if (stream.readRawData(reinterpret_cast<char *>(m.like.tones.data()), int(m.like.tones.size())) != int(m.like.tones.size()))
+        stream.setStatus(QDataStream::ReadPastEnd);
+    return stream;
+}
+
+QByteArray packed(const Measures &measures)
+{
+    QByteArray bytes;
+    QDataStream stream(&bytes, QIODevice::WriteOnly);
+    stream.setVersion(QDataStream::Qt_6_0);
+    stream.setFloatingPointPrecision(QDataStream::SinglePrecision);
+    stream << measures;
+    return bytes;
+}
+
+Measures unpacked(const QByteArray &bytes)
+{
+    QDataStream stream(bytes);
+    stream.setVersion(QDataStream::Qt_6_0);
+    stream.setFloatingPointPrecision(QDataStream::SinglePrecision);
+    Measures measures;
+    stream >> measures;
+    return stream.status() == QDataStream::Ok ? measures : Measures();
+}
+
 Measures measureFile(const QString &path)
 {
+    if (RemoteDisk::isRemote(path))
+        return RemoteWork::measure(path);
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return {};
@@ -414,9 +457,16 @@ private:
             for (int frame : std::as_const(missing))
                 paths.append(m_project.framePath(frame));
             std::vector<char> done(static_cast<size_t>(total), 0);
+            // Once the computer with the images is away for good, the others need not wait for it.
+            std::atomic_bool away{false};
             const bool all = parallelFor(total, [&](int i) {
+                if (away)
+                    return;
                 measured[size_t(i)] = measureFile(paths.at(i));
-                done[size_t(i)] = 1;
+                if (measured[size_t(i)].unanswered)
+                    away = true;
+                else
+                    done[size_t(i)] = 1;
             }, m_options.progress);
             // What was read before a stop is kept too.
             for (int i = 0; i < total; ++i) {
@@ -426,6 +476,12 @@ private:
             if (!all)
                 return false;
         }
+        // Nothing is said about images that nobody has looked at, but that they are missing.
+        const qsizetype wanted = m_frames.size();
+        m_frames.removeIf([this](int frame) { return !m_result.measures.contains(frame); });
+        if (const qsizetype left = wanted - m_frames.size(); left > 0)
+            add("not_looked_at", Level::Note, counted(left, "1 image was not looked at", "%1 images were not looked at"),
+                tr("The connection to the computer that they lie on was lost. Check again when it is back; what was measured already is kept."), {});
         m_result.images = int(m_frames.size());
         // What is left out already needs no finding.
         m_frames.removeIf([this](int frame) { return m_project.annotationsAt(frame).isLeftOut(); });
@@ -998,9 +1054,7 @@ bool Cache::save(const Project &project, const QHash<int, Measures> &measures)
     for (auto it = measures.constBegin(); it != measures.constEnd(); ++it) {
         const Measures &m = it.value();
         stream << (project.isVideoSource() ? QString::number(it.key()) : project.frameLabel(it.key())) << stampOf(project, it.key())
-               << m.readable << m.cutOff << m.size << m.blur << m.dark << m.middle << m.bright << m.range << m.burnt << m.colour << m.content
-               << m.like.gradient << m.like.mean << m.like.flat << m.like.valid;
-        stream.writeRawData(reinterpret_cast<const char *>(m.like.tones.data()), int(m.like.tones.size()));
+               << m;
     }
     return stream.status() == QDataStream::Ok && out.commit();
 }
@@ -1027,9 +1081,8 @@ QHash<int, Measures> Cache::load(const Project &project)
     for (int i = 0; i < count && stream.status() == QDataStream::Ok; ++i) {
         QString name, stamp;
         Measures m;
-        stream >> name >> stamp >> m.readable >> m.cutOff >> m.size >> m.blur >> m.dark >> m.middle >> m.bright >> m.range >> m.burnt >> m.colour
-            >> m.content >> m.like.gradient >> m.like.mean >> m.like.flat >> m.like.valid;
-        if (stream.readRawData(reinterpret_cast<char *>(m.like.tones.data()), int(m.like.tones.size())) != int(m.like.tones.size()))
+        stream >> name >> stamp >> m;
+        if (stream.status() != QDataStream::Ok)
             break;
         const int frame = project.isVideoSource() ? name.toInt() : frameOf.value(name, -1);
         if (frame >= 0 && frame < project.frameCount() && stampOf(project, frame) == stamp)

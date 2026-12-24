@@ -234,6 +234,9 @@ The window stays on one computer, and a stronger one of the user's own does the 
 3. **Trainings there (done):** they go on without the window; the finished model comes back.
 4. **Servers there (done):** Ollama, llama.cpp, LM Studio, speech and image servers.
 
-**Planned, not built:** images, datasets and videos that lie on the other computer; quality checks and exports there; a connection without SSH.
+5. **Folders there (done):** opening and saving on every computer in the same windows, copying, renaming and deleting; projects are kept on both computers.
+6. **Checks and exports there (done):** the quality check measures images where they are, and exports copy and change them there.
+
+**Planned, not built:** a connection without SSH. Qt's encryption was tried for it and works.
 
 **Not tried yet:** a real graphics card on the other computer, and a slow or wireless network. The tests use two programs on one computer, and on GitHub a computer that connects to itself through a real SSH server, on Linux, Windows and Mac.

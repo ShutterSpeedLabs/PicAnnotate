@@ -13,6 +13,8 @@
 #include "../core/project.h"
 #include "../core/tsne.h"
 #include "../io/qualityreport.h"
+#include "filechooser.h"
+#include "../core/fileio.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -751,7 +753,7 @@ QWidget *ExplorerWindow::buildStatistics()
     layout->addLayout(row);
     layout->addWidget(scroll, 1);
     connect(save, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getSaveFileName(this, tr("Save Statistics"),
+        const QString path = FileChooser::getSaveFileName(this, tr("Save Statistics"),
                                                           QDir(RecentPaths::dir(RecentPaths::Reports)).filePath(QStringLiteral("statistics.csv")),
                                                           tr("Table (*.csv)"));
         if (path.isEmpty())
@@ -961,7 +963,7 @@ void ExplorerWindow::saveReport()
 {
     if (!m_quality)
         return;
-    const QString path = QFileDialog::getSaveFileName(this, tr("Save a Report"),
+    const QString path = FileChooser::getSaveFileName(this, tr("Save a Report"),
                                                       QDir(RecentPaths::dir(RecentPaths::Reports)).filePath(QStringLiteral("quality.html")),
                                                       tr("Web page (*.html);;Table (*.csv)"));
     if (path.isEmpty())
@@ -983,7 +985,7 @@ void ExplorerWindow::saveReport()
     file.close();
     RecentPaths::remember(RecentPaths::Reports, path);
     if (!table)
-        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+        QDesktopServices::openUrl(QUrl::fromLocalFile(FileIO::localPath(path)));
 }
 
 void ExplorerWindow::connectFindings(FindingsView *view, bool ofModels)

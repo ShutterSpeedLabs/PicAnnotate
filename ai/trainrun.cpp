@@ -1,5 +1,6 @@
 #include "trainrun.h"
 
+#include "../core/activity.h"
 #include "../remote/remotetraining.h"
 #include "../remote/workplace.h"
 
@@ -84,7 +85,11 @@ TrainRun::TrainRun(QObject *parent)
     connect(m_timer, &QTimer::timeout, this, &TrainRun::look);
 }
 
-TrainRun::~TrainRun() = default;
+TrainRun::~TrainRun()
+{
+    if (!m_output.isEmpty())
+        Activity::say(QStringLiteral("training ") + m_output, QString());
+}
 
 QString TrainRun::computerOf(const QString &python)
 {
@@ -275,6 +280,16 @@ void TrainRun::look()
             m_error = m_there && !m_there->problem().isEmpty() ? m_there->problem() : explain(errors);
         setState(m_asked ? State::Stopped : State::Failed);
     }
+    // Two windows may show the same training; it is one all the same.
+    QString doing;
+    if (isActive()) {
+        doing = m_state == State::Scoring    ? tr("training: measuring the model")
+                : m_progress.steps > 0       ? tr("training, step %1 of %2").arg(m_progress.step).arg(m_progress.steps)
+                                             : tr("training: getting ready");
+        if (m_there && RemoteTraining::recordIn(m_output)[QStringLiteral("computer")].toString() != WorkPlace::computerId())
+            doing += tr(" on %1").arg(place());
+    }
+    Activity::say(QStringLiteral("training ") + m_output, doing);
     emit changed();
 }
 

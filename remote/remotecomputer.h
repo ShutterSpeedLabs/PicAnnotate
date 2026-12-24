@@ -27,6 +27,9 @@ struct RemoteComputer
     // Servers there that may be reached from here, besides the usual ones.
     QList<int> ports;
 
+    // What it was called before: projects may know its folders by that (see RemoteDisk).
+    QStringList formerNames;
+
     bool isValid() const { return !id.isEmpty() && !host.isEmpty(); }
     bool isSetUp() const { return !program.isEmpty(); }
     // "anna@workstation"

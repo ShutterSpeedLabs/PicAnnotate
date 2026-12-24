@@ -27,6 +27,7 @@
 #include "mainwindowactions.h"
 #include "ai/bundledmodels.h"
 #include "mcp/mcphost.h"
+#include "remote/remotedisk.h"
 #include "ui/aboutdialog.h"
 #include "ui/agentsdialog.h"
 #include "ui/actionregistry.h"
@@ -74,6 +75,7 @@
 #include "ui/trackpanel.h"
 #include "ui/trainingwordsdialog.h"
 #include "ui/welcomeoverlay.h"
+#include "ui/filechooser.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -745,6 +747,8 @@ PicAnnotate::PicAnnotate(QWidget *parent)
 
     autoSavePool = new QThreadPool(this);
     autoSavePool->setMaxThreadCount(1);
+    copyPool = new QThreadPool(this);
+    copyPool->setMaxThreadCount(1);
     autoSaveTimer->setSingleShot(false);
     connect(autoSaveTimer, &QTimer::timeout, this, &PicAnnotate::onAutoSaveTimeout);
 
@@ -824,6 +828,8 @@ PicAnnotate::~PicAnnotate()
     // An autosave still writing must finish before the window goes away.
     if (autoSavePool)
         autoSavePool->waitForDone();
+    if (copyPool)
+        copyPool->waitForDone();
     delete ui;
 }
 
@@ -997,6 +1003,13 @@ void PicAnnotate::closeEvent(QCloseEvent *event)
         return;
     }
 
+    // The copy of what was saved just now, while there is still a connection.
+    if (copyPool->activeThreadCount() > 0) {
+        statusBar()->showMessage(tr("Saving the project's copy ..."));
+        statusBar()->repaint();
+        copyPool->waitForDone(15000);
+    }
+
     saveLayout();
     QMainWindow::closeEvent(event);
 }
@@ -1059,15 +1072,16 @@ bool PicAnnotate::saveProjectTo(const QString &filePath)
     removeAutoSave();
 
     updateWindowModifiedState();
+    keepSecondCopy(filePath);
     return true;
 }
 
 bool PicAnnotate::promptForPathAndSave()
 {
-    const QString startPath = currentProjectPath.isEmpty()
-                                  ? RecentPaths::dir(RecentPaths::Projects)
-                                  : currentProjectPath;
-    const QString filePath = QFileDialog::getSaveFileName(
+    const QString startPath = !currentProjectPath.isEmpty()                 ? currentProjectPath
+                              : RemoteDisk::isRemote(project.sourcePath()) ? ownProjectPath()
+                                                                            : RecentPaths::dir(RecentPaths::Projects);
+    const QString filePath = FileChooser::getSaveFileName(
         this, "Save Project", startPath, "PicAnnotate Project (*.json)");
     if (filePath.isEmpty())
         return false;
@@ -1158,8 +1172,9 @@ QString PicAnnotate::autoSavePath() const
         return QString();
 
     // Beside the project file once there is one: a recovery copy is easiest to
-    // reason about when it sits next to what it is recovering.
-    if (!currentProjectPath.isEmpty())
+    // reason about when it sits next to what it is recovering. Not on another computer:
+    // it is for the moment when something breaks, and that may be the connection.
+    if (!currentProjectPath.isEmpty() && !RemoteDisk::isRemote(currentProjectPath))
         return currentProjectPath + QStringLiteral(".autosave.json");
 
     // Otherwise keyed by the source path, which is the only stable identity an
@@ -1168,7 +1183,7 @@ QString PicAnnotate::autoSavePath() const
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
                         + QStringLiteral("/autosave");
     const QString key = QString::fromLatin1(
-        QCryptographicHash::hash(project.sourcePath().toUtf8(), QCryptographicHash::Sha1).toHex());
+        QCryptographicHash::hash((RemoteDisk::isRemote(currentProjectPath) ? currentProjectPath : project.sourcePath()).toUtf8(), QCryptographicHash::Sha1).toHex());
     return dir + QLatin1Char('/') + key + QStringLiteral(".json");
 }
 
@@ -1235,7 +1250,9 @@ void PicAnnotate::offerRecoveryAfterOpen()
 
     // Only worth offering if it is newer than the file just opened; an older
     // recovery copy has already been superseded by an explicit save.
-    if (!currentProjectPath.isEmpty()) {
+    // The clock of another computer says nothing about that; every save removes the recovery
+    // copy, so one that is there is asked about.
+    if (!currentProjectPath.isEmpty() && !RemoteDisk::isRemote(currentProjectPath)) {
         const QFileInfo opened(currentProjectPath);
         if (opened.exists() && recovery.lastModified() <= opened.lastModified()) {
             QFile::remove(path);
@@ -2153,6 +2170,12 @@ void PicAnnotate::showIoReport(const QString &title, const IoReport &report)
 
 bool PicAnnotate::openProjectFile(const QString &filePath)
 {
+    if (!FileChooser::connectTo(this, filePath))
+        return false;
+    bool video = false;
+    const QString about = Project::sourceIn(filePath, &video);
+    if (!(video ? FileChooser::bringHere(this, about) : FileChooser::connectTo(this, about)))
+        return false;
     ProjectLoadResult result = project.loadProject(filePath);
 
     bool relinked = false;
@@ -2167,14 +2190,14 @@ bool PicAnnotate::openProjectFile(const QString &filePath)
         const QString start = QFileInfo(filePath).absolutePath();
         QString located;
         if (result.sourceType == "folder") {
-            located = QFileDialog::getExistingDirectory(this, "Locate Image Folder", start,
+            located = FileChooser::getExistingDirectory(this, "Locate Image Folder", start,
                                                         QFileDialog::ShowDirsOnly);
         } else if (result.sourceType == "video") {
-            located = QFileDialog::getOpenFileName(
+            located = FileChooser::getOpenFileName(
                 this, "Locate Video", start,
                 "Video Files (*.mp4 *.avi *.mov *.mkv);;All Files (*)");
         } else {
-            located = QFileDialog::getOpenFileName(
+            located = FileChooser::getOpenFileName(
                 this, "Locate Image", start,
                 "Images (*.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp);;All Files (*)");
         }
@@ -2225,7 +2248,7 @@ void PicAnnotate::on_actionOpen_Project_triggered()
     if (!confirmDiscardChanges())
         return;
 
-    const QString filePath = QFileDialog::getOpenFileName(
+    const QString filePath = FileChooser::getOpenFileName(
         this, "Open Project", RecentPaths::dir(RecentPaths::Projects),
         "PicAnnotate Project (*.json)");
     if (filePath.isEmpty())
@@ -2240,7 +2263,7 @@ void PicAnnotate::on_actionOpen_Folder_triggered()
     if (!confirmDiscardChanges())
         return;
 
-    const QString folderPath = QFileDialog::getExistingDirectory(
+    const QString folderPath = FileChooser::getExistingDirectory(
         this, "Select Folder", RecentPaths::dir(RecentPaths::Images), QFileDialog::ShowDirsOnly);
 
     if (folderPath.isEmpty()) {
@@ -2278,6 +2301,8 @@ DatasetDetector::Result PicAnnotate::detectWithProgress(QWidget *parent, const Q
 
 bool PicAnnotate::openPlainFolder(const QString &folder)
 {
+    if (!FileChooser::connectTo(this, folder))
+        return false;
     QString error;
     if (!project.openFolder(folder, &error)) {
         QMessageBox::warning(this, tr("Open Folder"), error);
@@ -2291,13 +2316,15 @@ bool PicAnnotate::openPlainFolder(const QString &folder)
 
 void PicAnnotate::openFolderPath(const QString &folder)
 {
+    if (!FileChooser::connectTo(this, folder))
+        return;
     const DatasetDetector::Result found = detectWithProgress(this, folder);
     if (!found.scan)
         return;   // cancelled
     if (found.sources.isEmpty()) {
         QMessageBox::warning(this, tr("Open Folder"),
                              tr("There are no images in %1 or the folders below it.")
-                                 .arg(QDir::toNativeSeparators(folder)));
+                                 .arg(RemoteDisk::shown(folder)));
         return;
     }
     // A plain folder of images opens as it always has.
@@ -2354,7 +2381,7 @@ void PicAnnotate::on_actionOpen_Image_triggered()
     if (!confirmDiscardChanges())
         return;
 
-    const QString fileName = QFileDialog::getOpenFileName(this, "Select a File",
+    const QString fileName = FileChooser::getOpenFileName(this, "Select a File",
                                                           RecentPaths::dir(RecentPaths::Images));
     if (fileName.isEmpty()) {
         qDebug() << "No file selected";
@@ -2378,7 +2405,7 @@ void PicAnnotate::on_actionOpen_Video_triggered()
     if (!confirmDiscardChanges())
         return;
 
-    const QString fileName = QFileDialog::getOpenFileName(
+    const QString fileName = FileChooser::getOpenFileName(
         this, "Select a Video", RecentPaths::dir(RecentPaths::Videos),
         "Video Files (*.mp4 *.avi *.mov *.mkv)");
     if (fileName.isEmpty()) {
@@ -2388,6 +2415,9 @@ void PicAnnotate::on_actionOpen_Video_triggered()
     RecentPaths::remember(RecentPaths::Videos, fileName);
 
     QString error;
+    // OpenCV reads files of this computer only.
+    if (!FileChooser::bringHere(this, fileName))
+        return;
     if (!project.openVideo(fileName, &error)) {
         QMessageBox::critical(this, "Open Video", error);
         return;
@@ -2403,7 +2433,7 @@ void PicAnnotate::on_actionOpen_Annotation_triggered()
     if (!confirmDiscardChanges())
         return;
 
-    const QString annotationPath = QFileDialog::getOpenFileName(
+    const QString annotationPath = FileChooser::getOpenFileName(
         this, "Select Annotation JSON", RecentPaths::dir(RecentPaths::Annotations),
         "Annotation Files (*.json)");
     if (annotationPath.isEmpty()) {
@@ -2414,7 +2444,7 @@ void PicAnnotate::on_actionOpen_Annotation_triggered()
 
     // The matching video usually sits beside its annotations, so offer that
     // folder first and only fall back to wherever videos were last picked.
-    const QString videoPath = QFileDialog::getOpenFileName(
+    const QString videoPath = FileChooser::getOpenFileName(
         this, "Select Matching Video", QFileInfo(annotationPath).absolutePath(),
         "Video Files (*.mp4 *.avi *.mov *.mkv)");
     if (videoPath.isEmpty()) {
@@ -2481,7 +2511,7 @@ void PicAnnotate::importDetected(const ImportOptions &options)
     if (!found.hasLabels()) {
         QMessageBox::information(this, tr("Import Dataset"),
                                  tr("No labels of a type PicAnnotate can read were found in %1.")
-                                     .arg(QDir::toNativeSeparators(options.path)));
+                                     .arg(RemoteDisk::shown(options.path)));
         return;
     }
     int first = 0;

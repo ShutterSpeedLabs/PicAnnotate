@@ -7,6 +7,7 @@
 #include "../core/project.h"
 #include "../trackers/cvimageconvert.h"
 
+#include "../core/fileio.h"
 #include "../remote/codec.h"
 #include "../remote/remotemodel.h"
 #include "../remote/workplace.h"
@@ -95,6 +96,14 @@ void ImageClassifier::unload()
     m_session.unload();
 }
 
+QVector<float> ImageClassifier::classifyFile(const QString &path, QString *error)
+{
+    if (!m_there)
+        return classify(qImageToBgrMat(FileIO::readImage(path)), error);
+    const auto answer = m_there->askFile(QStringLiteral("classify"), {}, path, false, error);
+    return answer && !answer->parts.isEmpty() ? RemoteCodec::toFloats(answer->parts.first()) : QVector<float>();
+}
+
 QVector<float> ImageClassifier::classify(const cv::Mat &bgrImage, QString *error)
 {
     if (bgrImage.empty()) {
@@ -137,6 +146,13 @@ void ImageClassWorker::classify(quint64 id, int frame, const cv::Mat &image)
 {
     QString error;
     const QVector<float> shares = m_classifier.classify(image, &error);
+    emit classified(id, frame, shares, error);
+}
+
+void ImageClassWorker::classifyFile(quint64 id, int frame, const QString &path)
+{
+    QString error;
+    const QVector<float> shares = m_classifier.classifyFile(path, &error);
     emit classified(id, frame, shares, error);
 }
 
@@ -223,6 +239,10 @@ void ImageClassRun::next()
 {
     while (m_running && !m_cancelled && m_done < m_frames.size()) {
         const int frame = m_frames.at(m_done);
+        if (const QString path = m_project->isVideoSource() ? QString() : m_project->framePath(frame); !path.isEmpty() && RemoteModel::isBeside(path)) {
+            QMetaObject::invokeMethod(m_worker, "classifyFile", Qt::QueuedConnection, Q_ARG(quint64, ++m_id), Q_ARG(int, frame), Q_ARG(QString, path));
+            return;
+        }
         const QImage image = m_project->frameAt(frame);
         if (image.isNull()) {
             ++m_done;   // an image that cannot be read stops nothing

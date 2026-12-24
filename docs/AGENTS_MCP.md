@@ -66,7 +66,7 @@ let PicAnnotate through its firewall.
 | Video | `list_tracks`, `find_tracks`, `follow_objects`, `track_object`, `edit_track` |
 | Clips and chats | `list_chats_and_events`, `set_chat`, `set_events`, `remove_chats_and_events` |
 | Texts by a local AI model | `list_ai_models`, `write_drafts`, `discard_drafts` |
-| Models | `run_detection`, `get_predictions`, `resolve_predictions`, `segment_object`, `boxes_to_outlines`, `classify_shapes`, `classify_images`, `find_alike`, `find_label_mistakes`, `find_similar_images`, `score_model`, `list_model_runs`, `least_sure_images`, `compare_labels`, `list_models`, `manage_model`, `computers`, `training_status`, `compare_model_answers` |
+| Models | `run_detection`, `get_predictions`, `resolve_predictions`, `segment_object`, `boxes_to_outlines`, `classify_shapes`, `classify_images`, `find_alike`, `find_label_mistakes`, `find_similar_images`, `score_model`, `list_model_runs`, `least_sure_images`, `compare_labels`, `list_models`, `manage_model`, `computers`, `browse_folder`, `training_status`, `compare_model_answers` |
 | Screens and sound | `labelling_screens`, `better_answers`, `recordings` |
 | Window and settings | `control_window`, `see_window`, `get_settings`, `change_settings`, `list_commands`, `run_command`, `set_shortcut` |
 | Long work | `job_status`, `cancel_job` |

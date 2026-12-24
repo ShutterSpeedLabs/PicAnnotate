@@ -21,12 +21,16 @@
 #include "../ui/textpanel.h"
 #include "../ai/clipcontroller.h"
 #include "ui_picannotate.h"
+#include "../remote/remotedisk.h"
 
+#include <QEventLoop>
 #include <QDir>
 #include <QFileInfo>
 #include <QThread>
 #include <QTimer>
 #include <QUndoStack>
+
+#include <memory>
 
 using namespace McpSchema;
 
@@ -289,7 +293,18 @@ void McpTools::addProjectTools()
                                      "now.").arg(result.recordedPath);
                 projectPath = path;
             } else if (kVideo.contains(suffix)) {
-                ok = w->project.openVideo(path, &error);
+                // From another computer it is fetched first, while the window stays alive. Nothing
+                // is asked in a window: nobody may be there to answer.
+                bool here = true;
+                if (RemoteDisk::isRemote(path)) {
+                    QEventLoop loop;
+                    const std::unique_ptr<QThread> thread(QThread::create([&] { here = !RemoteDisk::fetch(path, &error).isEmpty(); }));
+                    QObject::connect(thread.get(), &QThread::finished, &loop, &QEventLoop::quit, Qt::QueuedConnection);
+                    thread->start();
+                    loop.exec(QEventLoop::ExcludeUserInputEvents);
+                    thread->wait();
+                }
+                ok = here && w->project.openVideo(path, &error);
             } else {
                 ok = w->project.openImage(path, &error);
             }

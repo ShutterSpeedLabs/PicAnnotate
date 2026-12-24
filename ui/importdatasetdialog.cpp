@@ -2,6 +2,7 @@
 
 #include "../io/formatregistry.h"
 #include "recentpaths.h"
+#include "filechooser.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -109,10 +110,10 @@ void ImportDatasetDialog::onBrowseClicked()
 
     QString chosen;
     if (!format || format->importsDirectory()) {
-        chosen = QFileDialog::getExistingDirectory(this, QStringLiteral("Select Dataset Folder"),
+        chosen = FileChooser::getExistingDirectory(this, QStringLiteral("Select Dataset Folder"),
                                                    start, QFileDialog::ShowDirsOnly);
     } else {
-        chosen = QFileDialog::getOpenFileName(this, QStringLiteral("Select Annotation File"),
+        chosen = FileChooser::getOpenFileName(this, QStringLiteral("Select Annotation File"),
                                               start, format->importFileFilter());
     }
 

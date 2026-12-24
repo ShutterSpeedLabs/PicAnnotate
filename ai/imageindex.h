@@ -66,6 +66,7 @@ class ImageIndexWorker : public QObject
 public slots:
     void configure(const ClipClassifier::Config &config);
     void look(quint64 requestId, int frame, const cv::Mat &image);
+    void lookFile(quint64 requestId, int frame, const QString &path);
     void read(quint64 requestId, const QString &words);
     void release();
 
@@ -85,6 +86,9 @@ class SimilarImages : public QObject
 {
     Q_OBJECT
 public:
+    // CLIP looks at 224 pixels; a whole photograph would only be carried around.
+    static QImage small(const QImage &image);
+
     struct Question
     {
         enum class Kind { LikeFrame, Words, MostDifferent };

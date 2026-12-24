@@ -1,6 +1,7 @@
 #include "soundstrip.h"
 
 #include "../core/soundproject.h"
+#include "../core/fileio.h"
 
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -67,7 +68,7 @@ void SoundStrip::setSound(const QString &file, double from, double to)
     m_line->setEnabled(there);
     m_time->setText(there ? QString() : m_player ? tr("no recording") : tr("this build cannot play sound"));
 #ifdef PICANNOTATE_WITH_MULTIMEDIA
-    m_player->setSource(file.isEmpty() ? QUrl() : QUrl::fromLocalFile(file));
+    m_player->setSource(file.isEmpty() ? QUrl() : QUrl::fromLocalFile(FileIO::localPath(file)));
     if (m_from > 0)
         m_player->setPosition(m_from);
 #endif

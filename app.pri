@@ -83,6 +83,7 @@ SOURCES += \
     $$PWD/ai/vlmfinder.cpp \
     $$PWD/ai/wordpieces.cpp \
     $$PWD/ai/yolodetector.cpp \
+    $$PWD/core/activity.cpp \
     $$PWD/core/annoshape.cpp \
     $$PWD/core/annotationcommands.cpp \
     $$PWD/core/annotationcontroller.cpp \
@@ -183,21 +184,26 @@ SOURCES += \
     $$PWD/mcp/mcptools_sound.cpp \
     $$PWD/mcp/mcptools_versions.cpp \
     $$PWD/remote/codec.cpp \
+    $$PWD/remote/computerfacts.cpp \
     $$PWD/remote/helper.cpp \
+    $$PWD/remote/helperdisk.cpp \
     $$PWD/remote/helperfiles.cpp \
     $$PWD/remote/helperimages.cpp \
     $$PWD/remote/helpermodels.cpp \
     $$PWD/remote/helpertraining.cpp \
     $$PWD/remote/helpertunnels.cpp \
+    $$PWD/remote/helperwork.cpp \
     $$PWD/remote/relay.cpp \
     $$PWD/remote/remotecomputer.cpp \
     $$PWD/remote/remotedetector.cpp \
+    $$PWD/remote/remotedisk.cpp \
     $$PWD/remote/remoteimages.cpp \
     $$PWD/remote/remotelink.cpp \
     $$PWD/remote/remotemodel.cpp \
     $$PWD/remote/remotesetup.cpp \
     $$PWD/remote/remotetraining.cpp \
     $$PWD/remote/remotetunnel.cpp \
+    $$PWD/remote/remotework.cpp \
     $$PWD/remote/wire.cpp \
     $$PWD/remote/workplace.cpp \
     $$PWD/trackers/cvimageconvert.cpp \
@@ -228,6 +234,7 @@ SOURCES += \
     $$PWD/ui/fieldspanel.cpp \
     $$PWD/ui/fieldtable.cpp \
     $$PWD/ui/fieldwalkbar.cpp \
+    $$PWD/ui/filechooser.cpp \
     $$PWD/ui/findingsview.cpp \
     $$PWD/ui/findtracksdialog.cpp \
     $$PWD/ui/followdialog.cpp \
@@ -249,6 +256,7 @@ SOURCES += \
     $$PWD/ui/multipointshapeitem.cpp \
     $$PWD/ui/outlinedialog.cpp \
     $$PWD/ui/placechooser.cpp \
+    $$PWD/ui/placestatus.cpp \
     $$PWD/ui/predictionpanel.cpp \
     $$PWD/ui/preferencesdialog.cpp \
     $$PWD/ui/progressrunner.cpp \
@@ -342,6 +350,7 @@ HEADERS += \
     $$PWD/ai/vlmfinder.h \
     $$PWD/ai/wordpieces.h \
     $$PWD/ai/yolodetector.h \
+    $$PWD/core/activity.h \
     $$PWD/core/annoshape.h \
     $$PWD/core/annotationcommands.h \
     $$PWD/core/annotationcontroller.h \
@@ -436,21 +445,26 @@ HEADERS += \
     $$PWD/mcp/mcptools.h \
     $$PWD/mcp/mcptools_p.h \
     $$PWD/remote/codec.h \
+    $$PWD/remote/computerfacts.h \
     $$PWD/remote/helper.h \
+    $$PWD/remote/helperdisk.h \
     $$PWD/remote/helperfiles.h \
     $$PWD/remote/helperimages.h \
     $$PWD/remote/helpermodels.h \
     $$PWD/remote/helpertraining.h \
     $$PWD/remote/helpertunnels.h \
+    $$PWD/remote/helperwork.h \
     $$PWD/remote/relay.h \
     $$PWD/remote/remotecomputer.h \
     $$PWD/remote/remotedetector.h \
+    $$PWD/remote/remotedisk.h \
     $$PWD/remote/remoteimages.h \
     $$PWD/remote/remotelink.h \
     $$PWD/remote/remotemodel.h \
     $$PWD/remote/remotesetup.h \
     $$PWD/remote/remotetraining.h \
     $$PWD/remote/remotetunnel.h \
+    $$PWD/remote/remotework.h \
     $$PWD/remote/wire.h \
     $$PWD/remote/workplace.h \
     $$PWD/trackers/cvimageconvert.h \
@@ -482,6 +496,7 @@ HEADERS += \
     $$PWD/ui/fieldspanel.h \
     $$PWD/ui/fieldtable.h \
     $$PWD/ui/fieldwalkbar.h \
+    $$PWD/ui/filechooser.h \
     $$PWD/ui/findingsview.h \
     $$PWD/ui/findtracksdialog.h \
     $$PWD/ui/followdialog.h \
@@ -504,6 +519,7 @@ HEADERS += \
     $$PWD/ui/multipointshapeitem.h \
     $$PWD/ui/outlinedialog.h \
     $$PWD/ui/placechooser.h \
+    $$PWD/ui/placestatus.h \
     $$PWD/ui/predictionpanel.h \
     $$PWD/ui/preferencesdialog.h \
     $$PWD/ui/progressrunner.h \

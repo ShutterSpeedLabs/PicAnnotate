@@ -222,6 +222,13 @@ void ImageIndexWorker::look(quint64 requestId, int frame, const cv::Mat &image)
     emit looked(requestId, frame, vector.value_or(QVector<float>()), error);
 }
 
+void ImageIndexWorker::lookFile(quint64 requestId, int frame, const QString &path)
+{
+    QString error;
+    const std::optional<QVector<float>> vector = m_clip.embedFile(path, &error);
+    emit looked(requestId, frame, vector.value_or(QVector<float>()), error);
+}
+
 void ImageIndexWorker::read(quint64 requestId, const QString &words)
 {
     QString error;
@@ -435,6 +442,11 @@ bool SimilarImages::begin(QString *error)
     return true;
 }
 
+QImage SimilarImages::small(const QImage &image)
+{
+    return image.width() > 640 ? image.scaledToWidth(448, Qt::SmoothTransformation) : image;
+}
+
 void SimilarImages::sendNext()
 {
     if (!m_running)
@@ -447,6 +459,12 @@ void SimilarImages::sendNext()
     while (m_inFlight.size() < kWithWorker && m_sent < m_queue.size()) {
         const int place = m_queue.at(m_sent++);
         const int frame = m_objects.isEmpty() ? place : m_objects.at(place).frame;
+        // An image beside the model need not come here first.
+        if (const QString path = m_objects.isEmpty() && !m_project->isVideoSource() ? m_project->framePath(frame) : QString(); !path.isEmpty() && RemoteModel::isBeside(path)) {
+            m_inFlight.append(m_nextRequestId++);
+            QMetaObject::invokeMethod(m_worker, "lookFile", Qt::QueuedConnection, Q_ARG(quint64, m_inFlight.last()), Q_ARG(int, place), Q_ARG(QString, path));
+            continue;
+        }
         QImage image = m_project->frameAt(frame);
         if (!m_objects.isEmpty() && !image.isNull()) {
             // Squared and with a little around it, as CLIP knows photographs.
@@ -459,13 +477,11 @@ void SimilarImages::sendNext()
             continue;
         }
         m_inFlight.append(m_nextRequestId++);
-        // CLIP looks at 224 pixels; the whole image would only be carried around.
-        const QImage small = image.width() > 640 ? image.scaledToWidth(448, Qt::SmoothTransformation) : image;
         QMetaObject::invokeMethod(m_worker, "look", Qt::QueuedConnection, Q_ARG(quint64, m_inFlight.last()), Q_ARG(int, place),
-                                  Q_ARG(cv::Mat, qImageToBgrMat(small)));
+                                  Q_ARG(cv::Mat, qImageToBgrMat(small(image))));
     }
     if (!m_inFlight.isEmpty()) {
-        if (m_sent < m_queue.size() && m_objects.isEmpty())
+        if (m_sent < m_queue.size() && m_objects.isEmpty() && !RemoteModel::isBeside(m_project->framePath(m_queue.at(m_sent))))
             m_project->frameCache().prefetch(m_queue.mid(m_sent, 2));
         return;
     }

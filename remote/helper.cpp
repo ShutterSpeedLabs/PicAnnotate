@@ -1,9 +1,12 @@
 #include "helper.h"
 
+#include "computerfacts.h"
+#include "helperdisk.h"
 #include "helperimages.h"
 #include "helpermodels.h"
 #include "helpertraining.h"
 #include "helpertunnels.h"
+#include "helperwork.h"
 
 #include "../ai/cudasetup.h"
 #include "../ai/gputrials.h"
@@ -66,6 +69,10 @@ RemoteHelper::RemoteHelper(QObject *parent)
     connect(m_idle, &QTimer::timeout, this, &RemoteHelper::look);
 
     handle(QStringLiteral("hello"), [this](const HelperCallPtr &call) { sayHello(call); });
+    // Asked again and again for the bar at the bottom of the window.
+    handle(QStringLiteral("card"), [this](const HelperCallPtr &call) {
+        ComputerFacts::askCard(this, [call](const QJsonObject &card) { call->answer(card); });
+    });
     handle(QStringLiteral("quit"), [this](const HelperCallPtr &call) {
         // For a newer version, which cannot replace a program that runs.
         if (!m_busy.isEmpty()) {
@@ -84,6 +91,8 @@ RemoteHelper::RemoteHelper(QObject *parent)
     m_models = std::make_unique<HelperModels>(this);
     new HelperTraining(this);
     new HelperTunnels(this);
+    new HelperDisk(this);
+    new HelperWork(this);
 }
 
 RemoteHelper::~RemoteHelper()
@@ -203,7 +212,8 @@ void RemoteHelper::sayHello(const HelperCallPtr &call)
     const QStorageInfo disk(folder());
     QJsonObject about{{"protocol", RemoteWire::kProtocol},
                       {"version", QStringLiteral(APP_VERSION)},
-                      {"computer", QSysInfo::machineHostName()},
+                      {"computer", ComputerFacts::name()},
+                      {"address", ComputerFacts::address()},
                       {"system", QSysInfo::prettyProductName()},
                       {"cards", cards},
                       {"provider", executionProviderToString(provider)},
@@ -215,6 +225,8 @@ void RemoteHelper::sayHello(const HelperCallPtr &call)
     DWORD session = 0;
     ProcessIdToSessionId(GetCurrentProcessId(), &session);
     about.insert(QStringLiteral("session"), int(session));
+    if (session == 0)
+        about.insert(QStringLiteral("why_there"), qEnvironmentVariable("PICANNOTATE_HELPER_WHY"));
 #endif
     // How much faster the card is, for guesses of how long something takes.
     if (const GpuTrial trial = GpuTrials::result(provider); provider != ExecutionProvider::Cpu && trial.cardMs > 0.0 && trial.processorMs > 0.0)
@@ -223,30 +235,16 @@ void RemoteHelper::sayHello(const HelperCallPtr &call)
     about.insert(QStringLiteral("cuda"), OnnxSession::availableProviders().contains(ExecutionProvider::Cuda) ? QStringLiteral("there")
                                          : CudaSetup::obstacle().isEmpty()                                   ? QStringLiteral("lacking")
                                                                                                              : QStringLiteral("no"));
-    // The memory of an NVIDIA card, from the driver's own program. Not every computer has it.
-    const QString smi = QStandardPaths::findExecutable(QStringLiteral("nvidia-smi"));
-    if (smi.isEmpty()) {
+    if (!ComputerFacts::canAskCard()) {
         call->answer(about);
         return;
     }
-    auto *process = new QProcess(this);
-    const auto done = std::make_shared<bool>(false);
-    const auto finish = [process, call, about, done]() mutable {
-        if (std::exchange(*done, true))
-            return;
-        const QStringList rows = QString::fromUtf8(process->readAllStandardOutput()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-        if (const QStringList cells = rows.value(0).split(QLatin1Char(',')); cells.size() == 3) {
-            about.insert(QStringLiteral("card"), cells.at(0).trimmed());
-            about.insert(QStringLiteral("memory_gb"), cells.at(1).trimmed().toDouble() / 1024.0);
-            about.insert(QStringLiteral("memory_used_gb"), cells.at(2).trimmed().toDouble() / 1024.0);
-        }
-        call->answer(about);
-        process->deleteLater();
-    };
-    connect(process, &QProcess::finished, this, finish);
-    connect(process, &QProcess::errorOccurred, this, finish);
-    QTimer::singleShot(4000, process, [process] { process->kill(); });
-    process->start(smi, {QStringLiteral("--query-gpu=name,memory.total,memory.used"), QStringLiteral("--format=csv,noheader,nounits")});
+    ComputerFacts::askCard(this, [call, about](const QJsonObject &card) {
+        QJsonObject all = about;
+        for (auto it = card.begin(); it != card.end(); ++it)
+            all.insert(it.key(), it.value());
+        call->answer(all);
+    });
 }
 
 int runHelper()

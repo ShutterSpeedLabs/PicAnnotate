@@ -5,6 +5,7 @@
 #include "../io/vlmformat.h"
 #include "recentpaths.h"
 #include "recipedialog.h"
+#include "filechooser.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -424,7 +425,7 @@ void ExportDatasetDialog::onBrowseClicked()
 {
     const QString start = m_outputEdit->text().isEmpty() ? RecentPaths::dir(RecentPaths::Exports)
                                                          : m_outputEdit->text();
-    const QString directory = QFileDialog::getExistingDirectory(
+    const QString directory = FileChooser::getExistingDirectory(
         this, QStringLiteral("Select Export Folder"), start, QFileDialog::ShowDirsOnly);
     if (!directory.isEmpty()) {
         m_outputEdit->setText(directory);

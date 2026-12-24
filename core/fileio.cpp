@@ -1,6 +1,9 @@
 #include "fileio.h"
 
+#include "../remote/remotedisk.h"
+
 #include <QDir>
+#include <QFile>
 #include <QImageIOHandler>
 #include <QImageReader>
 
@@ -22,6 +25,9 @@ QImage readImage(const QString &path)
 
 QSize imageSize(const QString &path)
 {
+    // For one on another computer only its size travels, and those of its neighbours.
+    if (RemoteDisk::isRemote(path))
+        return RemoteDisk::imageSize(path);
     QImageReader reader(path);
     reader.setAutoTransform(true);
     QSize size = reader.size();
@@ -33,8 +39,22 @@ QSize imageSize(const QString &path)
     return size;
 }
 
+QString localPath(const QString &path)
+{
+    return RemoteDisk::isRemote(path) ? RemoteDisk::fetch(path, nullptr) : path;
+}
+
+bool copyFile(const QString &from, const QString &to)
+{
+    if (RemoteDisk::isRemote(from) || RemoteDisk::isRemote(to))
+        return RemoteDisk::copyFile(from, to, false, nullptr);
+    return QFile::copy(from, to);
+}
+
 std::string narrowPath(const QString &path)
 {
+    if (RemoteDisk::isRemote(path))
+        return narrowPath(localPath(path));
     const QString native = QDir::toNativeSeparators(path);
 
     bool ascii = true;

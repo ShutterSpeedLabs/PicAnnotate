@@ -16,7 +16,6 @@
 #include <QProcess>
 #include <QSemaphore>
 #include <QStandardPaths>
-#include <QTemporaryFile>
 #include <QThread>
 
 #include <atomic>
@@ -36,6 +35,7 @@ constexpr int kPiece = 65536;
 
 #ifdef Q_OS_WIN
 const QString kTask = QStringLiteral("PicAnnotate helper");
+QString s_why;      // what kept the task from being started
 #endif
 
 qint64 readSome(char *to)
@@ -90,16 +90,22 @@ void startHelper(bool lastTry)
                                             "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowStartOnDemand>true</AllowStartOnDemand><ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"
                                             "<Priority>5</Priority></Settings><Actions Context=\"Author\"><Exec><Command>%2</Command><Arguments>--helper</Arguments></Exec></Actions></Task>\r\n")
                                  .arg(person.toHtmlEscaped(), QDir::toNativeSeparators(self).toHtmlEscaped());
-        QTemporaryFile file(QDir::temp().filePath(QStringLiteral("picannotate-helper-XXXXXX.xml")));
-        if (file.open()) {
+        // An ordinary file: Qt keeps a temporary one open, and schtasks cannot read it then.
+        QFile file(QDir::temp().filePath(QStringLiteral("picannotate-helper-%1.xml").arg(QCoreApplication::applicationPid())));
+        if (file.open(QIODevice::WriteOnly)) {
             file.write("\xff\xfe", 2);
             file.write(reinterpret_cast<const char *>(text.utf16()), text.size() * 2);
             file.close();
             task.start(tasks, {QStringLiteral("/Create"), QStringLiteral("/F"), QStringLiteral("/TN"), kTask, QStringLiteral("/XML"), QDir::toNativeSeparators(file.fileName())});
             task.waitForFinished(10000);
+            if (task.exitCode() != 0)
+                s_why = QString::fromLocal8Bit(task.readAllStandardError()).simplified();
+            file.remove();
         }
         task.start(tasks, {QStringLiteral("/Run"), QStringLiteral("/TN"), kTask});
         task.waitForFinished(10000);
+        if (task.exitCode() != 0 && s_why.isEmpty())
+            s_why = QString::fromLocal8Bit(task.readAllStandardError()).simplified();
         return;
     }
     // Nobody is logged in there. Without a session there may be no graphics card, but the
@@ -111,6 +117,10 @@ void startHelper(bool lastTry)
         args->flags |= CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS;
         args->inheritHandles = false;
     });
+    // The window can then say why models may not run on the graphics card.
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("PICANNOTATE_HELPER_WHY"), s_why.isEmpty() ? QStringLiteral("nobody is logged in at the screen") : s_why);
+    process.setProcessEnvironment(environment);
     process.setStandardInputFile(QProcess::nullDevice());
     process.setStandardOutputFile(QProcess::nullDevice());
     process.setStandardErrorFile(QProcess::nullDevice());

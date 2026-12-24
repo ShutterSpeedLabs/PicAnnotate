@@ -16,6 +16,7 @@
 #include "ui/predictionpanel.h"
 #include "ui/progressrunner.h"
 #include "ui/recentpaths.h"
+#include "ui/filechooser.h"
 
 #include <QDir>
 #include <QFileDialog>
@@ -120,9 +121,9 @@ void PicAnnotate::compareLabels()
     const QString start = RecentPaths::dir(RecentPaths::Datasets);
     QString path;
     if (box.clickedButton() == file)
-        path = QFileDialog::getOpenFileName(this, tr("Other Labels"), start, tr("Labels (*.json *.xml *.txt *.csv *.jsonl);;All files (*)"));
+        path = FileChooser::getOpenFileName(this, tr("Other Labels"), start, tr("Labels (*.json *.xml *.txt *.csv *.jsonl);;All files (*)"));
     else if (box.clickedButton() == folder)
-        path = QFileDialog::getExistingDirectory(this, tr("Other Labels"), start);
+        path = FileChooser::getExistingDirectory(this, tr("Other Labels"), start);
     if (path.isEmpty())
         return;
     RecentPaths::remember(RecentPaths::Datasets, QFileInfo(path).absolutePath());

@@ -68,6 +68,8 @@ public:
     // Runs on a BGR image and returns detections in that image's pixel coordinates.
     // Empty with `error` set on failure; empty without one means nothing was found.
     virtual QVector<Detection> detect(const cv::Mat &bgrImage, const DetectorOptions &options, QString *error) = 0;
+    // The same for an image file that lies on the computer where the model runs.
+    virtual QVector<Detection> detectFile(const QString &path, const DetectorOptions &options, QString *error);
 
     // Something that a person should know about what detect() found last; mostly empty.
     QString warning() const { return m_warning; }

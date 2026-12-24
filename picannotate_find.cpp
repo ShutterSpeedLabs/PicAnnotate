@@ -8,6 +8,7 @@
 #include "ai/modelmanager.h"
 #include "ai/outlinerun.h"
 #include "ai/textdetector.h"
+#include "core/activity.h"
 #include "core/annotationcontroller.h"
 #include "ui/annotationgraphicsview.h"
 #include "ui/findtracksdialog.h"
@@ -162,6 +163,8 @@ void PicAnnotate::followShapes()
 
 void PicAnnotate::showRunProgress(const QString &title, const QString &text, int steps, const std::function<void()> &cancel)
 {
+    runTitle = title;
+    Activity::say(QStringLiteral("work"), title);
     if (runsForAgent)
         return;
     runProgress = new QProgressDialog(text, tr("Stop"), 0, steps, this);
@@ -182,6 +185,8 @@ void PicAnnotate::showRunProgress(const QString &title, const QString &text, int
 
 void PicAnnotate::moveRunProgress(int done, const QString &text)
 {
+    if (!runTitle.isEmpty())
+        Activity::say(QStringLiteral("work"), tr("%1: %2").arg(runTitle, text));
     if (!runProgress || runProgress->wasCanceled())
         return;
     runProgress->setLabelText(text);
@@ -190,6 +195,8 @@ void PicAnnotate::moveRunProgress(int done, const QString &text)
 
 void PicAnnotate::closeRunProgress()
 {
+    runTitle.clear();
+    Activity::say(QStringLiteral("work"), QString());
     if (!runProgress)
         return;
     runProgress->hide();

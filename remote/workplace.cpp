@@ -17,8 +17,11 @@ WorkPlace::WorkPlace()
 {
     if (s_here || (!m_id.isEmpty() && !RemoteComputers::byId(m_id).isSetUp()))
         m_id.clear();
-    if (qApp)
+    if (qApp) {
+        // Whoever asks first may be a thread that ends soon; answers would never arrive in it.
+        moveToThread(qApp->thread());
         connect(qApp, &QCoreApplication::aboutToQuit, this, &WorkPlace::shutDown);
+    }
 }
 
 WorkPlace::~WorkPlace()

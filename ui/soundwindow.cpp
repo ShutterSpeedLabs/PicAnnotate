@@ -7,6 +7,8 @@
 #include "../io/soundexport.h"
 #include "progressrunner.h"
 #include "placechooser.h"
+#include "filechooser.h"
+#include "../core/fileio.h"
 
 #include <QAction>
 #include <QApplication>
@@ -324,12 +326,12 @@ void SoundWindow::setupActions()
         return one;
     };
     action(tr("Open Folder..."), "soundOpenFolder", {}, tr("All recordings of a folder: WAV, MP3, FLAC, OGG and others, and videos"), [this] {
-        const QString path = QFileDialog::getExistingDirectory(this, tr("Folder with Recordings"), RecentPaths::dir(RecentPaths::Datasets));
+        const QString path = FileChooser::getExistingDirectory(this, tr("Folder with Recordings"), RecentPaths::dir(RecentPaths::Datasets));
         if (!path.isEmpty() && mayClose())
             openFolder(path);
     });
     action(tr("Open Project..."), "soundOpenProject", QKeySequence::Open, tr("A project of recordings that was saved before"), [this] {
-        const QString path = QFileDialog::getOpenFileName(this, tr("Open a Project of Recordings"), RecentPaths::dir(RecentPaths::Projects), tr("Projects (*.json)"));
+        const QString path = FileChooser::getOpenFileName(this, tr("Open a Project of Recordings"), RecentPaths::dir(RecentPaths::Projects), tr("Projects (*.json)"));
         if (!path.isEmpty() && mayClose())
             openProject(path);
     });
@@ -478,7 +480,7 @@ bool SoundWindow::save(const QString &file)
     takeMark();
     QString path = file.isEmpty() ? m_file : file;
     if (path.isEmpty()) {
-        path = QFileDialog::getSaveFileName(this, tr("Save the Project of Recordings"), RecentPaths::dir(RecentPaths::Projects) + QStringLiteral("/recordings.json"), tr("Projects (*.json)"));
+        path = FileChooser::getSaveFileName(this, tr("Save the Project of Recordings"), RecentPaths::dir(RecentPaths::Projects) + QStringLiteral("/recordings.json"), tr("Projects (*.json)"));
         if (path.isEmpty())
             return false;
     }
@@ -537,7 +539,7 @@ void SoundWindow::goTo(int index)
     say(tr("Reading the recording..."));
     m_loader->load(m_project.pathOf(index));
 #ifdef PICANNOTATE_WITH_MULTIMEDIA
-    m_player->setSource(QUrl::fromLocalFile(m_project.pathOf(index)));
+    m_player->setSource(QUrl::fromLocalFile(FileIO::localPath(m_project.pathOf(index))));
 #endif
     refresh();
 }
@@ -1114,7 +1116,7 @@ void SoundWindow::exportLabels()
     if (dialog.exec() != QDialog::Accepted)
         return;
     SoundExport::Options options;
-    options.folder = QFileDialog::getExistingDirectory(this, tr("Folder for the Export"), RecentPaths::dir(RecentPaths::Exports));
+    options.folder = FileChooser::getExistingDirectory(this, tr("Folder for the Export"), RecentPaths::dir(RecentPaths::Exports));
     if (options.folder.isEmpty())
         return;
     options.onlyDone = done->isChecked();
@@ -1134,7 +1136,7 @@ void SoundWindow::exportLabels()
 
 void SoundWindow::importLabels()
 {
-    const QStringList paths = QFileDialog::getOpenFileNames(this, tr("Import Labels"), RecentPaths::dir(RecentPaths::Datasets), tr("Labels of recordings (*.tsv *.txt *.srt *.vtt *.rttm)"));
+    const QStringList paths = FileChooser::getOpenFileNames(this, tr("Import Labels"), RecentPaths::dir(RecentPaths::Datasets), tr("Labels of recordings (*.tsv *.txt *.srt *.vtt *.rttm)"));
     if (paths.isEmpty())
         return;
     SoundProject after = m_project;

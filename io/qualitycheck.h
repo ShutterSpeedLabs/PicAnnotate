@@ -32,6 +32,7 @@ struct Measures
 {
     bool readable = false;
     bool cutOff = false;      // the file ends too early
+    bool unanswered = false;  // the computer it lies on did not answer; not kept
     QSize size;
     float blur = 0.0f;        // 0 sharp to 1 blurred (Crete and others, 2007)
     float dark = 0.0f;        // brightness that 5 % of the image stay below, 0 to 255
@@ -46,7 +47,11 @@ struct Measures
     float contrast() const { return bright - dark; }
 };
 
+// Of an image on another computer it is measured there.
 Measures measureFile(const QString &path);
+// As bytes, for the cache and for another computer.
+QByteArray packed(const Measures &measures);
+Measures unpacked(const QByteArray &bytes);
 Measures measureImage(const QImage &image);
 
 enum class Level { Problem, Advice, Note };

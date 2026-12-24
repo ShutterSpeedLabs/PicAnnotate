@@ -1,3 +1,4 @@
+#include "fileio.h"
 #include "edithistory.h"
 
 #include "annotationcontroller.h"
@@ -171,7 +172,7 @@ bool EditHistory::projectSaved(const QString &projectFile, QString *error)
     };
     QDir().mkpath(QFileInfo(path).absolutePath());
     if (elsewhere && QFile::exists(fileFor(m_projectFile)) && !QFile::exists(path))
-        QFile::copy(fileFor(m_projectFile), path);   // saved under another name: its past goes along
+        FileIO::copyFile(fileFor(m_projectFile), path);   // saved under another name: its past goes along
     QFile file(path);
     if (file.size() > kLargest) {
         // The older half is given up.

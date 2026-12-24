@@ -14,6 +14,7 @@
 #include "ui/publicdatasetsdialog.h"
 #include "ui/recentpaths.h"
 #include "ui/versionsdialog.h"
+#include "remote/remotedisk.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -216,7 +217,7 @@ void PicAnnotate::mergeDatasets()
     }
     RecentPaths::remember(RecentPaths::Datasets, dialog.folder());
     QMessageBox::information(this, tr("Merge Datasets"), tr("%1 images with %2 objects are in %3 now, with project.json for their labels.").arg(result.images).arg(result.objects)
-                                                                 .arg(QDir::toNativeSeparators(dialog.folder())) + QStringLiteral("\n\n") + result.notes.join(QLatin1Char('\n')));
+                                                                 .arg(RemoteDisk::shown(dialog.folder())) + QStringLiteral("\n\n") + result.notes.join(QLatin1Char('\n')));
 }
 
 bool PicAnnotate::mergeInto(const QVector<DatasetMerge::Source> &sources, const QString &folder, const DatasetMerge::Options &given, DatasetMerge::Result *result)

@@ -1,5 +1,6 @@
 #include "remotemodel.h"
 
+#include "remotedisk.h"
 #include "remoteimages.h"
 #include "workplace.h"
 
@@ -316,8 +317,24 @@ bool RemoteModel::loadThere(QString *error)
     return false;
 }
 
-std::optional<RemoteAnswer> RemoteModel::ask(const QString &what, const QJsonObject &args, const cv::Mat &image, QString *error,
-                                             const QVector<cv::Mat> &examples)
+std::optional<RemoteAnswer> RemoteModel::ask(const QString &what, const QJsonObject &args, const cv::Mat &image, QString *error, const QVector<cv::Mat> &examples)
+{
+    return run(what, args, image, examples, {}, error);
+}
+
+bool RemoteModel::isBeside(const QString &path)
+{
+    return WorkPlace::isAway() && RemoteDisk::computerOf(path) == WorkPlace::computerId();
+}
+
+std::optional<RemoteAnswer> RemoteModel::askFile(const QString &what, const QJsonObject &args, const QString &path, bool small, QString *error)
+{
+    QJsonObject asked = args;
+    asked.insert(QStringLiteral("image"), QStringLiteral("file"));
+    return run(what, asked, {}, {}, {{"key", "file"}, {"file", RemoteDisk::nativeOf(path)}, {"small", small}}, error);
+}
+
+std::optional<RemoteAnswer> RemoteModel::run(const QString &what, const QJsonObject &args, const cv::Mat &image, const QVector<cv::Mat> &examples, const QJsonObject &file, QString *error)
 {
     RemoteLink *link = WorkPlace::linkTo(m_computer);
     if (!m_loaded || !link) {
@@ -363,6 +380,8 @@ std::optional<RemoteAnswer> RemoteModel::ask(const QString &what, const QJsonObj
     for (int tries = 0; tries < 40; ++tries) {
         QJsonArray images;
         QVector<QByteArray> parts;
+        if (!file.isEmpty())
+            images.append(file);
         for (Shown &one : shown) {
             QJsonObject about{{"key", one.key}};
             if (one.send) {

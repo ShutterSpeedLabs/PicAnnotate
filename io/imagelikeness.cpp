@@ -1,5 +1,8 @@
 #include "imagelikeness.h"
 
+#include "../remote/remotedisk.h"
+#include "../remote/remotework.h"
+
 #include <QImage>
 #include <QImageReader>
 #include <QtAlgorithms>
@@ -9,6 +12,8 @@
 
 ImageLikeness ImageLikeness::ofFile(const QString &path)
 {
+    if (RemoteDisk::isRemote(path))
+        return RemoteWork::likeness(path);
     QImageReader reader(path);
     // JPEG decodes straight to a small size, many times faster than in full.
     const QSize full = reader.size();

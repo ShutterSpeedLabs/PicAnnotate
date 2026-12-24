@@ -21,7 +21,7 @@ class RemoteWire
 {
 public:
     // Both sides have to speak the same. Goes up when they would misunderstand each other.
-    static constexpr int kProtocol = 1;
+    static constexpr int kProtocol = 2;
     // The first thing the other side says. What comes before it is chatter of the shell
     // there, such as a greeting in somebody's .bashrc.
     static QByteArray greeting();

@@ -3,6 +3,7 @@
 #include "parallelfor.h"
 
 #include "../core/project.h"
+#include "../remote/remotedisk.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -12,7 +13,6 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonDocument>
-#include <QSaveFile>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -173,7 +173,7 @@ bool ProjectVersions::save(const Project &project, const QString &projectFile, c
         table.insert(it.key(), it.value());
     const QString path = pathOf(projectFile, version.id);
     QDir().mkpath(folderFor(projectFile));
-    QSaveFile file(path);
+    SaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
         *error = tr("Could not write %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
         return false;

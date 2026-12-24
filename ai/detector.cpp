@@ -9,7 +9,9 @@
 #include "textdetector.h"
 #include "yolodetector.h"
 
+#include "../core/fileio.h"
 #include "../remote/remotedetector.h"
+#include "../trackers/cvimageconvert.h"
 #include "../remote/workplace.h"
 
 #include <opencv2/imgproc.hpp>
@@ -34,6 +36,16 @@ std::unique_ptr<Detector> Detector::forModel(const ModelSpec &spec)
     if (spec.family == QLatin1String("detr"))
         return std::make_unique<DetrDetector>();
     return std::make_unique<YoloDetector>();
+}
+
+QVector<Detection> Detector::detectFile(const QString &path, const DetectorOptions &options, QString *error)
+{
+    const QImage image = FileIO::readImage(path);
+    if (!image.isNull())
+        return detect(qImageToBgrMat(image), options, error);
+    if (error)
+        *error = QObject::tr("%1 could not be read.").arg(path);
+    return {};
 }
 
 Tensor Detector::stretched(const cv::Mat &bgrImage, const cv::Size &size, bool normalise)

@@ -1,5 +1,8 @@
 #include "datasetrecipe.h"
 
+#include "../remote/remotedisk.h"
+#include "../remote/remotework.h"
+
 #include "datasetformat.h"
 #include "datasetimporter.h"
 #include "detectordataset.h"
@@ -16,6 +19,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QPolygonF>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QUuid>
 
@@ -797,13 +801,23 @@ IoReport DatasetTransform::exportWith(const IDatasetFormat &format, const Projec
         report.fail(tr("Could not make the folder %1.").arg(QDir::toNativeSeparators(options.outputDir)));
         return report;
     }
-    QTemporaryDir made(QDir(options.outputDir).filePath(QStringLiteral(".being-made-XXXXXX")));
+    // Images that lie on another computer are changed there.
+    const bool there = RemoteDisk::isRemote(project.sourcePath()) && !project.isVideoSource();
+    const bool thither = RemoteDisk::isRemote(options.outputDir);
+    QTemporaryDir made(there || thither ? QDir::tempPath() + QStringLiteral("/being-made-XXXXXX") : QDir(options.outputDir).filePath(QStringLiteral(".being-made-XXXXXX")));
     if (!made.isValid()) {
         report.fail(made.errorString());
         return report;
     }
+    QString folderThere;
+    const auto tidyUp = qScopeGuard([&folderThere] {
+        // Only the one that was made for this, wherever the name came from.
+        if (folderThere.contains(QLatin1String("/for-others/exports/")))
+            RemoteDisk::remove(folderThere, false, true, nullptr);
+    });
     Project changed;
-    const Result prepared = prepare(project, options, recipe, made.filePath(QStringLiteral("images")), &changed);
+    const Result prepared = there ? RemoteWork::prepareExport(project, options, recipe, &folderThere, &changed)
+                                  : prepare(project, options, recipe, made.filePath(QStringLiteral("images")), &changed);
     if (!prepared.ok) {
         report.fail(prepared.error.isEmpty() ? QStringLiteral("Export cancelled.") : prepared.error);
         return report;

@@ -2,6 +2,7 @@
 
 #include "../io/formatregistry.h"
 #include "progressrunner.h"
+#include "../remote/remotedisk.h"
 
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -74,7 +75,7 @@ DatasetSummaryDialog::DatasetSummaryDialog(const DatasetDetector::Result &found,
 
     // A path has no spaces to break a line at; an invisible one after each folder
     // lets a long one wrap.
-    auto *folder = new QLabel(QDir::toNativeSeparators(m_found.scan->root())
+    auto *folder = new QLabel(RemoteDisk::shown(m_found.scan->root())
                                   .replace(QDir::separator(), QString(QDir::separator()) + QChar(0x200b)),
                               this);
     folder->setWordWrap(true);

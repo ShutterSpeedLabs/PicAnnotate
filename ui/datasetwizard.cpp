@@ -2,6 +2,7 @@
 
 #include "../core/imagefoldersource.h"
 #include "recentpaths.h"
+#include "filechooser.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -361,7 +362,7 @@ QWizardPage *DatasetWizard::createRunPage()
 
 void DatasetWizard::onAddVideos()
 {
-    const QStringList paths = QFileDialog::getOpenFileNames(
+    const QStringList paths = FileChooser::getOpenFileNames(
         this, QStringLiteral("Add videos"), RecentPaths::dir(RecentPaths::Videos), videoFilter());
     if (!paths.isEmpty())
         RecentPaths::remember(RecentPaths::Videos, paths.last());
@@ -372,7 +373,7 @@ void DatasetWizard::onAddVideos()
 
 void DatasetWizard::onAddFolder()
 {
-    const QString path = QFileDialog::getExistingDirectory(this, QStringLiteral("Add image folder"),
+    const QString path = FileChooser::getExistingDirectory(this, QStringLiteral("Add image folder"),
                                                            RecentPaths::dir(RecentPaths::Images));
     if (path.isEmpty())
         return;
@@ -436,7 +437,7 @@ void DatasetWizard::onBrowseOutput()
                                                  QFileInfo(current).absolutePath());
 
     const QString path =
-        QFileDialog::getExistingDirectory(this, QStringLiteral("Choose an output folder"), start);
+        FileChooser::getExistingDirectory(this, QStringLiteral("Choose an output folder"), start);
     if (!path.isEmpty()) {
         m_outputEdit->setText(path);
         RecentPaths::remember(RecentPaths::Exports, path);

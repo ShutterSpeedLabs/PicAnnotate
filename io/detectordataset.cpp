@@ -5,6 +5,7 @@
 #include "splitplanner.h"
 
 #include "../core/project.h"
+#include "../remote/remotedisk.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -14,7 +15,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QSaveFile>
 #include <QSet>
 
 #include <opencv2/imgproc.hpp>
@@ -164,7 +164,7 @@ bool putImage(const Project &project, int frame, const QString &path, bool link,
 
 bool writeJson(const QString &path, const QJsonDocument &json, QString *error, bool compact = false)
 {
-    QSaveFile file(path);
+    SaveFile file(path);
     if (file.open(QIODevice::WriteOnly) && file.write(json.toJson(compact ? QJsonDocument::Compact : QJsonDocument::Indented)) >= 0 && file.commit())
         return true;
     *error = tr("Could not write %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
@@ -434,7 +434,7 @@ Result write(const Project &project, const QString &folder, const Options &optio
     }
     QString error;
     if (ofImages) {
-        QSaveFile file(root.filePath(QStringLiteral("images.jsonl")));
+        SaveFile file(root.filePath(QStringLiteral("images.jsonl")));
         if (!file.open(QIODevice::WriteOnly) || file.write(lines) != lines.size() || !file.commit())
             return fail(tr("Could not write %1: %2").arg(QDir::toNativeSeparators(file.fileName()), file.errorString()));
     } else {
@@ -465,7 +465,7 @@ Result write(const Project &project, const QString &folder, const Options &optio
         return fail(error);
     for (const char *name : {"train_detector.py", "train_classes.py", "requirements.txt", "README.md"}) {
         QFile script(QStringLiteral(":/detector/") + QLatin1String(name));
-        QSaveFile copy(root.filePath(QLatin1String(name)));
+        SaveFile copy(root.filePath(QLatin1String(name)));
         if (!script.open(QIODevice::ReadOnly) || !copy.open(QIODevice::WriteOnly) || copy.write(script.readAll()) < 0 || !copy.commit())
             return fail(tr("Could not write %1: %2").arg(QDir::toNativeSeparators(copy.fileName()), copy.errorString()));
     }

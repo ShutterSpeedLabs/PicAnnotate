@@ -7,11 +7,14 @@
 #include "../ai/clipclassifier.h"
 #include "../ai/detector.h"
 #include "../ai/imageclassifier.h"
+#include "../ai/imageindex.h"
 #include "../ai/modeldownload.h"
 #include "../ai/modelmanager.h"
 #include "../ai/samsegmenter.h"
 #include "../ai/samvideo.h"
 #include "../ai/textreader.h"
+#include "../core/fileio.h"
+#include "../trackers/cvimageconvert.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -254,6 +257,18 @@ void HelperModels::runThere(const HelperCallPtr &call)
     int part = 0;
     for (const QJsonValue &value : call->head()[QStringLiteral("images")].toArray()) {
         const QString key = value[QStringLiteral("key")].toString();
+        // One that lies on this computer: read as the window would have read it.
+        if (const QString path = value[QStringLiteral("file")].toString(); !path.isEmpty()) {
+            QImage read = FileIO::readImage(path);
+            if (value[QStringLiteral("small")].toBool())
+                read = SimilarImages::small(read);
+            if (read.isNull()) {
+                call->refuse(QStringLiteral("model"), RemoteHelper::tr("%1 could not be read.").arg(path));
+                return;
+            }
+            images.insert(key, qImageToBgrMat(read));
+            continue;
+        }
         if (const QString kind = value[QStringLiteral("kind")].toString(); !kind.isEmpty()) {
             if (!m_helper->images().take(key, call->part(part++), kind)) {
                 // Read here it has other pixels than there, so the pixels themselves have to come.

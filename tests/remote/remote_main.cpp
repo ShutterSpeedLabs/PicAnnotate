@@ -24,15 +24,23 @@
 #include "ai/trainrun.h"
 #include "core/fileio.h"
 #include "core/project.h"
+#include "io/datasetdetector.h"
+#include "io/datasetrecipe.h"
+#include "io/formatregistry.h"
+#include "io/qualitycheck.h"
 #include "mcp/mcpaccess.h"
 #include "mcp/mcphost.h"
 #include "mcp/mcpserver.h"
 #include "picannotate.h"
 #include "remote/codec.h"
+#include "remote/computerfacts.h"
 #include "remote/helper.h"
 #include "remote/helperfiles.h"
 #include "remote/helperimages.h"
 #include "remote/relay.h"
+#include "remote/helperdisk.h"
+#include "remote/remotedisk.h"
+#include "remote/remotework.h"
 #include "remote/remoteimages.h"
 #include "remote/remotemodel.h"
 #include "remote/remotesetup.h"
@@ -42,11 +50,14 @@
 #include "remote/workplace.h"
 #include "trackers/cvimageconvert.h"
 #include "ui/computersdialog.h"
+#include "ui/filechooser.h"
+#include "ui/thumbnails.h"
 
 #include <QApplication>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QDirIterator>
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -71,6 +82,7 @@
 #include <QTest>
 #include <QThread>
 #include <QToolButton>
+#include <QTreeView>
 #include <QMenu>
 
 #include <opencv2/imgproc.hpp>
@@ -223,7 +235,7 @@ static void testKeys(const QString &root)
     c.keyFile = root + "/keys/half";
     QString error, code;
     CHECK(!RemoteComputers::openTerminal(c, true, &error) && error.contains("ssh-keygen -y") && contentOf(root + "/keys/half") == "private");
-    RemoteLink::explain("Load key \"x\": invalid format\nkisna@ws: Permission denied (publickey).", c, &code);
+    RemoteLink::explain("Load key \"x\": invalid format\nanna@ws: Permission denied (publickey).", c, &code);
     CHECK(code == "key-file");
     RemoteLink::explain("@ WARNING: UNPROTECTED PRIVATE KEY FILE! @\nLoad key \"x\": bad permissions\nPermission denied (publickey).", c, &code);
     CHECK(code == "key-open");
@@ -664,6 +676,15 @@ static void testDetectors(const QString &root)
         CHECK(same(here[3], there[3]));
         // Now it is known to be there. Wait for the list.
         CHECK(waitFor([] { return WorkPlace::modelsThere().contains("dfine-s"); }, 10000));
+        // One in two files as well: the network, and its weights beside it.
+        if (isHere("sam2.1-tiny-decoder")) {
+            pathOf("sam2.1-tiny-decoder");
+            QString why;
+            away([&] { CHECK(RemoteModels::send(theLink(), "sam2.1-tiny-decoder", &why)); });
+            CHECK(waitFor([] { return WorkPlace::modelsThere().contains("sam2.1-tiny-decoder"); }, 10000));
+            if (!why.isEmpty() || !WorkPlace::modelsThere().contains("sam2.1-tiny-decoder"))
+                std::printf("     %s; there: %s\n", qPrintable(why), qPrintable(WorkPlace::modelsThere().values().join(' ')));
+        }
         comeBack();
     }
 
@@ -933,7 +954,7 @@ static void testTraining(const QString &root)
     const auto until = [](TrainRun &run, int ms = 60000) { return waitFor([&run] { return !run.isActive(); }, ms); };
     {
         TrainRun run;
-        CHECK(run.start(setup, &error) && run.isActive() && run.place() == "Workstation");
+        CHECK(run.start(setup, &error) && run.isActive() && run.place() == RemoteComputers::byId("computer-1").name);
         bool steps = false;
         QObject::connect(&run, &TrainRun::changed, &run, [&] { steps = steps || run.state() == TrainRun::State::Training; });
         CHECK(until(run) && run.state() == TrainRun::State::Done && steps);
@@ -1038,6 +1059,8 @@ static void testTraining(const QString &root)
         CHECK(!run.start(setup, &error) && error.contains("this computer"));
     }
 }
+
+#include "disk.inc"
 
 // ---- servers there ----------------------------------------------------------------------------------
 
@@ -1300,7 +1323,7 @@ static void testMainWindow(const QString &root)
     w.resize(1400, 900);
     w.show();
     auto *button = w.findChild<QToolButton *>("placeButton");
-    CHECK(button && button->isVisible() && button->text() == "This computer");
+    CHECK(button && button->isVisible() && button->text().contains("This computer") && button->text().contains(ComputerFacts::name()));
     McpHost host(&w, false);
     int id = 0;
     const auto call = [&](const QString &tool, const QJsonObject &args) {
@@ -1339,9 +1362,39 @@ static void testMainWindow(const QString &root)
     theLink()->connectNow();
     CHECK(waitFor([&] { return theLink()->state() == RemoteLink::State::Ready; }, 30000));
     // The training window says with which Python: there is one there, or how to get one.
+    // Images that lie there, opened by an agent. Its labels are kept on both computers.
+    const QString native = QFileInfo(root).canonicalFilePath() + "/in the window", there = RemoteDisk::pathFor("computer-1", native);
+    QDir().mkpath(native);
+    for (int i = 0; i < 3; ++i)
+        CHECK(picture(i + 80).save(native + QStringLiteral("/w%1.jpg").arg(i), "JPG", 90));
+    write(native + "/labels.json", "somebody else's");
     McpAccess::setAllowedFolders({root});
+    CHECK(call("open_source", {{"path", there}})["isError"].toBool() && call("browse_folder", {{"path", there}})["isError"].toBool());
+    McpAccess::setAllowedFolders({root, there});
+    CHECK(call("browse_folder", {{"path", there}})["structuredContent"].toObject()["entries"].toArray().size() == 4);
+    const QJsonObject opened = call("open_source", {{"path", there}});
+    CHECK(!opened["isError"].toBool());
+    if (opened["isError"].toBool())
+        std::printf("     %s\n", QJsonDocument(opened).toJson(QJsonDocument::Compact).left(400).constData());
+    const QString mine = root + "/labels.json";
+    const auto save = [&] { return !call("save_project", {{"path", mine}, {"overwrite", true}})["isError"].toBool(); };
+    // One of that name is there already, and stays.
+    CHECK(save() && waitFor([&] { return QFile::exists(native + "/labels (2).json"); }, 20000) && contentOf(native + "/labels.json") == "somebody else's");
+    const auto known = [&] { QSettings settings; settings.beginGroup("projectCopies"); return settings.allKeys().isEmpty() ? QStringList() : settings.value(settings.allKeys().first()).toStringList(); };
+    CHECK(waitFor([&] { return known().size() == 2 && known().at(0) == there + "/labels (2).json" && !known().at(1).isEmpty(); }, 10000));
+    // The next save renews it.
+    const QByteArray first = contentOf(native + "/labels (2).json");
+    QFile::remove(native + "/labels (2).json");
+    CHECK(save() && waitFor([&] { return contentOf(native + "/labels (2).json").size() == first.size(); }, 20000));
+    const QStringList stamp = known();
+    QTest::qWait(50);
+    // Somebody works on the copy: it is left as it is, and a new one is made beside it.
+    waitFor([&] { return known() != stamp; }, 1000);
+    write(native + "/labels (2).json", "worked on over there");
+    CHECK(save() && waitFor([&] { return QFile::exists(native + "/labels (3).json"); }, 20000) && contentOf(native + "/labels (2).json") == "worked on over there");
+    CHECK(waitFor([&] { return known().value(0) == there + "/labels (3).json"; }, 10000));
     call("computers", {{"use", "this_computer"}});
-    CHECK(!WorkPlace::isAway() && button->text() == "This computer");
+    CHECK(!WorkPlace::isAway() && button->text().contains("This computer") && button->text().contains(ComputerFacts::name()));
 }
 
 static void testEnd()
@@ -1395,6 +1448,8 @@ static void testFetch()
     if (!good)
         std::printf("     %s\n", qPrintable(error));
     CHECK(waitFor([&] { return WorkPlace::modelsThere().contains(id); }, 20000));
+    if (!WorkPlace::modelsThere().contains(id))
+        std::printf("     there: %s\n", qPrintable(WorkPlace::modelsThere().values().join(' ')));
     CHECK(ModelManager::instance().isUsable(id));
     comeBack();
 }
@@ -1444,6 +1499,8 @@ static int throughSsh(const QString &host, const QString &package, const QString
         testTraining(root);
         testTunnel();
         testFetch();
+        testDisk(root);
+        testProjectThere(root);
     }
     {
         Part part("taking it away");
@@ -1491,6 +1548,7 @@ int main(int argc, char **argv)
     qputenv("PICANNOTATE_TEST_NAME", app.arguments().value(1).toUtf8());
     QApplication::setApplicationName("RemoteWindow" + app.arguments().value(1));
     QSettings().clear();
+    RemoteDisk::install();
     std::setvbuf(stdout, nullptr, _IONBF, 0);
     QTemporaryDir folder;
     const QString root = folder.path();
@@ -1534,6 +1592,12 @@ int main(int argc, char **argv)
         testTraining(root);
     if (wanted("servers"))
         testTunnel();
+    if (wanted("disk")) {
+        testProtection(root);
+        testDisk(root);
+        testChooser(root);
+        testProjectThere(root);
+    }
     if (wanted("window")) {
         testWindow();
         testMainWindow(root);
