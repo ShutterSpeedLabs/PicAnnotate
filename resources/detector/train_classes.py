@@ -183,7 +183,11 @@ def main():
         if kept["names"] == names:
             network.load_state_dict(kept["network"])
     if not ARGS.eval_only:
-        optimizer = torch.optim.AdamW(network.parameters(), lr=ARGS.lr, weight_decay=0.02)
+        # The last layer is new and knows nothing yet: it learns ten times as fast as the rest,
+        # or a small dataset would be through before it had begun.
+        fresh = {id(p) for p in network.classifier[-1].parameters()}
+        optimizer = torch.optim.AdamW([{"params": [p for p in network.parameters() if id(p) not in fresh], "lr": ARGS.lr},
+                                       {"params": list(network.classifier[-1].parameters()), "lr": ARGS.lr * 10}], weight_decay=0.02)
         each = max(1, len(loader("train", True)))
         steps = ARGS.steps or max(1, round(each * ARGS.epochs))
         warm = max(1, min(steps // 10, 200))
@@ -262,7 +266,8 @@ def main():
                 return out.softmax(1) if only_one else out.sigmoid()
 
         whole = WithScores().eval().to("cpu")
-        sample = torch.randn(1, 3, side, side)
+        # A real image: on noise the scores are far off, and all of them the same.
+        sample = Images(parts["valid"], looked_at)[0][0].unsqueeze(0)
         target = ARGS.output / "model.onnx"
         with torch.no_grad():
             try:

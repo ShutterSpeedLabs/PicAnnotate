@@ -139,8 +139,8 @@ def look(folder, kind):
     assert about["onnx_off_by"] is not None and about["onnx_off_by"] < 0.01, "ONNX and the model differ"
     truth = json.loads((folder / "valid" / "_annotations.coco.json").read_text(encoding="utf-8"))
     height, width = entry.shape[2:4]
-    found = right = there = 0
-    offs, covers, tops = [], [], []
+    there = 0
+    offs, covers, tops, seen = [], [], [], []
     for image in truth["images"]:
         pixels = Image.open(folder / "valid" / image["file_name"]).convert("RGB").resize((width, height), Image.BILINEAR)
         values = (np.asarray(pixels, dtype=np.float32) / 255 - [0.485, 0.456, 0.406]) / [0.229, 0.224, 0.225]
@@ -152,14 +152,14 @@ def look(folder, kind):
         tops.append(float(scores[:, : len(about["classes"])].max()))
         for query in np.argsort(-scores[:, : len(about["classes"])].max(1))[:20]:
             name = int(scores[query, : len(about["classes"])].argmax())
-            if scores[query, name] < 0.3:
+            if scores[query, name] < 0.05:
                 continue
             cx, cy, w, h = answer["dets"][0][query] * [WIDTH, HEIGHT, WIDTH, HEIGHT]
-            found += 1
             best = max(labels, key=lambda a: iou(a["bbox"], [cx - w / 2, cy - h / 2, w, h]), default=None)
             if best is None or best["category_id"] != name or iou(best["bbox"], [cx - w / 2, cy - h / 2, w, h]) < 0.5:
+                seen.append((float(scores[query, name]), None))
                 continue
-            right += 1
+            seen.append((float(scores[query, name]), (image["id"], best["id"])))
             if "masks" in answer:
                 mask = np.asarray(Image.fromarray(answer["masks"][0][query]).resize((WIDTH, HEIGHT), Image.BILINEAR)) > 0
                 ring = Image.new("1", (WIDTH, HEIGHT))
@@ -169,7 +169,15 @@ def look(folder, kind):
             if kind == "keypoints":
                 points = answer["keypoints"][0][query][:3]
                 offs += [math.hypot(points[i][0] * WIDTH - best["keypoints"][3 * i], points[i][1] * HEIGHT - best["keypoints"][3 * i + 1]) for i in range(3)]
-    print(f"  {right} right of {found} found, {there} are there; surest {max(tops):.2f}")
+    # After so few steps a model is right long before it is sure: the best limit is looked for.
+    best_f1, right, found, limit = 0.0, 0, 0, 0.0
+    for at in np.arange(0.05, 0.95, 0.05):
+        over = [which for score, which in seen if score >= at]
+        hits = len({which for which in over if which})
+        f1 = 2 * hits / max(1, len(over) + there)
+        if f1 > best_f1:
+            best_f1, right, found, limit = f1, hits, len(over), at
+    print(f"  {right} right of {found} found from a score of {limit:.2f}, {there} are there; surest {max(tops):.2f}")
     if covers:
         print(f"  outlines cover {np.mean(covers):.2f} of the true ones")
     if offs:
@@ -183,14 +191,19 @@ def main():
     folder = work / kind
     make(folder, kind, {"train": 60, "valid": 12})
     if kind == "classes":
-        train(folder, kind, "--epochs", "4")
+        train(folder, kind, "--epochs", "12")
         about = json.loads((folder / "trained" / "model.json").read_text(encoding="utf-8"))
         print("  about", json.dumps(about))
+        assert about["scores"]["accuracy"] >= 0.8, "it did not learn to tell a disc from a block"
+        assert about["onnx_off_by"] < 0.01, "ONNX and the model differ"
         return
     size = "preview" if kind == "keypoints" else "nano"
     common = ["--model", size, "--batch", "2", "--grad-accum", "1", "--epochs", "3"]
     train(folder, kind, *common, "--steps", steps)
-    look(folder, kind)
+    kept = json.loads((folder / "trained" / "model.json").read_text(encoding="utf-8"))["scores"]
+    assert abs(kept["ap"] - kept["best_validation_ap"]) < 0.02, f"the last score is not that of the curve: {kept}"
+    right, there = look(folder, kind)
+    assert right >= there * 0.6, "it did not learn to find them"
     if kind == "boxes":
         # Scored again, a second round from the first one's result, and a stop with going on.
         train(folder, kind, "--model", size, "--batch", "2", "--eval-only", "--no-onnx")

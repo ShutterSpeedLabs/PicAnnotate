@@ -6,7 +6,7 @@ The installers contain these works of others, each under its own licence.
 |---|---|---|
 | Qt 6 | LGPL-3.0 | <https://www.qt.io>, source: <https://download.qt.io/archive/qt/> |
 | OpenCV 4 | Apache-2.0 | <https://opencv.org> |
-| FFmpeg | LGPL-2.1 or later | <https://ffmpeg.org>; for sound the one that comes with Qt Multimedia; for videos on Linux 7.1.6, built by `tools/package/opencv.sh`; on Windows OpenCV's plug-in, <https://github.com/opencv/opencv_3rdparty> |
+| FFmpeg | LGPL-2.1 or later | <https://ffmpeg.org>; on Linux 7.1.6 for videos and sound, built by `tools/package/opencv.sh`; elsewhere for sound the one that comes with Qt Multimedia; on Windows OpenCV's plug-in, <https://github.com/opencv/opencv_3rdparty> |
 | ONNX Runtime and its WebGPU part | MIT | <https://github.com/microsoft/onnxruntime>; the licences of what it contains are in the folder `licences` |
 | Lucide, the icons | ISC | <https://lucide.dev> |
 | D-FINE S | Apache-2.0 | <https://github.com/Peterande/D-FINE>, converted by <https://huggingface.co/onnx-community/dfine_s_coco-ONNX> |

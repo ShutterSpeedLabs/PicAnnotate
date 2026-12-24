@@ -43,6 +43,11 @@ Label some images, train, have the model find the images it is
 [least sure about](QUALITY.md#scores-of-a-model), label those, and train again. The window keeps
 the score of every round, so you see when more labels no longer help.
 
+**It finds too little?** After a short training a model is right long before it is sure: in our
+trial with 60 steps it knew every object, but gave half of them less than 0.3. Move *Min score*
+in the Predictions panel down. [Scores](QUALITY.md#scores-of-a-model) shows the best limit for
+each class.
+
 ## Your own models
 
 **AI > Model Manager > Add a Trained Model** takes the `model.json` that a training wrote, on

@@ -79,6 +79,7 @@ def make_follower(pl, metric):
             self.begun = 0.0
             self.told = 0.0
             self.stopped = False
+            self.scoring = False
             self.curve = []
 
         def on_train_start(self, trainer, module):
@@ -112,7 +113,8 @@ def make_follower(pl, metric):
             say("step", step=step, steps=self.steps, loss=float(loss), seconds=now - self.begun, **values)
 
         def on_validation_end(self, trainer, module):
-            if trainer.sanity_checking:
+            # The last scoring goes through here too, and is no point of the curve.
+            if trainer.sanity_checking or self.scoring:
                 return
             found = {}
             for key, value in trainer.callback_metrics.items():
@@ -300,9 +302,14 @@ def main():
     split = "test" if counts.get("test", 0) > 0 else "val"
     say("scoring", done=0, total=counts.get("test" if split == "test" else "valid", 0))
     scores = {}
+    follower.scoring = True
+    more = {"device": ARGS.device} if ARGS.device else {}
+    if kind == "keypoints":
+        # How far off a point may be: the same as in training, or the two scores mean different things.
+        more.update(dataset_file="roboflow", keypoint_oks_sigmas=schema.keypoint_oks_sigmas)
     try:
         metrics = model.evaluate(dataset_dir=str(ARGS.data), split=split, output_dir=str(ARGS.output),
-                                 batch_size=ARGS.batch or 2, num_workers=ARGS.workers, **({"device": ARGS.device} if ARGS.device else {}))
+                                 batch_size=ARGS.batch or 2, num_workers=ARGS.workers, **more)
         scores = scores_of(metrics or {}, metric)
         scores["split"] = "test" if split == "test" else "validation"
     except Exception as why:   # the model is there all the same

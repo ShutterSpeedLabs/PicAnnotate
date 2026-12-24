@@ -148,6 +148,12 @@ jobs:
           path: ~/kits
           key: ${{ steps.kits.outputs.cache-primary-key }}
 
+      # The sound of Qt brings FFmpeg along, under the names of the one that OpenCV has here,
+      # and there can only be one: ours, which is under the LGPL and asks nothing of the system.
+      - name: One FFmpeg
+        if: matrix.system == 'linux'
+        run: rm -f "$QT_DIR"/lib/libavcodec.so* "$QT_DIR"/lib/libavformat.so* "$QT_DIR"/lib/libavutil.so* "$QT_DIR"/lib/libswresample.so* "$QT_DIR"/lib/libswscale.so*
+
       # Those that the program downloads only when they are asked for.
       - uses: actions/cache@v6
         with:

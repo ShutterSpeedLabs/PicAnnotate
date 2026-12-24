@@ -104,7 +104,7 @@ linux() {
                  platformthemes tls multimedia wayland-shell-integration wayland-decoration-client wayland-graphics-integration-client; do
         [ -d "$QT_DIR/plugins/$group" ] && cp -R "$QT_DIR/plugins/$group" "$app/usr/plugins/"
     done
-    # Sound goes through FFmpeg, which comes with Qt; the other way would need GStreamer.
+    # Sound goes through FFmpeg, the same one as videos; the other way would need GStreamer.
     rm -f "$app"/usr/plugins/multimedia/*gstreamer*
     printf '[Paths]\nPrefix=..\nLibraries=lib\nPlugins=plugins\n' > "$app/usr/bin/qt.conf"
     for plugin in "$app"/usr/plugins/*/; do only+=(--deploy-deps-only "$plugin"); done
