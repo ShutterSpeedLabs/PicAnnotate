@@ -23,6 +23,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <optional>
 
 namespace {
 
@@ -34,8 +36,9 @@ namespace {
 struct DataYaml
 {
     QString rootPath;
-    QString trainEntry;
-    QString valEntry;
+    QStringList train;      // folders, or text files that list images
+    QStringList val;
+    QStringList test;
     QStringList names;
     int keypointCount = 0;
     int keypointDims = 3;
@@ -169,12 +172,32 @@ bool parseDataYaml(const QString &path, DataYaml *out, QString *error)
         const QString key = line.left(colon).trimmed();
         const QString value = line.mid(colon + 1).trimmed();
 
+        // One folder, or several: "[a, b]", or a line with a dash for each.
+        const auto places = [&]() -> QStringList {
+            if (value.startsWith(QLatin1Char('[')))
+                return parseInlineList(value);
+            if (!value.isEmpty())
+                return {unquoteYaml(value)};
+            QStringList several;
+            for (int j = i + 1; j < rawLines.size(); ++j) {
+                const QString child = stripInlineComment(rawLines.at(j)).trimmed();
+                if (child.isEmpty())
+                    continue;
+                if (!child.startsWith(QLatin1Char('-')))
+                    break;
+                several.append(unquoteYaml(child.mid(1)));
+            }
+            return several;
+        };
+
         if (key == QStringLiteral("path")) {
             out->rootPath = unquoteYaml(value);
         } else if (key == QStringLiteral("train")) {
-            out->trainEntry = unquoteYaml(value);
+            out->train = places();
         } else if (key == QStringLiteral("val")) {
-            out->valEntry = unquoteYaml(value);
+            out->val = places();
+        } else if (key == QStringLiteral("test")) {
+            out->test = places();
         } else if (key == QStringLiteral("kpt_shape")) {
             const QStringList dims = parseInlineList(value);
             if (dims.size() >= 1)
@@ -231,6 +254,22 @@ bool parseDataYaml(const QString &path, DataYaml *out, QString *error)
     return true;
 }
 
+// Whether a file describes a YOLO dataset, whatever it is called.
+bool describesDataset(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+    bool names = false;
+    bool places = false;
+    while (!file.atEnd() && !(names && places)) {
+        const QByteArray line = file.readLine(4096);
+        names = names || line.startsWith("names:");
+        places = places || line.startsWith("train:") || line.startsWith("val:") || line.startsWith("nc:");
+    }
+    return names && places;
+}
+
 QString locateDataYaml(const QString &path)
 {
     const QFileInfo info(path);
@@ -243,8 +282,112 @@ QString locateDataYaml(const QString &path)
         if (dir.exists(candidate))
             return dir.absoluteFilePath(candidate);
     }
+    // Others are called after their dataset, such as coco128.yaml.
+    for (const QString &name : dir.entryList({QStringLiteral("*.yaml"), QStringLiteral("*.yml")}, QDir::Files, QDir::Name)) {
+        if (describesDataset(dir.absoluteFilePath(name)))
+            return dir.absoluteFilePath(name);
+    }
     return QString();
 }
+
+// Which part of the dataset an image is in, as data.yaml says it: by its folder, or by a text
+// file that lists it.
+class StatedParts
+{
+public:
+    StatedParts(const DataYaml &yaml, const QString &yamlPath, const FolderScan &scan)
+        : m_scan(scan)
+        , m_root(scan.root())
+    {
+        const QDir beside = QFileInfo(yamlPath).absoluteDir();
+        // `path` is often a folder of the computer that the dataset was made on.
+        if (!yaml.rootPath.isEmpty())
+            m_from.append(QDir::cleanPath(beside.absoluteFilePath(yaml.rootPath)));
+        m_from.append(beside.absolutePath());
+        for (const QString &entry : yaml.train)
+            take(entry, DatasetPart::Train);
+        for (const QString &entry : yaml.val)
+            take(entry, DatasetPart::Val);
+        for (const QString &entry : yaml.test)
+            take(entry, DatasetPart::Test);
+    }
+
+    std::optional<DatasetPart> of(const QString &image) const
+    {
+        const QString path = image.toLower();
+        if (const auto listed = m_images.constFind(path); listed != m_images.constEnd())
+            return *listed;
+        for (QString folder = DatasetPath::folderOf(path);; folder = DatasetPath::folderOf(folder)) {
+            if (const auto known = m_folders.constFind(folder); known != m_folders.constEnd())
+                return *known;
+            if (folder.isEmpty())
+                return std::nullopt;
+        }
+    }
+
+private:
+    using Parts = QHash<QString, std::optional<DatasetPart>>;
+
+    // Relative to the scan's root; nothing for a place outside of it.
+    std::optional<QString> inside(const QString &absolute) const
+    {
+        const QString relative = m_root.relativeFilePath(absolute);
+        if (relative == QLatin1String("."))
+            return QString();
+        if (relative == QLatin1String("..") || relative.startsWith(QLatin1String("../")) || QDir::isAbsolutePath(relative))
+            return std::nullopt;
+        return relative;
+    }
+
+    void take(const QString &entry, DatasetPart part)
+    {
+        // Roboflow writes "../train/images" for a folder that lies beside the file.
+        QString below = entry;
+        while (below.startsWith(QLatin1String("../")) || below.startsWith(QLatin1String("./")))
+            below = below.mid(below.indexOf(QLatin1Char('/')) + 1);
+        for (const QString &from : std::as_const(m_from)) {
+            for (const QString &way : {entry, below}) {
+                const QFileInfo there(QDir::cleanPath(QDir(from).absoluteFilePath(way)));
+                const std::optional<QString> place = inside(there.absoluteFilePath());
+                if (way.isEmpty() || !place || !there.exists())
+                    continue;
+                if (there.isDir())
+                    state(&m_folders, place->toLower(), part);
+                else if (there.suffix().compare(QLatin1String("txt"), Qt::CaseInsensitive) == 0)
+                    readList(there.absoluteFilePath(), *place, part);
+                return;
+            }
+        }
+    }
+
+    void readList(const QString &path, const QString &place, DatasetPart part)
+    {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+            return;
+        while (!file.atEnd()) {
+            const QString line = QString::fromUtf8(file.readLine()).trimmed();
+            if (line.isEmpty())
+                continue;
+            const QVector<FolderScan::Match> found = m_scan.findImages(line, place);
+            if (!found.isEmpty() && (found.first().exact || found.size() == 1))
+                state(&m_images, found.first().path.toLower(), part);
+        }
+    }
+
+    // The same images for training and validation, as in small trial datasets, divide nothing.
+    static void state(Parts *parts, const QString &what, DatasetPart part)
+    {
+        const auto known = parts->constFind(what);
+        parts->insert(what, known == parts->constEnd() || *known == part ? std::optional(part) : std::nullopt);
+    }
+
+    const FolderScan &m_scan;
+    QDir m_root;
+    QStringList m_from;
+    Parts m_folders;
+    Parts m_images;
+};
 
 QString normalizedPair(double x, double y)
 {
@@ -1047,6 +1190,11 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
 
     DatasetAssembler assembler(reading, out, &report);
     assembler.alsoTakeUnlabelledImages();
+    if (!yamlPath.isEmpty()) {
+        assembler.setStatedParts([stated = std::make_shared<StatedParts>(yaml, yamlPath, scan)](const QString &image) {
+            return stated->of(image);
+        });
+    }
     QVector<int> classIds;   // by index
     const auto classFor = [&](int index) {
         while (classIds.size() <= index) {

@@ -133,6 +133,57 @@ static void testMoreFormats(const QString &r)
     }
 }
 
+// What data.yaml says about training, validation and test, as the first viewer of 2024 followed it.
+static void testStatedParts(const QString &r)
+{
+    std::printf("-- YOLO: data.yaml says which images are for what\n");
+    const auto count = [](const Project &p, DatasetPart part) { return p.datasetSplit().count(part); };
+    // Roboflow: folders beside the file, written as if they were one level up. Other kinds of images.
+    const char *kinds[] = {"jpg", "png", "bmp"};
+    for (const char *s : {"train", "valid", "test"})
+        for (int i = 0; i < 3; ++i) {
+            img(r + QString("/a/%1/images/%2.%3").arg(s).arg(i).arg(kinds[i]));
+            put(r + QString("/a/%1/labels/%2.txt").arg(s).arg(i), "1 0.5 0.5 0.25 0.5\n");
+        }
+    put(r + "/a/data.yaml", "train: ../train/images\nval: ../valid/images\ntest: ../test/images\n\nnc: 2\nnames: ['car', 'person']\n");
+    auto l = load(r + "/a");
+    CHECK(l->format == "yolo" && l->opened.ok && l->p.frameCount() == 9 && l->read.shapes == 9);
+    CHECK(count(l->p, DatasetPart::Train) == 3 && count(l->p, DatasetPart::Val) == 3 && count(l->p, DatasetPart::Test) == 3);
+    CHECK(cls(l->p, l->p.resolvedShapes(0).value(0)) == "person" && near(l->p.resolvedShapes(0).value(0).rect(), QRectF(24, 12, 16, 24)));
+    // Folders whose names say nothing, a file called after the dataset, the path of another computer.
+    for (int b = 1; b < 5; ++b)
+        for (int i = 0; i < 3; ++i) {
+            img(r + QString("/b/images/batch%1/%2.jpg").arg(b).arg(i));
+            if (b != 2 || i > 0)
+                put(r + QString("/b/labels/batch%1/%2.txt").arg(b).arg(i), "0 0.5 0.5 0.25 0.5\n");
+        }
+    put(r + "/b/thermal7.yaml", "path: /content/thermal7\ntrain:  # two of them\n  - images/batch1\n  - images/batch4\nval: images/batch2\ntest: images/batch3  # 3 images\nnames:\n  0: drone\n  1: bird\n");
+    l = load(r + "/b");
+    CHECK(l->p.frameCount() == 12 && cls(l->p, l->p.resolvedShapes(frame(l->p, "batch1/0.jpg")).value(0)) == "drone" && l->p.labelSchema().classes().size() == 2);
+    CHECK(count(l->p, DatasetPart::Train) == 6 && count(l->p, DatasetPart::Val) == 3 && count(l->p, DatasetPart::Test) == 3);
+    CHECK(part(l->p, "batch2/0.jpg") == DatasetPart::Val && part(l->p, "batch3/1.jpg") == DatasetPart::Test && part(l->p, "batch4/1.jpg") == DatasetPart::Train);
+    // Lists of images in one folder.
+    for (int i = 0; i < 6; ++i) {
+        img(r + QString("/c/images/%1.jpg").arg(i));
+        put(r + QString("/c/labels/%1.txt").arg(i), "0 0.5 0.5 0.25 0.5\n");
+    }
+    put(r + "/c/train.txt", "./images/0.jpg\n./images/1.jpg\n./images/2.jpg\n./images/3.jpg\n");
+    put(r + "/c/val.txt", "images/4.jpg\nimages/5.jpg\n");
+    put(r + "/c/data.yaml", "train: train.txt\nval: val.txt\nnames: [drone]\n");
+    l = load(r + "/c");
+    CHECK(l->p.frameCount() == 6 && count(l->p, DatasetPart::Train) == 4 && count(l->p, DatasetPart::Val) == 2);
+    CHECK(frame(l->p, "3.jpg") >= 0 && part(l->p, "3.jpg") == DatasetPart::Train && part(l->p, "4.jpg") == DatasetPart::Val && part(l->p, "5.jpg") == DatasetPart::Val);
+    // The same images for both, and a file that is about something else, divide nothing.
+    put(r + "/c/data.yaml", "train: images\nval: images\nnames: [drone]\n");
+    put(r + "/c/a.yaml", "services:\n  web: 1\n");
+    l = load(r + "/c");
+    CHECK(l->p.frameCount() == 6 && l->p.datasetSplit().isEmpty() && cls(l->p, l->p.resolvedShapes(0).value(0)) == "drone");
+    // Folders with the usual names need no file.
+    CHECK(QFile::remove(r + "/a/data.yaml"));
+    l = load(r + "/a");
+    CHECK(count(l->p, DatasetPart::Test) == 3 && l->read.toText().contains("class_1"));
+}
+
 static void testOthersFiles(const QString &r)
 {
     std::printf("-- as other programs write them\n");

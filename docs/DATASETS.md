@@ -18,7 +18,7 @@ you save.
 | Type | Opens | Exports | What it is |
 |---|---|---|---|
 | COCO | yes | yes | One JSON file, or one each for train and val. Boxes, polygons, run-length masks, keypoints |
-| YOLO | yes | yes | A `.txt` per image. Boxes, polygons, pose. `data.yaml` or `classes.txt` give the names; without them the classes are `class_0`, `class_1` ... |
+| YOLO | yes | yes | A `.txt` per image. Boxes, polygons, pose. `data.yaml` or `classes.txt` give the names; without them the classes are `class_0`, `class_1` ... The file may also be called after the dataset (`coco128.yaml`). What it says under `train`, `val` and `test`, folders or lists of images, decides the parts; else the names of the folders do. |
 | Pascal VOC | yes | yes | An XML file per image, as labelImg writes. Also roLabelImg's rotated boxes |
 | LabelMe | yes | yes | A JSON file beside each image, as LabelMe and X-AnyLabeling write |
 | Mask images | yes | yes | A PNG per image with a value or colour per class: Cityscapes, BDD100K, Pascal VOC, CamVid |

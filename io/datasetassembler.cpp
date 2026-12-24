@@ -350,6 +350,8 @@ bool DatasetAssembler::finish(bool mayStayUnmatched)
         }
 
         std::optional<DatasetPart> part = image.part;
+        if (!part && m_stated)
+            part = m_stated(path);
         if (!part)
             part = DatasetPath::partOf(image.labelFile);
         if (!part)
@@ -396,13 +398,16 @@ bool DatasetAssembler::finish(bool mayStayUnmatched)
                 }
                 continue;
             }
-            const std::optional<DatasetPart> part = DatasetPath::partOf(it.key());
+            const std::optional<DatasetPart> byFolder = DatasetPath::partOf(it.key());
             for (const QString &name : it.value()) {
                 const QString key = DatasetPath::join(it.key(), name).mid(prefix);
                 ordered.append(key);
                 if (listed.contains(key))
                     continue;
                 ++unlabelled;
+                std::optional<DatasetPart> part = m_stated ? m_stated(DatasetPath::join(it.key(), name)) : std::nullopt;
+                if (!part)
+                    part = byFolder;
                 if (part) {
                     parts.insert(key, *part);
                     partsSeen.insert(int(*part));

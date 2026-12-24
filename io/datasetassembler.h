@@ -9,6 +9,7 @@
 #include <QVector>
 
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -53,6 +54,10 @@ public:
     // Folders that hold the labels themselves as pictures, never images to label.
     void setLabelFolders(const QStringList &folders) { m_labelFolders = folders; }
 
+    // What the dataset itself says about the part of an image, by its path relative to the
+    // scan's root. It counts more than the names of folders.
+    void setStatedParts(std::function<std::optional<DatasetPart>(const QString &image)> stated) { m_stated = std::move(stated); }
+
     // Fills the dataset and the report. Fails, saying why, when no image was
     // found, unless `mayStayUnmatched`: labels without images can still be put
     // on the images that are open.
@@ -72,6 +77,7 @@ private:
     bool m_takeUnlabelled = false;
     bool m_takeAllFrames = false;
     QStringList m_labelFolders;
+    std::function<std::optional<DatasetPart>(const QString &)> m_stated;
     QVector<QString> m_paths;    // per image, relative to the scan's root; "" when missing
 };
 
