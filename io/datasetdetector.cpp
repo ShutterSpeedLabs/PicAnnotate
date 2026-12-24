@@ -1,0 +1,70 @@
+#include "datasetdetector.h"
+
+#include "formatregistry.h"
+
+#include <algorithm>
+
+namespace {
+
+// Guesses below this are worth offering, not worth making.
+constexpr int kLikely = 30;
+
+QVector<DatasetSource> sourcesIn(const FolderScan &scan)
+{
+    QVector<DatasetSource> found;
+    for (const IDatasetFormat *format : FormatRegistry::importFormats())
+        found += format->detect(scan);
+    std::stable_sort(found.begin(), found.end(), [](const DatasetSource &a, const DatasetSource &b) {
+        return a.confidence > b.confidence;
+    });
+    return found;
+}
+
+bool anyLikely(const QVector<DatasetSource> &sources)
+{
+    return std::any_of(sources.begin(), sources.end(),
+                       [](const DatasetSource &source) { return source.confidence >= kLikely; });
+}
+
+} // namespace
+
+namespace DatasetDetector {
+
+bool Result::hasLabels() const
+{
+    return anyLikely(sources);
+}
+
+Result detect(const QString &folder, const FolderScan::Progress &progress, int levels)
+{
+    Result result;
+    const std::shared_ptr<FolderScan> inside = FolderScan::read(folder, progress);
+    if (!inside)
+        return result;
+    result.scan = inside;
+    result.sources = sourcesIn(*inside);
+    if (result.hasLabels() || inside->imageCount() == 0)
+        return result;
+
+    const std::shared_ptr<FolderScan> around = FolderScan::readWithLabelsBeside(folder, levels, progress);
+    if (!around)
+        return result;
+    const QVector<DatasetSource> sources = sourcesIn(*around);
+    if (anyLikely(sources)) {
+        result.scan = around;
+        result.sources = sources;
+    }
+    return result;
+}
+
+ImportOptions optionsFor(const Result &result, const DatasetSource &source, const QString &imageVersion)
+{
+    ImportOptions options;
+    options.path = result.scan->root();
+    options.scan = result.scan;
+    options.source = source;
+    options.imageVersion = imageVersion;
+    return options;
+}
+
+} // namespace DatasetDetector

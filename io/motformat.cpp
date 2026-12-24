@@ -1,0 +1,323 @@
+#include "motformat.h"
+
+#include "datasetassembler.h"
+#include "exportloop.h"
+#include "frameexporter.h"
+#include "iogeometry.h"
+
+#include "../core/imagefoldersource.h"
+#include "../core/project.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <QSettings>
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+struct Row
+{
+    int frame = 0;
+    int object = 0;
+    QRectF rect;
+    double counts = 1.0;     // 0: "not to be scored"
+    int classId = -1;        // from 1
+    double visible = 1.0;
+};
+
+bool readRow(const QByteArray &line, Row *row)
+{
+    const QList<QByteArray> parts = line.split(',');
+    if (parts.size() < 6)
+        return false;
+    double values[9] = {0, 0, 0, 0, 0, 0, 1, -1, 1};
+    for (int i = 0; i < std::min(9, int(parts.size())); ++i) {
+        bool ok = false;
+        values[i] = parts.at(i).trimmed().toDouble(&ok);
+        if (!ok || !std::isfinite(values[i]))
+            return false;
+    }
+    if (values[0] < 1 || values[0] != std::floor(values[0]) || values[1] != std::floor(values[1]))
+        return false;
+    row->frame = int(values[0]);
+    row->object = int(values[1]);
+    row->rect = QRectF(values[2], values[3], values[4], values[5]);
+    row->counts = values[6];
+    row->classId = int(values[7]);
+    row->visible = values[8];
+    return true;
+}
+
+// MOTChallenge's own numbers, for its datasets, which have no list of names.
+QString challengeClass(int id)
+{
+    static const QStringList kNames{"pedestrian", "person on vehicle", "car", "bicycle", "motorbike", "non motorized vehicle",
+                                    "static person", "distractor", "occluder", "occluder on the ground", "occluder full",
+                                    "reflection", "crowd"};
+    return id >= 1 && id <= kNames.size() ? kNames.at(id - 1) : QStringLiteral("class %1").arg(id);
+}
+
+QStringList readNames(const QString &path)
+{
+    QStringList names;
+    QFile file(path);
+    if (file.open(QIODevice::ReadOnly)) {
+        for (const QByteArray &line : file.readAll().split('\n')) {
+            if (!line.trimmed().isEmpty())
+                names.append(QString::fromUtf8(line).trimmed());
+        }
+    }
+    return names;
+}
+
+} // namespace
+
+QString MotFormat::sequenceName(const Project &project)
+{
+    const QString path = project.sourcePath();
+    QString name = project.isVideoSource() ? QFileInfo(path).completeBaseName() : QDir(path).dirName();
+    // A sequence that was imported lies in SEQUENCE/img1.
+    if (name.compare(QLatin1String("img1"), Qt::CaseInsensitive) == 0)
+        name = QFileInfo(QDir(path).absolutePath()).dir().dirName();
+    static const QRegularExpression unusual(QStringLiteral("[^\\w.-]+"), QRegularExpression::UseUnicodePropertiesOption);
+    name.replace(unusual, QStringLiteral("_"));
+    return name.isEmpty() ? QStringLiteral("sequence") : name;
+}
+
+QVector<DatasetSource> MotFormat::detect(const FolderScan &scan) const
+{
+    DatasetSource source;
+    source.formatId = id();
+    source.confidence = 88;
+    const QMap<QString, QStringList> texts = scan.files(QStringLiteral("txt"));
+    for (auto it = texts.constBegin(); it != texts.constEnd(); ++it) {
+        if (DatasetPath::stemOf(it.key()).compare(QLatin1String("gt"), Qt::CaseInsensitive) != 0)
+            continue;
+        for (const QString &name : it.value()) {
+            if (name.compare(QLatin1String("gt.txt"), Qt::CaseInsensitive) != 0)
+                continue;
+            const QString file = DatasetPath::join(it.key(), name);
+            Row row;
+            if (readRow(scan.head(file).split('\n').first(), &row)) {
+                source.files.append(file);
+                ++source.labelFileCount;
+            }
+        }
+    }
+    return source.files.isEmpty() ? QVector<DatasetSource>() : QVector<DatasetSource>{source};
+}
+
+IoReport MotFormat::importDataset(const ImportOptions &given, ImportedDataset *out) const
+{
+    IoReport report;
+    const std::optional<ImportOptions> options = DatasetReading::withDetectedSource(given, *this, &report);
+    if (!options)
+        return report;
+    const FolderScan &scan = *options->scan;
+    DatasetAssembler assembler(*options, out, &report);
+    assembler.alsoTakeAllFrames();
+    int ignored = 0, broken = 0;
+    int firstId = 0;    // objects are counted from 1 in every sequence anew
+    for (int at = 0; at < options->source.files.size(); ++at) {
+        const QString relative = options->source.files.at(at);
+        if (options->progress && !options->progress(at, int(options->source.files.size()))) {
+            report.error = QStringLiteral("Import cancelled.");
+            return report;
+        }
+        QFile file(scan.absolute(relative));
+        if (!file.open(QIODevice::ReadOnly)) {
+            report.warn(QStringLiteral("%1 could not be read.").arg(relative));
+            continue;
+        }
+        const QString sequence = DatasetPath::folderOf(DatasetPath::folderOf(relative));
+        const QStringList names = readNames(scan.absolute(DatasetPath::join(DatasetPath::folderOf(relative), QStringLiteral("labels.txt"))));
+        const QSettings info(scan.absolute(DatasetPath::join(sequence, QStringLiteral("seqinfo.ini"))), QSettings::IniFormat);
+        const QSize size(info.value(QStringLiteral("Sequence/imWidth")).toInt(), info.value(QStringLiteral("Sequence/imHeight")).toInt());
+        const QString imageFolder =
+            DatasetPath::join(sequence, info.value(QStringLiteral("Sequence/imDir"), QStringLiteral("img1")).toString());
+        const QString extension = info.value(QStringLiteral("Sequence/imExt"), QStringLiteral(".jpg")).toString();
+
+        // Images by their number, however many zeros they are written with.
+        QHash<int, QString> images;
+        for (const QString &name : scan.images().value(imageFolder)) {
+            static const QRegularExpression digits(QStringLiteral("(\\d+)$"));
+            const QRegularExpressionMatch number = digits.match(DatasetPath::stemOf(name));
+            if (number.hasMatch())
+                images.insert(number.captured(1).toInt(), name);
+        }
+
+        QMap<int, QVector<Row>> frames;
+        int highest = 0;
+        for (const QByteArray &line : file.readAll().split('\n')) {
+            if (line.trimmed().isEmpty())
+                continue;
+            Row row;
+            if (!readRow(line, &row)) {
+                ++broken;
+            } else if (row.counts == 0.0) {
+                ++ignored;
+            } else if (row.rect.width() <= 0.0 || row.rect.height() <= 0.0) {
+                ++broken;
+            } else {
+                frames[row.frame].append(row);
+                highest = std::max(highest, row.object);
+            }
+        }
+        for (auto it = frames.constBegin(); it != frames.constEnd(); ++it) {
+            const QString name = images.value(it.key(), QStringLiteral("%1%2").arg(it.key(), 6, 10, QLatin1Char('0')).arg(extension));
+            DatasetAssembler::Image &image = assembler.add(DatasetPath::join(imageFolder, name), relative);
+            if (size.width() > 0 && size.height() > 0)
+                image.declaredSize = size;
+            for (const Row &row : it.value()) {
+                const QString className = row.classId < 1 ? names.value(0, QStringLiteral("object"))
+                                          : names.isEmpty() ? challengeClass(row.classId)
+                                                            : names.value(row.classId - 1, QStringLiteral("class %1").arg(row.classId));
+                AnnoShape shape = AnnoShape::makeRect(row.rect, out->schema.ensureClass(className));
+                if (row.object >= 0)
+                    shape.setTrackId(firstId + row.object);
+                if (row.visible <= 0.0)
+                    shape.setAttribute(QLatin1String(kOccludedAttribute), true);
+                image.content.addShape(shape);
+            }
+        }
+        firstId += highest + 1;
+    }
+    if (!assembler.finish())
+        return report;
+    if (ignored > 0) {
+        report.note(QStringLiteral("%1 box(es) were left out that the dataset marks as not to be scored, such as "
+                                   "reflections and people in vehicles.").arg(ignored));
+    }
+    if (broken > 0)
+        report.warn(QStringLiteral("%1 line(s) could not be read.").arg(broken));
+    return report;
+}
+
+QStringList MotFormat::filesReplacedByExport(const Project &project, const ExportOptions &options) const
+{
+    const QString sequence = sequenceName(project);
+    QStringList files = ExportLoop::leftovers(project, options.outputDir, {sequence + QStringLiteral("/gt")}, {QStringLiteral("*.txt")});
+    files += ExportLoop::leftovers(project, options.outputDir, {sequence}, {QStringLiteral("seqinfo.ini")});
+    if (options.copyImages) {
+        files += ExportLoop::leftovers(project, options.outputDir, {sequence + QStringLiteral("/img1")},
+                                       ImageFolderSource::supportedNameFilters());
+    }
+    return files;
+}
+
+IoReport MotFormat::exportDataset(const Project &project, const ExportOptions &given) const
+{
+    IoReport report;
+    if (!ExportLoop::ready(project, given, &report))
+        return report;
+    if (project.tracks().isEmpty()) {
+        report.fail(QStringLiteral("Nothing to export: this format holds tracks, and there are none. Follow an object with "
+                                   "Start Tracking, or find them all with AI › Find Tracks."));
+        return report;
+    }
+    ExportOptions options = given;
+    // Frames follow one another: a sequence is not divided, and has no holes.
+    options.valSplit = options.testSplit = 0.0;
+    QList<int> frames;
+    for (int frame = 0; frame < project.frameCount(); frame += std::max(1, options.everyNth))
+        frames.append(frame);
+    if (options.replacePreviousExport) {
+        for (const QString &path : filesReplacedByExport(project, options))
+            QFile::remove(path);
+    }
+
+    const QString sequence = sequenceName(project);
+    const QDir root(options.outputDir);
+    QByteArray rows;
+    QSize size;
+    bool sizesDiffer = false;
+    int loose = 0, bounds = 0, number = 0;
+    QString extension;
+    QStringList written;     // the images' names, by number
+    const auto write = [&](const ExportLoop::Frame &frame) {
+        ++number;
+        sizesDiffer = sizesDiffer || (size.isValid() && frame.size != size);
+        if (!size.isValid())
+            size = frame.size;
+        extension = QLatin1Char('.') + QFileInfo(frame.fileName).suffix();
+        written.append(frame.fileName);
+        for (const AnnoShape &shape : frame.shapes) {
+            const LabelClass *label = project.labelSchema().findClass(shape.labelId());
+            if (!label)
+                continue;
+            if (shape.trackId() < 0) {
+                ++loose;
+                continue;
+            }
+            const QRectF box = IoGeometry::clampRectToImage(shape.boundingRect(), frame.size);
+            if (!IoGeometry::isExportableRect(box)) {
+                ++report.skipped;
+                continue;
+            }
+            bounds += shape.type() != ShapeType::Rect || shape.isRotated() ? 1 : 0;
+            const bool hidden = shape.attributes().value(QLatin1String(kOccludedAttribute)).toBool();
+            const auto n = [](double value) { return QByteArray::number(std::round(value * 100.0) / 100.0, 'g', 10); };
+            rows += QByteArray::number(number) + ',' + QByteArray::number(shape.trackId() + 1) + ',' + n(box.x()) + ',' + n(box.y())
+                    + ',' + n(box.width()) + ',' + n(box.height()) + ",1," + QByteArray::number(label->exportIndex + 1)
+                    + (hidden ? ",0\n" : ",1\n");
+            ++report.shapes;
+        }
+        return true;
+    };
+    if (!ExportLoop::run(project, options, frames, &report,
+                         [&](const ExportLoop::Frame &) { return sequence + QStringLiteral("/img1"); }, write)) {
+        return report;
+    }
+    report.split.reset();   // nothing was divided
+
+    // Trackers read 000001.jpg, 000002.jpg ... whatever the frames were called.
+    if (options.copyImages) {
+        const QDir images(root.filePath(sequence + QStringLiteral("/img1")));
+        for (int i = 0; i < written.size(); ++i) {
+            const QString wanted = QStringLiteral("%1.%2").arg(i + 1, 6, 10, QLatin1Char('0')).arg(QFileInfo(written.at(i)).suffix());
+            if (written.at(i) != wanted)
+                QFile::rename(images.filePath(written.at(i)), images.filePath(QStringLiteral("~%1").arg(wanted)));
+        }
+        for (int i = 0; i < written.size(); ++i) {
+            const QString wanted = QStringLiteral("%1.%2").arg(i + 1, 6, 10, QLatin1Char('0')).arg(QFileInfo(written.at(i)).suffix());
+            const QString waiting = images.filePath(QStringLiteral("~%1").arg(wanted));
+            if (!QFile::exists(waiting))
+                continue;
+            QFile::remove(images.filePath(wanted));
+            if (!QFile::rename(waiting, images.filePath(wanted))) {
+                report.fail(QStringLiteral("Could not write %1.").arg(images.filePath(wanted)));
+                return report;
+            }
+        }
+    }
+
+    const double rate = (project.clipRate() > 0.0 ? project.clipRate() : 25.0) / std::max(1, options.everyNth);
+    const QByteArray info = QStringLiteral("[Sequence]\nname=%1\nimDir=img1\nframeRate=%2\nseqLength=%3\nimWidth=%4\nimHeight=%5\nimExt=%6\n")
+                                .arg(sequence).arg(rate, 0, 'g', 6).arg(number).arg(size.width()).arg(size.height()).arg(extension).toUtf8();
+    const QByteArray names = project.labelSchema().exportClassNames().join(QLatin1Char('\n')).toUtf8() + '\n';
+    if (!ExportLoop::writeFile(root.filePath(sequence + QStringLiteral("/gt/gt.txt")), rows, &report)
+        || !ExportLoop::writeFile(root.filePath(sequence + QStringLiteral("/gt/labels.txt")), names, &report)
+        || !ExportLoop::writeFile(root.filePath(sequence + QStringLiteral("/seqinfo.ini")), info, &report)) {
+        return report;
+    }
+    report.tracks = project.tracks().trackCount();
+    report.outputs << sequence + QStringLiteral("/gt/gt.txt") << sequence + QStringLiteral("/gt/labels.txt")
+                   << sequence + QStringLiteral("/seqinfo.ini");
+    if (options.copyImages)
+        report.outputs << QStringLiteral("%1/img1/ (%2 frames)").arg(sequence).arg(number);
+    if (loose > 0) {
+        report.warn(QStringLiteral("%1 shape(s) belong to no track and were left out: this format holds tracks only.").arg(loose));
+    }
+    if (bounds > 0)
+        report.note(QStringLiteral("%1 outline(s) or rotated box(es) were written as the upright box around them.").arg(bounds));
+    if (sizesDiffer)
+        report.warn(QStringLiteral("The images are not all of one size, as those of a video are."));
+    if (given.valSplit > 0.0 || given.testSplit > 0.0)
+        report.note(QStringLiteral("The sequence was not divided into parts: its frames belong together."));
+    report.ok = true;
+    return report;
+}

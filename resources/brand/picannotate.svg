@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>PicAnnotate</title>
+  <!-- The letter P drawn as an annotation polygon: a stem and a chamfered bowl,
+       with a handle on every vertex. Teal on a transparent background. -->
+  <path d="M28 12 H73.5 L101 36.5 V57.5 L73.5 82 H28 Z" fill="#12A594" fill-opacity="0.2"
+        stroke="#12A594" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M28 12 V116" fill="none" stroke="#12A594" stroke-width="10" stroke-linecap="round"/>
+  <g fill="#FFFFFF" stroke="#12A594" stroke-width="3.5">
+    <circle cx="28" cy="116" r="8"/>
+    <circle cx="28" cy="12" r="8"/>
+    <circle cx="73.5" cy="12" r="8"/>
+    <circle cx="101" cy="36.5" r="8"/>
+    <circle cx="101" cy="57.5" r="8"/>
+    <circle cx="73.5" cy="82" r="8"/>
+    <circle cx="28" cy="82" r="8"/>
+  </g>
+</svg>

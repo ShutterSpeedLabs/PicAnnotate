@@ -1,0 +1,44 @@
+#ifndef MCPACCESS_H
+#define MCPACCESS_H
+
+#include <QByteArray>
+#include <QString>
+#include <QStringList>
+
+// What agents connecting over MCP may do: whether they may connect at all, the
+// key they must present over HTTP, and the only folders they may read or write.
+// Kept in QSettings, edited in AI > Agents (MCP).
+namespace McpAccess {
+
+bool enabled();
+void setEnabled(bool on);
+
+quint16 port();
+void setPort(quint16 port);
+inline constexpr quint16 kDefaultPort = 47800;
+
+// Listen on every network interface rather than on this PC only.
+bool networkAccess();
+void setNetworkAccess(bool on);
+
+// 256 random bits as hex, made on first use.
+QString key();
+QString newKey();
+// Compares in constant time, so timing says nothing about the key.
+bool keyMatches(const QByteArray &presented);
+
+QStringList allowedFolders();
+void setAllowedFolders(const QStringList &folders);
+
+// `path` with links, "..", and short names resolved, so that is what gets
+// checked and opened. Works for a file that does not exist yet (its nearest
+// existing folder is resolved). Empty for a relative or malformed path.
+QString resolved(const QString &path);
+
+// True when `path` resolves to an allowed folder or something inside one.
+// `error` says what to do otherwise.
+bool isAllowed(const QString &path, QString *error = nullptr);
+
+} // namespace McpAccess
+
+#endif // MCPACCESS_H

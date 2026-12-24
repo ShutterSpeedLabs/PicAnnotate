@@ -1,0 +1,90 @@
+<RCC>
+    <qresource prefix="/brand">
+        <file alias="picannotate.svg">resources/brand/picannotate.svg</file>
+        <file alias="picannotate-medium.svg">resources/brand/picannotate-medium.svg</file>
+        <file alias="picannotate-small.svg">resources/brand/picannotate-small.svg</file>
+    </qresource>
+    <qresource prefix="/theme">
+        <file alias="theme.qss">resources/theme.qss</file>
+    </qresource>
+    <qresource prefix="/datasets">
+        <file alias="openimages-classes.csv">resources/datasets/openimages-classes.csv</file>
+    </qresource>
+    <qresource prefix="/ai">
+        <file alias="models.json">resources/ai/models.json</file>
+        <file alias="cuda.json">resources/ai/cuda.json</file>
+    </qresource>
+    <qresource prefix="/icons">
+        <file alias="brush.svg">resources/icons/brush.svg</file>
+        <file alias="ellipse.svg">resources/icons/ellipse.svg</file>
+        <file alias="edge-line.svg">resources/icons/edge-line.svg</file>
+        <file alias="cut-line.svg">resources/icons/cut-line.svg</file>
+        <file alias="eraser.svg">resources/icons/eraser.svg</file>
+        <file alias="wand.svg">resources/icons/wand.svg</file>
+        <file alias="chevron-left.svg">resources/icons/chevron-left.svg</file>
+        <file alias="chevron-right.svg">resources/icons/chevron-right.svg</file>
+        <file alias="circle-check.svg">resources/icons/circle-check.svg</file>
+        <file alias="circle-dot.svg">resources/icons/circle-dot.svg</file>
+        <file alias="circle.svg">resources/icons/circle.svg</file>
+        <file alias="clipboard-paste.svg">resources/icons/clipboard-paste.svg</file>
+        <file alias="copy.svg">resources/icons/copy.svg</file>
+        <file alias="crosshair.svg">resources/icons/crosshair.svg</file>
+        <file alias="eye-off.svg">resources/icons/eye-off.svg</file>
+        <file alias="eye.svg">resources/icons/eye.svg</file>
+        <file alias="folder-open.svg">resources/icons/folder-open.svg</file>
+        <file alias="folder.svg">resources/icons/folder.svg</file>
+        <file alias="image.svg">resources/icons/image.svg</file>
+        <file alias="lock-open.svg">resources/icons/lock-open.svg</file>
+        <file alias="lock.svg">resources/icons/lock.svg</file>
+        <file alias="maximize.svg">resources/icons/maximize.svg</file>
+        <file alias="mouse-pointer-2.svg">resources/icons/mouse-pointer-2.svg</file>
+        <file alias="package.svg">resources/icons/package.svg</file>
+        <file alias="pause.svg">resources/icons/pause.svg</file>
+        <file alias="pentagon.svg">resources/icons/pentagon.svg</file>
+        <file alias="person-standing.svg">resources/icons/person-standing.svg</file>
+        <file alias="play.svg">resources/icons/play.svg</file>
+        <file alias="rectangle-horizontal.svg">resources/icons/rectangle-horizontal.svg</file>
+        <file alias="redo-2.svg">resources/icons/redo-2.svg</file>
+        <file alias="save.svg">resources/icons/save.svg</file>
+        <file alias="settings.svg">resources/icons/settings.svg</file>
+        <file alias="sparkles.svg">resources/icons/sparkles.svg</file>
+        <file alias="spline.svg">resources/icons/spline.svg</file>
+        <file alias="square.svg">resources/icons/square.svg</file>
+        <file alias="sun.svg">resources/icons/sun.svg</file>
+        <file alias="trash-2.svg">resources/icons/trash-2.svg</file>
+        <file alias="undo-2.svg">resources/icons/undo-2.svg</file>
+        <file alias="video.svg">resources/icons/video.svg</file>
+        <file alias="wand-sparkles.svg">resources/icons/wand-sparkles.svg</file>
+        <file alias="zoom-in.svg">resources/icons/zoom-in.svg</file>
+        <file alias="zoom-out.svg">resources/icons/zoom-out.svg</file>
+    </qresource>
+    <qresource prefix="/modelserver">
+        <file alias="model_server.py">resources/modelserver/model_server.py</file>
+    </qresource>
+    <qresource prefix="/detector">
+        <file alias="train_detector.py">resources/detector/train_detector.py</file>
+        <file alias="train_classes.py">resources/detector/train_classes.py</file>
+        <file alias="requirements.txt">resources/detector/requirements.txt</file>
+        <file alias="README.md">resources/detector/README.md</file>
+    </qresource>
+    <qresource prefix="/vlm">
+        <file alias="common/vlm_scoring.py">resources/vlm/common/vlm_scoring.py</file>
+        <file alias="common/vlm_run.py">resources/vlm/common/vlm_run.py</file>
+        <file alias="paligemma/train_paligemma.py">resources/vlm/paligemma/train_paligemma.py</file>
+        <file alias="paligemma/requirements.txt">resources/vlm/paligemma/requirements.txt</file>
+        <file alias="paligemma/README.md">resources/vlm/paligemma/README.md</file>
+        <file alias="gemma4/train_gemma4.py">resources/vlm/gemma4/train_gemma4.py</file>
+        <file alias="gemma4/requirements.txt">resources/vlm/gemma4/requirements.txt</file>
+        <file alias="gemma4/README.md">resources/vlm/gemma4/README.md</file>
+        <file alias="chat/vlm_chat_training.py">resources/vlm/chat/vlm_chat_training.py</file>
+        <file alias="qwen/train_qwen.py">resources/vlm/qwen/train_qwen.py</file>
+        <file alias="qwen/requirements.txt">resources/vlm/qwen/requirements.txt</file>
+        <file alias="qwen/README.md">resources/vlm/qwen/README.md</file>
+        <file alias="internvl/train_internvl.py">resources/vlm/internvl/train_internvl.py</file>
+        <file alias="internvl/requirements.txt">resources/vlm/internvl/requirements.txt</file>
+        <file alias="internvl/README.md">resources/vlm/internvl/README.md</file>
+        <file alias="florence2/train_florence2.py">resources/vlm/florence2/train_florence2.py</file>
+        <file alias="florence2/requirements.txt">resources/vlm/florence2/requirements.txt</file>
+        <file alias="florence2/README.md">resources/vlm/florence2/README.md</file>
+    </qresource>
+</RCC>

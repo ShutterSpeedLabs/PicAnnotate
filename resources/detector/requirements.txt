@@ -1,0 +1,8 @@
+# For train_detector.py and train_classes.py. Python 3.11 or newer.
+# With an NVIDIA card install PyTorch first, built for it:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+torch>=2.5
+torchvision>=0.20
+rfdetr[train,onnx]>=1.14,<2
+onnxruntime
+pillow

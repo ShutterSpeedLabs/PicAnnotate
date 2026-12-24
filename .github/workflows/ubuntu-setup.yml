@@ -1,0 +1,78 @@
+# Runs tools/ubuntu/setup.sh as someone with an RTX 5090 would, on a computer without a
+# card: every step but the card's own calculations. And looks at which of NVIDIA's
+# libraries ONNX Runtime's CUDA part asks for.
+name: Ubuntu setup
+
+on:
+  push:
+    branches: [master, "feat/**"]
+    paths: ["tools/ubuntu/**", "tools/get_runtime.py", "ai/onnxsession.*", ".github/workflows/ubuntu-setup.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  libraries:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: What the CUDA part needs
+        run: |
+          python3 tools/get_runtime.py --to linux --only-cuda
+          python3 tools/get_runtime.py --to windows --only-cuda --system windows
+          sudo apt-get install -y -q binutils-mingw-w64-x86-64 > /dev/null
+          ls -la linux/gpu/cuda windows/gpu/cuda
+          echo "== Linux"; objdump -p linux/gpu/cuda/*.so | grep -E 'NEEDED|RUNPATH|RPATH'
+          echo "== Windows"; x86_64-w64-mingw32-objdump -p windows/gpu/cuda/*.dll | grep 'DLL Name'
+          echo "== options and names"
+          strings -n 5 linux/gpu/cuda/*.so | grep -E '^[A-Za-z_.]*(arena|gpu_mem|mem_limit|tunable|use_ep_level|device_id|do_copy)[A-Za-z_.]*$' | sort -u | head -40
+          strings -n 6 linux/gpu/cuda/*.so | grep -E '^(arena_extend_strategy|cudnn_conv_algo_search|ep\\.cuda|CUDA.*ExecutionProvider|CudaPlugin|kSameAsRequested|HEURISTIC|ORT_DISABLE_TELEMETRY)' | sort -u | head -40
+          strings -n 8 linux/gpu/cuda/*.so | grep -E 'lib(cudnn|cublas|cudart|cufft|nvrtc|nvJitLink)[^ ]*\\.so' | sort -u | head -20
+
+      # The packages in resources/ai/cuda.json have to fit together: nothing may be missing
+      # but the driver's own library, and each must load.
+      - name: NVIDIA's libraries without PyTorch
+        run: |
+          python3 tools/get_runtime.py --to alone --only-cuda --nvidia
+          ls -la alone/gpu/cuda | awk '{print $5, $9}'
+          lacking="$(LD_LIBRARY_PATH=alone/gpu/cuda ldd alone/gpu/cuda/*.so* | awk '/not found/{print $1}' | sort -u | tr '\n' ' ')"
+          echo "lacking: $lacking"
+          [ "$lacking" = "libcuda.so.1 " ] || exit 1
+
+  setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      PICANNOTATE_PRETEND_CARD: nvidia
+      PICANNOTATE_HOME: /mnt/picannotate
+      # The processor plays the card, thirty times slower than it is by itself.
+      PICANNOTATE_TEST_FEW_FRAMES: 1
+    steps:
+      - uses: actions/checkout@v7
+      - name: Room on the disk
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          sudo mkdir -p /mnt/picannotate && sudo chown "$USER" /mnt/picannotate
+          df -h / /mnt
+      - name: The setup script, step by step
+        run: |
+          # The library of NVIDIA's driver, without a card behind it.
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q libnvidia-compute-580 > /dev/null
+          for step in packages qt opencv onnx training detector build app models tests; do
+            bash tools/ubuntu/setup.sh --yes "$step" || true
+            cat "$PICANNOTATE_HOME/report.txt" >> all-reports.txt
+          done
+          echo "=========================="; cat all-reports.txt
+          # Only a card can do what is left: anything else that failed is a mistake.
+          unexpected="$(grep -E 'FAILED' all-reports.txt | grep -vE 'PyTorch cannot use the card|do not run on the card|on the card through|(inference|finders|drafts)-(cuda|webgpu)' || true)"
+          if [ -n "$unexpected" ]; then echo "== not expected:"; echo "$unexpected"; exit 1; fi
+          grep -q 'through cuda.*no graphics card for it was found' all-reports.txt || { echo "CUDA did not load as it should."; exit 1; }
+          echo "Everything went as it can without a card."
+      - name: Details
+        if: always()
+        run: |
+          tail -30 /mnt/picannotate/logs/training.log /mnt/picannotate/logs/app.log 2> /dev/null || true
+          ls -la /mnt/picannotate/app /mnt/picannotate/app/gpu/* 2> /dev/null || true
+          df -h / /mnt

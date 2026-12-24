@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=PicAnnotate
+Comment=Annotate images and videos for training
+Exec=PicAnnotate
+TryExec=PicAnnotate
+Icon=picannotate
+Categories=Graphics;Science;
+StartupWMClass=PicAnnotate

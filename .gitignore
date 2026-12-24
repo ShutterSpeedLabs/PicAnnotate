@@ -72,3 +72,26 @@ CMakeLists.txt.user*
 *.dll
 *.exe
 
+# Build output directories
+build/
+cmake-build-*/
+
+# CMake
+compile_commands.json
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+
+# Qt Creator
+.cache/
+.qtc_clangd/
+
+
+# Models compiled into the executable: fetched by tools/bundle_models.py, never committed.
+/bundled-models/
+/bundled-models-work/
+
+# Notes from research, with quotes from other sites: not part of the program.
+/research_notes/
+/reports/
+/test-models/

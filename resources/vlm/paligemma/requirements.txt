@@ -1,0 +1,9 @@
+# Install PyTorch first, built for CUDA 13 (driver 580 or later; RTX 50 cards need at least CUDA 12.8):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu132
+transformers>=5.10.1,<6
+peft>=0.19
+accelerate>=1.0
+pillow
+numpy
+# Only for --qlora (4-bit base model):
+bitsandbytes

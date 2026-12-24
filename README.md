@@ -1,67 +1,127 @@
-# PicAnnotate: YOLO Dataset Viewer and Annotator
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="resources/brand/wordmark-on-dark.svg">
+    <img src="resources/brand/wordmark-on-light.svg" alt="PicAnnotate" width="420">
+  </picture>
+</p>
 
-PicAnnotate is a Qt-based application for viewing and annotating datasets in YOLO format. It allows users to load YOLO datasets, view images with their corresponding bounding box annotations, and navigate through the dataset.
+<p align="center">Image and video annotation for detection, segmentation, keypoints and tracking.</p>
+
+PicAnnotate is a desktop annotation tool for Windows, Linux and Mac, built with Qt 6 and
+OpenCV. Open a folder
+of images or a video and label it with boxes, rotated boxes, polygons, polylines,
+keypoints and skeletons; follow objects through a video with tracks and
+keyframes; and let models propose annotations for you to accept or correct.
 
 ## Features
 
-- Load YOLO datasets using YAML configuration files
-- Display images with bounding box annotations
-- Navigate through dataset images using Next and Previous buttons
-- Zoom in and out of images while maintaining annotation visibility
-- Select images from a list view
-- Display different classes with unique color-coded bounding boxes
+- **Shapes:** boxes (including rotated), polygons, ellipses, curves, polylines, keypoints and
+  skeletons with templates, each with a class, attributes and optional text. Scissors that follow
+  an edge, cutting, groups and links ([drawing](docs/DRAWING.md)), and a
+  [brush, eraser and magic wand](docs/FINDING_AND_REVIEW.md#brush-eraser-and-magic-wand).
+- **Video:** tracks with keyframes and interpolation, occlusion and
+  outside-of-frame states, and NanoTrack object tracking.
+- **Model assistance:** detection (D-FINE, RF-DETR, YOLO), finding more things like a selected one, finding whatever you write, outlines by
+  clicking or for all boxes at once (MobileSAM, SAM 2.1, SAM 3), whole tracks found in a
+  video, objects followed with SAM through hiding and back, CLIP classification and a text reader for Hindi and English, on the processor or on the
+  graphics card of any maker: NVIDIA, Intel, AMD or Apple
+  ([how](docs/GRAPHICS_CARDS.md)). [Finding objects](docs/FINDING_AND_REVIEW.md). The models can be compiled
+  into the executable ([building](docs/BUILDING_MINGW.md)); others are added
+  from AI > Model Manager.
+- **Fields and review:** say more about each object, such as its colour or whether it is
+  damaged, and check what is done before it is exported ([how](docs/FINDING_AND_REVIEW.md#fields)).
+- **Better datasets:** [check the quality](docs/QUALITY.md) of images and labels by measuring and
+  with AI models of your own, search by rules, see statistics and a map of similar images, find
+  likely [mistakes in the labels](docs/FINDING_AND_REVIEW.md#label-mistakes) and the images worth
+  labelling first, and measure models by COCO's rules.
+- **Your own detector:** [train RF-DETR](docs/TRAIN_DETECTOR.md) on boxes, outlines, turned boxes or
+  keypoints from the window, and use it at once.
+- **Versions and history:** keep the labels under a name, compare, go back; and every change of each
+  image.
+- **AI agents:** a built-in Model Context Protocol server lets Claude and other
+  agents do everything the window does, inside the folders you allow
+  ([how to connect](docs/AGENTS_MCP.md)).
+- **Text for vision-language models:** captions, questions and answers, text in
+  the image, and text per shape, in several languages.
+- **Datasets:** open a dataset folder and its type is found out by itself: COCO,
+  YOLO, Pascal VOC, LabelMe, MOT, DOTA, CVAT, Label Studio, BDD100K, KITTI, Open Images,
+  TFRecord and more than ten others ([which and how](docs/DATASETS.md)). All can be exported
+  too, also resized, cut into parts or with further changed images, as can fine-tuning sets for PaliGemma, Gemma 4, Qwen3-VL and newer, InternVL
+  and Florence-2, with training scripts. Only
+  images marked *boxes complete* teach a model that something is not there, and
+  validation images stay validation images in every export.
+- **Training data from boxes:** balanced questions in English and Hindi made from
+  your boxes, and a check that says what to put right before training
+  ([how](docs/TRAINING_DATA.md)).
+- **Drafts by AI models:** captions, questions, phrases and boxes written by a model on your
+  computer or network, for you to check ([how](docs/DRAFTS.md)). Services on the internet
+  (Gemini, GPT, Claude, OpenRouter and others) with your own key, switched off until you want
+  them ([how](docs/AI_SERVICES.md)).
+- **Labelling screens:** your own questions beside images, pairs of images and videos, and
+  choosing the better of two answers ([how](docs/SCREENS.md)).
+- **Recordings:** label sound, write down speech with a model of your own, and speak instead of
+  typing ([how](docs/SOUND.md)).
+- **Training and comparing:** train a vision-language model from the window, stop and
+  continue it, and see where its answers differ from the labels
+  ([how](docs/TRAINING_DATA.md#train)).
+- **Video for training:** questions about clips, timed events, several images and longer
+  chats ([how](docs/TRAINING_DATA.md#clips-chats-and-events)).
+- **Safe with your work:** undo for every change, autosave with crash recovery,
+  and a backup when an older project file is upgraded.
 
-## Requirements
+## Installing
 
-- Qt 5.x or later
-- OpenCV (for image processing)
-- yaml-cpp (for parsing YAML files)
+The installers are made by [GitHub's builds](https://github.com/ShutterSpeedLabs/PicAnnotate/actions/workflows/build.yml):
+open the latest one with a green tick, and take your system's file from *Artifacts* at the
+bottom of the page (you must be signed in to GitHub).
 
-## Building the Project
+| System | File |
+|---|---|
+| Windows 10 and 11 | `PicAnnotate-...-windows-x64-setup.exe` |
+| Ubuntu 22.04 and later, Debian 12 and later | `picannotate_..._amd64.deb` |
+| Other Linux | `PicAnnotate-...-x86_64.AppImage`: make it executable and start it |
+| Mac with an Apple chip, macOS 14 and later | `PicAnnotate-...-mac-arm64.dmg` |
 
-1. Ensure you have Qt, OpenCV, and yaml-cpp installed on your system.
-2. Clone this repository:
-   git clone https://github.com/ShutterSpeedLabs/PicAnnotate.git
+They are not signed, so Windows and Mac warn the first time. Windows: *More info > Run
+anyway*. Mac: try to open it once, then *System Settings > Privacy & Security > Open Anyway*.
 
-3. Open the project in Qt Creator or build it using qmake:
-   cd PicAnnotate
-   qmake
-   make
+The detector D-FINE S is included. The YOLO models are not, because of their licence; add them
+in *AI > Model Manager* ([how](docs/AI_SETUP.md#3-exporting-the-models)).
 
-## Usage
+## Building
 
-1. Run the PicAnnotate application.
-2. Click on "File" -> "Read YAML" to load a YOLO dataset.
-3. Select the YAML configuration file for your dataset.
-4. Choose which subset of the dataset to load (train, test, or validation).
-5. Use the Next and Previous buttons to navigate through images.
-6. Use the Zoom In and Zoom Out buttons to adjust the image view.
-7. Click on image names in the list view to jump to specific images.
+- [On Ubuntu](docs/WORKSTATION_UBUNTU.md), with or without a graphics card: one script
+- [On Windows, with Qt's MinGW kit](docs/BUILDING_MINGW.md)
+- [Systems and graphics cards](docs/GRAPHICS_CARDS.md): what runs where
+- [Tests](tests/run_all.sh): `bash tests/run_all.sh`
+- [Datasets](docs/DATASETS.md): the types that open and export
+- [Drawing and arranging](docs/DRAWING.md)
+- [Finding objects, fields and review](docs/FINDING_AND_REVIEW.md)
+- [Quality, search and scores](docs/QUALITY.md)
+- [Training a detector](docs/TRAIN_DETECTOR.md)
+- [Training data](docs/TRAINING_DATA.md): questions from boxes, names, and the check
+- [Drafts](docs/DRAFTS.md): texts by your own AI model, and the text reader
+- [AI services](docs/AI_SERVICES.md): keys, privacy, your own model as a server, new images
+- [Labelling screens](docs/SCREENS.md)
+- [Recordings](docs/SOUND.md)
+- [AI setup](docs/AI_SETUP.md): models, ONNX Runtime and the PaliGemma mask encoder
 
-## Code Structure
+## Logo
 
-- `picannotate.h` and `picannotate.cpp`: Main application window and logic
-- `yaml_cpp.h` and `yaml_cpp.cpp`: YAML configuration file parsing
-- `datasetfn.h` and `datasetfn.cpp`: Dataset loading functions
-- `globalVar.h`: Global variables and structures
+The logo is the letter P drawn as an annotation polygon, in teal (`#12A594`).
+Its sources are in [`resources/brand`](resources/brand):
 
-## Contributing
+| File | Use |
+|---|---|
+| `picannotate.svg` | The mark, for 64 px and up |
+| `picannotate-medium.svg` | 32 to 48 px |
+| `picannotate-small.svg` | 16 to 24 px |
+| `picannotate.ico` | Windows icon for the `.exe`, 16 to 256 px |
+| `wordmark-on-dark.svg`, `wordmark-on-light.svg` | Mark and name, for dark and light backgrounds |
 
-Contributions to PicAnnotate are welcome! Please feel free to submit pull requests, create issues or spread the word.
+## Third-party notices
 
-## License
+What the installers contain, and under which licences: [the list](docs/THIRD_PARTY.md).
 
-MIT License
-
-## Acknowledgements
-
-This project uses the following open-source libraries:
-- Qt
-- OpenCV
-- yaml-cpp
-
-## Contact
-
-Puran Dhakrey - shutterspeedlabs@gmail.com
-
-Project Link: [https://github.com/yourusername/PicAnnotate](https://github.com/ShutterSpeedLabs/PicAnnotate.git)
+Most toolbar icons are from [Lucide](https://lucide.dev), under the ISC licence
+([`resources/icons/LICENSE-lucide.txt`](resources/icons/LICENSE-lucide.txt)).

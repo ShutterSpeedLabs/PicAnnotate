@@ -1,0 +1,137 @@
+#include "mcpaccess.h"
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QRandomGenerator>
+#include <QSettings>
+
+namespace {
+
+const QString kEnabled = QStringLiteral("agents/enabled");
+const QString kPort = QStringLiteral("agents/port");
+const QString kNetwork = QStringLiteral("agents/network");
+const QString kKey = QStringLiteral("agents/key");
+const QString kFolders = QStringLiteral("agents/folders");
+
+#ifdef Q_OS_WIN
+constexpr Qt::CaseSensitivity kPathCase = Qt::CaseInsensitive;
+#else
+constexpr Qt::CaseSensitivity kPathCase = Qt::CaseSensitive;
+#endif
+
+} // namespace
+
+namespace McpAccess {
+
+bool enabled() { return QSettings().value(kEnabled, false).toBool(); }
+void setEnabled(bool on) { QSettings().setValue(kEnabled, on); }
+
+quint16 port()
+{
+    const int value = QSettings().value(kPort, kDefaultPort).toInt();
+    return value >= 1024 && value <= 65535 ? quint16(value) : kDefaultPort;
+}
+void setPort(quint16 port) { QSettings().setValue(kPort, port); }
+
+bool networkAccess() { return QSettings().value(kNetwork, false).toBool(); }
+void setNetworkAccess(bool on) { QSettings().setValue(kNetwork, on); }
+
+QString key()
+{
+    const QString stored = QSettings().value(kKey).toString();
+    return stored.size() == 64 ? stored : newKey();
+}
+
+QString newKey()
+{
+    quint32 words[8];
+    QRandomGenerator::system()->fillRange(words);
+    const QString made = QString::fromLatin1(
+        QByteArray(reinterpret_cast<const char *>(words), sizeof(words)).toHex());
+    QSettings().setValue(kKey, made);
+    return made;
+}
+
+bool keyMatches(const QByteArray &presented)
+{
+    const QByteArray expected = key().toLatin1();
+    int difference = int(presented.size() ^ expected.size());
+    for (qsizetype i = 0; i < expected.size(); ++i)
+        difference |= expected.at(i) ^ (i < presented.size() ? presented.at(i) : 0);
+    return difference == 0;
+}
+
+QStringList allowedFolders() { return QSettings().value(kFolders).toStringList(); }
+void setAllowedFolders(const QStringList &folders) { QSettings().setValue(kFolders, folders); }
+
+QString resolved(const QString &path)
+{
+    if (path.isEmpty() || path.contains(QChar(0)) || path.startsWith(QLatin1Char(':'))
+        || path.startsWith(QStringLiteral("qrc:")))
+        return {};
+    const QString clean = QDir::cleanPath(QDir::fromNativeSeparators(path));
+    if (!QFileInfo(clean).isAbsolute())
+        return {};
+#ifdef Q_OS_WIN
+    // Device paths (//./, //?/) bypass normal path rules, and a colon after
+    // the drive letter names an alternate data stream of a file.
+    if (clean.startsWith(QStringLiteral("//./")) || clean.startsWith(QStringLiteral("//?/"))
+        || clean.indexOf(QLatin1Char(':'), 2) >= 0)
+        return {};
+#endif
+    // The nearest part that exists decides where the path really leads.
+    QString existing = clean;
+    QString rest;
+    while (!QFileInfo::exists(existing)) {
+        const int slash = existing.lastIndexOf(QLatin1Char('/'));
+        if (slash <= 0)
+            return {};
+        rest = existing.mid(slash) + rest;
+        existing = existing.left(slash);
+        if (existing.endsWith(QLatin1Char(':')))
+            existing += QLatin1Char('/');
+    }
+    QString canonical = QFileInfo(existing).canonicalFilePath();
+    if (canonical.isEmpty())
+        return {};
+    if (canonical.endsWith(QLatin1Char('/')) && rest.startsWith(QLatin1Char('/')))
+        canonical.chop(1);
+    return canonical + rest;
+}
+
+bool isAllowed(const QString &path, QString *error)
+{
+    const QString target = resolved(path);
+    if (target.isEmpty()) {
+        if (error)
+            *error = QCoreApplication::translate("McpAccess",
+                         "\"%1\" is not a full path to a place on this PC.").arg(path);
+        return false;
+    }
+    const QStringList folders = allowedFolders();
+    for (const QString &folder : folders) {
+        QString root = resolved(folder);
+        if (root.isEmpty())
+            continue;
+        if (target.compare(root, kPathCase) == 0)
+            return true;
+        if (!root.endsWith(QLatin1Char('/')))
+            root += QLatin1Char('/');
+        if (target.startsWith(root, kPathCase))
+            return true;
+    }
+    if (error) {
+        *error = folders.isEmpty()
+            ? QCoreApplication::translate("McpAccess",
+                  "Agents may not use any folder yet, so \"%1\" was refused. Ask the user to add "
+                  "its folder in PicAnnotate under AI > Agents (MCP) > Allowed folders.").arg(path)
+            : QCoreApplication::translate("McpAccess",
+                  "\"%1\" is outside the folders agents may use (%2). Ask the user to add its "
+                  "folder in PicAnnotate under AI > Agents (MCP) > Allowed folders.")
+                  .arg(path, folders.join(QStringLiteral(", ")));
+    }
+    return false;
+}
+
+} // namespace McpAccess
