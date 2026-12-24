@@ -21,6 +21,7 @@ class QProgressBar;
 class QPushButton;
 class QSpinBox;
 class QTableWidget;
+class TrainingPlace;
 
 // AI > Train a Vision-Language Model: trains a vision-language model on an exported dataset with the
 // script that lies beside it, and shows how it goes. The training is a program of
@@ -73,6 +74,7 @@ private:
     QSpinBox *m_scoreSamples;
     QComboBox *m_scoreSplit;
     QLineEdit *m_python;
+    TrainingPlace *m_place;
     QLabel *m_pythonState;
 
     QLabel *m_state;

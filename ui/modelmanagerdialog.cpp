@@ -7,6 +7,8 @@
 #include "../ai/onnxsession.h"
 #include "../ai/serverdetector.h"
 #include "recentpaths.h"
+#include "../remote/remotemodel.h"
+#include "../remote/workplace.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -302,7 +304,10 @@ ModelManagerDialog::ModelManagerDialog(QWidget *parent)
 
 void ModelManagerDialog::refreshRuntimeBanner()
 {
-    if (ModelManager::onnxRuntimeAvailable()) {
+    if (WorkPlace::isAway()) {
+        m_runtimeBanner->setText(QStringLiteral("Models run on %1. One that is only here is sent there when it is used for the first time.").arg(WorkPlace::instance().name()));
+        m_runtimeBanner->setStyleSheet(QStringLiteral("color: gray;"));
+    } else if (ModelManager::onnxRuntimeAvailable()) {
         m_runtimeBanner->setText(
             QStringLiteral("ONNX Runtime %1 is available and runs the models.")
                 .arg(ModelManager::onnxRuntimeVersion()));
@@ -448,6 +453,8 @@ void ModelManagerDialog::refreshDetails()
         m_detailPath->setText(
             QStringLiteral("Not found. Looked for \"%1\" in:\n  %2")
                 .arg(spec->fileName, manager.searchPaths().join(QStringLiteral("\n  "))));
+    } else if (RemoteModels::isPlaceholder(path)) {
+        m_detailPath->setText(QStringLiteral("On %1, which does the work now. Not on this computer.").arg(WorkPlace::instance().name()));
     } else {
         m_detailPath->setText(pinned ? QStringLiteral("Pinned to: %1").arg(path)
                               : BundledModels::isEmbedded(path)
@@ -468,7 +475,8 @@ void ModelManagerDialog::refreshDetails()
     m_locateButton->setEnabled(!downloading);
     m_downloadButton->setEnabled(spec->isDownloadable() && !downloading);
     m_downloadButton->setText(downloading ? QStringLiteral("Downloading...")
-                                          : QStringLiteral("Download"));
+                                          : WorkPlace::isAway() ? QStringLiteral("Download to %1").arg(WorkPlace::instance().name())
+                                                                : QStringLiteral("Download"));
     m_clearButton->setEnabled(pinned && !downloading);
     m_removeButton->setEnabled(manager.registry().isUserModel(id) && !downloading);
 
@@ -528,8 +536,8 @@ void ModelManagerDialog::onDownloadClicked()
     QStringList parts = ModelManager::instance().toDownload(spec->id);
     if (!parts.contains(spec->id))
         parts.prepend(spec->id);   // it is here, and wanted afresh
-    QString message = QStringLiteral("Download %1 from:\n\n%2\n")
-                          .arg(spec->displayName, spec->downloadUrl);
+    QString message = WorkPlace::isAway() ? QStringLiteral("%3 downloads %1 from:\n\n%2\n").arg(spec->displayName, spec->downloadUrl, WorkPlace::instance().name())
+                                          : QStringLiteral("Download %1 from:\n\n%2\n").arg(spec->displayName, spec->downloadUrl);
     qint64 bytes = 0;
     for (const QString &id : std::as_const(parts)) {
         const ModelSpec *part = ModelManager::instance().registry().model(id);
@@ -649,7 +657,8 @@ void ModelManagerDialog::onAvailabilityChanged(const QString &modelId)
         QTreeWidgetItem *group = m_tree->topLevelItem(g);
         for (int i = 0; i < group->childCount(); ++i) {
             QTreeWidgetItem *item = group->child(i);
-            if (item->data(0, kModelIdRole).toString() == modelId)
+            // No name: another computer does the work, and has other models.
+            if (modelId.isEmpty() || item->data(0, kModelIdRole).toString() == modelId)
                 refreshItem(item);
         }
     }

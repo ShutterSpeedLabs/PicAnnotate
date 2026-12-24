@@ -23,6 +23,7 @@ class QProgressBar;
 class QPushButton;
 class QSpinBox;
 class QTableWidget;
+class TrainingPlace;
 
 // AI > Train a Detector: trains a model of one's own on the open project, for boxes,
 // outlines, turned boxes, keypoints or classes of whole images, and takes it into the
@@ -97,6 +98,7 @@ private:
     QCheckBox *m_link;
     QLineEdit *m_folder;
     QLineEdit *m_python;
+    TrainingPlace *m_place;
     QLabel *m_pythonState;
 
     QLabel *m_state;

@@ -5,6 +5,8 @@
 #include "../core/project.h"
 #include "../trackers/cvimageconvert.h"
 
+#include "../remote/remotemodel.h"
+
 #include <QCryptographicHash>
 #include <QDataStream>
 #include <QDateTime>
@@ -308,7 +310,10 @@ QString SimilarImages::modelName() const
     const ModelManager &manager = ModelManager::instance();
     const QString id = manager.selectedModelId(ModelTask::ClipImage);
     // Not its date: a model that is built in is unpacked anew now and then.
-    return QStringLiteral("%1 %2").arg(id).arg(QFileInfo(manager.localPath(id)).size());
+    // One that is on another computer only is the same model, and what it says of an image too.
+    const QString path = manager.localPath(id);
+    const ModelSpec *spec = manager.registry().model(id);
+    return QStringLiteral("%1 %2").arg(id).arg(RemoteModels::isPlaceholder(path) && spec ? spec->downloadBytes : QFileInfo(path).size());
 }
 
 void SimilarImages::ensureIndex()

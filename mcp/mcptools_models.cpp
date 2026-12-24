@@ -26,6 +26,7 @@
 #include "../ui/framenavigator.h"
 #include "../ui/imageadjustpanel.h"
 #include "ui_picannotate.h"
+#include "../remote/workplace.h"
 
 #include <QActionGroup>
 #include <QDockWidget>
@@ -504,7 +505,34 @@ void McpTools::addModelTools()
                 out.append(one);
             }
             return McpResult::ok({{"models", out}, {"runs_on", executionProviderToString(manager.preferredProvider())},
-                                  {"graphics_cards", graphicsCardsJson()}});
+                                  {"graphics_cards", graphicsCardsJson()}, {"computer", WorkPlace::instance().name()}});
+        }));
+
+    add("computers", "Where heavy work is done",
+        "The user's computers that can run the AI models and trainings for this window, and which one does. use chooses one of them, or this_computer. "
+        "Only the user can add or change a computer (AI > Computers).",
+        object({{"use", str("The computer_id of the one to use from now on, or this_computer. Leave it out to only look.")}}),
+        NeedIdle, false, false, Simple([](const QJsonObject &args) {
+            if (const QString use = args.value("use").toString(); !use.isEmpty()) {
+                const QString id = use == "this_computer" ? QString() : use;
+                if (!id.isEmpty() && !RemoteComputers::byId(id).isSetUp())
+                    return McpResult::fail("There is no such computer that is set up. Only the user can set one up, in AI > Computers.");
+                WorkPlace::instance().setComputer(id);
+            }
+            const QString now = WorkPlace::computerId();
+            QJsonArray list{QJsonObject{{"computer_id", "this_computer"}, {"name", "This computer"}, {"in_use", now.isEmpty()}}};
+            for (const RemoteComputer &one : RemoteComputers::all()) {
+                QJsonObject row{{"computer_id", one.id}, {"name", one.name}, {"set_up", one.isSetUp()}, {"system", one.system}, {"card", one.card}, {"in_use", one.id == now}};
+                if (one.id == now) {
+                    const RemoteLink *link = WorkPlace::link();
+                    const RemoteLink::State state = link ? link->state() : RemoteLink::State::Off;
+                    row.insert("connection", state == RemoteLink::State::Ready ? "ready" : state == RemoteLink::State::Failed ? "failed" : "connecting");
+                    if (state == RemoteLink::State::Failed)
+                        row.insert("problem", link->problem());
+                }
+                list.append(row);
+            }
+            return McpResult::ok({{"computers", list}});
         }));
 
     add("manage_model", "Choose, add or download a model",

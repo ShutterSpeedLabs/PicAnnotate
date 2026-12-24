@@ -6,6 +6,7 @@
 
 #include "../io/soundexport.h"
 #include "progressrunner.h"
+#include "placechooser.h"
 
 #include <QAction>
 #include <QApplication>
@@ -904,6 +905,7 @@ void SoundWindow::editServer(QWidget *parent)
     intro->setWordWrap(true);
     intro->setOpenExternalLinks(true);
     auto *url = new QLineEdit(settings.url, &dialog);
+    offerComputers(url, 8080, QStringLiteral("/v1"));
     auto *model = new QComboBox(&dialog), *speakers = new QComboBox(&dialog);
     for (QComboBox *box : {model, speakers})
         box->setEditable(true);

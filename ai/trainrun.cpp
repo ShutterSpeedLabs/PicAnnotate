@@ -1,5 +1,8 @@
 #include "trainrun.h"
 
+#include "../remote/remotetraining.h"
+#include "../remote/workplace.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -81,6 +84,19 @@ TrainRun::TrainRun(QObject *parent)
     connect(m_timer, &QTimer::timeout, this, &TrainRun::look);
 }
 
+TrainRun::~TrainRun() = default;
+
+QString TrainRun::computerOf(const QString &python)
+{
+    const QString there = QStringLiteral("remote:");
+    return python.startsWith(there) ? python.mid(there.size()) : QString();
+}
+
+QString TrainRun::place() const
+{
+    return m_there ? RemoteTraining::recordIn(m_output)[QStringLiteral("computer_name")].toString() : QString();
+}
+
 bool TrainRun::isActive() const
 {
     return m_state == State::Starting || m_state == State::Training || m_state == State::Scoring
@@ -106,6 +122,12 @@ bool TrainRun::start(const Setup &setup, QString *error)
         return refuse(tr("A training is at work already."));
     if (!QFileInfo::exists(setup.script))
         return refuse(tr("There is no training script at %1.").arg(setup.script));
+    // One that was begun goes on where it is: what it has learnt lies there.
+    const bool goesOn = setup.arguments.contains(QLatin1String("--resume")) || setup.arguments.contains(QLatin1String("--eval-only"));
+    const QJsonObject before = goesOn ? RemoteTraining::recordIn(setup.output) : QJsonObject();
+    const QString computer = RemoteTraining::isRecord(before) ? before[QStringLiteral("computer")].toString() : computerOf(setup.python);
+    if (goesOn && !computer.isEmpty() && !RemoteTraining::isRecord(before))
+        return refuse(tr("This one was trained on this computer. Choose \"This computer\" in the bar at the bottom to go on with it."));
     if (setup.python.isEmpty())
         return refuse(tr("Choose the Python with PyTorch in it first."));
     if (!QDir().mkpath(setup.output))
@@ -119,6 +141,21 @@ bool TrainRun::start(const Setup &setup, QString *error)
     QFile::remove(output.filePath(QLatin1String(kStopFile)));
     QFile::remove(output.filePath(QLatin1String(kLogFile)));
     QFile::remove(output.filePath(QLatin1String(kErrorFile)));
+
+    if (!computer.isEmpty()) {
+        RemoteTraining::Setup there;
+        there.data = QFileInfo(setup.script).absolutePath();
+        there.script = QFileInfo(setup.script).fileName();
+        there.output = setup.output;
+        there.arguments = setup.arguments;
+        there.detectors = setup.detectors;
+        there.goOn = goesOn;
+        follow(setup.output);
+        m_there->start(computer, there);
+        setState(State::Starting);
+        look();
+        return true;
+    }
 
     QStringList arguments{QStringLiteral("-u"), setup.script, QStringLiteral("--data"), QFileInfo(setup.script).absolutePath(),
                           QStringLiteral("--output"), output.absolutePath(), QStringLiteral("--progress")};
@@ -161,17 +198,17 @@ bool TrainRun::attach(const QString &output)
     if (!record.open(QIODevice::ReadOnly))
         return false;
     const QJsonObject run = QJsonDocument::fromJson(record.readAll()).object();
-    m_output = QDir(output).absolutePath();
+    if (RemoteTraining::isRecord(run)) {
+        follow(output);
+        m_asked = run[QStringLiteral("asked")].toBool() || run[QStringLiteral("stage")].toString() == QLatin1String("stopped");
+        m_there->attach(output, run);
+        setState(State::Starting);
+        look();
+        return true;
+    }
+    forget(output);
     m_pid = run[QStringLiteral("pid")].toInteger();
-    m_logRead = 0;
-    m_unfinished.clear();
-    m_progress = Progress();
-    m_error.clear();
-    m_log.clear();
-    m_latest.clear();
     m_asked = QFileInfo::exists(QDir(output).filePath(QLatin1String(kStopFile)));
-    m_firstSeconds = 0.0;
-    m_firstStep = 0;
     // The number of a program that ended may belong to another one after a restart of
     // the computer; the log then says nothing new, and it was last written long ago.
     const QFileInfo log(QDir(output).filePath(QLatin1String(kLogFile)));
@@ -183,9 +220,37 @@ bool TrainRun::attach(const QString &output)
     return true;
 }
 
+void TrainRun::forget(const QString &output)
+{
+    if (m_there) {
+        m_there->disconnect(this);
+        m_there->deleteLater();
+        m_there = nullptr;
+    }
+    m_output = QDir(output).absolutePath();
+    m_pid = 0;
+    m_logRead = 0;
+    m_unfinished.clear();
+    m_progress = Progress();
+    m_error.clear();
+    m_log.clear();
+    m_latest.clear();
+    m_asked = false;
+    m_firstSeconds = 0.0;
+    m_firstStep = 0;
+}
+
+void TrainRun::follow(const QString &output)
+{
+    forget(output);
+    m_there = new RemoteTraining(this);
+    connect(m_there, &RemoteTraining::changed, this, &TrainRun::look);
+}
+
 void TrainRun::look()
 {
-    const bool running = isRunning(m_pid);   // asked first, so that its last words are read below
+    // Asked first, so that its last words are read below.
+    const bool running = m_there ? m_there->isRunning() : isRunning(m_pid);
     QFile log(QDir(m_output).filePath(QLatin1String(kLogFile)));
     if (log.open(QIODevice::ReadOnly) && log.seek(m_logRead)) {
         const QByteArray more = log.readAll();
@@ -202,10 +267,12 @@ void TrainRun::look()
     const QString errors = tailOf(QDir(m_output).filePath(QLatin1String(kErrorFile)), 6000);
     const QStringList rows = errors.split(QRegularExpression(QStringLiteral("[\\r\\n]+")), Qt::SkipEmptyParts);
     m_latest = rows.isEmpty() ? QString() : rows.last().trimmed();
+    if (m_there && !m_there->status().isEmpty())
+        m_latest = m_there->status();
 
     if (!running && isActive()) {
         if (!m_asked)
-            m_error = explain(errors);
+            m_error = m_there && !m_there->problem().isEmpty() ? m_there->problem() : explain(errors);
         setState(m_asked ? State::Stopped : State::Failed);
     }
     emit changed();
@@ -261,6 +328,9 @@ void TrainRun::read(const QString &line)
         p.modelPath = QDir(m_output).filePath(QStringLiteral("model.json"));
     } else if (event == QLatin1String("answers")) {
         p.answersPath = said[QStringLiteral("path")].toString();
+        // The other computer's path; the file was fetched.
+        if (m_there)
+            p.answersPath = QDir(m_output).filePath(p.answersPath.section(QRegularExpression(QStringLiteral("[/\\\\]")), -1));
     } else if (event == QLatin1String("stopped")) {
         setState(State::Stopped);
     } else if (event == QLatin1String("done")) {
@@ -293,6 +363,14 @@ void TrainRun::askToStop()
 {
     if (!isActive())
         return;
+    if (m_there) {
+        m_asked = true;
+        if (m_state == State::Training)
+            setState(State::Stopping);
+        m_there->askToStop();
+        emit changed();
+        return;
+    }
     QFile stop(QDir(m_output).filePath(QLatin1String(kStopFile)));
     if (stop.open(QIODevice::WriteOnly))
         stop.close();
@@ -309,6 +387,10 @@ void TrainRun::askToStop()
 void TrainRun::kill()
 {
     m_asked = true;
+    if (m_there) {
+        m_there->kill();
+        return;
+    }
     endProcess(m_pid);
     QTimer::singleShot(300, this, &TrainRun::look);
 }
@@ -350,8 +432,15 @@ QString TrainRun::explain(const QString &errors)
     return rows.isEmpty() ? tr("It ended without saying why.") : tr("It failed:\n%1").arg(rows.join(QLatin1Char('\n')));
 }
 
+QString TrainRun::homeFolder()
+{
+    return qEnvironmentVariable("PICANNOTATE_HOME", QDir::homePath() + QStringLiteral("/picannotate"));
+}
+
 QString TrainRun::findPython(bool forDetectors)
 {
+    if (WorkPlace::isAway())
+        return QStringLiteral("remote:") + WorkPlace::computerId();
     const QString chosen = QSettings().value(QLatin1String(forDetectors ? kDetectorPythonKey : kPythonKey)).toString();
     if (!chosen.isEmpty() && QFileInfo::exists(chosen))
         return chosen;
@@ -368,7 +457,7 @@ QString TrainRun::findPython(bool forDetectors)
     const QString app = QCoreApplication::applicationDirPath();
     const QString own = forDetectors ? QStringLiteral("detector-env") : QStringLiteral("training-env");
     for (const QString &folder : {app + QLatin1Char('/') + own, app + QStringLiteral("/../") + own,
-                                  QDir::homePath() + QStringLiteral("/picannotate/") + own}) {
+                                  homeFolder() + QLatin1Char('/') + own}) {
         const QString python = QDir::cleanPath(folder + QLatin1Char('/') + inside);
         if (QFileInfo::exists(python))
             return python;
@@ -378,11 +467,24 @@ QString TrainRun::findPython(bool forDetectors)
 
 void TrainRun::rememberPython(const QString &path, bool forDetectors)
 {
+    if (!computerOf(path).isEmpty())
+        return;
     QSettings().setValue(QLatin1String(forDetectors ? kDetectorPythonKey : kPythonKey), path);
 }
 
 void TrainRun::examine(const QString &python, QObject *context, const std::function<void(const QJsonObject &)> &done, const QStringList &wanted)
 {
+    if (const QString computer = computerOf(python); !computer.isEmpty()) {
+        RemoteLink *link = WorkPlace::linkTo(computer);
+        if (!link) {
+            QTimer::singleShot(0, context, [done] { done({{"error", tr("The other computer is not in the list any more.")}}); });
+            return;
+        }
+        // RF-DETR's environment is a different one from that of the language models.
+        link->ask({{"op", "train.python"}, {"detectors", wanted.contains(QLatin1String("rfdetr"))}, {"wanted", QJsonArray::fromStringList(wanted)}}, {}, context,
+                  [done](const RemoteAnswer &answer) { done(answer.ok ? answer.data : QJsonObject{{"error", answer.error}}); }, 180000);
+        return;
+    }
     static const char kQuestions[] = R"(
 import importlib.util as u, json, sys
 out = {"python": sys.version.split()[0]}
@@ -438,6 +540,14 @@ print("@@" + json.dumps(out))
 bool TrainRun::canContinue(const QString &output)
 {
     const QDir folder(output);
+    if (const QJsonObject record = RemoteTraining::recordIn(output); RemoteTraining::isRecord(record)) {
+        for (const QJsonValue &one : record[QStringLiteral("files")].toArray()) {
+            const QString name = one.toString();
+            if (name.startsWith(QLatin1String("checkpoint-")) || name == QLatin1String("last.ckpt") || name == QLatin1String("stopped.ckpt") || name == QLatin1String("last.pt"))
+                return true;
+        }
+        return false;
+    }
     return !folder.entryList({QStringLiteral("checkpoint-*")}, QDir::Dirs).isEmpty()
            || !folder.entryList({QStringLiteral("last.ckpt"), QStringLiteral("stopped.ckpt"), QStringLiteral("last.pt")}, QDir::Files).isEmpty();
 }

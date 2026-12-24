@@ -4,6 +4,12 @@
 #include "maskoutline.h"
 #include "modelmanager.h"
 
+#include "../remote/codec.h"
+#include "../remote/remotemodel.h"
+#include "../remote/workplace.h"
+
+#include <QJsonObject>
+#include <QJsonArray>
 #include <QFile>
 #include <QFileInfo>
 #include <QObject>
@@ -106,6 +112,24 @@ bool SamVideo::load(const Config &config, QString *error)
     if (isReady() && m_loadedKey == config.key())
         return true;
     unload();
+    if (WorkPlace::isAway()) {
+        QString why;
+        auto there = std::make_shared<RemoteModel>(QStringLiteral("video"));
+        if (!there->load({{QStringLiteral("model"), config.path}}, {}, &why)) {
+            if (error)
+                *error = why;
+            return false;
+        }
+        there->setRestore([this](QString *problem) {
+            if (m_lookedThere)
+                *problem = QObject::tr("PicAnnotate was started anew on the other computer, so what it remembered of this video is lost. "
+                                       "What was followed until here is kept; go on from the last frame.");
+            return !m_lookedThere;
+        });
+        m_there = there;
+        m_loadedKey = config.key();
+        return true;
+    }
     const QString folder = QFileInfo(config.path).path() + QLatin1Char('/');
     if (!readTables(folder + QStringLiteral("memory_tables.bin"), error))
         return false;
@@ -137,8 +161,25 @@ bool SamVideo::load(const Config &config, QString *error)
     return true;
 }
 
+bool SamVideo::askThere(const QString &what, const QJsonObject &args, const cv::Mat &image, Outcome *outcome, QString *error)
+{
+    QString why;
+    const auto answer = m_there->ask(what, args, image, &why);
+    if (!answer) {
+        if (error)
+            *error = why;
+        return false;
+    }
+    if (outcome)
+        *outcome = RemoteCodec::toOutcome(answer->data);
+    return true;
+}
+
 void SamVideo::unload()
 {
+    m_there.reset();
+    m_objectsThere = 0;
+    m_lookedThere = false;
     for (OnnxSession *one : {&m_vision, &m_attention, &m_decoder, &m_memory})
         one->unload();
     m_side = 0;
@@ -152,6 +193,8 @@ void SamVideo::unload()
 ExecutionProvider SamVideo::activeProvider() const
 {
     // The encoder is what takes the time.
+    if (m_there)
+        return m_there->provider();
     return m_vision.activeProvider();
 }
 
@@ -161,6 +204,12 @@ void SamVideo::begin(int frames)
     m_frame = -1;
     m_objects.clear();
     m_seen.clear();
+    if (m_there) {
+        m_objectsThere = 0;
+        m_lookedThere = false;
+        // Where this fails, so does the first look, which can say why.
+        askThere(QStringLiteral("begin"), {{"frames", frames}}, {}, nullptr, nullptr);
+    }
 }
 
 bool SamVideo::look(const cv::Mat &bgrImage, QString *error)
@@ -169,6 +218,11 @@ bool SamVideo::look(const cv::Mat &bgrImage, QString *error)
         if (error)
             *error = isReady() ? QObject::tr("The frame could not be decoded.") : QObject::tr("No model is loaded.");
         return false;
+    }
+    if (m_there) {
+        const bool ok = askThere(QStringLiteral("look"), {}, bgrImage, nullptr, error);
+        m_lookedThere = m_lookedThere || ok;
+        return ok;
     }
     m_image = QSize(bgrImage.cols, bgrImage.rows);
     cv::Mat resized;
@@ -267,6 +321,11 @@ SamVideo::Outcome SamVideo::outcomeOf(const Tensor &mask, float present, float f
 
 bool SamVideo::add(const QRectF &box, const QVector<QPointF> &outline, Outcome *outcome, QString *error)
 {
+    if (m_there) {
+        const bool ok = askThere(QStringLiteral("add"), {{"box", RemoteCodec::fromRect(box)}, {"outline", RemoteCodec::fromPoints(outline)}}, {}, outcome, error);
+        m_objectsThere += ok ? 1 : 0;
+        return ok;
+    }
     if (m_seen.isEmpty() || !box.isValid()) {
         if (error)
             *error = QObject::tr("There is nothing to follow.");
@@ -324,6 +383,8 @@ std::vector<float> SamVideo::pointerPositions(const std::vector<int> &ago) const
 
 bool SamVideo::follow(int index, Outcome *outcome, QString *error)
 {
+    if (m_there)
+        return askThere(QStringLiteral("follow"), {{"which", index}}, {}, outcome, error);
     if (m_seen.isEmpty() || index < 0 || index >= objects()) {
         if (error)
             *error = QObject::tr("There is nothing to follow.");

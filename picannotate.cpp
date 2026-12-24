@@ -633,6 +633,7 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     setupTrainCommands();
     setupVersionCommands();
     setupServiceCommands();
+    setupRemoteCommands();
     setupScreenCommands();
     setupSoundCommands();
     setupReviewCommands();

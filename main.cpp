@@ -7,6 +7,10 @@
 #include "mcp/mcphost.h"
 #include "mcp/mcpstdio.h"
 #include "picannotate.h"
+#include "remote/helper.h"
+#include "remote/relay.h"
+#include "remote/wire.h"
+#include "remote/workplace.h"
 #include "ui/branding.h"
 #include "ui/theme.h"
 
@@ -40,6 +44,8 @@ int tellVersion()
     }
     std::printf("models run on: %s\n",
                 executionProviderDisplayName(ModelManager::instance().preferredProvider()).toUtf8().constData());
+    // Whether a window on another computer can work with it, and in which language.
+    std::printf("helper: %d\n", RemoteWire::kProtocol);
     return 0;
 }
 
@@ -148,6 +154,10 @@ int main(int argc, char *argv[])
     // How PicAnnotate starts itself, so that a bad graphics driver ends that process
     // and not this one (see GpuTrials):
     //   --try-gpu webgpu|cuda
+    // How it works for a window on another computer (see docs/REMOTE.md):
+    //   --helper          does the work
+    //   --helper-connect  what SSH starts: passes messages to the helper
+    //   --helper-stop     ends it; --helper-forget also deletes what it has kept
     // And --get-cuda, --get-model, --version: see above.
     bool bridge = false;
     bool headless = false;
@@ -158,13 +168,39 @@ int main(int argc, char *argv[])
             QCoreApplication app(argc, argv);
             QCoreApplication::setOrganizationName("ShutterSpeedLabs");
             QCoreApplication::setApplicationName("PicAnnotate");
+            WorkPlace::stayHere();
             return GpuTrials::run(executionProviderFromString(QString::fromLatin1(argv[i + 1])));
+        }
+        // Before there is a window: a computer that is only reached through SSH has no screen.
+        if (qstrcmp(argv[i], "--version") == 0) {
+            QCoreApplication app(argc, argv);
+            QCoreApplication::setOrganizationName("ShutterSpeedLabs");
+            QCoreApplication::setApplicationName("PicAnnotate");
+            WorkPlace::stayHere();
+            return tellVersion();
         }
         if (qstrcmp(argv[i], "--get-cuda") == 0) {
             QCoreApplication app(argc, argv);
             QCoreApplication::setOrganizationName("ShutterSpeedLabs");
             QCoreApplication::setApplicationName("PicAnnotate");
             return getCuda();
+        }
+        // For a window on another computer (see remote/helper.h): SSH starts the second one,
+        // which passes everything on to the first.
+        const QByteArray wish(argv[i]);
+        if (wish == "--helper" || wish == "--helper-connect" || wish == "--helper-stop" || wish == "--helper-forget") {
+            QCoreApplication app(argc, argv);
+            QCoreApplication::setOrganizationName("ShutterSpeedLabs");
+            QCoreApplication::setApplicationName("PicAnnotate");
+            QCoreApplication::setApplicationVersion(Branding::version());
+            if (wish == "--helper-connect")
+                return runRelay();
+            if (wish == "--helper-stop")
+                return runHelperStop();
+            if (wish == "--helper-forget")
+                return runHelperForget(app.arguments().contains(QStringLiteral("everything")));
+            GpuTrials::instance().setCommand(QCoreApplication::applicationFilePath(), {}, 120000);
+            return runHelper();
         }
         if (qstrcmp(argv[i], "--get-model") == 0) {
             QCoreApplication app(argc, argv);
@@ -198,9 +234,6 @@ int main(int argc, char *argv[])
     QApplication::setApplicationVersion(Branding::version());
     // Every window and dialog, and the taskbar button, take this icon.
     QApplication::setWindowIcon(Branding::appIcon());
-
-    if (a.arguments().contains(QStringLiteral("--version")))
-        return tellVersion();
 
     // Only the program itself can try a card; a test would start its tests again.
     GpuTrials::instance().setCommand(QCoreApplication::applicationFilePath(), {}, 120000);

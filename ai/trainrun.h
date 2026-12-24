@@ -14,6 +14,7 @@
 #include <optional>
 
 class QTimer;
+class RemoteTraining;
 
 // A training script at work, as a program of its own: it goes on when PicAnnotate is
 // closed, and is found again later. Everything about it is in its output folder:
@@ -31,6 +32,7 @@ public:
         QString script;          // train_<model>.py in the exported folder
         QString output;          // where the trained model goes
         QStringList arguments;   // besides --data, --output and --progress
+        bool detectors = false;  // which of the two Pythons, on another computer
     };
 
     enum class State {
@@ -77,6 +79,7 @@ public:
     };
 
     explicit TrainRun(QObject *parent = nullptr);
+    ~TrainRun() override;
 
     bool start(const Setup &setup, QString *error);
     // Shows the run in `output`, whether it is over or still at work. False when none was.
@@ -95,11 +98,17 @@ public:
     // What the libraries said last: "Downloading model.safetensors: 40%".
     QString latest() const { return m_latest; }
     double secondsLeft() const;                   // -1 when that cannot be told
+    // The other computer that it is at work on, by its name; empty for this one.
+    QString place() const;
 
     // ---- the Python environment ------------------------------------------------
     // The one chosen before, or one in the places the setup script puts it. May be empty.
     // Detectors have one of their own: their packages need other versions.
+    // While work is done on another computer (see WorkPlace) it is "remote:" and the number
+    // of that: start() and examine() then ask there for the Python it has.
     static QString findPython(bool forDetectors = false);
+    // Where they are made: ~/picannotate, or $PICANNOTATE_HOME as for the setup script.
+    static QString homeFolder();
     static void rememberPython(const QString &path, bool forDetectors = false);
     // Asks it what is installed: {"python", "torch", "gpu", "gpu_gb", "missing": [...]},
     // or an "error". `done` is called later.
@@ -119,10 +128,17 @@ signals:
 
 private:
     void look();
+    // Begins with nothing known, on a folder of a training here or on another computer.
+    void forget(const QString &output);
+    void follow(const QString &output);
     void read(const QString &line);
     void setState(State state);
 
+    // The computer a Python is on, for one of another computer.
+    static QString computerOf(const QString &python);
+
     QTimer *m_timer;
+    RemoteTraining *m_there = nullptr;   // while it is on another computer
     QString m_output;
     qint64 m_pid = 0;
     qint64 m_logRead = 0;

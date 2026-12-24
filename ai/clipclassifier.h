@@ -11,7 +11,10 @@
 
 #include <opencv2/core.hpp>
 
+#include <memory>
 #include <optional>
+
+class RemoteModel;
 
 // Zero-shot region classification with CLIP.
 //
@@ -66,7 +69,7 @@ public:
 
     // The key of the loaded config; empty when nothing is loaded.
     QString loadedKey() const { return m_loadedKey; }
-    ExecutionProvider activeProvider() const { return m_imageEncoder.activeProvider(); }
+    ExecutionProvider activeProvider() const;
     bool isReady() const;
 
     // Embeds the class names. Costs one text-tower pass per name per prompt
@@ -106,7 +109,14 @@ private:
     // Locates vocab.json and merges.txt in the config's directories.
     bool loadTokenizer(const Config &config, QString *error);
 
+    bool sendCandidates(QString *error);
+    QVector<Score> scoresThere(const QString &what, const QJsonObject &args, const cv::Mat &image, QString *error);
+    std::optional<QVector<float>> vectorThere(const QString &what, const QJsonObject &args, const cv::Mat &image, QString *error);
+
     QString m_loadedKey;
+
+    // Set while CLIP runs on another computer (see WorkPlace).
+    std::shared_ptr<RemoteModel> m_there;
 
     OnnxSession m_imageEncoder;
     OnnxSession m_textEncoder;

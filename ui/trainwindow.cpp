@@ -3,6 +3,7 @@
 #include "losschart.h"
 #include "recentpaths.h"
 #include "theme.h"
+#include "trainingplace.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -212,6 +213,10 @@ TrainWindow::TrainWindow(const MakeRoom &makeRoom, QWidget *parent)
     m_python->setPlaceholderText(tr("The Python of the training environment"));
     pythonRow->addWidget(m_python, 1);
     pythonRow->addWidget(findPython);
+    auto *makePython = new QPushButton(this);
+    pythonRow->addWidget(makePython);
+    m_place = new TrainingPlace(m_python, findPython, makePython, m_pythonState, false, this);
+    connect(m_place, &TrainingPlace::changed, this, &TrainWindow::examinePython);
 
     auto *setup = new QGroupBox(tr("What to train"), this);
     auto *form = new QFormLayout(setup);
@@ -316,7 +321,6 @@ TrainWindow::TrainWindow(const MakeRoom &makeRoom, QWidget *parent)
     m_scoreSamples->setValue(settings.value(QStringLiteral("scoreSamples"), 200).toInt());
     const QString folder = settings.value(QStringLiteral("folder")).toString();
     settings.endGroup();
-    m_python->setText(TrainRun::findPython());
     examinePython();
     setFolder(QFileInfo::exists(folder) ? folder : QString());
     Theme::applyWindowChrome(this);
@@ -460,7 +464,7 @@ void TrainWindow::start(bool goOn, bool scoreOnly)
         settings.setValue(own + QStringLiteral("imageSize"), m_imageSize->currentData());
 
     TrainRun::Setup setup;
-    setup.python = m_python->text().trimmed();
+    setup.python = m_place->python();
     setup.script = m_script;
     setup.output = output;
     setup.arguments = arguments(goOn, scoreOnly);
@@ -481,7 +485,7 @@ void TrainWindow::start(bool goOn, bool scoreOnly)
 
 void TrainWindow::examinePython()
 {
-    const QString python = m_python->text().trimmed();
+    const QString python = m_place->python();
     m_pythonGood = false;
     if (python.isEmpty()) {
         m_pythonState->setText(tr("None found. The workstation's setup script makes one; or make one yourself, as README.md "
@@ -491,8 +495,12 @@ void TrainWindow::examinePython()
     }
     m_pythonState->setText(tr("Looking at it ..."));
     TrainRun::examine(python, this, [this, python](const QJsonObject &found) {
-        if (python != m_python->text().trimmed())
+        if (python != m_place->python())
             return;
+        if (m_place->isLacking(found[QStringLiteral("path")].toString(), found[QStringLiteral("system")].toString()) && !found.contains(QStringLiteral("error"))) {
+            updateButtons();
+            return;
+        }
         const QJsonArray missing = found[QStringLiteral("missing")].toArray();
         QStringList names;
         for (const QJsonValue &one : missing)
@@ -528,10 +536,12 @@ void TrainWindow::updateButtons()
     m_quickSteps->setEnabled(m_quick->isChecked());
     m_startButton->setEnabled(ready);
     m_startButton->setToolTip(!m_model ? tr("Choose a dataset first") : !m_pythonGood ? tr("Choose a Python that has PyTorch") : QString());
-    m_continueButton->setEnabled(ready && TrainRun::canContinue(output));
+    // One that was trained on another computer goes on there, with the Python of that.
+    const bool goesOn = ready || (!active && m_model && !m_run->place().isEmpty() && !m_base->currentText().trimmed().isEmpty());
+    m_continueButton->setEnabled(goesOn && TrainRun::canContinue(output));
     const bool trained = m_model && (QFileInfo::exists(QDir(output).filePath(QStringLiteral("adapter_config.json")))
                                      || QFileInfo::exists(QDir(output).filePath(QStringLiteral("model.safetensors"))));
-    m_scoreButton->setEnabled(ready && trained);
+    m_scoreButton->setEnabled(goesOn && trained);
     m_stopButton->setEnabled(active);
     m_stopButton->setText(m_run->state() == TrainRun::State::Stopping ? tr("Stop Now") : tr("Stop"));
     m_compareButton->setEnabled(!m_run->progress().answersPath.isEmpty());

@@ -9,6 +9,9 @@
 #include "../trackers/cvimageconvert.h"
 #include "../trackers/detectionlinker.h"
 
+#include "../remote/workplace.h"
+
+#include <QJsonObject>
 #include <QDateTime>
 #include <QSettings>
 #include <QThread>
@@ -77,17 +80,26 @@ bool FollowRun::canFollow(const AnnoShape &shape)
            && shape.boundingRect().height() >= 2.0;
 }
 
+// Where the time that a frame took is kept: each computer has its own.
+static QString measuredKey(const QString &modelId)
+{
+    const QString place = WorkPlace::isAway() ? QLatin1Char('-') + WorkPlace::computerId() : QString();
+    const bool onCard = ModelManager::instance().preferredProvider() != ExecutionProvider::Cpu;
+    return QStringLiteral("ai/followMs/%1%2%3").arg(modelId, onCard ? QStringLiteral("-card") : QString(), place);
+}
+
 double FollowRun::usualMs(const QString &modelId)
 {
     const ExecutionProvider provider = ModelManager::instance().preferredProvider();
     const bool onCard = provider != ExecutionProvider::Cpu;
-    const double measured = QSettings().value(QStringLiteral("ai/followMs/%1%2").arg(modelId, onCard ? QStringLiteral("-card") : QString()))
-                                .toDouble();
+    const double measured = QSettings().value(measuredKey(modelId)).toDouble();
     if (measured > 0.0)
         return measured;
     const double onProcessor = modelId.startsWith(QLatin1String("sam3")) ? 60000.0 : modelId.startsWith(QLatin1String("sam2")) ? 5000.0 : 1300.0;
     // As much faster as the card was with the models that it was tried with: between a
     // laptop's and a workstation's lies a factor of thirty.
+    if (WorkPlace::isAway())
+        return onProcessor * std::clamp(WorkPlace::about()[QStringLiteral("card_share")].toDouble(1.0), 0.01, 1.0);
     const GpuTrial trial = onCard ? GpuTrials::result(provider) : GpuTrial();
     return trial.cardMs > 0.0 && trial.processorMs > 0.0 ? onProcessor * std::min(1.0, trial.cardMs / trial.processorMs) : onProcessor;
 }
@@ -265,9 +277,8 @@ void FollowRun::stop(const QString &error)
     m_inFlight.clear();
     m_queue.clear();
     if (m_done >= 4 && m_startedAt > 0) {
-        const bool onCard = ModelManager::instance().preferredProvider() != ExecutionProvider::Cpu;
         const double each = double(QDateTime::currentMSecsSinceEpoch() - m_startedAt) / m_done / (0.5 + 0.5 * std::max(1, int(m_objects.size())));
-        QSettings().setValue(QStringLiteral("ai/followMs/%1%2").arg(m_modelId, onCard ? QStringLiteral("-card") : QString()), std::round(each));
+        QSettings().setValue(measuredKey(m_modelId), std::round(each));
     }
     const int objects = m_done > 1 ? apply() : 0;
     m_objects.clear();

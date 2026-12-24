@@ -3,6 +3,9 @@
 #include "chatserver.h"
 #include "keystore.h"
 
+#include "../remote/remotecomputer.h"
+#include "../remote/remotetunnel.h"
+
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -51,6 +54,24 @@ QVector<AiService> known()
     for (AiService &one : list) {
         if (one.id == QLatin1String("opencode"))
             one.modelsUrl = QStringLiteral("https://opencode.ai/inference/v1/models");
+    }
+    // The same programs on the user's other computers. They need not be open to the network
+    // there: what is asked goes through the connection that heavy work uses too.
+    qsizetype at = 3;
+    for (const RemoteComputer &computer : RemoteComputers::all()) {
+        if (!computer.isSetUp())
+            continue;
+        const auto there = [&](const char *program, const char *name, int port) {
+            AiService one;
+            one.id = computer.id + QLatin1Char('-') + QLatin1String(program);
+            one.name = tr("%1, on %2").arg(QLatin1String(name), computer.name);
+            one.url = RemoteTunnel::urlFor(computer.id, port, QStringLiteral("/v1")).toString();
+            one.kind = Kind::Local;
+            list.insert(at++, one);
+        };
+        there("ollama", "Ollama", 11434);
+        there("llamacpp", "llama.cpp", 8080);
+        there("lmstudio", "LM Studio", 1234);
     }
     return list;
 }

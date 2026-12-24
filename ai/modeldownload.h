@@ -10,6 +10,7 @@
 class QNetworkAccessManager;
 class QNetworkReply;
 class QSaveFile;
+class RemoteLink;
 
 // One model file being fetched, then any extra files its spec lists.
 //
@@ -23,6 +24,8 @@ class ModelDownload : public QObject
 public:
     ModelDownload(const ModelSpec &spec, const QString &destinationPath,
                   QNetworkAccessManager *network, QObject *parent = nullptr);
+    // The same for another computer, which downloads it itself.
+    ModelDownload(const ModelSpec &spec, RemoteLink *there, QObject *parent = nullptr);
     ~ModelDownload() override;
 
     const ModelSpec &spec() const { return m_spec; }
@@ -67,7 +70,8 @@ private:
 
     ModelSpec m_spec;
     QString m_destinationPath;
-    QNetworkAccessManager *m_network;
+    QNetworkAccessManager *m_network = nullptr;
+    RemoteLink *m_there = nullptr;
     QNetworkReply *m_reply = nullptr;
     QSaveFile *m_file = nullptr;
 

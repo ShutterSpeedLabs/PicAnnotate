@@ -10,6 +10,10 @@
 
 #include <opencv2/core.hpp>
 
+#include <memory>
+
+class RemoteModel;
+
 // Reads the text in an image: PP-OCRv5 by PaddlePaddle (Apache-2.0), one network
 // that finds the lines and one that reads them. The one built in reads Hindi and
 // other languages in the Devanagari script, and English.
@@ -41,8 +45,8 @@ public:
     };
 
     bool load(const Config &config, QString *error);
-    bool isLoaded() const { return m_finder.isLoaded() && m_reader.isLoaded(); }
-    ExecutionProvider activeProvider() const { return m_reader.activeProvider(); }
+    bool isLoaded() const { return m_there || (m_finder.isLoaded() && m_reader.isLoaded()); }
+    ExecutionProvider activeProvider() const;
 
     // The lines in `image` (BGR, 8 bit) in the order they are read. An image without
     // text gives none, and no error.
@@ -65,6 +69,7 @@ private:
     QVector<QVector<QPointF>> findLines(const cv::Mat &image, const Options &options, QString *error);
     bool readLines(const cv::Mat &image, QVector<Line> *lines, QString *error);
 
+    std::shared_ptr<RemoteModel> m_there;    // while it runs on another computer
     OnnxSession m_finder;
     OnnxSession m_reader;
     QStringList m_letters;

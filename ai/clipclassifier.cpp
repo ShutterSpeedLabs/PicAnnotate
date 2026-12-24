@@ -3,6 +3,12 @@
 #include "imageblob.h"
 #include "modelmanager.h"
 
+#include "../remote/codec.h"
+#include "../remote/remotemodel.h"
+#include "../remote/workplace.h"
+
+#include <QJsonObject>
+#include <QJsonArray>
 #include <QDir>
 #include <QFileInfo>
 #include <QObject>
@@ -60,11 +66,58 @@ void ClipClassifier::setContextMargin(double margin)
 
 bool ClipClassifier::isReady() const
 {
-    return m_imageEncoder.isLoaded() && m_textEncoder.isLoaded() && m_tokenizer.isLoaded();
+    return m_there || (m_imageEncoder.isLoaded() && m_textEncoder.isLoaded() && m_tokenizer.isLoaded());
+}
+
+ExecutionProvider ClipClassifier::activeProvider() const
+{
+    return m_there ? m_there->provider() : m_imageEncoder.activeProvider();
+}
+
+bool ClipClassifier::sendCandidates(QString *error)
+{
+    QJsonArray list;
+    for (const Candidate &one : std::as_const(m_candidates))
+        list.append(QJsonObject{{"label", one.labelId}, {"name", one.name}});
+    return m_there->ask(QStringLiteral("candidates"), {{"candidates", list}}, {}, error).has_value();
+}
+
+QVector<ClipClassifier::Score> ClipClassifier::scoresThere(const QString &what, const QJsonObject &args, const cv::Mat &image, QString *error)
+{
+    QString why;
+    const auto answer = m_there->ask(what, args, image, &why);
+    QVector<Score> scores;
+    if (!answer) {
+        if (error)
+            *error = why;
+        return scores;
+    }
+    for (const QJsonValue &one : answer->data[QStringLiteral("scores")].toArray()) {
+        Score score;
+        score.labelId = one[QStringLiteral("label")].toInt(-1);
+        score.className = one[QStringLiteral("name")].toString();
+        score.similarity = float(one[QStringLiteral("similarity")].toDouble());
+        score.probability = float(one[QStringLiteral("probability")].toDouble());
+        score.confidence = float(one[QStringLiteral("confidence")].toDouble());
+        scores.append(score);
+    }
+    return scores;
+}
+
+std::optional<QVector<float>> ClipClassifier::vectorThere(const QString &what, const QJsonObject &args, const cv::Mat &image, QString *error)
+{
+    QString why;
+    const auto answer = m_there->ask(what, args, image, &why);
+    if (answer && !answer->parts.isEmpty())
+        return RemoteCodec::toFloats(answer->parts.first());
+    if (error)
+        *error = why.isEmpty() ? QObject::tr("The other computer gave no answer.") : why;
+    return std::nullopt;
 }
 
 void ClipClassifier::unload()
 {
+    m_there.reset();
     m_imageEncoder.unload();
     m_textEncoder.unload();
     m_tokenizer.unload();
@@ -116,6 +169,19 @@ bool ClipClassifier::resolveConfig(Config *config, QString *error)
 bool ClipClassifier::load(const Config &config, QString *error)
 {
     unload();
+    if (WorkPlace::isAway()) {
+        QString why;
+        auto there = std::make_shared<RemoteModel>(QStringLiteral("clip"));
+        if (!there->load({{QStringLiteral("image"), config.imagePath}, {QStringLiteral("text"), config.textPath}}, {}, &why)) {
+            if (error)
+                *error = why;
+            return false;
+        }
+        there->setRestore([this](QString *problem) { return m_candidates.isEmpty() || sendCandidates(problem); });
+        m_there = there;
+        m_loadedKey = config.key();
+        return true;
+    }
 
     if (!m_imageEncoder.load(config.imagePath, config.provider, error))
         return false;
@@ -169,6 +235,8 @@ QStringList ClipClassifier::embeddingOutput(const OnnxSession &session)
 
 std::optional<QVector<float>> ClipClassifier::embedClassName(const QString &name, QString *error)
 {
+    if (m_there)
+        return vectorThere(QStringLiteral("embed-name"), {{"name", name}}, {}, error);
     const QStringList inputNames = m_textEncoder.inputNames();
     if (inputNames.isEmpty()) {
         if (error)
@@ -245,6 +313,19 @@ bool ClipClassifier::setCandidates(const QVector<Candidate> &candidates, QString
 
     m_candidates.clear();
     m_textEmbeddings.clear();
+    if (m_there) {
+        for (const Candidate &candidate : candidates) {
+            if (!candidate.name.trimmed().isEmpty())
+                m_candidates.append(candidate);
+        }
+        QString why;
+        if (sendCandidates(&why))
+            return true;
+        m_candidates.clear();
+        if (error)
+            *error = why;
+        return false;
+    }
 
     for (const Candidate &candidate : candidates) {
         if (candidate.name.trimmed().isEmpty())
@@ -278,6 +359,8 @@ std::optional<QVector<float>> ClipClassifier::embedImage(const cv::Mat &bgrCrop,
             *error = QObject::tr("The region is empty.");
         return std::nullopt;
     }
+    if (m_there)
+        return vectorThere(QStringLiteral("embed"), {}, bgrCrop, error);
 
     cv::Mat resized;
     // CLIP resizes with bicubic; matching the training transform matters more
@@ -330,6 +413,8 @@ QVector<ClipClassifier::Score> ClipClassifier::classifyCrop(const cv::Mat &bgrCr
             *error = QObject::tr("No classes have been embedded yet.");
         return scores;
     }
+    if (m_there)
+        return scoresThere(QStringLiteral("crop"), {}, bgrCrop, error);
     if (m_candidates.size() < 2) {
         // With one class there is nothing to choose between: every region
         // would get it at probability 1.
@@ -391,6 +476,8 @@ QVector<ClipClassifier::Score> ClipClassifier::classifyRegion(const cv::Mat &bgr
             *error = QObject::tr("The region is empty.");
         return {};
     }
+    if (m_there)
+        return scoresThere(QStringLiteral("region"), {{"box", RemoteCodec::fromRect(box)}, {"margin", m_contextMargin}}, bgrImage, error);
 
     // Square the box around its centre before adding context. Feeding CLIP a
     // stretched crop of a tall object distorts it away from anything the model

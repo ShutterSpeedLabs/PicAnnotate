@@ -85,6 +85,7 @@ class DraftsDialog;
 class WelcomeOverlay;
 class McpHost;
 class QLabel;
+class QToolButton;
 class PaliGemmaMaskEncoder;
 class TrackPanel;
 class TrackController;
@@ -472,6 +473,8 @@ private:
 
     // ---- AI services (picannotate_services.cpp) ----------------------------------
     void setupServiceCommands();
+    void setupRemoteCommands();
+    void showWorkPlace();
     // A locked project's images go to no service on the internet.
     void takeProjectLock();
     void openAiFind();
@@ -678,6 +681,8 @@ private:
     friend class McpTools;
     McpHost *mcpHost = nullptr;
     QLabel *agentStatus = nullptr;
+    QToolButton *placeButton = nullptr;      // where heavy work is done
+    QLabel *remoteProgress = nullptr;
 
     // Captured once the default arrangement is built, so Reset Layout has
     // something to go back to after the user has rearranged things.

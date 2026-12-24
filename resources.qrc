@@ -61,6 +61,9 @@
     <qresource prefix="/modelserver">
         <file alias="model_server.py">resources/modelserver/model_server.py</file>
     </qresource>
+    <qresource prefix="/remote">
+        <file alias="make_environment.py">resources/remote/make_environment.py</file>
+    </qresource>
     <qresource prefix="/detector">
         <file alias="train_detector.py">resources/detector/train_detector.py</file>
         <file alias="train_classes.py">resources/detector/train_classes.py</file>

@@ -1,5 +1,7 @@
 #include "speechserver.h"
 
+#include "../remote/remotetunnel.h"
+
 #include "chatserver.h"
 
 #include <QHttpMultiPart>
@@ -22,7 +24,7 @@ QUrl endpoint(const QString &base, const QString &path)
     QString url = base.trimmed();
     while (url.endsWith(QLatin1Char('/')))
         url.chop(1);
-    return QUrl(url + path);
+    return RemoteTunnel::reach(QUrl(url + path));
 }
 
 } // namespace

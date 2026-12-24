@@ -3,6 +3,9 @@
 #include "naturalorder.h"
 #include "fileio.h"
 
+#include "../remote/remoteimages.h"
+#include "../remote/workplace.h"
+
 #include <QFileInfo>
 #include <QHash>
 #include <QImageReader>
@@ -120,7 +123,12 @@ QImage ImageFolderSource::frameAt(int index) const
 {
     if (index < 0 || index >= m_fileList.size())
         return QImage();
-    return FileIO::readImage(m_directory.absoluteFilePath(m_fileList.at(index)));
+    const QString path = m_directory.absoluteFilePath(m_fileList.at(index));
+    const QImage image = FileIO::readImage(path);
+    // Another computer is then sent the file, not its much larger pixels.
+    if (WorkPlace::isAway())
+        RemoteImages::note(image, path);
+    return image;
 }
 
 QString ImageFolderSource::frameLabel(int index) const

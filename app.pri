@@ -19,6 +19,7 @@ SOURCES += \
     $$PWD/picannotate_explore.cpp \
     $$PWD/picannotate_find.cpp \
     $$PWD/picannotate_paint.cpp \
+    $$PWD/picannotate_remote.cpp \
     $$PWD/picannotate_review.cpp \
     $$PWD/picannotate_scores.cpp \
     $$PWD/picannotate_screens.cpp \
@@ -181,6 +182,24 @@ SOURCES += \
     $$PWD/mcp/mcptools_shapes.cpp \
     $$PWD/mcp/mcptools_sound.cpp \
     $$PWD/mcp/mcptools_versions.cpp \
+    $$PWD/remote/codec.cpp \
+    $$PWD/remote/helper.cpp \
+    $$PWD/remote/helperfiles.cpp \
+    $$PWD/remote/helperimages.cpp \
+    $$PWD/remote/helpermodels.cpp \
+    $$PWD/remote/helpertraining.cpp \
+    $$PWD/remote/helpertunnels.cpp \
+    $$PWD/remote/relay.cpp \
+    $$PWD/remote/remotecomputer.cpp \
+    $$PWD/remote/remotedetector.cpp \
+    $$PWD/remote/remoteimages.cpp \
+    $$PWD/remote/remotelink.cpp \
+    $$PWD/remote/remotemodel.cpp \
+    $$PWD/remote/remotesetup.cpp \
+    $$PWD/remote/remotetraining.cpp \
+    $$PWD/remote/remotetunnel.cpp \
+    $$PWD/remote/wire.cpp \
+    $$PWD/remote/workplace.cpp \
     $$PWD/trackers/cvimageconvert.cpp \
     $$PWD/trackers/detectionlinker.cpp \
     $$PWD/trackers/objecttracker.cpp \
@@ -197,6 +216,7 @@ SOURCES += \
     $$PWD/ui/classifydialog.cpp \
     $$PWD/ui/classpicker.cpp \
     $$PWD/ui/comparedialog.cpp \
+    $$PWD/ui/computersdialog.cpp \
     $$PWD/ui/datasetcheckdialog.cpp \
     $$PWD/ui/datasetsummarydialog.cpp \
     $$PWD/ui/datasetwizard.cpp \
@@ -228,6 +248,7 @@ SOURCES += \
     $$PWD/ui/modelmanagerdialog.cpp \
     $$PWD/ui/multipointshapeitem.cpp \
     $$PWD/ui/outlinedialog.cpp \
+    $$PWD/ui/placechooser.cpp \
     $$PWD/ui/predictionpanel.cpp \
     $$PWD/ui/preferencesdialog.cpp \
     $$PWD/ui/progressrunner.cpp \
@@ -255,6 +276,7 @@ SOURCES += \
     $$PWD/ui/theme.cpp \
     $$PWD/ui/thumbnails.cpp \
     $$PWD/ui/trackpanel.cpp \
+    $$PWD/ui/trainingplace.cpp \
     $$PWD/ui/trainingwordsdialog.cpp \
     $$PWD/ui/trainwindow.cpp \
     $$PWD/ui/versionsdialog.cpp \
@@ -413,6 +435,24 @@ HEADERS += \
     $$PWD/mcp/mcpstdio.h \
     $$PWD/mcp/mcptools.h \
     $$PWD/mcp/mcptools_p.h \
+    $$PWD/remote/codec.h \
+    $$PWD/remote/helper.h \
+    $$PWD/remote/helperfiles.h \
+    $$PWD/remote/helperimages.h \
+    $$PWD/remote/helpermodels.h \
+    $$PWD/remote/helpertraining.h \
+    $$PWD/remote/helpertunnels.h \
+    $$PWD/remote/relay.h \
+    $$PWD/remote/remotecomputer.h \
+    $$PWD/remote/remotedetector.h \
+    $$PWD/remote/remoteimages.h \
+    $$PWD/remote/remotelink.h \
+    $$PWD/remote/remotemodel.h \
+    $$PWD/remote/remotesetup.h \
+    $$PWD/remote/remotetraining.h \
+    $$PWD/remote/remotetunnel.h \
+    $$PWD/remote/wire.h \
+    $$PWD/remote/workplace.h \
     $$PWD/trackers/cvimageconvert.h \
     $$PWD/trackers/detectionlinker.h \
     $$PWD/trackers/objecttracker.h \
@@ -430,6 +470,7 @@ HEADERS += \
     $$PWD/ui/classifydialog.h \
     $$PWD/ui/classpicker.h \
     $$PWD/ui/comparedialog.h \
+    $$PWD/ui/computersdialog.h \
     $$PWD/ui/datasetcheckdialog.h \
     $$PWD/ui/datasetsummarydialog.h \
     $$PWD/ui/datasetwizard.h \
@@ -462,6 +503,7 @@ HEADERS += \
     $$PWD/ui/modelmanagerdialog.h \
     $$PWD/ui/multipointshapeitem.h \
     $$PWD/ui/outlinedialog.h \
+    $$PWD/ui/placechooser.h \
     $$PWD/ui/predictionpanel.h \
     $$PWD/ui/preferencesdialog.h \
     $$PWD/ui/progressrunner.h \
@@ -489,6 +531,7 @@ HEADERS += \
     $$PWD/ui/theme.h \
     $$PWD/ui/thumbnails.h \
     $$PWD/ui/trackpanel.h \
+    $$PWD/ui/trainingplace.h \
     $$PWD/ui/trainingwordsdialog.h \
     $$PWD/ui/trainwindow.h \
     $$PWD/ui/versionsdialog.h \

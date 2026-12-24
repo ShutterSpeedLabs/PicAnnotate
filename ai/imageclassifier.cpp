@@ -7,6 +7,12 @@
 #include "../core/project.h"
 #include "../trackers/cvimageconvert.h"
 
+#include "../remote/codec.h"
+#include "../remote/remotemodel.h"
+#include "../remote/workplace.h"
+
+#include <QJsonObject>
+#include <QJsonArray>
 #include <QThread>
 
 #include <opencv2/imgproc.hpp>
@@ -16,7 +22,17 @@
 
 bool ImageClassifier::load(const ModelSpec &spec, const QString &modelPath, const QStringList &classNames, QString *error)
 {
-    m_session.unload();
+    unload();
+    if (WorkPlace::isAway()) {
+        auto there = std::make_shared<RemoteModel>(QStringLiteral("classifier"));
+        if (!there->load({{QStringLiteral("model"), modelPath}}, {{"spec", spec.toJson()}, {"names", QJsonArray::fromStringList(classNames)}}, error))
+            return false;
+        m_there = there;
+        m_names.clear();
+        for (const QJsonValue &one : m_there->loaded()[QStringLiteral("names")].toArray())
+            m_names << one.toString();
+        return true;
+    }
     if (!m_session.load(modelPath, m_provider, error))
         return false;
     const QVector<qint64> in = m_session.inputShapes().value(0), out = m_session.outputShapes().value(0);
@@ -73,11 +89,21 @@ QVector<float> ImageClassifier::asShares(QVector<float> values, bool alone)
     return values;
 }
 
+void ImageClassifier::unload()
+{
+    m_there.reset();
+    m_session.unload();
+}
+
 QVector<float> ImageClassifier::classify(const cv::Mat &bgrImage, QString *error)
 {
     if (bgrImage.empty()) {
         *error = QObject::tr("The frame could not be decoded.");
         return {};
+    }
+    if (m_there) {
+        const auto answer = m_there->ask(QStringLiteral("classify"), {}, bgrImage, error);
+        return answer && !answer->parts.isEmpty() ? RemoteCodec::toFloats(answer->parts.first()) : QVector<float>();
     }
     cv::Mat fitted;
     if (m_plain) {

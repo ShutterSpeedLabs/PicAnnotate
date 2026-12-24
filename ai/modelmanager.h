@@ -29,15 +29,18 @@ public:
     // ---- locating files -----------------------------------------------------
 
     // Absolute path of a model's file, or an empty string when it is not on disk
-    // anywhere the manager looks.
+    // anywhere the manager looks. While work is done on another computer (see WorkPlace), a
+    // model that is only there has something that stands for its file.
     QString localPath(const QString &modelId) const;
+    // The same for this computer alone.
+    QString pathHere(const QString &modelId) const;
     bool isAvailable(const QString &modelId) const;
 
     // Directories searched, in priority order, for the Model Manager to show.
     QStringList searchPaths() const;
 
-    // Path plus size and modification time: changes when the file at a path is
-    // replaced, so an engine knows to reload even though the path is the same.
+    // Path plus size and modification time, and where work is done: changes when the file at
+    // a path is replaced, so an engine knows to reload even though the path is the same.
     static QString fileStamp(const QString &path);
 
     // Where downloads land: a writable per-user location, so the app does not

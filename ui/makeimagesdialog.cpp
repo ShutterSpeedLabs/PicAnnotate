@@ -3,6 +3,7 @@
 #include "recentpaths.h"
 
 #include "../core/project.h"
+#include "placechooser.h"
 
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -77,6 +78,7 @@ MakeImagesDialog::MakeImagesDialog(const Project &project, QWidget *parent)
                                 "classes into the background, which then has no label. They are only used for training, never to measure a model."), this);
     intro->setWordWrap(true);
     QSettings settings;
+    offerComputers(m_url, 1234, QString());
     m_url->setText(settings.value(QStringLiteral("ai/imageServer"), QStringLiteral("http://localhost:1234")).toString());
     m_url->setToolTip(tr("sd-server of stable-diffusion.cpp: http://localhost:1234. AUTOMATIC1111 or Forge with --api: http://localhost:7860"));
     m_kind->addItem(tr("New surroundings for labelled objects"), true);

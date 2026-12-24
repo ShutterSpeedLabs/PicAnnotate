@@ -1,5 +1,7 @@
 #include "imagemaker.h"
 
+#include "../remote/remotetunnel.h"
+
 #include "chatserver.h"
 
 #include "../core/project.h"
@@ -215,7 +217,7 @@ void ImageMaker::next()
     QString base = m_setup.url.trimmed();
     while (base.endsWith(QLatin1Char('/')))
         base.chop(1);
-    QNetworkRequest request(QUrl(base + (job.frame >= 0 ? QStringLiteral("/sdapi/v1/img2img") : QStringLiteral("/sdapi/v1/txt2img"))));
+    QNetworkRequest request(RemoteTunnel::reach(QUrl(base + (job.frame >= 0 ? QStringLiteral("/sdapi/v1/img2img") : QStringLiteral("/sdapi/v1/txt2img")))));
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     request.setTransferTimeout(30 * 60 * 1000);
     m_reply = m_network->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));

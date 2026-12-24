@@ -13,6 +13,9 @@
 
 #include <opencv2/core.hpp>
 
+#include <memory>
+
+class RemoteModel;
 class Project;
 class QThread;
 
@@ -24,7 +27,7 @@ class ImageClassifier
 public:
     void setProvider(ExecutionProvider provider) { m_provider = provider; }
     bool load(const ModelSpec &spec, const QString &modelPath, const QStringList &classNames, QString *error);
-    void unload() { m_session.unload(); }
+    void unload();
     const QStringList &classNames() const { return m_names; }
 
     // How sure it is of each class, 0 to 1, in the order of classNames().
@@ -34,6 +37,7 @@ public:
     static QVector<float> asShares(QVector<float> values, bool alone);
 
 private:
+    std::shared_ptr<RemoteModel> m_there;    // while it runs on another computer
     OnnxSession m_session;
     ExecutionProvider m_provider = ExecutionProvider::Cpu;
     QString m_input;

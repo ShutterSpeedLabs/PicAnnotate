@@ -6,6 +6,9 @@
 #include "onnxsession.h"
 #include "serverdetector.h"
 
+#include "../remote/remotemodel.h"
+#include "../remote/workplace.h"
+
 #include <QFile>
 #include <QJsonObject>
 #include <QJsonDocument>
@@ -45,6 +48,15 @@ ModelManager::ModelManager()
         if (ok)
             GpuTrials::instance().start(ExecutionProvider::Cuda);
     });
+    // Models are loaded anew in the other place, and others are there.
+    WorkPlace &place = WorkPlace::instance();
+    connect(&place, &WorkPlace::changed, this, [this] {
+        m_provider = preferredProvider();
+        emit preferredProviderChanged(m_provider);
+        emit availabilityChanged(QString());
+    });
+    connect(&place, &WorkPlace::stateChanged, this, &ModelManager::providerMayHaveChanged);
+    connect(&place, &WorkPlace::modelsChanged, this, [this] { emit availabilityChanged(QString()); });
 }
 
 QStringList ModelManager::searchPaths() const
@@ -109,6 +121,22 @@ void ModelManager::clearUserPath(const QString &modelId)
 
 QString ModelManager::localPath(const QString &modelId) const
 {
+    const QString here = pathHere(modelId);
+    if (!WorkPlace::isAway())
+        return here;
+    const ModelSpec *spec = m_registry.model(modelId);
+    if (!spec)
+        return QString();
+    // The other computer is sent it when it lacks it.
+    if (!here.isEmpty()) {
+        RemoteModels::remember(*spec, m_registry.labelSet(spec->labelSetId), here, here == userPath(modelId));
+        return here;
+    }
+    return WorkPlace::modelsThere().contains(modelId) ? RemoteModels::placeholder(modelId) : QString();
+}
+
+QString ModelManager::pathHere(const QString &modelId) const
+{
     const ModelSpec *spec = m_registry.model(modelId);
     if (!spec)
         return QString();
@@ -158,7 +186,7 @@ bool ModelManager::isUsable(const QString &modelId, QString *reason) const
         return false;
     }
 
-    if (spec->runtime == ModelRuntime::OnnxRuntime && !onnxRuntimeAvailable()) {
+    if (spec->runtime == ModelRuntime::OnnxRuntime && !onnxRuntimeAvailable() && !WorkPlace::isAway()) {
         if (reason)
             *reason = tr("%1 needs ONNX Runtime, which this build was compiled without. "
                          "See docs/AI_SETUP.md.")
@@ -177,9 +205,9 @@ bool ModelManager::isUsable(const QString &modelId, QString *reason) const
     }
 
     // Weights in a file of their own: without them the model cannot be loaded.
-    const QString path = localPath(modelId);
+    const QString path = pathHere(modelId);
     for (const ModelSpec::ExtraFile &extra : spec->extraFiles) {
-        if ((extra.fileName.endsWith(QLatin1String("_data")) || spec->needsAllFiles()) && !BundledModels::isEmbedded(path)
+        if (!path.isEmpty() && (extra.fileName.endsWith(QLatin1String("_data")) || spec->needsAllFiles()) && !BundledModels::isEmbedded(path)
             && !QFileInfo::exists(QFileInfo(path).dir().filePath(extra.fileName))) {
             if (reason)
                 *reason = tr("%1 lacks its file %2. Download it again.").arg(spec->displayName, extra.fileName);
@@ -219,6 +247,8 @@ void ModelManager::setProviderChoice(const QString &choice)
 
 ExecutionProvider ModelManager::preferredProvider() const
 {
+    if (WorkPlace::isAway())
+        return WorkPlace::provider();
     const QString choice = providerChoice();
     if (choice != QLatin1String("auto")) {
         const ExecutionProvider provider = executionProviderFromString(choice);
@@ -454,13 +484,17 @@ ModelDownload *ModelManager::startDownload(const QString &modelId, QString *erro
         return nullptr;
     }
 
+    // Where it is wanted. That computer may well have the faster line, too.
+    RemoteLink *there = WorkPlace::link();
     const QString destination = QDir(downloadDirectory()).filePath(spec->fileName);
-    auto *download = new ModelDownload(*spec, destination, m_network, this);
+    auto *download = there ? new ModelDownload(*spec, there, this) : new ModelDownload(*spec, destination, m_network, this);
     m_downloads.insert(modelId, download);
 
     connect(download, &ModelDownload::finished, this,
             [this, modelId, download](bool ok, const QString &) {
                 m_downloads.remove(modelId);
+                if (ok && WorkPlace::isAway())
+                    WorkPlace::instance().lookForModels();
                 if (ok)
                     emit availabilityChanged(modelId);
                 download->deleteLater();
@@ -473,8 +507,9 @@ ModelDownload *ModelManager::startDownload(const QString &modelId, QString *erro
 QString ModelManager::fileStamp(const QString &path)
 {
     const QFileInfo info(path);
-    return QStringLiteral("%1|%2|%3")
-        .arg(info.absoluteFilePath())
+    return QStringLiteral("%1|%2|%3|%4")
+        .arg(RemoteModels::isPlaceholder(path) ? path : info.absoluteFilePath())
         .arg(info.size())
-        .arg(info.lastModified().toMSecsSinceEpoch());
+        .arg(info.lastModified().toMSecsSinceEpoch())
+        .arg(WorkPlace::computerId());
 }

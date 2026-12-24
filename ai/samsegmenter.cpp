@@ -2,6 +2,12 @@
 
 #include "modelmanager.h"
 
+#include "../remote/codec.h"
+#include "../remote/remotemodel.h"
+#include "../remote/workplace.h"
+
+#include <QJsonObject>
+#include <QJsonArray>
 #include <QObject>
 
 #include <opencv2/imgproc.hpp>
@@ -100,6 +106,24 @@ bool SamSegmenter::load(const Config &config, QString *error)
     // Always a fresh load: the caller only asks when something changed, and the
     // session's own "same path" shortcut would miss a file replaced in place.
     unload();
+    if (WorkPlace::isAway()) {
+        QString why;
+        auto there = std::make_shared<RemoteModel>(QStringLiteral("sam"));
+        if (!there->load({{QStringLiteral("encoder"), config.encoderPath}, {QStringLiteral("decoder"), config.decoderPath}}, {}, &why)) {
+            if (error)
+                *error = why;
+            return false;
+        }
+        // Loaded there anew, it has to look at the image again before the next click.
+        there->setRestore([this](QString *problem) {
+            return m_imageThere.empty() || m_there->ask(QStringLiteral("image"), {}, m_imageThere, problem).has_value();
+        });
+        m_there = there;
+        m_encoderId = config.encoderId;
+        m_decoderId = config.decoderId;
+        m_configKey = config.key();
+        return true;
+    }
 
     m_encoder.setComparison([](const QVector<Tensor> &card, const QVector<Tensor> &processor) {
         return OnnxSession::sameResults(card, processor) || OnnxSession::closeOverall(card, processor);
@@ -168,8 +192,16 @@ bool SamSegmenter::resolveDecoderInputs(QString *error)
     return true;
 }
 
+ExecutionProvider SamSegmenter::activeProvider() const
+{
+    if (m_there)
+        return m_there->provider();
+    return m_decoder.activeProvider() == ExecutionProvider::Cpu ? ExecutionProvider::Cpu : m_encoder.activeProvider();
+}
+
 void SamSegmenter::unload()
 {
+    m_there.reset();
     m_encoder.unload();
     m_decoder.unload();
     m_decoderInputs = DecoderInputs();
@@ -182,11 +214,12 @@ void SamSegmenter::unload()
 
 bool SamSegmenter::isReady() const
 {
-    return m_encoder.isLoaded() && m_decoder.isLoaded();
+    return m_there || (m_encoder.isLoaded() && m_decoder.isLoaded());
 }
 
 void SamSegmenter::clearImage()
 {
+    m_imageThere.release();
     m_embedding.clear();
     m_features.clear();
     m_hasEmbedding = false;
@@ -206,6 +239,20 @@ bool SamSegmenter::setImage(const cv::Mat &bgrImage, QString *error)
         if (error)
             *error = QObject::tr("The frame could not be decoded.");
         return false;
+    }
+
+    if (m_there) {
+        // Before it is asked: while it is loaded there anew, the image is not brought back.
+        QString why;
+        if (!m_there->ask(QStringLiteral("image"), {}, bgrImage, &why)) {
+            if (error)
+                *error = why;
+            return false;
+        }
+        m_imageThere = bgrImage.clone();
+        m_sourceSize = QSize(bgrImage.cols, bgrImage.rows);
+        m_hasEmbedding = true;
+        return true;
     }
 
     if (m_sam2) {
@@ -314,6 +361,13 @@ std::optional<SamSegmenter::Result> SamSegmenter::segment(const Prompt &prompt,
     }
     if (prompt.isEmpty())
         return std::nullopt;
+    if (m_there) {
+        QString why;
+        const auto answer = m_there->ask(QStringLiteral("segment"), {{"prompt", RemoteCodec::fromPrompt(prompt)}, {"epsilon", polygonEpsilon}}, {}, &why);
+        if (!answer && error)
+            *error = why;
+        return answer ? RemoteCodec::toResult(answer->data) : std::nullopt;
+    }
     if (m_sam2)
         return segmentSam2(prompt, polygonEpsilon, error);
 

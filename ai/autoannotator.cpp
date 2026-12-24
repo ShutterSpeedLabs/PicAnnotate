@@ -5,7 +5,10 @@
 
 #include "../core/project.h"
 #include "../trackers/cvimageconvert.h"
+#include "../remote/remotemodel.h"
+#include "../remote/workplace.h"
 
+#include <QThreadPool>
 #include <QThread>
 
 #include <algorithm>
@@ -276,9 +279,13 @@ void AutoAnnotator::sendFrames()
             continue;
         }
         m_inFlight.append(m_nextRequestId++);
+        const cv::Mat image = qImageToBgrMat(frame);
+        // To another computer it travels while the one before is still being looked at.
+        if (m_inFlight.size() > 1 && WorkPlace::isAway())
+            QThreadPool::globalInstance()->start([image] { RemoteModel::sendAhead(image); });
         QMetaObject::invokeMethod(m_worker, "detect", Qt::QueuedConnection,
                                   Q_ARG(quint64, m_inFlight.last()), Q_ARG(int, frameIndex),
-                                  Q_ARG(cv::Mat, qImageToBgrMat(frame)), Q_ARG(DetectorOptions, m_options));
+                                  Q_ARG(cv::Mat, image), Q_ARG(DetectorOptions, m_options));
     }
     if (m_inFlight.isEmpty()) {
         stop(QString());

@@ -13,7 +13,10 @@
 #include <opencv2/core.hpp>
 
 #include <deque>
+#include <memory>
 #include <vector>
+
+class RemoteModel;
 
 // Follows outlines through a video with a SAM that remembers: SAM 2.1, SAM 3 or EdgeTAM.
 // (Ravi et al., "SAM 2: Segment Anything in Images and Videos", 2024.)
@@ -47,7 +50,7 @@ public:
 
     bool load(const Config &config, QString *error);
     void unload();
-    bool isReady() const { return m_side > 0; }
+    bool isReady() const { return m_side > 0 || m_there; }
     ExecutionProvider activeProvider() const;
 
     struct Outcome
@@ -66,7 +69,7 @@ public:
     // A new object on this frame, by the box around it. `outline`, where there is one, is
     // what is remembered instead of what SAM makes of the box.
     bool add(const QRectF &box, const QVector<QPointF> &outline, Outcome *outcome, QString *error);
-    int objects() const { return int(m_objects.size()); }
+    int objects() const { return m_there ? m_objectsThere : int(m_objects.size()); }
     // One that was added on an earlier frame. Each of them has to be asked on each frame.
     bool follow(int object, Outcome *outcome, QString *error);
 
@@ -91,6 +94,13 @@ private:
     Outcome outcomeOf(const Tensor &mask, float present, float fits) const;
     std::vector<float> pointerPositions(const std::vector<int> &ago) const;
     bool readTables(const QString &path, QString *error);
+
+    // One question to the other computer, where the model runs there (see WorkPlace).
+    bool askThere(const QString &what, const QJsonObject &args, const cv::Mat &image, Outcome *outcome, QString *error);
+
+    std::shared_ptr<RemoteModel> m_there;
+    int m_objectsThere = 0;
+    bool m_lookedThere = false;     // it remembers something that cannot be brought back
 
     OnnxSession m_vision, m_attention, m_decoder, m_memory;
     QString m_loadedKey;

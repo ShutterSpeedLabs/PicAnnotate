@@ -1,0 +1,94 @@
+"""Makes the Python environment that trainings need, on the computer that trains.
+
+    python make_environment.py --kind detectors --target ~/picannotate/detector-env
+
+PicAnnotate starts it, after it has asked. It says how far it is in the way the training
+scripts do. What it downloads comes from pypi.org and pytorch.org.
+"""
+import argparse
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+LANGUAGE = ["transformers>=5.10.1,<6", "peft>=0.19", "accelerate>=1.0", "pillow", "numpy", "jinja2", "bitsandbytes", "sentencepiece"]
+DETECTORS = ["rfdetr[train,onnx]>=1.14,<2", "onnxruntime", "pillow"]
+NEEDED = {"detectors": ["torch", "torchvision", "rfdetr", "pytorch_lightning", "onnx"], "language": ["torch", "transformers", "peft", "accelerate"]}
+
+
+def say(event, **values):
+    print("@@" + json.dumps({"event": event, **values}), flush=True)
+
+
+def card():
+    """Which of PyTorch's builds fits: its name, or nothing for the usual one."""
+    if sys.platform == "darwin":
+        return ""
+    if shutil.which("nvidia-smi"):
+        return "cu132"
+    if sys.platform == "linux":
+        if shutil.which("rocminfo") or Path("/dev/kfd").exists():
+            return "rocm10.2"
+        return "cpu"
+    return ""
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--kind", choices=list(NEEDED), required=True)
+    parser.add_argument("--target", type=Path, required=True)
+    parser.add_argument("--dry-run", action="store_true", help="makes the environment and installs nothing; for tests")
+    # What PicAnnotate gives to every script that it starts.
+    parser.add_argument("--data")
+    parser.add_argument("--output")
+    parser.add_argument("--progress", action="store_true")
+    args = parser.parse_args()
+    target = args.target.expanduser()
+    if sys.version_info < (3, 11) and args.kind == "detectors":
+        sys.exit(f"RF-DETR needs Python 3.11 or newer; this is {platform.python_version()}. Install a newer one from python.org.")
+
+    say("begin", model=f"Python {platform.python_version()}", training=0, held_out=0, gpu=card())
+    steps = 4
+    say("training", steps=steps, step=0)
+    python = target / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    if not python.exists():
+        print(f"Making {target}", flush=True)
+        done = subprocess.run([sys.executable, "-m", "venv", str(target)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+        if done.returncode or not python.exists():
+            print(done.stdout)
+            sys.exit("Python could not make an environment. On Ubuntu this helps: sudo apt install python3-venv")
+        # So that only this one is deleted when PicAnnotate is taken away again.
+        (target / "made-by-helper.txt").write_text("PicAnnotate made this for a window on another computer.\n", encoding="utf-8")
+    say("step", step=1, steps=steps, loss=0.0, seconds=0)
+
+    def install(*what):
+        print("pip install", *what, flush=True)
+        if args.dry_run:
+            return
+        # Its lines go to the error output, where PicAnnotate shows the last one.
+        subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "--progress-bar", "off", *what], stdout=sys.stderr, check=True)
+
+    install("--upgrade", "pip")
+    index = card()
+    install("torch", "torchvision", *(["--index-url", f"https://download.pytorch.org/whl/{index}"] if index else []))
+    say("step", step=2, steps=steps, loss=0.0, seconds=0)
+    packages = DETECTORS if args.kind == "detectors" else LANGUAGE
+    if sys.platform == "darwin":
+        packages = [one for one in packages if one != "bitsandbytes"]
+    install(*packages)
+    if args.kind == "language" and index == "cu132" and not args.dry_run:
+        # Makes some models quick; training works without it.
+        subprocess.run([str(python), "-m", "pip", "install", "flash-linear-attention"], stdout=sys.stderr, check=False)
+    say("step", step=3, steps=steps, loss=0.0, seconds=0)
+    if not args.dry_run:
+        check = "import importlib.util as u, sys; sys.exit(', '.join(m for m in sys.argv[1:] if u.find_spec(m) is None))"
+        subprocess.run([str(python), "-c", check, *NEEDED[args.kind]], check=True)
+    say("step", step=4, steps=steps, loss=0.0, seconds=0)
+    print(f"Ready: {python}", flush=True)
+    say("done", scores=[])
+
+
+main()

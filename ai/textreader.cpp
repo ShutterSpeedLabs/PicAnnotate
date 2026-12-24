@@ -3,6 +3,12 @@
 #include "bundledmodels.h"
 #include "imageblob.h"
 
+#include "../remote/codec.h"
+#include "../remote/remotemodel.h"
+#include "../remote/workplace.h"
+
+#include <QJsonObject>
+#include <QJsonArray>
 #include <QFile>
 #include <QObject>
 #include <QRectF>
@@ -122,8 +128,25 @@ QStringList TextReader::readLetters(const QString &path, QString *error)
     return letters;
 }
 
+ExecutionProvider TextReader::activeProvider() const
+{
+    return m_there ? m_there->provider() : m_reader.activeProvider();
+}
+
 bool TextReader::load(const Config &config, QString *error)
 {
+    m_there.reset();
+    if (WorkPlace::isAway()) {
+        QString why;
+        auto there = std::make_shared<RemoteModel>(QStringLiteral("reader"));
+        if (!there->load({{QStringLiteral("finder"), config.finderPath}, {QStringLiteral("reader"), config.readerPath}}, {}, &why)) {
+            if (error)
+                *error = why;
+            return false;
+        }
+        m_there = there;
+        return true;
+    }
     m_finder.unload();
     m_reader.unload();
     m_letters = readLetters(config.lettersPath, error);
@@ -323,6 +346,19 @@ QVector<TextReader::Line> TextReader::read(const cv::Mat &image, const Options &
         if (error)
             *error = QObject::tr("The text reader is not ready, or the image cannot be read.");
         return {};
+    }
+    if (m_there) {
+        QString why;
+        QVector<Line> lines;
+        const auto answer = m_there->ask(QStringLiteral("read"), {{"least", options.leastScore}, {"longest", options.longestSide}}, image, &why);
+        if (!answer) {
+            if (error)
+                *error = why;
+            return lines;
+        }
+        for (const QJsonValue &one : answer->data[QStringLiteral("lines")].toArray())
+            lines.append({RemoteCodec::toPoints(one[QStringLiteral("corners")]), one[QStringLiteral("text")].toString(), one[QStringLiteral("score")].toDouble()});
+        return lines;
     }
     try {
         QString problem;

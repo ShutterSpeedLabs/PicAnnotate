@@ -5,6 +5,7 @@
 #include "../ai/gputrials.h"
 #include "../ai/modelmanager.h"
 #include "../ai/onnxsession.h"
+#include "../remote/workplace.h"
 
 #include <QComboBox>
 #include <QHBoxLayout>
@@ -145,6 +146,8 @@ void RunOnWidget::showState()
             lines << GraphicsCards::risk();
         if (!m_cudaState.isEmpty())
             lines << m_cudaState;
+        if (WorkPlace::isAway())
+            lines << tr("This is about this computer. The work is done on %1 now, which chooses for itself.").arg(WorkPlace::instance().name());
         lines << tr("Now in use: %1.").arg(executionProviderDisplayName(ModelManager::instance().preferredProvider()));
     }
     m_note->setText(lines.join(QLatin1Char('\n')));

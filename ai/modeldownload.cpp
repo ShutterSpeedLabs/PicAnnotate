@@ -1,5 +1,7 @@
 #include "modeldownload.h"
 
+#include "../remote/remotelink.h"
+
 #include <QDir>
 #include <QFileInfo>
 #include <QNetworkAccessManager>
@@ -23,6 +25,17 @@ ModelDownload::ModelDownload(const ModelSpec &spec, const QString &destinationPa
                         extra.gitBlobSha1, extra.bytes, extra.offset});
 }
 
+ModelDownload::ModelDownload(const ModelSpec &spec, RemoteLink *there, QObject *parent)
+    : QObject(parent)
+    , m_spec(spec)
+    , m_there(there)
+{
+    connect(there, &RemoteLink::said, this, [this](const QJsonObject &message) {
+        if (message[QStringLiteral("event")].toString() == QLatin1String("fetch") && message[QStringLiteral("model")].toString() == m_spec.id)
+            emit progress(message[QStringLiteral("received")].toInteger(), message[QStringLiteral("total")].toInteger());
+    });
+}
+
 ModelDownload::~ModelDownload()
 {
     cleanUpPartialFile();
@@ -32,6 +45,16 @@ void ModelDownload::start()
 {
     if (m_finished || m_reply)
         return;
+    if (m_there) {
+        // Longer than any download takes: progress tells whether it goes on.
+        m_there->ask({{"op", "model.fetch"}, {"model", m_spec.id}}, {}, this, [this](const RemoteAnswer &answer) {
+            if (m_finished)
+                return;
+            m_finished = true;
+            emit finished(answer.ok, answer.ok ? QString() : answer.error);
+        }, 24 * 3600 * 1000);
+        return;
+    }
     m_current = 0;
     startItem();
 }
@@ -95,6 +118,8 @@ void ModelDownload::cancel()
         return;
 
     m_cancelled = true;
+    if (m_there)
+        m_there->tell({{"op", "model.fetch.cancel"}, {"model", m_spec.id}});
     if (m_reply)
         m_reply->abort();   // lands in onReplyFinished with OperationCanceledError
     else

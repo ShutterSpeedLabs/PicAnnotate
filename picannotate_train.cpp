@@ -12,6 +12,8 @@
 #include "ui/detectortrainwindow.h"
 #include "ui/explorerwindow.h"
 #include "ui/textpanel.h"
+#include "remote/remotetunnel.h"
+#include "remote/workplace.h"
 
 #include <QMenu>
 #include <QMessageBox>
@@ -70,7 +72,10 @@ void PicAnnotate::makeRoomForTraining(const std::function<void()> &then)
     followRun->release();
     const ChatServer::Settings settings = ChatServer::Settings::saved();
     const QString host = QUrl(settings.url).host();
-    if (settings.model.isEmpty() || (host != QLatin1String("localhost") && !host.startsWith(QLatin1String("127.")))) {
+    // The card that is wanted is the one of the computer that trains.
+    const bool sameCard = WorkPlace::isAway() ? RemoteTunnel::computerOf(QUrl(settings.url)) == WorkPlace::computerId()
+                                              : host == QLatin1String("localhost") || host.startsWith(QLatin1String("127."));
+    if (settings.model.isEmpty() || !sameCard) {
         then();
         return;
     }

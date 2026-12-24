@@ -9,12 +9,18 @@
 #include "textdetector.h"
 #include "yolodetector.h"
 
+#include "../remote/remotedetector.h"
+#include "../remote/workplace.h"
+
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
 
 std::unique_ptr<Detector> Detector::forModel(const ModelSpec &spec)
 {
+    // A server is asked from here: it is on yet another computer, or on this one.
+    if (WorkPlace::isAway() && spec.family != QLatin1String("server"))
+        return std::make_unique<RemoteDetector>();
     if (spec.family == QLatin1String("grounding-dino"))
         return std::make_unique<TextDetector>();
     if (spec.family == QLatin1String("owlv2"))

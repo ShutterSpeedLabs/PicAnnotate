@@ -12,7 +12,10 @@
 
 #include <opencv2/core.hpp>
 
+#include <memory>
 #include <optional>
+
+class RemoteModel;
 
 // Segment Anything, split the way the model is meant to be used interactively.
 //
@@ -88,11 +91,7 @@ public:
     // for is not in this ONNX Runtime build.
     // The CPU when either half runs there (each may leave the card on its own,
     // see OnnxSession::run()).
-    ExecutionProvider activeProvider() const
-    {
-        return m_decoder.activeProvider() == ExecutionProvider::Cpu ? ExecutionProvider::Cpu
-                                                                     : m_encoder.activeProvider();
-    }
+    ExecutionProvider activeProvider() const;
     bool isReady() const;
     bool isSam2() const { return m_sam2; }
 
@@ -148,6 +147,10 @@ private:
     // model's own 256x256 resolution that still need un-padding and rescaling.
     std::optional<Result> maskToResult(const Tensor &masks, const Tensor &scores,
                                        double polygonEpsilon) const;
+
+    // Set while SAM runs on another computer (see WorkPlace), and the image it is on there.
+    std::shared_ptr<RemoteModel> m_there;
+    cv::Mat m_imageThere;
 
     OnnxSession m_encoder;
     OnnxSession m_decoder;

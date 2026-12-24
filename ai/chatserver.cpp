@@ -2,6 +2,9 @@
 
 #include "keystore.h"
 
+#include "../remote/remotelink.h"
+#include "../remote/remotetunnel.h"
+
 #include <QBuffer>
 #include <QHash>
 #include <QHostAddress>
@@ -36,7 +39,8 @@ QUrl endpoint(const ChatServer::Settings &settings, const QString &path)
     QString base = settings.url.trimmed();
     while (base.endsWith(QLatin1Char('/')))
         base.chop(1);
-    return QUrl(base + path);
+    // One on another computer of the user's gets a port of this one, which leads there.
+    return RemoteTunnel::reach(QUrl(base + path));
 }
 
 QString messageIn(const QByteArray &reply)
@@ -150,6 +154,11 @@ bool ChatServer::isLocal(const QUrl &url, QString *why)
                           .arg(url.toString()));
     }
     const QString host = url.host().toLower();
+    if (RemoteTunnel::isTunnelled(url)) {
+        if (RemoteComputers::byId(RemoteTunnel::computerOf(url)).isSetUp() || RemoteLink::s_instead)
+            return true;
+        return refuse(tr("This server is on a computer that is not in the list any more. Look in AI > Computers."));
+    }
     if (!s_pretendInternet.isEmpty() && url.authority() == s_pretendInternet)
         return refuse(host);
     const QHostAddress address(host);
@@ -486,11 +495,11 @@ void ChatServer::send(ChatCall *call, const Settings &settings, const Request &r
 
 void ChatServer::unloadModel(const Settings &settings, const std::function<void()> &done)
 {
-    QUrl url = endpoint(settings, QString());
-    if (settings.model.isEmpty() || !settings.target().isLocal() || !isLocal(url)) {
+    if (settings.model.isEmpty() || !settings.target().isLocal() || !isLocal(QUrl(settings.url))) {
         done();
         return;
     }
+    QUrl url = endpoint(settings, QString());
     url.setPath(QStringLiteral("/api/generate"));   // Ollama's own interface, beside /v1
     QNetworkRequest message(url);
     message.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));

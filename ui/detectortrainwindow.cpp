@@ -8,6 +8,7 @@
 
 #include "../ai/modelmanager.h"
 #include "../core/project.h"
+#include "trainingplace.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -191,6 +192,10 @@ DetectorTrainWindow::DetectorTrainWindow(const Project &project, const Host &hos
     auto *choosePython = new QPushButton(tr("Choose..."), this);
     pythonRow->addWidget(m_python, 1);
     pythonRow->addWidget(choosePython);
+    auto *makePython = new QPushButton(this);
+    pythonRow->addWidget(makePython);
+    m_place = new TrainingPlace(m_python, choosePython, makePython, m_pythonState, true, this);
+    connect(m_place, &TrainingPlace::changed, this, &DetectorTrainWindow::examinePython);
 
     auto *setup = new QGroupBox(tr("What to train"), this);
     auto *form = new QFormLayout(setup);
@@ -312,7 +317,6 @@ DetectorTrainWindow::DetectorTrainWindow(const Project &project, const Host &hos
     m_epochs->setValue(settings.value(kGroup + QStringLiteral("epochs"), 30).toDouble());
     m_batch->setValue(settings.value(kGroup + QStringLiteral("batch"), 0).toInt());
     m_link->setChecked(settings.value(kGroup + QStringLiteral("link"), false).toBool());
-    m_python->setText(TrainRun::findPython(true));
     projectOpened();
     examinePython();
     Theme::applyWindowChrome(this);
@@ -476,13 +480,17 @@ void DetectorTrainWindow::judgePython()
     const QString gpu = m_found[QStringLiteral("gpu")].toString();
     m_hasCard = !gpu.isEmpty();
     QString text;
+    if (m_place->isLacking(m_found[QStringLiteral("path")].toString(), m_found[QStringLiteral("system")].toString()) && !m_found.contains(QStringLiteral("error"))) {
+        updateButtons();
+        return;
+    }
     if (m_found.contains(QStringLiteral("error"))) {
         text = m_found[QStringLiteral("error")].toString();
     } else if (!missing.isEmpty()) {
         text = tr("Python %1 has no %2. Install: pip install \"rfdetr[train,onnx]\" onnxruntime").arg(version, missing.join(QStringLiteral(", ")));
     } else {
         m_pythonGood = true;
-        TrainRun::rememberPython(m_python->text().trimmed(), true);
+        TrainRun::rememberPython(m_place->python(), true);
         text = tr("Python %1, PyTorch %2, ").arg(version, m_found[QStringLiteral("torch")].toString())
                + (gpu.isEmpty() ? tr("no NVIDIA card: a training takes days on the processor; only a quick try makes sense.")
                                 : tr("%1 with %2 GB.").arg(gpu).arg(m_found[QStringLiteral("gpu_gb")].toDouble()));
@@ -495,7 +503,7 @@ void DetectorTrainWindow::judgePython()
 
 void DetectorTrainWindow::examinePython()
 {
-    const QString python = m_python->text().trimmed();
+    const QString python = m_place->python();
     m_pythonGood = false;
     if (python.isEmpty()) {
         m_pythonState->setText(tr("None found. The workstation's setup script makes one. Or make one yourself: Python 3.11 or newer, then "
@@ -506,7 +514,7 @@ void DetectorTrainWindow::examinePython()
     m_pythonState->setText(tr("Looking at it ..."));
     m_found = QJsonObject();
     TrainRun::examine(python, this, [this, python](const QJsonObject &found) {
-        if (python != m_python->text().trimmed())
+        if (python != m_place->python())
             return;
         m_found = found;
         judgePython();
@@ -591,7 +599,8 @@ void DetectorTrainWindow::begin(bool goOn)
             QFile::remove(output() + QLatin1Char('/') + QLatin1String(old));
     }
     TrainRun::Setup setup;
-    setup.python = m_python->text().trimmed();
+    setup.python = m_place->python();
+    setup.detectors = true;
     setup.script = folder() + (task() == Task::Classes ? QStringLiteral("/train_classes.py") : QStringLiteral("/train_detector.py"));
     setup.output = output();
     setup.arguments = list;
@@ -668,7 +677,8 @@ void DetectorTrainWindow::updateButtons()
     m_quickSteps->setEnabled(m_quick->isChecked());
     m_start->setEnabled(!active && m_pythonGood && some);
     m_start->setToolTip(!some ? tr("Label something of this kind first") : !m_pythonGood ? tr("Choose a Python that has RF-DETR") : QString());
-    m_continue->setEnabled(!active && m_pythonGood && m_run->state() != TrainRun::State::Done && TrainRun::canContinue(output()));
+    // One that was trained on another computer goes on there, with the Python of that.
+    m_continue->setEnabled(!active && (m_pythonGood || !m_run->place().isEmpty()) && m_run->state() != TrainRun::State::Done && TrainRun::canContinue(output()));
     m_stop->setEnabled(active);
     m_stop->setText(m_run->state() == TrainRun::State::Stopping ? tr("Stop Now") : tr("Stop"));
     const bool trained = !active && QFileInfo::exists(output() + QStringLiteral("/model.json"));
@@ -687,7 +697,9 @@ void DetectorTrainWindow::showRun()
 {
     using State = TrainRun::State;
     const TrainRun::Progress &p = m_run->progress();
-    const QString where = p.gpu.isEmpty() ? tr("the processor") : p.gpu;
+    QString where = p.gpu.isEmpty() ? tr("the processor") : p.gpu;
+    if (!m_run->place().isEmpty())
+        where = tr("%1 of %2").arg(where, m_run->place());
     QString text;
     int value = 0, most = 100;
     switch (m_run->state()) {
