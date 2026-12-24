@@ -129,7 +129,8 @@ static void testServerRules()
     for (const char *url : {"http://localhost:11434/v1", "http://127.0.0.1:8080/v1", "http://[::1]:1234/v1", "http://192.168.1.20:11434/v1",
                             "http://10.0.0.5/v1", "http://172.16.4.4/v1", "http://workstation:11434/v1", "http://gpu.local/v1", "https://box.lan/v1"})
         CHECK(ChatServer::isLocal(QUrl(url)));
-    for (const char *url : {"https://api.openai.com/v1", "http://8.8.8.8/v1", "http://172.32.0.1/v1", "http://example.com", "ftp://localhost/v1", "",
+    for (const char *url : {"http://3627734734/v1", "http://0xd83ad6ce/v1", "http://0330.072.0326.0316/v1", "http://[::ffff:8.8.8.8]/v1", "http://localhost@example.com/v1", "http://example.com./v1",
+                            "https://api.openai.com/v1", "http://8.8.8.8/v1", "http://172.32.0.1/v1", "http://example.com", "ftp://localhost/v1", "",
                             "localhost:11434", "http://localhost.evil.com/v1", "http://2130706433.example/v1", "file:///c:/x"}) {
         QString why;
         CHECK(!ChatServer::isLocal(QUrl(url), &why) && !why.isEmpty());
