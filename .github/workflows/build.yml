@@ -110,18 +110,11 @@ jobs:
 
       - name: Packages of the system
         if: matrix.system == 'linux'
-        timeout-minutes: 20
+        timeout-minutes: 50
         run: |
-          packages="ninja-build nasm zlib1g-dev libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1
-            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-util1 libxcb-xfixes0 libxcb-xinerama0
-            libxcb-xkb1 libdbus-1-3 libfontconfig1 libvulkan1 fonts-dejavu-core fonts-noto-core libpulse0 gnome-keyring dbus-x11 ffmpeg"
-          # Ubuntu's servers sometimes stop in the middle: then once more instead of for ever.
-          for try in 1 2 3; do
-            if sudo timeout -k 10 120 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -q \
-               && sudo DEBIAN_FRONTEND=noninteractive timeout -k 10 240 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -q $packages; then exit 0; fi
-            echo "try $try did not end well"; sudo dpkg --configure -a; sleep 10
-          done
-          exit 1
+          bash .github/packages.sh ninja-build nasm zlib1g-dev libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
+            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-util1 libxcb-xfixes0 libxcb-xinerama0 \
+            libxcb-xkb1 libdbus-1-3 libfontconfig1 libvulkan1 fonts-dejavu-core fonts-noto-core libpulse0 gnome-keyring dbus-x11 ffmpeg
 
       - uses: actions/cache/restore@v6
         id: kits
