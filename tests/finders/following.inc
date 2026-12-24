@@ -138,6 +138,17 @@ static void testSamVideo(ExecutionProvider provider = ExecutionProvider::Cpu)
         std::printf("   %s on %s: %.0f ms a frame for two; boxes at least %.2f and %.2f right\n", qPrintable(id),
                     qPrintable(executionProviderDisplayName(sam.activeProvider())), double(time.elapsed()) / frames, worst, worstGreen);
         CHECK(sam.activeProvider() == provider && worst > 0.7 && worstGreen > 0.6);
+        if (provider != ExecutionProvider::Cpu && sam.activeProvider() == provider) {
+            // Loaded again it is known to be right on this card, and not compared once more.
+            SamVideo again;
+            CHECK(again.load(config, &error));
+            again.begin(2);
+            const int known = int(QSettings().allKeys().filter("ai/gpu/right/").size());
+            time.restart();
+            CHECK(again.look(Moving::frame(0), &error) && again.activeProvider() == provider);
+            std::printf("   known to be right: %d networks; the first frame then takes %lld ms\n", known, (long long)time.elapsed());
+            CHECK(known >= 4);
+        }
         // A new video: what was followed is forgotten.
         sam.begin(3);
         CHECK(sam.objects() == 0 && !sam.follow(0, &one, &error));
