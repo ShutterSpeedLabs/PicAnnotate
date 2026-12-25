@@ -23,6 +23,20 @@ public:
     // images instead of re-encoding them.
     virtual QString framePath(int index) const { Q_UNUSED(index); return QString(); }
 
+    // Whether frameAt(index) can answer. Which picture of a video is number N is
+    // only certain once the file has been read up to there; until then frameAt()
+    // gives nothing rather than a picture that may be another frame's.
+    virtual bool isReady(int index) const { Q_UNUSED(index); return true; }
+    // How many frames have been read for that so far.
+    virtual int readCount() const { return frameCount(); }
+
+    // A video file can be wrong about how many frames it has. Once it has been
+    // read through, this corrects frameCount(); false until then. It does not
+    // happen by itself, because lists in the window go by the count.
+    virtual bool takeExactCount() { return true; }
+    // What the file says, whatever was found out since.
+    virtual int statedFrameCount() const { return frameCount(); }
+
     // Native playback rate in frames per second, or 0 if the source has no
     // inherent rate (e.g. an image folder).
     virtual double frameRate() const { return 0.0; }

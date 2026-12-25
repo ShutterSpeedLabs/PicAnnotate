@@ -2,6 +2,7 @@
 #define DATASETSPLIT_H
 
 #include <QMap>
+#include <QString>
 #include <QtGlobal>
 
 // Which part of a dataset an image trains, or is held out for.
@@ -17,6 +18,9 @@ struct DatasetSplit
     double val = 0.0;    // the fractions that were asked for
     double test = 0.0;
     QMap<int, DatasetPart> frames;
+    // Of images that are not in the folder now, by their files. They have it again when
+    // they come back.
+    QMap<QString, DatasetPart> missing;
 
     bool isEmpty() const { return frames.isEmpty(); }
     int count(DatasetPart part) const
@@ -29,7 +33,7 @@ struct DatasetSplit
     bool operator==(const DatasetSplit &other) const
     {
         return seed == other.seed && val == other.val && test == other.test
-               && frames == other.frames;
+               && frames == other.frames && missing == other.missing;
     }
     bool operator!=(const DatasetSplit &other) const { return !(*this == other); }
 };

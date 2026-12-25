@@ -161,6 +161,7 @@ int DatasetChange::apply(Project *project, AnnotationController *annotations) co
         }
     } else {
         QSet<int> tracksDone;
+        QHash<QString, QString> gone;   // tracks, for the links to them
         for (const auto &[frame, ref] : objects) {
             const bool ofTrack = ref.startsWith(QLatin1String("track:"));
             const int trackId = ofTrack ? ref.mid(6).toInt() : -1;
@@ -169,10 +170,13 @@ int DatasetChange::apply(Project *project, AnnotationController *annotations) co
             const int index = ofTrack || stored == after.frames.end() ? -1 : stored->indexOfShapeId(ref);
             if (!track && index < 0)
                 continue;
+            // Nothing there to change; a keyframe without a shape would be an empty one.
+            if (track && !track->isLiveAt(frame) && (kind == Kind::SetField || kind == Kind::CutAtEdge))
+                continue;
             AnnoShape shape = track ? track->shapeAt(frame).value_or(AnnoShape()) : stored->shapes().at(index);
             const auto put = [&] {
                 if (track)
-                    track->setKeyframe(frame, shape);
+                    track->setKeyframe(frame, shape, false, track->isOccludedAt(frame));
                 else
                     stored->replaceShapeAt(index, shape);
                 ++changed;
@@ -204,18 +208,22 @@ int DatasetChange::apply(Project *project, AnnotationController *annotations) co
             }
             case Kind::Remove:
                 if (track) {
-                    if (track->keyframeCount() > 1 && track->removeKeyframe(frame))
+                    if (track->keyframeCount() > 1 && track->removeKeyframe(frame)) {
                         ++changed;
-                    else if (track->keyframeCount() <= 1 && after.tracks.removeTrack(trackId))
+                    } else if (track->keyframeCount() <= 1 && after.tracks.removeTrack(trackId)) {
+                        gone.insert(ref, QString());
                         ++changed;
+                    }
                 } else {
                     stored->removeShapeAt(index);
                     ++changed;
                 }
                 break;
             case Kind::RemoveTracks:
-                if (track && after.tracks.removeTrack(trackId))
+                if (track && after.tracks.removeTrack(trackId)) {
+                    gone.insert(ref, QString());
                     ++changed;
+                }
                 break;
             case Kind::CutAtEdge:
                 if (cutAtEdge(&shape, project->frameSize(frame)))
@@ -225,6 +233,8 @@ int DatasetChange::apply(Project *project, AnnotationController *annotations) co
                 break;
             }
         }
+        if (!gone.isEmpty())
+            after.relink(gone);
     }
     if (changed == 0)
         return 0;

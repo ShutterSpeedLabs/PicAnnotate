@@ -1254,6 +1254,7 @@ static void testVideoWithAnnotations(const QString &root)
     CHECK(!tooNew.ok && tooNew.error.contains("newer version"));
     CHECK(q.resolvedShapes(3).size() == 1);
 }
+#include "labels.inc"
 
 int main(int argc, char **argv)
 {
@@ -1280,6 +1281,15 @@ int main(int argc, char **argv)
     testVlmExport(tmp.path() + "/t13");
     testBoxShapedPolygons(tmp.path() + "/t14");
     testVideoWithAnnotations(tmp.path() + "/t15");
+    testJoinAndSwapWithGaps();
+    testUndoKeepsClasses(tmp.path() + "/t15");
+    testHiddenStaysHidden(tmp.path() + "/t16");
+    testTrackedBoxKeepsValues();
+    testLinksFollowTracks(tmp.path() + "/t17");
+    testOldTracksWithGaps(tmp.path() + "/t18");
+    testSizesOnTwoThreads(tmp.path() + "/t19");
+    testClassNumbersAreNotReused(tmp.path() + "/t20");
+    testMissingImagesKeepEverything(tmp.path() + "/t21");
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

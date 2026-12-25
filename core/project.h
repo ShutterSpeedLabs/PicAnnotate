@@ -15,6 +15,7 @@
 
 #include <QHash>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
 #include <QSize>
@@ -57,6 +58,10 @@ struct ProjectAnnotationState
     QuestionWordings wordings;
     MediaTexts media;
     QJsonObject orphanFrames;
+    QJsonArray orphanTracks;
+
+    // FrameAnnotations::relink() for every frame from `first` on.
+    void relink(const QHash<QString, QString> &names, int first = 0);
 };
 
 // Everything a project file holds, copied out of the project so it can be
@@ -73,6 +78,7 @@ struct ProjectSnapshot
     TrackTimeline tracks;
     QMap<int, FrameAnnotations> frames;
     QJsonObject orphanFrames;
+    QJsonArray orphanTracks;
     DatasetSplit split;
     ProjectNotes notes;
     ScreenBook screens;
@@ -135,8 +141,15 @@ public:
     int currentIndex() const;
     double frameRate() const;
 
+    // These wait, if need be, until it is certain which picture of a video the frame is.
+    // Right after opening one that can take a while for a frame far into it: a window asks
+    // isFrameReady() first and says so.
     QImage currentFrame() const;
     QImage frameAt(int index) const;
+    bool isFrameReady(int index) const;
+    int framesRead() const { return m_source ? m_source->readCount() : 0; }
+    // Corrects frameCount() once a video has been read through; false until then.
+    bool takeExactFrameCount();
 
     // Decodes the frames likely to be wanted next in the background: the next
     // two, and for an image folder the previous one too (stepping back in a
@@ -288,7 +301,8 @@ private:
                                   ProjectPredictions *predictions = nullptr);
 
     // Pre-v3 projects stored a tracked object as a separate shape on every frame.
-    // Folds those into real tracks, one keyframe per frame, which is lossless.
+    // Folds those into real tracks, one keyframe per frame and none in between where it
+    // was away, which is lossless.
     void migrateFrameShapesToTracks();
 
     // Shared with the frame cache's prefetch thread, which may still be
@@ -305,8 +319,15 @@ private:
     // import), so reopening keeps that list rather than every file present.
     bool m_explicitFileList = false;
 
+    // All files of that list in their order, also those that are not in the folder now:
+    // they take their places again when they are back.
+    QStringList m_listedFiles;
+
     // Frame JSON for images missing from the folder, keyed by file name.
     QJsonObject m_orphanFrames;
+    // Tracks with their keyframes on such images: "file" instead of "frame". Unless it is
+    // a "whole" track without any others, they go when the track is deleted.
+    QJsonArray m_orphanTracks;
 
     LabelSchema m_labelSchema;
     ImageClassSet m_imageClasses;

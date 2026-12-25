@@ -250,6 +250,12 @@ bool AnnoTrack::isLiveAt(int frame) const
     return !m_keyframes.value(keyframeAtOrBefore(frame)).outside;
 }
 
+bool AnnoTrack::isOccludedAt(int frame) const
+{
+    const TrackKeyframe before = m_keyframes.value(keyframeAtOrBefore(frame));
+    return before.occluded && !before.outside;
+}
+
 QVector<QPair<int, int>> AnnoTrack::liveRuns() const
 {
     QVector<QPair<int, int>> runs;

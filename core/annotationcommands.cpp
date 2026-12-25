@@ -1,6 +1,7 @@
 #include "annotationcommands.h"
 
 #include <algorithm>
+#include <utility>
 #include "annotationcontroller.h"
 #include "project.h"
 
@@ -149,6 +150,9 @@ SetTrackKeyframeCommand::SetTrackKeyframeCommand(AnnotationController *controlle
     m_hadKeyframe = track->hasKeyframeAt(frameIndex);
     if (m_hadKeyframe)
         m_before = track->keyframes().value(frameIndex);
+    // Flags survive a geometry edit, so nudging a box does not silently mark a hidden
+    // object visible again. Hidden also between keyframes, where that holds from the one before.
+    m_occluded = m_hadKeyframe ? m_before.occluded : track->isOccludedAt(frameIndex);
     m_valid = true;
 }
 
@@ -158,11 +162,7 @@ void SetTrackKeyframeCommand::redo()
     if (!track)
         return;
 
-    // Flags already on this frame survive a geometry edit, so nudging a box does
-    // not silently mark an occluded object visible again.
-    track->setKeyframe(m_frameIndex, m_after,
-                       m_hadKeyframe && m_before.outside,
-                       m_hadKeyframe && m_before.occluded);
+    track->setKeyframe(m_frameIndex, m_after, m_hadKeyframe && m_before.outside, m_occluded);
     m_controller->notifyTracksChanged();
 }
 
@@ -205,12 +205,29 @@ void SetTrackCommand::applyState(const AnnoTrack &track, bool existed)
 
 void SetTrackCommand::redo()
 {
+    m_links.clear();
+    const QMap<int, FrameAnnotations> &frames = std::as_const(*m_project).storedFrames();
+    for (auto it = frames.lowerBound(m_before.firstFrame()); it != frames.constEnd() && it.key() <= m_before.lastFrame(); ++it) {
+        if (!it->links().isEmpty() && !m_after.spans(it.key()))
+            m_links.insert(it.key(), it->links());
+    }
+    const QList<int> linked = m_links.keys();
+    for (int frame : linked) {
+        if (!m_project->annotationsAt(frame).relink({{m_before.ref(), QString()}}))
+            m_links.remove(frame);
+    }
     applyState(m_after, true);
+    for (auto it = m_links.constBegin(); it != m_links.constEnd(); ++it)
+        m_controller->notifyFrameChanged(it.key());
 }
 
 void SetTrackCommand::undo()
 {
+    for (auto it = m_links.constBegin(); it != m_links.constEnd(); ++it)
+        m_project->annotationsAt(it.key()).setLinks(it.value());
     applyState(m_before, m_existedBefore);
+    for (auto it = m_links.constBegin(); it != m_links.constEnd(); ++it)
+        m_controller->notifyFrameChanged(it.key());
 }
 
 RemoveLabelClassCommand::RemoveLabelClassCommand(AnnotationController *controller, Project *project,
@@ -240,6 +257,36 @@ void RemoveLabelClassCommand::undo()
     m_controller->notifyLabelSchemaChanged();
 }
 
+namespace {
+
+// As LabelSchema::afterStep(), with what images can have besides classes.
+ImageClassSet afterStep(const ImageClassSet &now, const ImageClassSet &from, const ImageClassSet &to)
+{
+    ImageClassSet result = now;
+    result.schema = now.schema.afterStep(from.schema, to.schema);
+    if (from.onlyOne != to.onlyOne)
+        result.onlyOne = to.onlyOne;
+    if (now.fields == from.fields) {
+        result.fields = to.fields;
+        return result;
+    }
+    result.fields.removeIf([&](const ClassField &one) { return from.field(one.name) && !to.field(one.name); });
+    for (const ClassField &wanted : to.fields) {
+        const ClassField *was = from.field(wanted.name);
+        if (was && *was == wanted)
+            continue;
+        const auto here = std::find_if(result.fields.begin(), result.fields.end(),
+                                       [&wanted](const ClassField &one) { return one.name.compare(wanted.name, Qt::CaseInsensitive) == 0; });
+        if (here != result.fields.end())
+            *here = wanted;
+        else
+            result.fields.append(wanted);
+    }
+    return result;
+}
+
+} // namespace
+
 ProjectStateCommand::ProjectStateCommand(AnnotationController *controller, Project *project,
                                          const ProjectAnnotationState &before,
                                          const ProjectAnnotationState &after,
@@ -258,21 +305,30 @@ void ProjectStateCommand::redo()
         m_applied = false;
         return;
     }
-    apply(m_after);
+    apply(m_before, m_after);
 }
 
 void ProjectStateCommand::undo()
 {
-    apply(m_before);
+    apply(m_after, m_before);
 }
 
-void ProjectStateCommand::apply(const ProjectAnnotationState &state)
+void ProjectStateCommand::apply(const ProjectAnnotationState &from, const ProjectAnnotationState &to)
 {
+    const ProjectAnnotationState now = m_project->annotationState();
     // Every frame either side touched may look different now.
-    QList<int> frames = m_project->annotationState().frames.keys();
-    frames.append(state.frames.keys());
+    QList<int> frames = now.frames.keys();
+    frames.append(to.frames.keys());
 
+    ProjectAnnotationState state = to;
+    state.schema = now.schema.afterStep(from.schema, to.schema);
+    state.imageClasses = afterStep(now.imageClasses, from.imageClasses, to.imageClasses);
+    if (from.wordings == to.wordings)
+        state.wordings = now.wordings;
     m_project->restoreAnnotationState(state);
+    // Exactly these, also the number that the next class exports with.
+    m_project->setLabelSchema(state.schema);
+    m_project->setImageClasses(state.imageClasses);
 
     m_controller->notifyLabelSchemaChanged();
     m_controller->notifyMediaTextsChanged();

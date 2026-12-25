@@ -10,6 +10,7 @@
 #include <QStringListModel>
 #include <QVector>
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <utility>
@@ -274,6 +275,10 @@ private:
     bool labelAllowsType(int labelId, ShapeType type);
 
     void displayCurrentFrame();
+    // Right after opening a video, a jump far into it has to wait until it is certain which
+    // picture that is. Cancelled, the window stays where it was. False when it is waiting for
+    // one already, which then is this one.
+    bool waitForFrame();
     void refreshShapes();
 
     // The status bar's model field: the detector a model run would use.
@@ -684,6 +689,9 @@ private:
     QString currentProjectPath;
 
     QTimer *autoSaveTimer;
+    QTimer *exactFramesTimer = nullptr;
+    int shownFrame = 0;
+    std::atomic<int> waitedFrame{-1};
 
     // Autosaves are written here, one at a time, off the UI thread.
     QThreadPool *autoSavePool = nullptr;

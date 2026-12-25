@@ -90,6 +90,26 @@ int FrameAnnotations::indexOfShapeId(const QString &id) const
     return -1;
 }
 
+bool FrameAnnotations::relink(const QHash<QString, QString> &names)
+{
+    const auto isMeant = [&names](const ShapeLink &link) { return names.contains(link.from) || names.contains(link.to); };
+    if (std::none_of(m_links.cbegin(), m_links.cend(), isMeant))
+        return false;
+    QVector<ShapeLink> links;
+    for (ShapeLink link : std::as_const(m_links)) {
+        if (isMeant(link)) {
+            link.from = names.value(link.from, link.from);
+            link.to = names.value(link.to, link.to);
+            // Two that became one are not linked to themselves.
+            if (link.from.isEmpty() || link.to.isEmpty() || link.from == link.to || links.contains(link))
+                continue;
+        }
+        links.append(link);
+    }
+    m_links = links;
+    return true;
+}
+
 void FrameAnnotations::setImageClasses(QVector<int> classIds)
 {
     std::sort(classIds.begin(), classIds.end());

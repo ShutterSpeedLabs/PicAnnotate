@@ -4,6 +4,7 @@
 #include "annoshape.h"
 #include "imagetext.h"
 
+#include <QHash>
 #include <QSize>
 #include <QVector>
 
@@ -53,6 +54,10 @@ public:
 
     const QVector<ShapeLink> &links() const { return m_links; }
     void setLinks(const QVector<ShapeLink> &links) { m_links = links; }
+    // Objects are called something else now, by what they were called: a box that became a
+    // track. With an empty name it is gone, and its links with it. False when no link of
+    // this image is about any of them.
+    bool relink(const QHash<QString, QString> &names);
 
     // Words to sort images by, such as "from the north" or "ask Ravi". They are no classes:
     // no export writes them. Sorted, each at most once whatever its capitals.

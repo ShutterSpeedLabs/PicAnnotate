@@ -45,6 +45,8 @@ public:
     AnnoTrack(int id, int labelId, ShapeType type);
 
     int id() const { return m_id; }
+    // What its shapes are called on every frame: AnnoShape::ref().
+    QString ref() const { return QStringLiteral("track:%1").arg(m_id); }
 
     int labelId() const { return m_labelId; }
     void setLabelId(int labelId);
@@ -87,6 +89,10 @@ public:
     // Whether shapeAt(frame) would return a shape, without building it.
     bool isLiveAt(int frame) const;
 
+    // Whether it is hidden there: that holds from a keyframe until the next, so a new
+    // keyframe in between or after the last has to say it as well.
+    bool isOccludedAt(int frame) const;
+
     // The frames the track is live on, as [first, end) runs in order. Computed
     // from the keyframes alone, so a track spanning 100k frames costs as much
     // as its keyframe count, not its length.
@@ -124,6 +130,8 @@ public:
     // Track ids live on the same frame that carries them, so a shape's trackId
     // must be unique across the whole project.
     int nextTrackId() const;
+    // No new track gets this one: a track that is not here now has it.
+    void reserveId(int trackId) { m_nextId = qMax(m_nextId, trackId + 1); }
 
     // Ids of tracks live on this frame, ascending — the order the resolver uses.
     QList<int> tracksOnFrame(int frame) const;

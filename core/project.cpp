@@ -15,6 +15,7 @@
 #include <QMutex>
 #include <QRegularExpression>
 #include <QSet>
+#include <QThread>
 
 #include <algorithm>
 
@@ -26,6 +27,9 @@ namespace {
 //    orphanFrames.
 // 5: tags, fields and left-out marks of images, notes (saved searches), and the shapes and
 //    marks that came with them.
+//    Added since without a new number, as older programs ignore them: what waits for
+//    missing images besides their shapes (source.missingFiles, orphanTracks,
+//    splits.missing, media.missing by files) and labels.nextId.
 constexpr int kProjectFormatVersion = 5;
 
 QStringList toStringList(const QJsonArray &array)
@@ -95,13 +99,24 @@ QJsonObject splitToJson(const DatasetSplit &split)
             obj[QLatin1String(name)] = runs;
         }
     }
+    QJsonObject missing;
+    for (auto it = split.missing.constBegin(); it != split.missing.constEnd(); ++it) {
+        for (const auto &[part, name] : kSplitParts) {
+            if (part == it.value())
+                missing[it.key()] = QLatin1String(name);
+        }
+    }
+    if (!missing.isEmpty())
+        obj["missing"] = missing;
     return obj;
 }
 
 // `mapFrame` turns an index of the saved file, below `savedCount`, into
-// today's, or -1 when the image is gone.
-template<typename MapFrame>
-DatasetSplit splitFromJson(const QJsonObject &obj, int savedCount, const MapFrame &mapFrame)
+// today's, or -1 when the image is gone. `files` are those of the saved file, and
+// `frameOf` gives the number that a file has today; both only mean something in a folder.
+template<typename MapFrame, typename FrameOf>
+DatasetSplit splitFromJson(const QJsonObject &obj, int savedCount, const MapFrame &mapFrame,
+                           const QStringList &files, const FrameOf &frameOf)
 {
     DatasetSplit split;
     split.seed = quint32(obj["seed"].toDouble());
@@ -115,7 +130,21 @@ DatasetSplit splitFromJson(const QJsonObject &obj, int savedCount, const MapFram
                 const int frame = mapFrame(saved);
                 if (frame >= 0)
                     split.frames.insert(frame, part);
+                else if (saved < files.size())
+                    split.missing.insert(files.at(saved), part);
             }
+        }
+    }
+    const QJsonObject missing = obj["missing"].toObject();
+    for (auto it = missing.constBegin(); it != missing.constEnd(); ++it) {
+        for (const auto &[part, name] : kSplitParts) {
+            if (it.value().toString() != QLatin1String(name))
+                continue;
+            const int frame = frameOf(it.key());
+            if (frame < 0)
+                split.missing.insert(it.key(), part);
+            else if (!split.frames.contains(frame))
+                split.frames.insert(frame, part);
         }
     }
     return split;
@@ -135,6 +164,7 @@ bool Project::openFolder(const QString &path, QString *error)
     m_sourcePath = path;
     m_currentIndex = 0;
     m_explicitFileList = false;
+    m_listedFiles.clear();
     resetAnnotations();
     return true;
 }
@@ -151,6 +181,7 @@ bool Project::openImage(const QString &filePath, QString *error)
     m_sourcePath = filePath;
     m_currentIndex = 0;
     m_explicitFileList = false;
+    m_listedFiles.clear();
     resetAnnotations();
     return true;
 }
@@ -167,6 +198,7 @@ bool Project::openImageList(const QString &folderPath, const QStringList &fileNa
     m_sourcePath = folderPath;
     m_currentIndex = 0;
     m_explicitFileList = true;
+    m_listedFiles.clear();
     resetAnnotations();
     return true;
 }
@@ -183,6 +215,7 @@ bool Project::openVideo(const QString &path, QString *error)
     m_sourcePath = path;
     m_currentIndex = 0;
     m_explicitFileList = false;
+    m_listedFiles.clear();
     resetAnnotations();
     return true;
 }
@@ -228,6 +261,7 @@ void Project::resetAnnotations()
     m_tracks.clear();
     m_frameSizeCache.clear();
     m_orphanFrames = QJsonObject();
+    m_orphanTracks = QJsonArray();
     m_datasetSplit = DatasetSplit();
     m_notes = ProjectNotes();
     m_screens = ScreenBook();
@@ -320,9 +354,30 @@ QImage Project::currentFrame() const
 
 QImage Project::frameAt(int index) const
 {
-    if (!m_source || index < 0 || index >= m_source->frameCount())
+    const std::shared_ptr<FrameSource> source = m_source;
+    if (!source || index < 0 || index >= source->frameCount())
         return QImage();
-    return m_frames->frame(index);
+    for (;;) {
+        // Asked first: what has been read between the two would otherwise count as missing.
+        const bool ready = source->isReady(index);
+        const QImage image = m_frames->frame(index);
+        if (ready || !image.isNull())
+            return image;
+        QThread::msleep(5);
+    }
+}
+
+bool Project::isFrameReady(int index) const
+{
+    return !m_source || m_source->isReady(index) || m_frames->contains(index);
+}
+
+bool Project::takeExactFrameCount()
+{
+    if (!m_source || !m_source->takeExactCount())
+        return false;
+    m_currentIndex = std::min(m_currentIndex, m_source->frameCount() - 1);
+    return true;
 }
 
 void Project::prefetchAround(int index)
@@ -483,6 +538,18 @@ QList<int> Project::annotatedFrameIndices() const
     return sorted;
 }
 
+void ProjectAnnotationState::relink(const QHash<QString, QString> &names, int first)
+{
+    // Looked for first: changing the map would copy all of it, and links are few.
+    QList<int> linked;
+    for (auto it = std::as_const(frames).lowerBound(first); it != frames.constEnd(); ++it) {
+        if (!it->links().isEmpty())
+            linked.append(it.key());
+    }
+    for (int frame : std::as_const(linked))
+        frames[frame].relink(names);
+}
+
 ProjectAnnotationState Project::annotationState() const
 {
     ProjectAnnotationState state;
@@ -493,6 +560,7 @@ ProjectAnnotationState Project::annotationState() const
     state.wordings = m_wordings;
     state.media = m_media;
     state.orphanFrames = m_orphanFrames;
+    state.orphanTracks = m_orphanTracks;
     return state;
 }
 
@@ -500,11 +568,17 @@ void Project::restoreAnnotationState(const ProjectAnnotationState &state)
 {
     m_annotations = state.frames;
     m_tracks = state.tracks;
+    // A state from earlier does not know which numbers classes got since then.
+    const LabelSchema schema = m_labelSchema;
+    const LabelSchema imageSchema = m_imageClasses.schema;
     m_labelSchema = state.schema;
+    m_labelSchema.keepNumbersOf(schema);
     m_imageClasses = state.imageClasses;
+    m_imageClasses.schema.keepNumbersOf(imageSchema);
     m_wordings = state.wordings;
     m_media = state.media;
     m_orphanFrames = state.orphanFrames;
+    m_orphanTracks = state.orphanTracks;
 }
 
 QList<int> Project::framesWithStatus(ReviewStatus status) const
@@ -561,6 +635,7 @@ void Project::clearAllAnnotations()
     m_annotations.clear();
     m_tracks.clear();
     m_orphanFrames = QJsonObject();
+    m_orphanTracks = QJsonArray();
 }
 
 int Project::nextTrackId() const
@@ -606,8 +681,14 @@ void Project::migrateFrameShapesToTracks()
 
         const AnnoShape &first = frames.first();
         AnnoTrack track(trackIt.key(), first.labelId(), first.type());
-        for (auto frameIt = frames.constBegin(); frameIt != frames.constEnd(); ++frameIt)
+        int before = -1;
+        for (auto frameIt = frames.constBegin(); frameIt != frames.constEnd(); ++frameIt) {
+            // Every frame it was on had its shape, so it was away in between.
+            if (before >= 0 && frameIt.key() > before + 1)
+                track.setKeyframe(before + 1, frames.value(before), true);
             track.setKeyframe(frameIt.key(), frameIt.value());
+            before = frameIt.key();
+        }
 
         m_tracks.insertTrack(track);
     }
@@ -708,7 +789,8 @@ ProjectSnapshot Project::snapshot(const QString &filePath) const
             source["frameHeight"] = size.height();
         }
         source["frameRate"] = m_source->frameRate();
-        source["frameCount"] = m_source->frameCount();
+        // As the file says it, which is what opening it again compares with.
+        source["frameCount"] = m_source->statedFrameCount();
     } else if (m_source) {
         // The file behind every frame index used below. This is what lets a load
         // put annotations back on the right image after the folder has changed.
@@ -719,6 +801,19 @@ ProjectSnapshot Project::snapshot(const QString &filePath) const
         source["files"] = files;
         if (m_explicitFileList)
             source["explicitFileList"] = true;
+        // Beside them the files of the list that are not there now, with their places in it.
+        if (!m_listedFiles.isEmpty()) {
+            QSet<QString> present;
+            for (int i = 0; i < count; ++i)
+                present.insert(m_source->frameLabel(i));
+            QJsonArray missing;
+            for (qsizetype i = 0; i < m_listedFiles.size(); ++i) {
+                if (!present.contains(m_listedFiles.at(i)))
+                    missing.append(QJsonArray{i, m_listedFiles.at(i)});
+            }
+            if (!missing.isEmpty())
+                source["missingFiles"] = missing;
+        }
     }
     snap.source = source;
     snap.schema = m_labelSchema;
@@ -728,6 +823,10 @@ ProjectSnapshot Project::snapshot(const QString &filePath) const
     snap.tracks = m_tracks;
     snap.frames = m_annotations;
     snap.orphanFrames = m_orphanFrames;
+    for (const QJsonValue &track : m_orphanTracks) {
+        if (track["whole"].toBool() || m_tracks.track(track["id"].toInt(-1)))
+            snap.orphanTracks.append(track);
+    }
     snap.split = m_datasetSplit;
     snap.notes = m_notes;
     snap.screens = m_screens;
@@ -769,7 +868,9 @@ bool Project::writeSnapshot(const ProjectSnapshot &snap, const QString &filePath
     root["frames"] = frames;
     if (!snap.orphanFrames.isEmpty())
         root["orphanFrames"] = snap.orphanFrames;
-    if (!snap.split.isEmpty())
+    if (!snap.orphanTracks.isEmpty())
+        root["orphanTracks"] = snap.orphanTracks;
+    if (!snap.split.isEmpty() || !snap.split.missing.isEmpty())
         root["splits"] = splitToJson(snap.split);
     if (!snap.notes.isEmpty())
         root["notes"] = snap.notes.toJson();
@@ -887,15 +988,20 @@ ProjectLoadResult Project::loadProject(const QString &filePath, const QString &s
     if (result.sourceType == "folder") {
         if (source["explicitFileList"].toBool(false) && source.contains("files")) {
             // A dataset import chose these files and this order; keep both. Names
-            // of images that were missing last time are offered again so their
-            // annotations can reattach if the images are back.
+            // of images that were missing last time are offered again, in their
+            // places, so that they come back with their annotations.
             QStringList files = toStringList(source["files"].toArray());
+            for (const QJsonValue &one : source["missingFiles"].toArray())
+                files.insert(qBound(qsizetype(0), qsizetype(one.toArray().at(0).toInteger()), files.size()), one.toArray().at(1).toString());
+            // Older files only knew those with annotations.
+            QSet<QString> known(files.begin(), files.end());
             const QJsonObject orphans = root["orphanFrames"].toObject();
             for (auto it = orphans.constBegin(); it != orphans.constEnd(); ++it) {
-                if (!files.contains(it.key()))
+                if (!known.contains(it.key()))
                     files.append(it.key());
             }
             opened = openImageList(sourcePath, files, &result.error);
+            m_listedFiles = files;
         } else {
             opened = openFolder(sourcePath, &result.error);
         }
@@ -990,10 +1096,14 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
         return QStringLiteral("#%1").arg(savedIndex);
     };
 
-    m_media = MediaTexts::fromJson(root["media"].toObject(), [&](int saved) {
+    const auto frameOf = [&](const QString &file) { return indexByName.value(file, -1); };
+
+    const auto frameNow = [&](int saved) {
         const int frame = mapFrame(saved);
         return frame < count ? frame : -1;
-    });
+    };
+    m_media = byName ? MediaTexts::fromJson(root["media"].toObject(), frameNow, orphanKey, frameOf)
+                     : MediaTexts::fromJson(root["media"].toObject(), frameNow);
 
     if (predictions) {
         *predictions = ProjectPredictions::fromJson(root["predictions"].toObject(), [&](int saved) {
@@ -1022,7 +1132,7 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
 
     // Annotations left behind by an earlier load reattach when their image is
     // back; the rest stay parked so the next save does not lose them.
-    int reattached = 0;
+    QSet<QString> back;
     const QJsonObject orphans = root["orphanFrames"].toObject();
     for (auto it = orphans.constBegin(); it != orphans.constEnd(); ++it) {
         int frameIndex = -1;
@@ -1039,31 +1149,59 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
 
         if (frameIndex >= 0 && !m_annotations.contains(frameIndex)) {
             m_annotations[frameIndex] = FrameAnnotations::fromJson(it.value().toObject());
-            ++reattached;
+            back.insert(it.key());
         } else {
             m_orphanFrames.insert(it.key(), it.value());
         }
     }
 
-    int droppedKeyframes = 0;
+    // Tracks: the keyframes on images that are not there wait by their files.
+    struct Waiting
+    {
+        QJsonObject track;
+        QJsonArray keyframes;
+    };
+    QMap<int, Waiting> waiting;
+    QSet<QString> filesOfTracks;
+    const auto wait = [&](const QJsonObject &track, QJsonObject keyframe, const QString &file) {
+        Waiting &here = waiting[track["id"].toInt(-1)];
+        if (here.keyframes.isEmpty())
+            here.track = track;
+        keyframe.remove(QLatin1String("frame"));
+        keyframe["file"] = file;
+        here.keyframes.append(keyframe);
+        filesOfTracks.insert(file);
+    };
     if (root.contains("tracks")) {
         QJsonArray tracks = root["tracks"].toArray();
         if (byName) {
             QJsonArray remapped;
             for (const QJsonValue &trackValue : tracks) {
                 QJsonObject track = trackValue.toObject();
+                const QJsonArray saved = track["keyframes"].toArray();
                 QJsonArray keyframes;
-                for (const QJsonValue &keyframeValue : track["keyframes"].toArray()) {
-                    QJsonObject keyframe = keyframeValue.toObject();
-                    const int frameIndex = mapFrame(keyframe["frame"].toInt(-1));
+                bool isHere = false;
+                for (qsizetype k = 0; k < saved.size(); ++k) {
+                    QJsonObject keyframe = saved.at(k).toObject();
+                    const int savedIndex = keyframe["frame"].toInt(-1);
+                    int frameIndex = mapFrame(savedIndex);
+                    isHere = isHere || frameIndex >= 0;
                     if (frameIndex < 0) {
-                        ++droppedKeyframes;
-                        continue;
+                        wait(track, keyframe, orphanKey(savedIndex));
+                        if (!keyframe["outside"].toBool())
+                            continue;
+                        // It was away from there on. The next image says so instead, or
+                        // boxes that nobody drew would fill the gap.
+                        const int next = k + 1 < saved.size() ? saved.at(k + 1)["frame"].toInt(-1) : int(savedFiles.size());
+                        for (int later = savedIndex + 1; later < next && frameIndex < 0; ++later)
+                            frameIndex = mapFrame(later);
+                        if (frameIndex < 0)
+                            continue;
                     }
                     keyframe["frame"] = frameIndex;
                     keyframes.append(keyframe);
                 }
-                if (keyframes.isEmpty())
+                if (!isHere)
                     continue;
                 track["keyframes"] = keyframes;
                 remapped.append(track);
@@ -1073,6 +1211,41 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
         m_tracks = TrackTimeline::fromJson(tracks);
     } else if (version < 3) {
         migrateFrameShapesToTracks();
+    }
+
+    if (byName) {
+        for (const QJsonValue &value : root["orphanTracks"].toArray()) {
+            const QJsonObject saved = value.toObject();
+            const int id = saved["id"].toInt(-1);
+            for (const QJsonValue &one : saved["keyframes"].toArray()) {
+                const QString file = one["file"].toString();
+                const int frameIndex = frameOf(file);
+                if (frameIndex < 0) {
+                    wait(saved, one.toObject(), file);
+                    continue;
+                }
+                if (!m_tracks.track(id)) {
+                    QJsonObject empty = saved;
+                    empty.remove(QLatin1String("keyframes"));
+                    m_tracks.insertTrack(AnnoTrack::fromJson(empty));
+                }
+                AnnoTrack *track = m_tracks.track(id);
+                const TrackKeyframe keyframe = TrackKeyframe::fromJson(one.toObject());
+                if (!track || track->type() != keyframe.shape.type() || track->hasKeyframeAt(frameIndex))
+                    continue;
+                track->setKeyframe(frameIndex, keyframe.shape, keyframe.outside, keyframe.occluded);
+                back.insert(file);
+            }
+        }
+        for (auto it = waiting.begin(); it != waiting.end(); ++it) {
+            QJsonObject track = it->track;
+            track["keyframes"] = it->keyframes;
+            track["whole"] = !m_tracks.track(it.key());
+            m_tracks.reserveId(it.key());
+            m_orphanTracks.append(track);
+        }
+    } else {
+        m_orphanTracks = root["orphanTracks"].toArray();
     }
 
     // Files from before "boxes complete" was recorded: a frame marked done whose
@@ -1090,7 +1263,7 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
     }
 
     m_datasetSplit = splitFromJson(root["splits"].toObject(),
-                                   byName ? int(savedFiles.size()) : count, mapFrame);
+                                   byName ? int(savedFiles.size()) : count, mapFrame, savedFiles, frameOf);
     m_notes = ProjectNotes::fromJson(root["notes"].toObject());
     m_screens = ScreenBook::fromJson(root["screens"].toObject());
 
@@ -1109,20 +1282,41 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
                              "their annotations moved with them.")
                          .arg(moved);
     }
-    if (reattached > 0) {
+    if (!back.isEmpty()) {
         *warnings << QString("Annotations for %1 image(s) that were missing earlier have been "
                              "reattached.")
-                         .arg(reattached);
+                         .arg(back.size());
     }
-    if (!m_orphanFrames.isEmpty()) {
-        *warnings << QString("%1 annotated image(s) are missing from the %2. Their annotations "
-                             "are kept in the project file and reattach if the images return.")
-                         .arg(m_orphanFrames.size())
-                         .arg(m_sourceKind == SourceKind::Video ? "video" : "folder");
+    if (!byName) {
+        if (!m_orphanFrames.isEmpty()) {
+            *warnings << QString("%1 annotated image(s) are missing from the video. Their annotations "
+                                 "are kept in the project file and reattach if the images return.")
+                             .arg(m_orphanFrames.size());
+        }
+        return;
     }
-    if (droppedKeyframes > 0) {
-        *warnings << QString("%1 track keyframe(s) referred to images that are no longer in the "
-                             "folder and were dropped.")
-                         .arg(droppedKeyframes);
+    QSet<QString> labelled = filesOfTracks;
+    for (auto it = m_orphanFrames.constBegin(); it != m_orphanFrames.constEnd(); ++it)
+        labelled.insert(it.key());
+    for (const QJsonValue &entry : m_media.missing) {
+        for (const QJsonValue &file : entry["files"].toArray()) {
+            if (frameOf(file.toString()) < 0)
+                labelled.insert(file.toString());
+        }
+    }
+    QSet<QString> missing = labelled;
+    for (const QStringList &files : {savedFiles, m_listedFiles, QStringList(m_datasetSplit.missing.keys())}) {
+        for (const QString &file : files) {
+            if (!indexByName.contains(file))
+                missing.insert(file);
+        }
+    }
+    if (!missing.isEmpty()) {
+        QString text = QString("%1 image(s) of this project are missing from the folder.").arg(missing.size());
+        if (!labelled.isEmpty()) {
+            text += QString(" %1 of them have labels, which are kept in the project file and come "
+                            "back when the images do.").arg(labelled.size());
+        }
+        *warnings << text;
     }
 }

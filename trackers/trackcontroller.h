@@ -3,6 +3,8 @@
 
 #include "objecttracker.h"
 
+#include "../core/annoshape.h"
+
 #include <QObject>
 #include <QString>
 
@@ -27,6 +29,10 @@ public:
 
     int activeTrackId() const { return m_trackId; }
 
+    // `shape` where the tracker found it on the next frame. What was said about the object
+    // goes along; what a model said about its own box does not.
+    static AnnoShape followed(const AnnoShape &shape, const QRectF &box);
+
 signals:
     void frameAdvanced(int frameIndex);
     void statusChanged(const QString &text);
@@ -48,7 +54,7 @@ private:
     QTimer *m_timer;
 
     int m_trackId = -1;
-    int m_labelId = -1;
+    AnnoShape m_shape;   // on the frame before
 
     // True while the run's keyframes are being collected into one undo step.
     // Every exit path goes through stop(), which closes it.

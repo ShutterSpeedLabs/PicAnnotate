@@ -90,8 +90,11 @@ struct MediaTexts
     int indexOfEvent(const QString &id) const;
 
     QJsonObject toJson() const;
-    // `mapFrame` gives a saved frame's number now, or -1 when it is gone.
-    static MediaTexts fromJson(const QJsonObject &obj, const std::function<int(int)> &mapFrame);
+    // `mapFrame` gives a saved frame's number now, or -1 when it is gone. In a folder,
+    // `nameOf` gives the saved frame's file and `frameOf` a file's number now: what is
+    // missing waits for its images by their names, as numbers change.
+    static MediaTexts fromJson(const QJsonObject &obj, const std::function<int(int)> &mapFrame,
+                               const std::function<QString(int)> &nameOf = {}, const std::function<int(const QString &)> &frameOf = {});
 };
 
 #endif // MEDIATEXTS_H

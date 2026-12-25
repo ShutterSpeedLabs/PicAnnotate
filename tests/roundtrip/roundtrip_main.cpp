@@ -119,7 +119,7 @@ static void testVideoSeek(const QString &root)
     std::printf("   sequential: %d wrong of %d\n", sequentialWrong, source.frameCount());
     CHECK(sequentialWrong == 0);
 
-    // Random jumps, forwards and back, before the index is ready...
+    // Random jumps, forwards and back, as soon as the index has got there...
     std::mt19937 rng(7);
     std::uniform_int_distribution<int> pick(0, frames - 1);
     int randomWrong = 0;
@@ -127,6 +127,8 @@ static void testVideoSeek(const QString &root)
     timer.start();
     for (int k = 0; k < 60; ++k) {
         const int i = pick(rng);
+        while (!source.isReady(i))
+            QThread::msleep(5);
         const int got = decodeFrame(source.frameAt(i));
         if (got != i) {
             ++randomWrong;
@@ -153,6 +155,57 @@ static void testVideoSeek(const QString &root)
     CHECK(decodeFrame(source.frameAt(frames - 1)) == frames - 1);
     CHECK(decodeFrame(source.frameAt(0)) == 0);
     CHECK(source.frameAt(frames).isNull());
+}
+
+// A video whose frames do not come at even distances, and that says it has more than it has.
+#include "unevenvideo.h"
+
+static void testUnevenVideo(const QString &root)
+{
+#ifdef Q_OS_MACOS
+    Q_UNUSED(root)
+#else
+    std::printf("-- a video with uneven times and a wrong number of frames\n");
+    QDir().mkpath(root);
+    const QString path = root + "/uneven.mp4";
+    CHECK(UnevenVideo::write(path));
+    using UnevenVideo::numberOn;
+
+    // A jump right after opening gives nothing or the right picture, never another one.
+    QString error;
+    VideoFrameSource source;
+    CHECK(source.openVideo(path, &error));
+    CHECK(numberOn(source.frameAt(0)) == 0);
+    const int early = numberOn(source.frameAt(250));
+    CHECK(early == -1 || early == 250);
+    std::printf("   says %d frames, a jump at once gave %d\n", source.frameCount(), early);
+    CHECK(source.frameCount() == UnevenVideo::kFrames + UnevenVideo::kTooMany);
+    for (int wait = 0; wait < 200 && !source.isIndexed(); ++wait)
+        QThread::msleep(50);
+    CHECK(source.isIndexed());
+    int wrong = 0;
+    for (int i : {250, 150, 199, 200, 201, 202, 299, 40, 101, 299, 5})
+        wrong += numberOn(source.frameAt(i)) == i ? 0 : 1;
+    CHECK(wrong == 0);
+    // After one that is not there the first is still the first, and the next the next.
+    CHECK(source.frameAt(UnevenVideo::kFrames + 2).isNull());
+    CHECK(numberOn(source.frameAt(0)) == 0 && numberOn(source.frameAt(1)) == 1);
+    CHECK(source.takeExactCount() && source.frameCount() == UnevenVideo::kFrames && source.statedFrameCount() == UnevenVideo::kFrames + UnevenVideo::kTooMany);
+
+    // The project waits for the right picture, and opening it again finds the same video.
+    Project p;
+    CHECK(p.openVideo(path, &error));
+    CHECK(numberOn(p.frameAt(250)) == 250);
+    CHECK(p.goToFrame(UnevenVideo::kFrames + 1));
+    for (int wait = 0; wait < 200 && !p.takeExactFrameCount(); ++wait)
+        QThread::msleep(50);
+    CHECK(p.frameCount() == UnevenVideo::kFrames && p.currentIndex() == UnevenVideo::kFrames - 1);
+    p.annotationsAt(250).addShape(AnnoShape::makeRect(QRectF(1, 1, 20, 20), 0));
+    CHECK(p.save(root + "/uneven.json", &error));
+    Project q;
+    const ProjectLoadResult read = q.loadProject(root + "/uneven.json");
+    CHECK(read.ok && read.warnings.isEmpty() && q.annotationsAt(250).shapes().size() == 1);
+#endif
 }
 
 // ---- B19: tracker follows, survives a short occlusion, re-finds ------------
@@ -496,6 +549,8 @@ static void testFrameCache(const QString &root)
     auto video = std::make_shared<VideoFrameSource>();
     QString error;
     CHECK(video->openVideo(path, &error));
+    for (int wait = 0; wait < 100 && !video->isIndexed(); ++wait)
+        QThread::msleep(100);
     FrameCache cache;
     cache.setBudgetBytes(qint64(64) * 1024 * 1024);
     cache.setSource(video);
@@ -724,6 +779,7 @@ int main(int argc, char **argv)
         return 2;
 
     testVideoSeek(tmp.path() + "/video");
+    testUnevenVideo(tmp.path() + "/uneven");
     testTracker();
     testTrackerRotating();
     testCoco(tmp.path() + "/coco");

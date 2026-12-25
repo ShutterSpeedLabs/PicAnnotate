@@ -99,7 +99,8 @@ void EditHistory::note()
             continue;
         }
         if (was->shapes().constData() != it->shapes().constData() || was->texts().constData() != it->texts().constData() || was->imageClasses() != it->imageClasses()
-            || was->tags() != it->tags() || was->links() != it->links() || was->fields() != it->fields() || was->boxesComplete() != it->boxesComplete())
+            || was->tags() != it->tags() || was->links() != it->links() || was->fields() != it->fields() || was->boxesComplete() != it->boxesComplete()
+            || was->isLeftOut() != it->isLeftOut() || was->leftOutWhy() != it->leftOutWhy())
             frames.append(it.key());
         ++was;
     }

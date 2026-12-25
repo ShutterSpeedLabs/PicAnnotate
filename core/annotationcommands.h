@@ -135,6 +135,7 @@ private:
     AnnoShape m_after;
     TrackKeyframe m_before;
     bool m_hadKeyframe = false;
+    bool m_occluded = false;
     bool m_valid = false;
 };
 
@@ -160,6 +161,8 @@ private:
     AnnoTrack m_before;
     AnnoTrack m_after;
     bool m_existedBefore = false;
+    // Of the frames that it is no longer on: a link with one end means nothing.
+    QMap<int, QVector<ShapeLink>> m_links;
 };
 
 // Removes a label class from the schema, remembering its position so undo puts it
@@ -188,6 +191,9 @@ private:
 // outside the other commands (a dataset import merged into the open source), so
 // they are still one undo step. The change has already been made when the
 // command is pushed, so the first redo() is a no-op.
+// Classes and wordings are also edited without a step of their own. Of those it
+// only takes back what it changed itself: a class made since then stays, as
+// later steps put shapes of it back.
 class ProjectStateCommand : public QUndoCommand
 {
 public:
@@ -199,7 +205,7 @@ public:
     void redo() override;
 
 private:
-    void apply(const ProjectAnnotationState &state);
+    void apply(const ProjectAnnotationState &from, const ProjectAnnotationState &to);
 
     AnnotationController *m_controller;
     Project *m_project;

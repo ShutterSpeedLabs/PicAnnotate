@@ -103,8 +103,8 @@ AnnoTrack takeFrom(AnnoTrack *track, int frame, int newId)
     rest.setLocked(track->isLocked());
     const std::optional<AnnoShape> here = track->shapeAt(frame);
     const std::optional<AnnoShape> before = track->shapeAt(frame - 1);
-    const int previous = track->keyframeAtOrBefore(frame);
-    const bool occluded = previous >= 0 && track->keyframe(previous).occluded;
+    const bool occluded = track->isOccludedAt(frame);
+    const bool occludedBefore = track->isOccludedAt(frame - 1);
     if (here)
         rest.setKeyframe(frame, *here, false, occluded);
     for (int key : track->keyframeFrames()) {
@@ -117,9 +117,21 @@ AnnoTrack takeFrom(AnnoTrack *track, int frame, int newId)
     track->truncateFrom(frame);
     if (before) {
         if (!track->hasKeyframeAt(frame - 1))
-            track->setKeyframe(frame - 1, *before, false, occluded);
+            track->setKeyframe(frame - 1, *before, false, occludedBefore);
     }
     return rest;
+}
+
+// The track goes on as `rest`; out of sight in between, when that begins later.
+void goOnAs(AnnoTrack *track, const AnnoTrack &rest)
+{
+    const int last = track->lastFrame();
+    if (last >= 0 && last + 1 < rest.firstFrame() && track->isLiveAt(last))
+        track->setKeyframe(last + 1, track->keyframe(last).shape, true);
+    for (int key : rest.keyframeFrames()) {
+        const TrackKeyframe one = rest.keyframe(key);
+        track->setKeyframe(key, one.shape, one.outside, one.occluded);
+    }
 }
 
 } // namespace
@@ -340,6 +352,7 @@ int splitTrack(ProjectAnnotationState *state, int trackId, int frame, QString *w
             *why = tr("There is nothing on one of the two sides.");
         return -1;
     }
+    state->relink({{track->ref(), rest.ref()}}, frame);
     state->tracks.insertTrack(rest);
     return id;
 }
@@ -365,21 +378,41 @@ bool joinTracks(ProjectAnnotationState *state, int a, int b, QString *why)
             return refuse(tr("Both are there on image %1, so they are two objects. Cut one of them there first.").arg(frame + 1));
         }
     }
-    const int from = second->firstFrame();
-    const int last = first->lastFrame();
-    // In between it is out of sight, unless the two follow each other directly.
-    if (last < from - 1 && first->isLiveAt(last)) {
-        const std::optional<AnnoShape> shape = first->shapeAt(last);
-        if (shape)
-            first->setKeyframe(last + 1, *shape, true);
-    } else if (last >= from) {
-        first->truncateFrom(from);
+    // Each may be there again after the other, so only what the other shows takes its place.
+    AnnoTrack joined(first->id(), first->labelId(), first->type());
+    joined.setLocked(first->isLocked());
+    const QPair<const AnnoTrack *, const AnnoTrack *> ways[] = {{first, second}, {second, first}};
+    for (const auto &[one, other] : ways) {
+        for (int key : one->keyframeFrames()) {
+            const TrackKeyframe here = one->keyframe(key);
+            if (!here.outside)
+                joined.setKeyframe(key, here.shape, false, here.occluded);
+        }
     }
-    for (int key : second->keyframeFrames()) {
-        const TrackKeyframe one = second->keyframe(key);
-        first->setKeyframe(key, one.shape, one.outside, one.occluded);
+    const int end = joined.lastFrame();
+    for (const auto &[one, other] : ways) {
+        for (int key : one->keyframeFrames()) {
+            const TrackKeyframe here = one->keyframe(key);
+            if (here.outside && !other->isLiveAt(key) && (!joined.hasKeyframeAt(key) || one->isLiveAt(key - 1)))
+                joined.setKeyframe(key, here.shape, true, here.occluded);
+        }
+        for (const QPair<int, int> &run : one->liveRuns()) {
+            const int last = run.second - 1;
+            const std::optional<AnnoShape> shape = one->shapeAt(last);
+            if (!shape)
+                continue;
+            // Where the other goes on directly, it must not be drawn towards that one's place.
+            if (other->isLiveAt(run.second) && !joined.hasKeyframeAt(last))
+                joined.setKeyframe(last, *shape, false, one->isOccludedAt(last));
+            // Else it is out of sight until one of them is there again.
+            else if (last < end && !joined.hasKeyframeAt(run.second))
+                joined.setKeyframe(run.second, *shape, true);
+        }
     }
-    state->tracks.removeTrack(second->id());
+    const int gone = second->id();
+    state->relink({{second->ref(), joined.ref()}});
+    state->tracks.insertTrack(joined);
+    state->tracks.removeTrack(gone);
     return true;
 }
 
@@ -404,14 +437,9 @@ bool swapTracks(ProjectAnnotationState *state, int a, int b, int frame, QString 
     }
     const AnnoTrack restOfFirst = takeFrom(first, frame, b);
     const AnnoTrack restOfSecond = takeFrom(second, frame, a);
-    for (int key : restOfSecond.keyframeFrames()) {
-        const TrackKeyframe one = restOfSecond.keyframe(key);
-        first->setKeyframe(key, one.shape, one.outside, one.occluded);
-    }
-    for (int key : restOfFirst.keyframeFrames()) {
-        const TrackKeyframe one = restOfFirst.keyframe(key);
-        second->setKeyframe(key, one.shape, one.outside, one.occluded);
-    }
+    goOnAs(first, restOfSecond);
+    goOnAs(second, restOfFirst);
+    state->relink({{first->ref(), second->ref()}, {second->ref(), first->ref()}}, frame);
     if (first->isEmpty())
         state->tracks.removeTrack(a);
     if (second->isEmpty())

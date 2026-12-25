@@ -5,6 +5,7 @@
 
 #include <QDir>
 #include <QHash>
+#include <QMutex>
 #include <QStringList>
 
 class ImageFolderSource : public FrameSource
@@ -36,6 +37,8 @@ public:
 private:
     QDir m_directory;
     QStringList m_fileList;
+    // An export asks on its own thread while the window paints.
+    mutable QMutex m_sizeMutex;
     mutable QHash<int, QSize> m_sizeCache;
 };
 
