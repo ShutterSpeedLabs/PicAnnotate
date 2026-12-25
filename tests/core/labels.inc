@@ -3,6 +3,7 @@
 #include "core/annotationcommands.h"
 #include "core/datasetchange.h"
 #include "core/shapeedits.h"
+#include "trackers/trackcontroller.h"
 
 namespace {
 
@@ -206,4 +207,19 @@ static void testHiddenStaysHidden(const QString &root)
     controller.addShape(11, box);
     const int made = controller.promoteToTrack(11, 0);
     CHECK(made >= 0 && made != id && hidden(11) && std::as_const(p).annotationsAt(11).isEmpty());
+}
+
+static void testTrackedBoxKeepsValues()
+{
+    std::printf("-- a tracked box keeps what was said about the object\n");
+    AnnoShape start = AnnoShape::makeRect(QRectF(10, 10, 20, 20), 3);
+    start.setAttributes({{"colour", "red"}, {QLatin1String(kConfidenceAttribute), 0.9}, {QLatin1String(kModelAttribute), "yolo"}});
+    start.setRotation(15.0);
+    ShapeText phrase;
+    phrase.text = "the red car";
+    start.setText(phrase);
+    start.setSource(ShapeSource::Predicted);
+    const AnnoShape next = TrackController::followed(start, QRect(14, 12, 20, 20));
+    CHECK(next.rect() == QRectF(14, 12, 20, 20) && next.labelId() == 3 && next.rotation() == 15.0 && next.text() == phrase);
+    CHECK(next.attributes() == QVariantMap({{"colour", "red"}}) && next.source() == ShapeSource::Tracked && next.id() != start.id());
 }

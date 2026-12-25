@@ -79,7 +79,7 @@ void TrackController::startTracking(int shapeIndex)
     m_annotations->beginCompound(QStringLiteral("Track object"));
     m_compoundOpen = true;
     m_trackId = m_annotations->promoteToTrack(frameIndex, shapeIndex);
-    m_labelId = shape.labelId();
+    m_shape = shape;
 
     m_timer->start(kTrackIntervalMs);
     emit trackingStarted(m_trackId);
@@ -102,6 +102,19 @@ void TrackController::stop()
         emit trackingStopped();
 
     emit statusChanged("Stopped");
+}
+
+AnnoShape TrackController::followed(const AnnoShape &shape, const QRectF &box)
+{
+    AnnoShape next = AnnoShape::makeRect(box, shape.labelId());
+    QVariantMap attributes = shape.attributes();
+    attributes.remove(QLatin1String(kConfidenceAttribute));
+    attributes.remove(QLatin1String(kModelAttribute));
+    next.setAttributes(attributes);
+    next.setText(shape.text());
+    next.setRotation(shape.rotation());
+    next.setSource(ShapeSource::Tracked);
+    return next;
 }
 
 void TrackController::onTimerTick()
@@ -143,10 +156,11 @@ void TrackController::stepForward()
         return;
     }
 
-    AnnoShape shape = AnnoShape::makeRect(result->box, m_labelId);
-    shape.setSource(ShapeSource::Tracked);
-    m_annotations->setTrackKeyframe(m_trackId, m_project->currentIndex(), shape,
-                                    QStringLiteral("Track step"));
+    // A frame that has a keyframe already keeps what that says; only the place is new.
+    const int frameIndex = m_project->currentIndex();
+    const AnnoTrack *track = m_project->tracks().track(m_trackId);
+    m_shape = followed(track && track->hasKeyframeAt(frameIndex) ? track->keyframe(frameIndex).shape : m_shape, result->box);
+    m_annotations->setTrackKeyframe(m_trackId, frameIndex, m_shape, QStringLiteral("Track step"));
 
     emit frameAdvanced(m_project->currentIndex());
 }

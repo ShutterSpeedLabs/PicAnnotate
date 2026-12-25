@@ -1226,6 +1226,7 @@ int main(int argc, char **argv)
     testJoinAndSwapWithGaps();
     testUndoKeepsClasses(tmp.path() + "/t15");
     testHiddenStaysHidden(tmp.path() + "/t16");
+    testTrackedBoxKeepsValues();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
