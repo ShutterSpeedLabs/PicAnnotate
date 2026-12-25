@@ -54,7 +54,11 @@ public:
     explicit AnnotationGraphicsView(QWidget *parent = nullptr);
     ~AnnotationGraphicsView() override;
 
+    // What is being drawn stays: the same image is shown again after an edit or a model run.
+    // For another one call cancelDrawing() as well.
     void setImage(const QImage &image);
+    // Drops what is half drawn: a box, an outline or a stroke. False when there was nothing.
+    bool cancelDrawing();
     void setShapes(const QVector<AnnoShape> &shapes, const LabelSchema &schema);
 
     // Model output, drawn dashed and translucent underneath the real shapes and
@@ -283,6 +287,7 @@ private:
     void rebuildLinkItems();
     void finishPendingShape();
     void cancelPendingShape();
+    void dropRubberBand();
     void clearShapeItems();
 
     // Pushes m_showShapeLabels / m_shapesVisible onto the current items.
@@ -348,6 +353,7 @@ private:
     QPointF m_samPressPos;
     bool m_samPressWasNegative = false;
     bool m_samDragging = false;
+    bool m_samPressed = false;   // only the release of such a press sets a point or a box
 
     // ---- painting -----------------------------------------------------------
     double m_brushRadius = 12.0;

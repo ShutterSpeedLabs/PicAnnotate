@@ -537,6 +537,54 @@ static void testTurnedBoxes()
     delete view;
 }
 
+static void testCancelDrawing()
+{
+    std::printf("-- half drawn: Esc, another tool or another image drops it, the same image does not\n");
+    AnnotationGraphicsView *view = makeView(1000, 800);
+    view->zoomToActualSize();
+    view->centerOn(500, 400);
+    using Mode = AnnotationGraphicsView::DrawMode;
+    QSignalSpy rect(view, &AnnotationGraphicsView::rectDrawn);
+    QSignalSpy ellipse(view, &AnnotationGraphicsView::ellipseDrawn);
+    QSignalSpy outline(view, &AnnotationGraphicsView::multiPointShapeDrawn);
+    QSignalSpy stroke(view, &AnnotationGraphicsView::strokePainted);
+    QSignalSpy prompt(view, &AnnotationGraphicsView::samPromptChanged);
+    QSignalSpy left(view, &AnnotationGraphicsView::escapePressed);
+    const auto begin = [view] {
+        mouseAt(view, QEvent::MouseButtonPress, QPointF(300, 300), Qt::LeftButton, Qt::LeftButton);
+        mouseAt(view, QEvent::MouseMove, QPointF(380, 360), Qt::NoButton, Qt::LeftButton);
+    };
+    const auto end = [view] {
+        mouseAt(view, QEvent::MouseMove, QPointF(400, 380), Qt::NoButton, Qt::LeftButton);
+        mouseAt(view, QEvent::MouseButtonRelease, QPointF(400, 380), Qt::LeftButton, Qt::NoButton);
+    };
+    const int items = int(view->scene()->items().size());
+    for (Mode mode : {Mode::Rect, Mode::Square, Mode::Ellipse, Mode::Brush, Mode::Sam}) {
+        view->setDrawMode(mode);
+        begin();
+        key(view, QEvent::KeyPress, Qt::Key_Escape);
+        end();
+        begin();
+        view->setDrawMode(Mode::None);
+        end();
+        CHECK(!view->cancelDrawing() && int(view->scene()->items().size()) == items);
+    }
+    CHECK(rect.isEmpty() && ellipse.isEmpty() && stroke.isEmpty() && prompt.isEmpty() && left.isEmpty());
+    // An outline goes on over an image that is shown again.
+    view->setDrawMode(Mode::Polygon);
+    clickAt(view, QPointF(300, 300));
+    clickAt(view, QPointF(400, 300));
+    QImage same(1000, 800, QImage::Format_RGB32);
+    same.fill(Qt::gray);
+    view->setImage(same);
+    clickAt(view, QPointF(400, 400));
+    key(view, QEvent::KeyPress, Qt::Key_Return);
+    CHECK(outline.size() == 1 && lastPoints(outline).size() == 3);
+    clickAt(view, QPointF(300, 300));
+    CHECK(view->cancelDrawing() && !view->cancelDrawing());
+    delete view;
+}
+
 static void testRubberBand()
 {
     std::printf("-- U8: rubber-band selection in the Select tool\n");
@@ -646,6 +694,7 @@ int main(int argc, char **argv)
     testPolygonEditing();
     testDrawingAndRects();
     testTurnedBoxes();
+    testCancelDrawing();
     testRubberBand();
     testViewAdjustments();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

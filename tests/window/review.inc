@@ -215,6 +215,19 @@ static void testTypedText(PicAnnotate &w, const QString &tmp)
     QApplication::processEvents();
     CHECK(plateOf(0) == "AB 2" && !plateOf(1).isValid() && w.ui->graphicsView->selectedShapeIndices() == QVector<int>{1});
 
+    // What is half drawn stays on its image as well: not after another one, but after an edit.
+    AnnotationGraphicsView *view = w.ui->graphicsView;
+    view->setDrawMode(AnnotationGraphicsView::DrawMode::Polygon);
+    QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, view->mapFromScene(QPointF(30, 30)));
+    w.displayCurrentFrame();
+    CHECK(view->cancelDrawing());
+    QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, view->mapFromScene(QPointF(30, 30)));
+    w.on_actionNext_Frame_triggered();
+    CHECK(!view->cancelDrawing());
+    view->setDrawMode(AnnotationGraphicsView::DrawMode::None);
+    w.onFrameRequested(0);
+    view->selectShapes({1});
+
     // Saving counts it as well, and it does not go into another project.
     type(tags, "fog");
     type(plate(), "CD 3");

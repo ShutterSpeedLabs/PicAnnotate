@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 AnnotationGraphicsView::AnnotationGraphicsView(QWidget *parent)
     : QGraphicsView(parent)
@@ -773,15 +774,33 @@ void AnnotationGraphicsView::fitImageInView()
     }
 }
 
+bool AnnotationGraphicsView::cancelDrawing()
+{
+    const bool any = m_rubberBand || !m_pendingPoints.isEmpty() || !m_paintPath.isEmpty();
+    dropRubberBand();
+    cancelPendingShape();
+    cancelPaint();   // also the ellipse in the rubber band
+    m_samPressed = false;
+    return any;
+}
+
+void AnnotationGraphicsView::dropRubberBand()
+{
+    if (!m_rubberBand)
+        return;
+    m_scene->removeItem(m_rubberBand);
+    delete m_rubberBand;
+    m_rubberBand = nullptr;
+}
+
 void AnnotationGraphicsView::setDrawMode(DrawMode mode)
 {
-    cancelPendingShape();
+    cancelDrawing();
 
     // Leaving SAM mode throws away the half-built prompt: it means nothing to
     // any other tool, and leaving the markers on screen would be misleading.
     if (m_drawMode == DrawMode::Sam && mode != DrawMode::Sam)
         clearSamPrompt();
-    cancelPaint();
     hideBrushCursor();
 
     m_drawMode = mode;
@@ -975,6 +994,8 @@ bool AnnotationGraphicsView::handleSamPress(QMouseEvent *event)
     m_samPressWasNegative = event->button() == Qt::RightButton
                             || event->modifiers().testFlag(Qt::ShiftModifier);
     m_samDragging = false;
+    m_samPressed = true;
+    dropRubberBand();
 
     // Only a plain left press can grow into a box; the exclude gesture is always
     // a point, so there is nothing to rubber-band.
@@ -989,13 +1010,11 @@ bool AnnotationGraphicsView::handleSamPress(QMouseEvent *event)
 
 bool AnnotationGraphicsView::handleSamRelease(QMouseEvent *event)
 {
-    QRectF dragged;
-    if (m_rubberBand) {
-        dragged = m_rubberBand->rect();
-        m_scene->removeItem(m_rubberBand);
-        delete m_rubberBand;
-        m_rubberBand = nullptr;
-    }
+    const QRectF dragged = m_rubberBand ? m_rubberBand->rect() : QRectF();
+    dropRubberBand();
+    // The end of a double-click that took the mask over, or of a drag that Esc has cancelled.
+    if (!std::exchange(m_samPressed, false))
+        return true;
 
     const QPointF releasePos = mapToScene(event->pos());
 
@@ -1130,6 +1149,7 @@ void AnnotationGraphicsView::mousePressEvent(QMouseEvent *event)
         case DrawMode::Rect:
         case DrawMode::Square:
         case DrawMode::Ellipse:
+            dropRubberBand();
             m_rubberBandStart = clampToImage(mapToScene(event->pos()));
             m_rubberBand = new QGraphicsRectItem(QRectF(m_rubberBandStart, QSizeF(0, 0)));
             m_rubberBand->setPen(QPen(Qt::yellow, 1, Qt::DashLine));
@@ -1284,9 +1304,7 @@ void AnnotationGraphicsView::mouseReleaseEvent(QMouseEvent *event)
 
     if (m_rubberBand) {
         const QRectF finalRect = m_rubberBand->rect();
-        m_scene->removeItem(m_rubberBand);
-        delete m_rubberBand;
-        m_rubberBand = nullptr;
+        dropRubberBand();
         cancelPaint();   // the ellipse in it
 
         if (finalRect.width() > 3 && finalRect.height() > 3) {
@@ -1481,6 +1499,10 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
         return;
     }
 
+    // What is half drawn first, whatever the tool; then the prompt, the selection, the tool.
+    if (event->key() == Qt::Key_Escape && cancelDrawing())
+        return;
+
     if (m_drawMode == DrawMode::Sam) {
         switch (event->key()) {
         case Qt::Key_Escape:
@@ -1526,11 +1548,7 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
             setBrushRadius(m_brushRadius * 1.15);
             return;
         case Qt::Key_Escape:
-            // The stroke first, then the outline that is being painted, then the tool.
-            if (!m_paintPath.isEmpty()) {
-                cancelPaint();
-                return;
-            }
+            // The outline that is being painted, then the tool.
             if (!m_scene->selectedItems().isEmpty()) {
                 m_scene->clearSelection();
                 return;
@@ -1542,10 +1560,6 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
     }
 
     if (!m_pendingPoints.isEmpty()) {
-        if (event->key() == Qt::Key_Escape) {
-            cancelPendingShape();
-            return;
-        }
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
             finishPendingShape();
             return;

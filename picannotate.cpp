@@ -1314,6 +1314,7 @@ void PicAnnotate::displayCurrentFrame()
         // What is still being typed belongs to the image that was shown until now.
         imageClassPanel->commitPending();
         fieldsPanel->commitPending();
+        ui->graphicsView->cancelDrawing();   // and so does what is half drawn
         shownFrame = project.currentIndex();
     }
     const QImage frame = project.currentFrame();
