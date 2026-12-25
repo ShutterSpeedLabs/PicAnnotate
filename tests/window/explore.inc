@@ -224,6 +224,26 @@ static void testExplorer(PicAnnotate &w, const QString &tmp)
     e->showPage(ExplorerWindow::Statistics);
     CHECK(again && !again->isVisible() && e->m_statistics.objects == 13);
 
+    // An ellipse is drawn as one on the pictures, not as two dots.
+    e->setSearch("name = b11");
+    e->showPage(ExplorerWindow::Images);
+    CHECK(e->foundFrames() == QList<int>{11});
+    CHECK(QTest::qWaitFor([e] { return !e->m_thumbnails->get(11, QSize(e->m_images->gridSize().width() - 12, 150)).isNull(); }, 10000));
+    const auto pictures = [e] { return e->m_images->viewport()->grab().toImage(); };
+    const QImage plain = pictures();
+    w.annotations->addShape(11, AnnoShape::makeEllipse(QRectF(60, 50, 340, 250), truck));
+    QApplication::processEvents();
+    const QImage drawn = pictures();
+    int line = 0;
+    for (int y = 0; y < std::min(plain.height(), drawn.height()); ++y) {
+        for (int x = 0; x < std::min(plain.width(), drawn.width()); ++x)
+            line += plain.pixel(x, y) != drawn.pixel(x, y) ? 1 : 0;
+    }
+    std::printf("   the ellipse changes %d pixels\n", line);
+    CHECK(line > 120);
+    w.annotations->undoStack()->undo();
+    e->setSearch("");
+
     // Tags and fields in the panel.
     w.onFrameRequested(4);
     auto *tags = w.imageClassPanel->findChild<QLineEdit *>("imageTags");
