@@ -74,9 +74,9 @@ keyframes; and let models propose annotations for you to accept or correct.
 
 ## Installing
 
-The installers are made by [GitHub's builds](https://github.com/ShutterSpeedLabs/PicAnnotate/actions/workflows/build.yml):
-open the latest one with a green tick, and take your system's file from *Artifacts* at the
-bottom of the page (you must be signed in to GitHub).
+Take your system's file from the [page of versions](https://github.com/ShutterSpeedLabs/PicAnnotate/releases). What is there now
+are test versions, and no licence has been decided yet. Newer ones between them are among the *Artifacts* of
+[GitHub's builds](https://github.com/ShutterSpeedLabs/PicAnnotate/actions/workflows/build.yml), for those who are signed in there.
 
 | System | File |
 |---|---|

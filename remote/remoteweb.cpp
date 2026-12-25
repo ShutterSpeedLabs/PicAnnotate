@@ -29,8 +29,6 @@ void RemoteWeb::allow(RemoteLink *link, bool allowed)
 {
     const auto set = [link, allowed] {
         auto *web = link->findChild<RemoteWeb *>(QStringLiteral("web"), Qt::FindDirectChildrenOnly);
-        if (!web && !allowed)
-            return;
         if (!web)
             web = new RemoteWeb(link);
         web->m_allowed = allowed;

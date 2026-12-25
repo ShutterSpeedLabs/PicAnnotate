@@ -1,5 +1,7 @@
 #include "workplace.h"
 
+#include "remoteweb.h"
+
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QSettings>
@@ -87,6 +89,7 @@ RemoteLink *WorkPlace::make(const QString &id)
     if (!computer.isValid() && !RemoteLink::s_instead)
         return nullptr;
     auto *link = new RemoteLink(computer);
+    RemoteWeb::allow(link, false);
     link->moveToThread(m_thread);
     m_links.insert(id, link);
     connect(link, &RemoteLink::stateChanged, this, [this, id, link] {

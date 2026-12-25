@@ -19,7 +19,8 @@ class RemoteWeb : public QObject
 {
     Q_OBJECT
 public:
-    // For one connection; from any thread.
+    // For one connection; from any thread. Every connection begins with "no", which has to be
+    // said as well: a program there would wait for an answer.
     static void allow(RemoteLink *link, bool allowed);
     static bool isKnown(const QString &host);
 

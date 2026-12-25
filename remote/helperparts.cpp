@@ -530,13 +530,16 @@ void HelperParts::installPython(bool detectors)
 {
     say(tr("Looking for Python ..."));
     const QString python = m_fetchPython ? HelperPython::own() : HelperPython::best();
-    if (HelperPython::isEnough(python)) {
+    // Without a download the test of the order of things takes any that is there.
+    if (HelperPython::isEnough(python) || (m_dry && !m_fetchPython)) {
         makeEnvironment(detectors, python);
         return;
     }
     fetch(programs()[QStringLiteral("python")][systemName()].toObject(), [this, detectors](const QString &archive) {
         say(tr("Unpacking Python ..."));
-        const QString fresh = workFolder() + QStringLiteral("/python");
+        // Beside its place, not where the download is: that may be another disk, and only on
+        // the same one a folder takes its place at once.
+        const QString fresh = HelperPython::ownFolder() + QStringLiteral(".new");
         QDir(fresh).removeRecursively();
         QDir().mkpath(fresh);
 #ifdef Q_OS_WIN
@@ -551,7 +554,9 @@ void HelperParts::installPython(bool detectors)
             // What is there without a Python in it is half of an earlier try.
             if (code == 0 && QFileInfo::exists(place) && HelperPython::own().isEmpty())
                 QDir(place).removeRecursively();
-            if (code != 0 || !QDir().rename(fresh + QStringLiteral("/python"), place) || HelperPython::own().isEmpty()) {
+            const bool moved = code == 0 && QDir().rename(fresh + QStringLiteral("/python"), place);
+            QDir(fresh).removeRecursively();
+            if (!moved || HelperPython::own().isEmpty()) {
                 finish(false, tr("Python could not be put into %1. %2").arg(QDir::toNativeSeparators(place), said));
                 return;
             }

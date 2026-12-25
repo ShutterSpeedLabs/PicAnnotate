@@ -12,6 +12,7 @@
 #include <QLocale>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QStyle>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -56,6 +57,7 @@ PartsDialog::PartsDialog(const RemoteComputer &computer, const QJsonObject &know
     m_list->setHeaderLabels({tr("Part"), tr("State"), tr("Download")});
     m_list->setRootIsDecorated(false);
     m_list->setUniformRowHeights(true);
+    m_list->setIconSize(QSize(13, 13));
     m_list->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     m_list->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_list->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
@@ -161,10 +163,12 @@ void PartsDialog::fill(const QJsonObject &answer)
         for (int column = 0; column < 3; ++column)
             item->setToolTip(column, part.about);
         // Only what can be done has a box to tick.
-        if (part.way == RemoteParts::Part::Way::Here || part.way == RemoteParts::Part::Way::Terminal)
+        if (part.way == RemoteParts::Part::Way::Here || part.way == RemoteParts::Part::Way::Terminal) {
             item->setCheckState(0, part.advised ? Qt::Checked : Qt::Unchecked);
-        else
+        } else {
             item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
+            item->setIcon(0, style()->standardIcon(part.there ? QStyle::SP_DialogApplyButton : QStyle::SP_MessageBoxInformation));
+        }
         all = all && part.there;
     }
     m_list->setCurrentItem(m_list->topLevelItem(0));
