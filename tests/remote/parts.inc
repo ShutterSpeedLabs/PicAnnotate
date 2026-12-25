@@ -73,7 +73,8 @@ static void testPartWords()
     // The terminal: no quote may be in it that three systems would read differently.
     const QString all = RemoteParts::command({"ollama", "model", "driver"}, "qwen3.8:27b", 0);
     CHECK(all.startsWith("sh -c '") && all.endsWith("'") && all.count('\'') == 2 && !all.contains('"') && all.contains("https://ollama.com/install.sh") && all.contains("ollama pull qwen3.8:27b")
-          && all.indexOf("ubuntu-drivers install") > all.indexOf("ollama pull"));
+          && all.indexOf("ubuntu-drivers install") > all.indexOf("ollama pull")
+          && all.indexOf("ollama list") > all.indexOf("install.sh") && all.indexOf("ollama list") < all.indexOf("ollama pull"));
     const QString through = RemoteParts::command({"ollama", "model"}, "qwen3.8:27b", 40123);
     CHECK(through.contains("HTTPS_PROXY=http://127.0.0.1:40123;") && !through.contains("ollama pull") && RemoteParts::command({}, "x", 0).isEmpty());
     RemoteComputer computer = RemoteComputers::byId("computer-1");
