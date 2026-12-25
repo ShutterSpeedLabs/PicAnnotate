@@ -8,6 +8,8 @@
 #include <QString>
 #include <QVector>
 
+#include <optional>
+
 // An object of an image. It can be in several pieces, such as a car behind a pole: these are
 // shapes of one class that share ShapeAttribute::kObjectGroup. Formats that give an object
 // one box or one row go through this, or each piece would become an object of its own.
@@ -27,6 +29,11 @@ struct ImageObject
     // In the order of the image, each object where its first piece is. Points and skeletons
     // always stand alone. Without `joined` every shape does.
     static QVector<ImageObject> of(const QVector<AnnoShape> &shapes, bool joined = true);
+
+    // An outline of four corners that is a box, only turned, as such; its other properties
+    // carry over. Some formats have no other way to write one. Files round, so that about a
+    // pixel is allowed. Nothing for any other shape.
+    static std::optional<AnnoShape> asTurnedBox(const AnnoShape &outline);
 
     // For the report of a format that has no word for crowds.
     static QString crowdNote(int crowds);

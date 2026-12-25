@@ -528,6 +528,51 @@ static void testInstancePictures(const QString &r)
     CHECK(l->format == "instancemasks" && l->p.framePath(0).contains("image_2") && found(*l) == wanted);
 }
 
+// YOLO's turned boxes: out, back, and out again.
+static void testTurnedBoxes(const QString &r)
+{
+    std::printf("-- YOLO: turned boxes come back turned\n");
+    colourImage(r + "/src/a.png", 1, 200, 160);
+    Project p;
+    QString error;
+    CHECK(p.openFolder(r + "/src", &error));
+    const int ship = p.labelSchema().addClass("ship", Qt::red);
+    const QVector<double> angles{30, 90, 135, 200, 330};
+    FrameAnnotations a;
+    for (double angle : angles) {
+        AnnoShape box = AnnoShape::makeRect(QRectF(70, 70, 60, 20), ship);
+        box.setRotation(angle);
+        a.addShape(box);
+    }
+    a.addShape(AnnoShape::makePolygon({{20, 10}, {60, 30}, {50, 50}, {10, 30}, {15, 20}}, ship));       // within a box turned by about 27 degrees
+    a.addShape(AnnoShape::makePolygon({{100, 100}, {160, 104}, {150, 150}, {96, 140}}, ship));         // four corners, but no box
+    p.setAnnotations(0, a);
+    ExportOptions o;
+    o.outputDir = r + "/obb";
+    o.task = DatasetTask::OrientedDetection;
+    const IoReport report = FormatRegistry::formatById("yolo")->exportDataset(p, o);
+    CHECK(report.ok && report.shapes == 7 && report.toText().contains("2 outline(s)"));
+    auto l = load(o.outputDir);
+    const auto back = l->p.resolvedShapes(0);
+    CHECK(l->format == "yolo" && back.size() == 7);
+    for (int i = 0; i < std::min(angles.size(), back.size()); ++i) {
+        const double off = std::remainder(back[i].rotation() - angles[i], 360.0);
+        // One that stands on its side is an upright box, as before.
+        const bool upright = angles[i] == 90 && !back[i].isRotated() && near(back[i].rect(), QRectF(90, 50, 20, 60), 0.1);
+        CHECK(back[i].type() == ShapeType::Rect && (upright || (std::abs(off) < 0.1 && near(back[i].rect(), QRectF(70, 70, 60, 20), 0.1))));
+    }
+    const QByteArray rows = bytesOf(o.outputDir + "/labels/train/a.txt");
+    o.outputDir = r + "/again";
+    CHECK(FormatRegistry::formatById("yolo")->exportDataset(l->p, o).ok);
+    const auto first = [](const QByteArray &text) { QVector<double> numbers; for (const QByteArray &one : text.left(text.indexOf('\n')).split(' ')) numbers << one.toDouble(); return numbers; };
+    const QVector<double> before = first(rows), after = first(bytesOf(o.outputDir + "/labels/train/a.txt"));
+    CHECK(before.size() == 9 && after.size() == 9 && std::equal(before.begin(), before.end(), after.begin(), [](double x, double y) { return std::abs(x - y) < 1e-5; }));
+
+    // Outlines of four corners stay what they are.
+    CHECK(!ImageObject::asTurnedBox(a.shapes()[6]) && !ImageObject::asTurnedBox(AnnoShape::makePolygon({{0.1, 0.1}, {0.5, 0.2}, {0.4, 0.6}, {0.0, 0.5}}, ship)));
+    CHECK(!ImageObject::asTurnedBox(AnnoShape::makePolygon({{10, 10}, {50, 20}, {60, 60}, {20, 50}}, ship)));    // a rhombus
+}
+
 static void testFaithful(const QString &r)
 {
     testSequencesKeepOriginals(r + "/seq");
@@ -541,4 +586,5 @@ static void testFaithful(const QString &r)
     testImagesWithClassesAlone(r + "/classes");
     testPhotosOfPhones(r + "/turned");
     testInstancePictures(r + "/instances");
+    testTurnedBoxes(r + "/obb");
 }

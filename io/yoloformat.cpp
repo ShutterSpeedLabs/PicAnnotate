@@ -683,6 +683,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
     int sameNameSkipped = 0;
     int keypointsOutside = 0;
     int crowds = 0;
+    int around = 0;
 
     for (int ordinal = 0; ordinal < frameIndices.size(); ++ordinal) {
         if (!options.keepGoing(ordinal, frameIndices.size())) {
@@ -751,24 +752,26 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                 ++report.shapes;
 
             } else if (options.task == DatasetTask::OrientedDetection) {
-                if (shape.type() != ShapeType::Rect) {
+                const bool single = shape.type() == ShapeType::Rect && object.pieces.size() == 1;
+                if (shape.type() != ShapeType::Rect && shape.type() != ShapeType::Polygon) {
                     report.warn(QStringLiteral("%1 shapes were skipped for OBB export; only "
-                                               "boxes carry an angle.")
+                                               "boxes and outlines have an angle.")
                                     .arg(shapeTypeToString(shape.type())));
                     ++report.skipped;
                     continue;
                 }
 
-                if (!IoGeometry::isExportableRect(shape.rect())) {
+                if (!IoGeometry::isExportableRect(single ? shape.rect() : object.box(imageSize))) {
                     ++report.skipped;
                     continue;
                 }
+                around += single ? 0 : 1;
 
                 // Four corners, clockwise from the box's own top-left. Clamped
                 // individually: a rotated box can poke past an edge at one corner
                 // while the others stay inside.
                 const QVector<QPointF> corners =
-                    IoGeometry::clampPointsToImage(shape.rotatedRectCorners(), imageSize);
+                    IoGeometry::clampPointsToImage(object.turnedBox(), imageSize);
                 if (corners.size() != 4) {
                     ++report.skipped;
                     continue;
@@ -946,6 +949,8 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
     }
     if (crowds > 0)
         report.note(ImageObject::crowdNote(crowds));
+    if (around > 0)
+        report.note(QStringLiteral("%1 outline(s) were written as the smallest turned box around them.").arg(around));
     if (keypointsOutside > 0) {
         report.warn(QStringLiteral("%1 keypoint(s) lay outside their image and were written as "
                                    "not labeled.")
@@ -1365,6 +1370,18 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
     }
     if (!assembler.finish())
         return report;
+    // Turned boxes are written as their corners. Whether these are square shows only in pixels.
+    int turned = 0;
+    for (FrameAnnotations &frame : out->byFileName) {
+        for (int i = 0; i < frame.shapes().size(); ++i) {
+            if (const std::optional<AnnoShape> box = ImageObject::asTurnedBox(frame.shapes().at(i))) {
+                frame.replaceShapeAt(i, *box);
+                ++turned;
+            }
+        }
+    }
+    if (turned > 0)
+        report.note(QStringLiteral("%1 row(s) are the corners of turned boxes and were opened as such.").arg(turned));
     if (!namesKnown) {
         report.warn(QStringLiteral("The dataset does not say what its classes are called (no "
                                    "data.yaml or classes.txt), so they are named class_0, class_1 "
