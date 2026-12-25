@@ -559,11 +559,15 @@ void SoundWindow::refresh()
     m_view->setMarks(file.marks, &std::as_const(m_project).classes(), m_project.lanes());
     m_filling = true;
     m_marks->setRowCount(int(file.marks.size()));
+    const auto time = [](double seconds) {
+        const QString all = SoundExport::clock(seconds);
+        return all.startsWith(QLatin1String("00:")) ? all.mid(3) : all;      // hours only where there are some
+    };
     int row = -1;
     for (int i = 0; i < file.marks.size(); ++i) {
         const SoundMark &one = file.marks.at(i);
         const LabelClass *label = std::as_const(m_project).classes().findClass(one.labelId);
-        const QStringList cells{SoundExport::clock(one.from).mid(3), SoundExport::clock(one.to).mid(3), label ? label->name : QString(), one.speaker, one.text};
+        const QStringList cells{time(one.from), time(one.to), label ? label->name : QString(), one.speaker, one.text};
         for (int c = 0; c < cells.size(); ++c) {
             auto *item = new QTableWidgetItem(cells.at(c));
             if (c == 0)

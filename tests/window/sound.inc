@@ -279,6 +279,9 @@ static void testTypedWords(const QString &tmp)
     window.selectMark(first);
     window.selectMark(second);
     CHECK(window.m_undo->count() == steps && now()[0] == file.marks[0] && now()[0].origin.isDraft());
+    // Times in the table, before and after the first hour.
+    window.addMark(3590.0, 3723.5, 0);
+    CHECK(window.m_marks->rowCount() == 3 && window.m_marks->item(2, 0)->text() == "59:50.000" && window.m_marks->item(2, 1)->text() == "01:02:03.500");
 }
 
 // Another project is opened while a server still writes down: nothing of the old one gets into it.
