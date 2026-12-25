@@ -251,14 +251,15 @@ SoundWindow::SoundWindow(QWidget *parent)
             say(error.isEmpty() ? tr("Nothing was understood.") : error);
             return;
         }
-        SoundFile file = m_at < 0 ? SoundFile() : m_project.file(m_at);
-        const int index = file.indexOf(m_view->selected());
+        // For the mark that it was asked for: another one may be selected by now, or this one gone.
+        SoundFile file = m_partAt < 0 ? SoundFile() : m_project.file(m_partAt);
+        const int index = file.indexOf(m_partMark);
         if (index < 0)
             return;
         file.marks[index].text = text;
         file.marks[index].language = language;
         file.marks[index].origin = TextOrigin::fromModel(SpeechServer::Settings::saved().model);
-        change(file, tr("Write down a mark"));
+        changeAt(m_partAt, file, tr("Write down a mark"));
         say(tr("Written down. Check it."));
     });
     connect(m_writeLoader, &SoundLoader::loaded, this, [this](const SoundSamples &samples, const QString &error) {
@@ -378,8 +379,11 @@ void SoundWindow::setupActions()
             say(tr("Select a mark first."));
         else if (!SpeechServer::Settings::saved().isReady())
             editServer(this);
-        else
+        else {
+            m_partAt = m_at;
+            m_partMark = one->id;
             m_transcriber->writePart(m_samples, one->from, one->to, SpeechServer::Settings::saved());
+        }
     });
     more->addAction(tr("All Recordings Without Marks"), this, [this] { writeAll(true); });
     more->addSeparator();
@@ -415,6 +419,7 @@ void SoundWindow::opened()
     m_transcriber->stop();
     m_toWrite.clear();
     m_writing = -1;
+    m_partAt = -1;
     m_undo->clear();
     m_classesChanged = false;
     m_at = -1;

@@ -203,6 +203,36 @@ static void testMarkFields(const QString &tmp)
     CHECK(window.m_fieldWidgets.size() == 3 && static_cast<QLineEdit *>(editor("count"))->text() == "5" && static_cast<QComboBox *>(editor("far"))->currentIndex() == 1);
 }
 
+// The text of one mark comes back later, when another mark or recording may be shown.
+static void testOneMarkWritten(const QString &tmp)
+{
+    std::printf("-- recordings: one mark written down\n");
+    SoundWindow window;
+    CHECK(window.openFolder(quietFolder(tmp, "quiet-part", 2)) && window.current() == 0);
+    const auto marks = [&window](int index) { return std::as_const(window).project().file(index).marks; };
+    window.addMark(0.1, 0.4, 0);
+    window.addMark(0.5, 0.9, 0);
+    const QString asked = marks(0)[0].id;
+    window.m_text->setPlainText("by hand");
+    window.takeMark();
+    window.m_partAt = 0;
+    window.m_partMark = asked;
+    emit window.m_transcriber->partWritten("from the model", "en", QString());
+    CHECK(marks(0)[0].text == "from the model" && marks(0)[0].origin.isDraft() && marks(0)[1].text == "by hand" && window.m_text->toPlainText() == "by hand");
+    // Another recording is shown.
+    window.goTo(1);
+    window.addMark(0.1, 0.4, 0);
+    emit window.m_transcriber->partWritten("once more", "en", QString());
+    CHECK(marks(0)[0].text == "once more" && marks(1).size() == 1 && marks(1)[0].text.isEmpty());
+    window.goTo(0);
+    window.selectMark(asked);
+    window.m_text->clearFocus();
+    window.removeMark();
+    CHECK(marks(0).size() == 1);
+    emit window.m_transcriber->partWritten("too late", "en", QString());
+    CHECK(marks(0).size() == 1 && marks(0)[0].text == "by hand");
+}
+
 static void testSpeech(const QString &tmp)
 {
     std::printf("-- writing down\n");

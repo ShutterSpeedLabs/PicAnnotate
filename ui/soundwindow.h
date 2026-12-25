@@ -118,6 +118,8 @@ private:
     QList<int> m_toWrite;
     int m_writing = -1;             // which recording is being written down
     SoundLoader *m_writeLoader;
+    int m_partAt = -1;              // the recording and the mark whose text alone was asked for
+    QString m_partMark;
 };
 
 #endif // SOUNDWINDOW_H

@@ -1111,6 +1111,7 @@ int main(int argc, char **argv)
         testSamples(data.path());
         testSoundFiles(data.path());
         testMarkFields(data.path());
+        testOneMarkWritten(data.path());
         testSpeech(data.path());
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
