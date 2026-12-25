@@ -2,6 +2,7 @@
 #include <QProgressDialog>
 #define private public
 #include "ui/mergedialog.h"
+#include "ui/versionsdialog.h"
 #undef private
 
 // A class that was hidden in one project is seen again in the next one.
@@ -102,8 +103,54 @@ static void testWorkBehindProgress(const QString &tmp)
     CHECK(added == !pressed && merge.m_sources.size() == (pressed ? 0 : 1));
 }
 
+// A folder that cannot be merged into is refused while the dialog and all in it are still there.
+static void testMergeIntoFullFolder(const QString &tmp)
+{
+    std::printf("-- merge: a folder that is not empty\n");
+    makeFolder(tmp + "/merge-full", 1);
+    MergeDialog merge;
+    for (const char *name : {"one", "two"}) {
+        DatasetMerge::Source source;
+        source.path = tmp + '/' + name + ".json";
+        source.name = name;
+        source.classes = QStringList{"car"};
+        merge.m_sources.append(source);
+    }
+    merge.fill();
+    merge.setFolder(tmp + "/merge-full");
+    CHECK(merge.m_merge->isEnabled());
+    merge.m_classes->item(1, 2)->setText("vehicle");
+    merge.m_merge->click();
+    CHECK(merge.result() != QDialog::Accepted && merge.m_note->text().contains("not empty") && merge.m_sources.size() == 2);
+    merge.setFolder(tmp + "/merge-new");
+    CHECK(merge.m_note->text().isEmpty() && merge.m_classes->item(1, 2)->text() == "vehicle");
+    merge.m_merge->click();
+    CHECK(merge.result() == QDialog::Accepted && merge.sources().at(1).rename.value("car") == "vehicle");
+}
+
+// The note below the versions is that of the chosen one.
+static void testVersionNotes()
+{
+    std::printf("-- versions: their notes\n");
+    VersionsDialog dialog;
+    ProjectVersion with, without;
+    with.id = "1";
+    with.note = "before the change";
+    without.id = "2";
+    dialog.m_versions = {with, without};
+    dialog.m_table->setRowCount(2);
+    for (int row = 0; row < 2; ++row)
+        dialog.m_table->setItem(row, 0, new QTableWidgetItem(dialog.m_versions.at(row).id));
+    dialog.m_table->selectRow(0);
+    CHECK(dialog.m_note->text() == "before the change" && dialog.m_restore->isEnabled());
+    dialog.m_table->selectRow(1);
+    CHECK(dialog.m_note->text().isEmpty() && dialog.m_restore->isEnabled());
+}
+
 static void testPanels(PicAnnotate &w, const QString &tmp)
 {
+    testMergeIntoFullFolder(tmp);
+    testVersionNotes();
     testWorkBehindProgress(tmp);
     testHiddenClassOfAnotherProject(w, tmp);
 }
