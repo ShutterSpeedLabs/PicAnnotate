@@ -1,7 +1,9 @@
 // Panels and dialogs that keep something longer than they should, or lose it.
 #include <QProgressDialog>
 #define private public
+#include "ui/makeimagesdialog.h"
 #include "ui/mergedialog.h"
+#include "ui/recipedialog.h"
 #include "ui/versionsdialog.h"
 #undef private
 
@@ -147,8 +149,52 @@ static void testVersionNotes()
     CHECK(dialog.m_note->text().isEmpty() && dialog.m_restore->isEnabled());
 }
 
+// The same description again after saving is another image, not the same one.
+static void testSeedsAfterSaving()
+{
+    std::printf("-- new training images: seeds\n");
+    const Project project;
+    MakeImagesDialog dialog(project);
+    CHECK(dialog.setup().seed == 1);
+    ImageMaker::Made one;
+    one.image = QImage(32, 32, QImage::Format_RGB32);
+    one.image.fill(Qt::blue);
+    one.seed = 7;
+    dialog.add(one);
+    CHECK(dialog.setup().seed == 8);
+    dialog.m_made.clear();               // as after "Keep the Ticked Ones"
+    dialog.m_list->clear();
+    CHECK(dialog.setup().seed == 8);
+}
+
+// The images shown in the recipe may all be grey while others of the dataset are not.
+static void testColourOfMixedDataset(const QString &tmp)
+{
+    std::printf("-- recipe: colour, when grey images are shown\n");
+    QDir().mkpath(tmp + "/grey");
+    for (int i = 0; i < 2; ++i) {
+        QImage grey(64, 48, QImage::Format_RGB32);
+        grey.fill(QColor(90 + i, 90 + i, 90 + i));
+        CHECK(grey.save(tmp + QString("/grey/g%1.png").arg(i)));
+    }
+    Project project;
+    QString error;
+    CHECK(project.openFolder(tmp + "/grey", &error));
+    const int car = project.labelSchema().addClass("car", Qt::red);
+    for (int i = 0; i < 2; ++i)
+        project.annotationsAt(i).addShape(AnnoShape::makeRect(QRectF(5, 5, 20, 20), car));
+    DatasetRecipe recipe;
+    recipe.copies = 1;
+    recipe.colour = 0.4;
+    RecipeDialog dialog(project, recipe);
+    CHECK(dialog.m_shown.size() == 2 && dialog.m_shownGrey);
+    CHECK(std::abs(dialog.recipe().colour - 0.4) < 0.001 && dialog.m_colour->isEnabled());
+}
+
 static void testPanels(PicAnnotate &w, const QString &tmp)
 {
+    testSeedsAfterSaving();
+    testColourOfMixedDataset(tmp);
     testMergeIntoFullFolder(tmp);
     testVersionNotes();
     testWorkBehindProgress(tmp);

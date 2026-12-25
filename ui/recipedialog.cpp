@@ -319,7 +319,7 @@ DatasetRecipe RecipeDialog::recipe() const
     r.crop = m_crop->value() / 100.0;
     r.brightness = m_brightness->value() / 100.0;
     r.contrast = m_contrast->value() / 100.0;
-    r.colour = m_infrared ? 0.0 : m_colour->value() / 100.0;
+    r.colour = m_colour->value() / 100.0;       // grey images keep theirs, each by itself
     r.blur = m_blur->value();
     r.noise = m_noise->value() / 100.0;
     r.holes = m_holes->value();
@@ -342,8 +342,8 @@ void RecipeDialog::updateState()
                             static_cast<QWidget *>(m_shear), static_cast<QWidget *>(m_crop), static_cast<QWidget *>(m_brightness), static_cast<QWidget *>(m_contrast),
                             static_cast<QWidget *>(m_blur), static_cast<QWidget *>(m_noise), static_cast<QWidget *>(m_holes), static_cast<QWidget *>(m_mosaic)})
         widget->setEnabled(copies);
-    m_colour->setEnabled(copies && !m_infrared);
-    m_colour->setToolTip(m_infrared ? tr("These are grey or infrared images: there is no colour to change") : QString());
+    m_colour->setEnabled(copies);
+    m_colour->setToolTip(m_shownGrey ? tr("The images shown here are grey or infrared: only those in colour are changed") : QString());
     m_summary->setText(recipe().summary());
 }
 
@@ -354,8 +354,8 @@ void RecipeDialog::otherImages()
     const int count = std::min<int>(4, int(m_labelled.size()));
     for (int i = 0; i < count; ++i)
         m_shown << m_labelled.at(int((quint64(m_seed) * 7919u + quint64(i) * quint64(m_labelled.size()) / quint64(count)) % quint64(m_labelled.size())));
-    // Grey images have no colours to change.
-    m_infrared = !m_shown.isEmpty() && std::all_of(m_shown.cbegin(), m_shown.cend(), [this](int frame) {
+    // Grey images have no colours to change. Others of the dataset may have.
+    m_shownGrey = !m_shown.isEmpty() && std::all_of(m_shown.cbegin(), m_shown.cend(), [this](int frame) {
         const QImage small = m_project.frameAt(frame).scaled(16, 16, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         for (int y = 0; y < small.height(); ++y) {
             for (int x = 0; x < small.width(); ++x) {

@@ -25,6 +25,7 @@
 #include <QSpinBox>
 #include <QSplitter>
 #include <QVBoxLayout>
+#include <algorithm>
 
 namespace {
 
@@ -178,8 +179,8 @@ ImageMaker::Setup MakeImagesDialog::setup() const
     setup.strength = m_strength->value();
     setup.steps = m_steps->value();
     setup.guidance = m_guidance->value();
-    // Others than those that are there already.
-    setup.seed = m_made.isEmpty() ? 1 : m_made.last().seed + 1;
+    // Others than those that were made already.
+    setup.seed = m_nextSeed;
     return setup;
 }
 
@@ -217,6 +218,7 @@ void MakeImagesDialog::startOrStop()
 void MakeImagesDialog::add(const ImageMaker::Made &one)
 {
     m_made.append(one);
+    m_nextSeed = std::max(m_nextSeed, one.seed + 1);
     auto *item = new QListWidgetItem(QIcon(thumbnail(one)), one.prompt.left(40), m_list);
     item->setToolTip(one.prompt);
     item->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);

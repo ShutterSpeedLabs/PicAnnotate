@@ -37,7 +37,7 @@ private:
     QList<int> m_labelled;
     QList<int> m_shown;
     quint32 m_seed = 1;
-    bool m_infrared = false;
+    bool m_shownGrey = false;       // all of the images that are shown
 
     QTableWidget *m_classes;
     QComboBox *m_fit;
