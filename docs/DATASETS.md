@@ -120,7 +120,8 @@ image are not labelled there; the number can be changed. Our own training change
 itself while it runs, so copies are for other programs.
 
 **The split** between training and validation keeps the share of each class, as far as the images
-of one video, which always stay together, allow it.
+of one video, which always stay together, allow it. So do the changed copies of one photograph
+that Roboflow makes (`car_jpg.rf.….jpg`).
 
 ## Merging
 

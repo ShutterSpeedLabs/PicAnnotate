@@ -6,6 +6,7 @@
 #include "io/datasetimporter.h"
 #include "io/frameexporter.h"
 #include "io/splitplanner.h"
+#include "io/steadychance.h"
 #include "io/vlmformat.h"
 #include "io/vlmsyntax.h"
 #include "io/yoloformat.h"
@@ -19,7 +20,10 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 #include <QUndoStack>
+#include <algorithm>
 #include <cstdio>
+#include <numeric>
+#include <random>
 
 static int fails = 0, checks = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; std::printf("FAIL %d  %s\n", __LINE__, #c); } } while (0)
@@ -139,8 +143,84 @@ static int neighbours(const Project &p, const SplitPlan &s, DatasetPart part, in
 { int beside = 0; *count = 0; for (int i = 0; i < s.parts.size(); ++i) if (s.parts[i] == part) { ++*count; const QString stem = p.frameLabel(i).section('_', 0, 0);
     for (int j : {i - 1, i + 1}) if (j >= 0 && j < s.parts.size() && s.parts[j] == DatasetPart::Train && p.frameLabel(j).section('_', 0, 0) == stem) { ++beside; break; } } return beside; }
 
+// Roboflow makes several changed copies of a photograph: one that trains gives the others away.
+static void copiesTogether(const QString &root)
+{
+    std::printf("-- changed copies of one photograph stay together\n");
+    const auto all = [](const Project &p) { QList<int> f; for (int i = 0; i < p.frameCount(); ++i) f << i; return f; };
+    const auto photoOf = [](const Project &p, int frame) { return p.frameLabel(frame).section(".rf.", 0, 0); };
+    const auto divided = [&](const Project &p, const SplitPlan &plan) {
+        QMap<QString, QSet<int>> parts;
+        for (int i = 0; i < p.frameCount(); ++i)
+            parts[photoOf(p, i)] << int(plan.parts.at(i));
+        return int(std::count_if(parts.cbegin(), parts.cend(), [](const QSet<int> &one) { return one.size() > 1; }));
+    };
+    QString e;
+    ExportOptions o;
+    o.valSplit = 0.2;
+    // By name, by number as a camera names them, and so few that a part gets more than was asked for.
+    for (const auto &[kind, photos] : {std::pair("car", 30), std::pair("IMG_", 30), std::pair("car", 3)}) {
+        const QString folder = root + QString("/%1%2").arg(kind).arg(photos);
+        QDir().mkpath(folder);
+        const bool numbered = QString(kind).endsWith('_');
+        for (int i = 0; i < photos * 3; ++i) {
+            const QString name = numbered ? QString::number(100 + i / 3) : QString("%1%2x").arg(QChar('a' + i / 3 % 26)).arg(QChar('a' + i / 78));
+            img(folder + QString("/%1%2_jpg.rf.%3.jpg").arg(kind, name).arg(quint32(i + 1) * 2654435761u, 8, 16, QChar('0')), 8, 8);
+        }
+        Project p;
+        CHECK(p.openFolder(folder, &e) && p.frameCount() == photos * 3);
+        const SplitPlan plan = planSplit(p, all(p), o);
+        const int val = int(plan.parts.count(DatasetPart::Val));
+        std::printf("   %d copies of %d photographs: %d val\n", int(p.frameCount()), photos, val);
+        CHECK(divided(p, plan) == 0 && val >= 3 && val <= photos * 3 / 2 && val % 3 == 0 && !plan.notes.join(' ').contains("changed copies"));
+
+        // Divided earlier, before this was known: every image keeps its part, and that is said.
+        DatasetSplit old;
+        old.val = 0.2;
+        for (int i = 0; i < p.frameCount(); ++i)
+            old.frames.insert(i, i % 5 == 0 ? DatasetPart::Val : DatasetPart::Train);
+        p.setDatasetSplit(old);
+        const SplitPlan again = planSplit(p, all(p), o);
+        CHECK(again.record == old && again.notes.join(' ').contains("changed copies"));
+        ExportOptions fresh = o;
+        fresh.newSplit = true;
+        CHECK(divided(p, planSplit(p, all(p), fresh)) == 0);
+    }
+}
+
+// The same samples on every computer. The numbers were worked out by hand from the rules.
+static void steadyChance()
+{
+    std::printf("-- chance that is the same everywhere\n");
+    std::mt19937 random(7);
+    QList<quint32> numbers;
+    for (int i = 0; i < 8; ++i)
+        numbers << SteadyChance::below(random, 100);
+    CHECK(numbers == QList<quint32>({7, 22, 77, 31, 43, 97, 72, 45}));
+    const auto shuffled = [](int count) {
+        QVector<int> list(count);
+        std::iota(list.begin(), list.end(), 0);
+        std::mt19937 own(7);
+        SteadyChance::shuffle(&list, own);
+        return list;
+    };
+    CHECK(shuffled(9) == QVector<int>({3, 0, 7, 2, 8, 4, 5, 1, 6}) && shuffled(10) == QVector<int>({2, 7, 6, 8, 1, 5, 3, 0, 4, 9}));
+    CHECK(shuffled(0).isEmpty() && shuffled(1) == QVector<int>({0}));
+#ifdef __GLIBCXX__
+    // Nothing changed where GCC's library was used all along.
+    for (int count : {2, 3, 50, 1001, 70000}) {
+        QVector<int> list(count);
+        std::iota(list.begin(), list.end(), 0);
+        std::mt19937 own(7);
+        std::shuffle(list.begin(), list.end(), own);
+        CHECK(shuffled(count) == list);
+    }
+#endif
+}
+
 static void splits(const QString &root)
 {
+    copiesTogether(root + "/copies"); steadyChance();
     std::printf("-- splits\n");
     const auto folder = [&](const QString &name, int clips, int frames) { const QString d = root + "/" + name; QDir().mkpath(d);
         for (int v = 0; v < clips; ++v) for (int i = 0; i < frames; ++i) img(d + QString("/clip%1_%2.png").arg(v, 2, 10, QChar('0')).arg(i * 10, 6, 10, QChar('0')), 8, 8); return d; };

@@ -18,7 +18,8 @@ struct ExportOptions;
 //    numbered images such as clip_000120.jpg that were taken from one, go to
 //    one part as a whole when there are enough videos for that. When there are
 //    not, a video is cut into long runs of neighbouring frames, and the plan
-//    says so.
+//    says so. The changed copies that Roboflow makes of one photograph
+//    (car_jpg.rf.<letters>.jpg) always stay together.
 //  - An image keeps its part. The first split is stored in the project, and
 //    later exports only place the images that are new since then. Asking for
 //    other fractions moves as few images as it takes; ExportOptions::newSplit
