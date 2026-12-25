@@ -419,6 +419,14 @@ static void testDrawingAndRects()
     dragAt(view, QPointF(900, 700), QPointF(1100, 900));
     CHECK(rect.size() == 1 && rect.value(0).value(0).toRectF() == QRectF(900, 700, 100, 100));
 
+    // So does a square, whose shorter side grows to the longer one.
+    rect.clear();
+    view->setDrawMode(AnnotationGraphicsView::DrawMode::Square);
+    dragAt(view, QPointF(950, 600), QPointF(960, 690));
+    CHECK(rect.size() == 1 && rect.value(0).value(0).toRectF() == QRectF(950, 600, 50, 50));
+    dragAt(view, QPointF(900, 760), QPointF(850, 780));
+    CHECK(rect.size() == 2 && rect.value(1).value(0).toRectF() == QRectF(860, 760, 40, 40));
+
     // Box selection replaces, Ctrl+click adds; a box drag stays inside.
     view->setDrawMode(AnnotationGraphicsView::DrawMode::None);
     view->setShapes({withId(AnnoShape::makeRect(QRectF(100, 100, 100, 100), cls), "a"),

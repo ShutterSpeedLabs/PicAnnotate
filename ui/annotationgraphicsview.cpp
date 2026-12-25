@@ -814,7 +814,13 @@ QRectF AnnotationGraphicsView::rubberBandRect(const QPointF &start, const QPoint
     QRectF rect(start, clampToImage(current));
     if (m_drawMode == DrawMode::Square
         || (m_drawMode == DrawMode::Ellipse && QGuiApplication::keyboardModifiers().testFlag(Qt::ShiftModifier))) {
-        const qreal side = qMax(qAbs(rect.width()), qAbs(rect.height()));
+        qreal side = qMax(qAbs(rect.width()), qAbs(rect.height()));
+        // The shorter side grows to the longer one, but not over the edge of the image.
+        const QRectF bounds = editBounds();
+        if (!bounds.isEmpty()) {
+            side = qMin(side, qMin(rect.width() < 0 ? start.x() - bounds.left() : bounds.right() - start.x(),
+                                   rect.height() < 0 ? start.y() - bounds.top() : bounds.bottom() - start.y()));
+        }
         rect.setWidth(rect.width() < 0 ? -side : side);
         rect.setHeight(rect.height() < 0 ? -side : side);
     }
