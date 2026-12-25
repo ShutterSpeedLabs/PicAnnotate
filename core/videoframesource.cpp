@@ -182,10 +182,13 @@ bool VideoFrameSource::seekTo(int index) const
         m_capture.set(cv::CAP_PROP_POS_FRAMES, start);
 
         // OpenCV's seek already decodes forward to about the right frame, so it
-        // normally lands within a frame or two; the bound covers a long GOP.
+        // normally lands within a frame or two. It goes no further than the number
+        // of frames at the nominal rate, though, and in a video that is slower than
+        // that the last part lies behind: once it is known which frame this is, the
+        // rest of the way is decoded, however long.
         const int maxSteps = backoff + 600;
         int at = start == 0 ? -1 : kPositionUnknown;   // the frame before the next one
-        for (int step = 0; step < maxSteps && at < index; ++step) {
+        for (int step = 0; at < index && (at != kPositionUnknown || step < maxSteps); ++step) {
             if (!m_capture.grab())
                 break;
             const double timestamp = m_capture.get(cv::CAP_PROP_POS_MSEC);
