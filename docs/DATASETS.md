@@ -89,6 +89,10 @@ it off for tags such as weather and time of day.
 - Pose datasets (*COCO*, *YOLO*) give each person a box as well, larger than the points. It is
   kept and written again. A person without marked points opens as a box or an outline.
 
+- Photos of phones often lie on their side in the file, with a mark to turn them. Exports write
+  such a photo upright, as you see it here, because not every program for training follows the
+  mark. All other images are copied as they are.
+
 **File > Import Dataset** adds labels to the images that are open, and lets you
 choose the type yourself.
 
@@ -114,12 +118,17 @@ images stay as they are:
   together from four. Only training images are copied, never those for validation or test. For
   infrared, leave *colour* at 0.
 
+Texts go along where they are still true: what is mirrored, turned, cut or put together keeps
+neither its captions and questions nor the phrases and read words of its objects. Chats about
+several images, clips and events are left out.
+
 A preview shows the result with its labels. Objects of which less than a third is left on an
 image are not labelled there; the number can be changed. Our own training changes images by
 itself while it runs, so copies are for other programs.
 
 **The split** between training and validation keeps the share of each class, as far as the images
-of one video, which always stay together, allow it.
+of one video, which always stay together, allow it. So do the changed copies of one photograph
+that Roboflow makes (`car_jpg.rf.….jpg`).
 
 ## Merging
 

@@ -263,6 +263,10 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
             const QString destPath = outputRoot.absoluteFilePath(subdir + QLatin1Char('/') + fileName);
             QString copyError;
             if (!FrameExporter::writeFrameImage(project, frameIndex, destPath, &copyError)) {
+                if (copyError == FrameExporter::ownImagesText()) {
+                    report.fail(copyError);
+                    return report;
+                }
                 report.warn(copyError);
                 ++report.skipped;
                 continue;

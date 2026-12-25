@@ -9,6 +9,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -75,9 +76,39 @@ struct Object
     bool crowd = false;
 };
 
-// `misfits` counts shapes that are objects but cannot be written for this task, such as a
+bool hasPoints(const AnnoShape &shape)
+{
+    const QVector<int> seen = shape.visibilityFlags();
+    return !shape.points().isEmpty() && (seen.isEmpty() || std::any_of(seen.cbegin(), seen.cend(), [](int flag) { return flag != int(PointVisibility::NotLabeled); }));
+}
+
+// The classes that a model for keypoints learns: those of which anyone has skeletons.
+QSet<int> classesWithPoints(const Project &project, Task task)
+{
+    QSet<int> out;
+    if (task != Task::Keypoints)
+        return out;
+    const auto look = [&out](const AnnoShape &shape) {
+        if (shape.type() == ShapeType::Skeleton && hasPoints(shape))
+            out.insert(shape.labelId());
+    };
+    for (const FrameAnnotations &frame : project.storedFrames()) {
+        for (const AnnoShape &shape : frame.shapes())
+            look(shape);
+    }
+    for (int id : project.tracks().trackIds()) {
+        const AnnoTrack *track = project.tracks().track(id);
+        for (int frame : track ? track->keyframeFrames() : QList<int>()) {
+            if (const std::optional<AnnoShape> shape = track->shapeAt(frame))
+                look(*shape);
+        }
+    }
+    return out;
+}
+
+// `withPoints` are the classes that have skeletons, for keypoints. `misfits` counts shapes that are objects but cannot be written for this task, such as a
 // box where outlines are learnt: the image would teach that nothing is there.
-QVector<Object> objectsOn(const Project &project, int frame, Task task, int *misfits)
+QVector<Object> objectsOn(const Project &project, int frame, Task task, const QSet<int> &withPoints, int *misfits)
 {
     QVector<Object> out;
     QHash<QString, int> parts;
@@ -110,11 +141,17 @@ QVector<Object> objectsOn(const Project &project, int frame, Task task, int *mis
             break;
         case Task::Keypoints:
             if (type != ShapeType::Skeleton) {
-                // A class that has no skeletons at all is no concern of this model.
+                // A class that has no skeletons at all is no concern of this model. In one that
+                // has them, somebody is there whose points nobody has marked.
+                *misfits += withPoints.contains(one.labelId) ? 1 : 0;
                 continue;
             }
             one.points = shape.points();
             one.visibility = shape.visibilityFlags();
+            if (!hasPoints(shape)) {
+                ++*misfits;
+                continue;
+            }
             // A little room: the points lie inside of the object.
             one.box.adjust(-0.05 * one.box.width() - 2, -0.05 * one.box.height() - 2, 0.05 * one.box.width() + 2, 0.05 * one.box.height() + 2);
             break;
@@ -152,9 +189,10 @@ bool isUsable(const Project &project, int frame, bool onlyChecked)
 bool putImage(const Project &project, int frame, const QString &path, bool link, QString *error)
 {
     const QString source = project.framePath(frame);
-    if (link && !source.isEmpty()) {
+    if (link && !source.isEmpty() && !FrameExporter::asksForTurn(source)) {
         std::error_code failed;
-        QFile::remove(path);
+        if (!FrameExporter::makeRoom(project, path, error))
+            return false;
         std::filesystem::create_hard_link(std::filesystem::path(source.toStdWString()), std::filesystem::path(path.toStdWString()), failed);
         if (!failed)
             return true;
@@ -188,6 +226,7 @@ QString nameOf(Task task)
 Supply supplyFor(const Project &project, Task task)
 {
     Supply supply;
+    const QSet<int> withPoints = classesWithPoints(project, task);
     for (int frame = 0; frame < project.frameCount(); ++frame) {
         if (!isUsable(project, frame, false))
             continue;
@@ -198,7 +237,7 @@ Supply supplyFor(const Project &project, Task task)
             continue;
         }
         int misfits = 0;
-        const int objects = int(objectsOn(project, frame, task, &misfits).size());
+        const int objects = int(objectsOn(project, frame, task, withPoints, &misfits).size());
         if (misfits == 0 && objects > 0) {
             ++supply.images;
             supply.objects += objects;
@@ -249,6 +288,7 @@ Result write(const Project &project, const QString &folder, const Options &optio
     QHash<int, QVector<Object>> objects;
     QHash<int, int> perClass;
     int mixed = 0;
+    const QSet<int> withPoints = classesWithPoints(project, options.task);
     const ImageClassSet &imageClasses = project.imageClasses();
     for (int frame = 0; frame < project.frameCount(); ++frame) {
         if (!isUsable(project, frame, options.onlyChecked))
@@ -265,7 +305,7 @@ Result write(const Project &project, const QString &folder, const Options &optio
             continue;
         }
         int misfits = 0;
-        const QVector<Object> here = objectsOn(project, frame, options.task, &misfits);
+        const QVector<Object> here = objectsOn(project, frame, options.task, withPoints, &misfits);
         if (misfits > 0) {
             ++mixed;
             continue;
@@ -277,7 +317,9 @@ Result write(const Project &project, const QString &folder, const Options &optio
         objects.insert(frame, here);
         frames.append(frame);
     }
-    if (mixed > 0)
+    if (mixed > 0 && options.task == Task::Keypoints)
+        result.notes << tr("%n image(s) are left out, as some of their objects have no points yet, only a box or an outline.", mixed);
+    else if (mixed > 0)
         result.notes << tr("%n image(s) are left out, as some of their objects have a box and no outline. AI > Boxes to Outlines draws them.", mixed);
     QVector<LabelClass> classes;
     for (const LabelClass &label : ofImages ? imageClasses.schema.classes() : project.labelSchema().classes()) {
@@ -322,6 +364,14 @@ Result write(const Project &project, const QString &folder, const Options &optio
     const QDir root(folder);
     if (!root.mkpath(QStringLiteral(".")))
         return fail(tr("Could not make the folder %1.").arg(QDir::toNativeSeparators(folder)));
+    FrameExporter::OwnImages own(project);
+    for (const char *part : kParts) {
+        // This may be a dataset that somebody opened to add to it.
+        for (QDirIterator it(root.filePath(QLatin1String(part)), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories | QDirIterator::FollowSymlinks); it.hasNext();) {
+            if (own.contains(it.next()))
+                return fail(FrameExporter::ownImagesText());
+        }
+    }
     for (const char *part : kParts) {
         QDir old(root.filePath(QLatin1String(part)));
         // Only a folder that this has made is cleared.

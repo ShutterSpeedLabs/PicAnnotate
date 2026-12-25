@@ -335,7 +335,8 @@ void ScoresPage::fromFile(bool folder)
         return;
     ModelRun run;
     QString error;
-    run.found = DetectionScores::read(m_project, path, &run.frames, &error);
+    QStringList notes;
+    run.found = DetectionScores::read(m_project, path, &run.frames, &error, &notes);
     if (!error.isEmpty()) {
         setNote(error, true);
         return;
@@ -344,6 +345,8 @@ void ScoresPage::fromFile(bool folder)
     run.name = QFileInfo(path).completeBaseName();
     run.outlines = std::any_of(run.found.cbegin(), run.found.cend(), [](const DetectionScores::Found &one) { return one.outline.size() >= 3; });
     add(run);
+    if (!notes.isEmpty() && m_note->text().isEmpty())
+        setNote(notes.join(QLatin1Char(' ')));
 }
 
 void ScoresPage::compute()

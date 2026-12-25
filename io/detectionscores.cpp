@@ -1,5 +1,9 @@
 #include "detectionscores.h"
 
+#include "cocorle.h"
+#include "framenames.h"
+#include "maskpolygons.h"
+
 #include "../core/project.h"
 
 #include <QCoreApplication>
@@ -14,6 +18,7 @@
 #include <QMap>
 #include <QPainter>
 #include <QPolygonF>
+#include <QRegularExpression>
 #include <QSet>
 
 #include <algorithm>
@@ -38,10 +43,25 @@ double areaOf(const QRectF &box)
     return std::max(0.0, box.width()) * std::max(0.0, box.height());
 }
 
+double areaOf(const QVector<QPointF> &ring)
+{
+    double twice = 0.0;
+    for (qsizetype i = 0; i < ring.size(); ++i) {
+        const QPointF &a = ring.at(i), &b = ring.at((i + 1) % ring.size());
+        twice += a.x() * b.y() - a.y() * b.x();
+    }
+    return std::abs(twice) / 2.0;
+}
+
+QVector<QPointF> ringOf(const QRectF &box)
+{
+    return {box.topLeft(), box.topRight(), box.bottomRight(), box.bottomLeft()};
+}
+
 struct Label
 {
     QRectF box;
-    QVector<QPointF> outline;
+    QVector<QVector<QPointF>> parts;    // of its outline; empty for a box
     double area = 0.0;
     bool crowd = false;
     QString ref;
@@ -49,7 +69,7 @@ struct Label
 };
 
 // The pixels of an outline within `area`, whose bits are packed for counting.
-QImage pixelsOf(const QVector<QPointF> &outline, const QRectF &box, const QRect &area)
+QImage pixelsOf(const QVector<QVector<QPointF>> &parts, const QRectF &box, const QRect &area)
 {
     QImage mask(area.size(), QImage::Format_Grayscale8);
     mask.fill(0);
@@ -57,9 +77,9 @@ QImage pixelsOf(const QVector<QPointF> &outline, const QRectF &box, const QRect 
     p.translate(-area.topLeft());
     p.setPen(Qt::NoPen);
     p.setBrush(Qt::white);
-    if (outline.size() >= 3)
-        p.drawPolygon(QPolygonF(outline), Qt::OddEvenFill);
-    else
+    for (const QVector<QPointF> &part : parts)
+        p.drawPolygon(QPolygonF(part), Qt::OddEvenFill);
+    if (parts.isEmpty())
         p.drawRect(box);
     return mask;
 }
@@ -71,7 +91,7 @@ double overlapOf(const Found &found, const Label &label, bool byOutline)
     const QRectF both = found.box.intersected(label.box);
     if (both.width() <= 0.0 || both.height() <= 0.0)
         return 0.0;
-    if (!byOutline || (found.outline.size() < 3 && label.outline.size() < 3)) {
+    if (!byOutline || (found.outline.size() < 3 && label.parts.isEmpty())) {
         const double shared = areaOf(both);
         const double all = label.crowd ? areaOf(found.box) : areaOf(found.box) + areaOf(label.box) - shared;
         return all > 0.0 ? shared / all : 0.0;
@@ -79,8 +99,8 @@ double overlapOf(const Found &found, const Label &label, bool byOutline)
     const QRect area = found.box.united(label.box).toAlignedRect();
     if (area.width() > 8000 || area.height() > 8000)
         return 0.0;
-    const QImage a = pixelsOf(found.outline, found.box, area);
-    const QImage b = pixelsOf(label.outline, label.box, area);
+    const QImage a = pixelsOf(found.outline.size() >= 3 ? QVector<QVector<QPointF>>{found.outline} : QVector<QVector<QPointF>>(), found.box, area);
+    const QImage b = pixelsOf(label.parts, label.box, area);
     qint64 shared = 0, inFound = 0, inLabel = 0;
     for (int y = 0; y < area.height(); ++y) {
         const uchar *p = a.constScanLine(y);
@@ -274,27 +294,26 @@ Result compute(const Project &project, const QVector<Found> &found, const QList<
             label.labelId = shape.labelId();
             label.ref = shape.ref();
             label.crowd = shape.attributes().value(QLatin1String(ShapeAttribute::kCrowd)).toInt() == 1;
-            if (options.byOutline && shape.type() == ShapeType::Polygon)
-                label.outline = shape.points();
+            if (options.byOutline && shape.type() == ShapeType::Polygon && shape.points().size() >= 3)
+                label.parts = {shape.points()};
+            label.area = label.parts.isEmpty() ? areaOf(label.box) : areaOf(label.parts.first());
             // The parts of one object are one label.
             const QString group = shape.attributes().value(QLatin1String(ShapeAttribute::kObjectGroup)).toString();
             const QString key = QStringLiteral("%1 %2").arg(shape.labelId()).arg(group);
             if (!group.isEmpty() && objectOf.contains(key)) {
                 Label &whole = here[objectOf.value(key)];
-                whole.box = whole.box.united(label.box);
-                whole.outline += label.outline;
-                whole.area = areaOf(whole.box);
-                continue;
-            }
-            label.area = areaOf(label.box);
-            if (label.outline.size() >= 3) {
-                double twice = 0.0;
-                for (qsizetype i = 0; i < label.outline.size(); ++i) {
-                    const QPointF &a = label.outline.at(i);
-                    const QPointF &b = label.outline.at((i + 1) % label.outline.size());
-                    twice += a.x() * b.y() - a.y() * b.x();
+                if (options.byOutline) {
+                    // Between a car's two halves is the pole, not the car. A half with only a
+                    // box is that box.
+                    if (whole.parts.isEmpty())
+                        whole.parts = {ringOf(whole.box)};
+                    whole.parts += label.parts.isEmpty() ? QVector<QVector<QPointF>>{ringOf(label.box)} : label.parts;
+                    whole.area += label.area;
                 }
-                label.area = std::abs(twice) / 2.0;
+                whole.box = whole.box.united(label.box);
+                if (!options.byOutline)
+                    whole.area = areaOf(whole.box);
+                continue;
             }
             if (!group.isEmpty())
                 objectOf.insert(key, int(here.size()));
@@ -522,20 +541,155 @@ Result compute(const Project &project, const QVector<Found> &found, const QList<
     return result;
 }
 
-QVector<Found> read(const Project &project, const QString &path, QList<int> *frames, QString *error)
+QVector<QPointF> joined(const QVector<QVector<QPointF>> &rings)
+{
+    if (rings.size() < 2)
+        return rings.value(0);
+    QVector<QPointF> line;
+    const QPointF home = rings.first().value(0);
+    for (const QVector<QPointF> &ring : rings) {
+        if (ring.isEmpty())
+            continue;
+        line += ring;
+        line << ring.first() << home;
+    }
+    return line;
+}
+
+namespace {
+
+// Adds the complete images on which nothing was found, of the parts of the dataset that the
+// results are about: with results for validation only, the training images are no misses.
+void addEmptyOnes(const Project &project, QSet<int> *seen, const std::function<void(const QString &)> &say)
+{
+    const QHash<int, int> parts = [&project] {
+        QHash<int, int> out;
+        const DatasetSplit &split = project.datasetSplit();
+        for (auto it = split.frames.constBegin(); it != split.frames.constEnd(); ++it)
+            out.insert(it.key(), int(it.value()));
+        return out;
+    }();
+    QSet<int> about;
+    for (int frame : std::as_const(*seen))
+        about.insert(parts.value(frame, -1));
+    int added = 0;
+    for (int frame = 0; frame < project.frameCount(); ++frame) {
+        if (!seen->contains(frame) && about.contains(parts.value(frame, -1)) && project.annotationsAt(frame).boxesComplete()) {
+            seen->insert(frame);
+            ++added;
+        }
+    }
+    if (added > 0)
+        say(tr("%1 complete image(s) without any result count as images where nothing was found.").arg(added));
+}
+
+// The number at the end of the name of an image, as COCO names them: 139 of 000000000139.jpg.
+qint64 numberIn(const QString &label)
+{
+    static const QRegularExpression atEnd(QStringLiteral("(\\d{1,18})$"));
+    const QRegularExpressionMatch match = atEnd.match(QFileInfo(label).completeBaseName());
+    return match.hasMatch() ? match.captured(1).toLongLong() : -1;
+}
+
+// Which images the numbers of a plain list mean. The exports here count the images from 1;
+// the ids of a public dataset are mostly the numbers in the names of its files.
+QHash<qint64, int> framesByNumber(const Project &project, const QJsonArray &list, const QStringList &labels, const std::function<void(const QString &)> &say)
+{
+    QSet<qint64> ids;
+    for (const QJsonValue &value : list) {
+        if (value["image_id"].isDouble())
+            ids.insert(value["image_id"].toInteger());
+    }
+    QHash<qint64, int> counted, named;
+    if (ids.isEmpty())
+        return counted;
+    for (qint64 id : std::as_const(ids)) {
+        if (id >= 1 && id <= project.frameCount())
+            counted.insert(id, int(id) - 1);
+    }
+    if (!project.isVideoSource()) {
+        QSet<qint64> several;
+        for (int frame = 0; frame < labels.size(); ++frame) {
+            const qint64 number = numberIn(labels.at(frame));
+            if (!ids.contains(number))
+                continue;
+            if (named.contains(number))
+                several.insert(number);
+            named.insert(number, frame);
+        }
+        for (qint64 number : std::as_const(several))
+            named.remove(number);
+    }
+    const bool byName = named.size() > counted.size();
+    const QHash<qint64, int> &chosen = byName ? named : counted;
+    if (!chosen.isEmpty() && !named.isEmpty() && named != counted) {
+        const qint64 one = *std::min_element(chosen.keyBegin(), chosen.keyEnd());
+        const QString name = QFileInfo(labels.at(chosen.value(one))).fileName();
+        say(byName ? tr("The numbers of images are taken from their names: %1 is %2.").arg(one).arg(name)
+                   : tr("The images are counted as in an export of this project: %1 is %2.").arg(one).arg(name));
+    }
+    return chosen;
+}
+
+// The outline of a mask in runs, {"size": [height, width], "counts": ...}. Only the part of the
+// image that it covers is made into pixels: a file may hold a hundred thousand of them.
+QVector<QPointF> outlineOf(const QJsonObject &mask)
+{
+    const QJsonArray size = mask["size"].toArray();
+    const qint64 height = size.at(0).toInt(), width = size.at(1).toInt();
+    bool ok = false;
+    const QVector<quint32> runs = CocoRle::decodeCounts(mask["counts"], &ok);
+    if (!ok || height <= 0 || width <= 0 || height * width > 400000000)
+        return {};
+    // Down each column, one column after the other.
+    qint64 left = width, right = -1, top = height, bottom = -1, at = 0;
+    for (qsizetype i = 0; i < runs.size(); ++i) {
+        const qint64 from = at;
+        at += runs.at(i);
+        if (at > height * width)
+            return {};
+        if (i % 2 == 0 || at == from)
+            continue;
+        const qint64 first = from / height, last = (at - 1) / height;
+        left = std::min(left, first);
+        right = std::max(right, last);
+        top = std::min(top, first == last ? from % height : 0);
+        bottom = std::max(bottom, first == last ? (at - 1) % height : height - 1);
+    }
+    if (right < left || bottom < top)
+        return {};
+    const int w = int(right - left + 1), h = int(bottom - top + 1);
+    QByteArray pixels(qsizetype(w) * h, 0);
+    at = 0;
+    for (qsizetype i = 0; i < runs.size(); ++i) {
+        const qint64 from = at;
+        at += runs.at(i);
+        for (qint64 k = from; i % 2 == 1 && k < at; ++k)
+            pixels[qsizetype((k % height - top) * w + k / height - left)] = 1;
+    }
+    QVector<QVector<QPointF>> rings = MaskPolygons::ringsWithHoles(pixels, w, h, 0.0);
+    for (QVector<QPointF> &ring : rings) {
+        for (QPointF &point : ring)
+            point += QPointF(left, top);
+    }
+    return joined(rings);
+}
+
+} // namespace
+
+QVector<Found> read(const Project &project, const QString &path, QList<int> *frames, QString *error, QStringList *notes)
 {
     QVector<Found> out;
     QSet<int> seen;
-    QHash<QString, int> byName;
-    for (int frame = 0; frame < project.frameCount(); ++frame) {
-        const QFileInfo file(project.frameLabel(frame));
-        byName.insert(file.fileName().toLower(), frame);
-        byName.insert(file.completeBaseName().toLower(), frame);
-    }
-    const auto frameOf = [&](const QString &name) {
-        const QFileInfo file(name);
-        const int frame = byName.value(file.fileName().toLower(), -1);
-        return frame >= 0 ? frame : byName.value(file.completeBaseName().toLower(), -1);
+    QStringList labels;
+    for (int frame = 0; frame < project.frameCount(); ++frame)
+        labels << project.frameLabel(frame);
+    const FrameNames names(labels);
+    int strangers = 0;                 // names of no image here, or of several
+    const auto frameOf = [&names](const QString &name) { return names.find(name, true); };
+    const auto say = [notes](const QString &what) {
+        if (notes)
+            *notes << what;
     };
     // As this project's own exports number them.
     QHash<int, int> byIndex;
@@ -554,8 +708,10 @@ QVector<Found> read(const Project &project, const QString &path, QList<int> *fra
         int scored = 0;
         for (const QString &name : files) {
             const int frame = frameOf(name);
-            if (frame < 0)
+            if (frame < 0) {
+                ++strangers;
                 continue;
+            }
             QFile file(dir.filePath(name));
             if (!file.open(QIODevice::ReadOnly))
                 continue;
@@ -591,10 +747,9 @@ QVector<Found> read(const Project &project, const QString &path, QList<int> *fra
         if (scored == 0 && !out.isEmpty())
             return fail(tr("These files have no scores. Let the program write them too, in Ultralytics with save_conf=True."));
         // An image where nothing was found often has no file.
-        for (int frame = 0; frame < project.frameCount(); ++frame) {
-            if (project.annotationsAt(frame).boxesComplete())
-                seen.insert(frame);
-        }
+        addEmptyOnes(project, &seen, say);
+        if (strangers > 0)
+            say(tr("%1 file(s) are left out, as they belong to no image of this project, or their name to several.").arg(strangers));
     } else {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly))
@@ -606,32 +761,32 @@ QVector<Found> read(const Project &project, const QString &path, QList<int> *fra
         const QJsonObject root = document.object();
         const QJsonArray list = document.isArray() ? document.array()
                                 : root.contains("predictions") ? root["predictions"].toArray() : root["annotations"].toArray();
-        QHash<int, int> imageFrames;
+        QHash<qint64, int> imageFrames;
         for (const QJsonValue &image : root["images"].toArray()) {
             const int frame = image.isString() ? frameOf(image.toString()) : frameOf(image["file_name"].toString());
             if (frame < 0)
                 continue;
             if (image.isObject())
-                imageFrames.insert(image["id"].toInt(), frame);
+                imageFrames.insert(image["id"].toInteger(), frame);
             seen.insert(frame);
         }
+        const bool saysWhich = !seen.isEmpty();
+        const QHash<qint64, int> numbered = imageFrames.isEmpty() ? framesByNumber(project, list, labels, say) : imageFrames;
+        int badMasks = 0;
         QHash<int, int> categories;
         for (const QJsonValue &category : root["categories"].toArray()) {
             if (const LabelClass *label = project.labelSchema().findClassByAnyName(category["name"].toString()))
                 categories.insert(category["id"].toInt(), label->id);
         }
-        int strangers = 0;
         for (const QJsonValue &value : list) {
             Found one;
             if (value["image"].isString() || value["file_name"].isString())
                 one.frame = frameOf(value["image"].isString() ? value["image"].toString() : value["file_name"].toString());
             else if (value["image_id"].isString())
                 one.frame = frameOf(value["image_id"].toString());
-            else if (!imageFrames.isEmpty())
-                one.frame = imageFrames.value(value["image_id"].toInt(-1), -1);
             else
-                one.frame = value["image_id"].toInt(0) - 1;
-            if (one.frame < 0 || one.frame >= project.frameCount()) {
+                one.frame = numbered.value(value["image_id"].toInteger(-1), -1);
+            if (one.frame < 0) {
                 ++strangers;
                 continue;
             }
@@ -645,9 +800,21 @@ QVector<Found> read(const Project &project, const QString &path, QList<int> *fra
             }
             const QJsonArray box = value["bbox"].toArray();
             one.box = QRectF(box.at(0).toDouble(), box.at(1).toDouble(), box.at(2).toDouble(), box.at(3).toDouble());
-            const QJsonArray ring = value["segmentation"].toArray().at(0).toArray();
-            for (qsizetype i = 0; i + 1 < ring.size(); i += 2)
-                one.outline.append(QPointF(ring.at(i).toDouble(), ring.at(i + 1).toDouble()));
+            if (value["segmentation"].isObject()) {
+                one.outline = outlineOf(value["segmentation"].toObject());
+                badMasks += one.outline.isEmpty() ? 1 : 0;
+            } else {
+                QVector<QVector<QPointF>> rings;
+                for (const QJsonValue &part : value["segmentation"].toArray()) {
+                    const QJsonArray numbers = part.toArray();
+                    QVector<QPointF> ring;
+                    for (qsizetype i = 0; i + 1 < numbers.size(); i += 2)
+                        ring.append(QPointF(numbers.at(i).toDouble(), numbers.at(i + 1).toDouble()));
+                    if (ring.size() >= 3)
+                        rings.append(ring);
+                }
+                one.outline = joined(rings);
+            }
             if (box.size() < 4 && one.outline.size() >= 3)
                 one.box = QPolygonF(one.outline).boundingRect();
             one.score = value["score"].toDouble(1.0);
@@ -659,6 +826,13 @@ QVector<Found> read(const Project &project, const QString &path, QList<int> *fra
         if (seen.isEmpty())
             return fail(strangers > 0 ? tr("None of it is about an image of this project.")
                                       : tr("There are no results in this file. It should be a list with image_id, category_id, bbox and score."));
+        // A plain list says nothing of the images on which nothing was found.
+        if (!saysWhich)
+            addEmptyOnes(project, &seen, say);
+        if (strangers > 0)
+            say(tr("%1 result(s) are left out, as they belong to no image of this project, or their name to several.").arg(strangers));
+        if (badMasks > 0)
+            say(tr("%1 mask(s) could not be read; their boxes are used.").arg(badMasks));
     }
     if (frames) {
         *frames = seen.values();

@@ -65,6 +65,11 @@ static void testSamples(const QString &tmp)
     there = false;
     loader.load(tmp + "/nothing.mp3");
     CHECK(QTest::qWaitFor([&there] { return there; }, 10000) && !error.isEmpty());
+    // A damaged one: the answer comes after load() has returned, and it does come.
+    { QFile bad(tmp + "/damaged.mp3"); CHECK(bad.open(QIODevice::WriteOnly) && bad.write(QByteArray(5000, 'x')) == 5000); }
+    there = false;
+    loader.load(tmp + "/damaged.mp3");
+    CHECK(!there && QTest::qWaitFor([&there] { return there; }, 10000) && !error.isEmpty());
     // An MP3 that ffmpeg made, where there is one.
     QProcess ffmpeg;
     ffmpeg.start("ffmpeg", {"-y", "-loglevel", "error", "-i", file.fileName(), tmp + "/tone.mp3"});
@@ -141,6 +146,26 @@ static void testSoundFiles(const QString &tmp)
     CHECK(cut == 3 && QDir(tmp + "/soundout/speech/validation").entryList({"*.wav"}).size() == 1);
     { QFile f(tmp + "/soundout/speech/train/" + QDir(tmp + "/soundout/speech/train").entryList({"*.wav"}).first()); CHECK(f.open(QIODevice::ReadOnly) && std::abs(SoundSamples::fromWav(f.readAll(), &error).seconds() - 1.0) < 0.001); }
     CHECK(text(tmp + "/soundout/speech/train/metadata.csv").contains("\"Hello, \"\"you\"\""));
+    // One damaged recording is said, and does not hold up the others for ever.
+    {
+        const QString some = tmp + "/some damaged";
+        QDir().mkpath(some);
+        QFile bad(some + "/bad.mp3");
+        CHECK(bad.open(QIODevice::WriteOnly) && bad.write(QByteArray(5000, 'x')) == 5000 && QFile::copy(folder + "/a.wav", some + "/good.wav"));
+        bad.close();
+        SoundProject both;
+        CHECK(both.openFolder(some, &error) && both.count() == 2);
+        for (int i = 0; i < both.count(); ++i) {
+            SoundFile file = both.file(i);
+            file.marks = {mark(0.5, 1.5, 0, -1, "Ann", "Hello.")};
+            both.setFile(i, file);
+        }
+        SoundExport::Options options;
+        options.folder = tmp + "/soundout/damaged";
+        options.validation = 0.0;
+        const IoReport report = save(both, Format::SpeechLists, options);
+        CHECK(report.ok && report.shapes == 1 && report.warnings.join(' ').contains("bad.mp3"));
+    }
     // And back in.
     SoundProject empty;
     CHECK(empty.openFolder(folder, &error) && read(&empty, tmp + "/soundout/cvat/annotations.tsv", &error) == 9);

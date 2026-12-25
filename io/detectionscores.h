@@ -25,7 +25,7 @@ struct Found
     int frame = -1;
     int labelId = -1;             // -1 for a class that the project does not have
     QRectF box;
-    QVector<QPointF> outline;     // empty for a box
+    QVector<QPointF> outline;     // empty for a box; several parts in one line, see joined()
     double score = 0.0;
 };
 
@@ -105,8 +105,14 @@ Result compute(const Project &project, const QVector<Found> &found, const QList<
 
 // What a training program or an earlier run wrote: COCO results (a list with image_id,
 // category_id, bbox and score, or with "image" and "class" by name), or a folder of YOLO
-// .txt files with a sixth column for the score. The images it is about go into `frames`.
-QVector<Found> read(const Project &project, const QString &path, QList<int> *frames, QString *error);
+// .txt files with a sixth column for the score. The images it is about go into `frames`:
+// those named in it, and complete ones of the same parts (training, validation, test), on
+// which nothing was found. `notes` says what could not be matched and how it was understood.
+QVector<Found> read(const Project &project, const QString &path, QList<int> *frames, QString *error, QStringList *notes = nullptr);
+
+// Separate outlines as one line that goes over to each and back the same way, so that it
+// fills just these.
+QVector<QPointF> joined(const QVector<QVector<QPointF>> &rings);
 
 QByteArray toCsv(const Result &result);
 

@@ -7,6 +7,7 @@
 #include "ai/predictionstore.h"
 #include "ai/rfdetrdetector.h"
 #include "io/detectordataset.h"
+#include "../turnedphoto.h"
 
 #include <QStandardPaths>
 
@@ -71,6 +72,50 @@ static void testDetectorDataset(const QString &root)
     QDir().mkpath(root + "/strange/train");
     CHECK(!write(p, root + "/strange", options).ok && QDir(root + "/strange/train").exists());
 
+    // A photo that asks to be turned is written upright, also where the others are linked.
+    {
+        const QString photos = root + "/det photos";
+        QDir().mkpath(photos);
+        for (int i = 0; i < 4; ++i)
+            CHECK(writeTurnedPhoto(photos + QString("/p%1.jpg").arg(i)));
+        Project phone;
+        CHECK(phone.openFolder(photos, &error));
+        const int one = phone.labelSchema().addClass("car", Qt::red);
+        for (int f = 0; f < phone.frameCount(); ++f) {
+            FrameAnnotations a;
+            a.addShape(box(5, 5, 20, 30, one));
+            phone.setAnnotations(f, a);
+        }
+        Options linked = options;
+        linked.link = true;
+        CHECK(write(phone, root + "/det upright", linked).ok);
+        int upright = 0;
+        for (const char *part : {"train", "valid", "test"}) {
+            for (const QFileInfo &file : QDir(root + "/det upright/" + part).entryInfoList({"*.jpg"}, QDir::Files))
+                upright += isUprightPhoto(file.absoluteFilePath()) ? 1 : 0;
+        }
+        CHECK(upright == 4 && !isUprightPhoto(photos + "/p0.jpg"));
+    }
+
+    // A dataset that was opened to add to it: its images are those of the project, and stay.
+    {
+        Project again;
+        CHECK(again.openFolder(root + "/det boxes/train", &error));
+        const int one = again.labelSchema().addClass("car", Qt::red);
+        const QStringList names = QDir(root + "/det boxes/train").entryList(QDir::Files);
+        for (int f = 0; f < again.frameCount(); ++f) {
+            FrameAnnotations a;
+            a.addShape(box(100, 100, 200, 100, one));
+            again.setAnnotations(f, a);
+        }
+        for (const bool link : {false, true}) {
+            Options same = options;
+            same.link = link;
+            const Result refused = write(again, root + "/det boxes", same);
+            CHECK(!refused.ok && !refused.error.isEmpty() && QDir(root + "/det boxes/train").entryList(QDir::Files) == names);
+        }
+    }
+
     // Turned boxes as outlines with four corners.
     edit(0, [&](FrameAnnotations &a) {
         AnnoShape turned = box(300, 300, 100, 40, car);
@@ -121,6 +166,15 @@ static void testDetectorDataset(const QString &root)
     CHECK(one.size() == 9 && one[2].toInt() == 2 && one[5].toInt() == 1 && one[6].toDouble() == 0 && points["annotations"].toArray()[0].toObject()["num_keypoints"].toInt() == 2);
     const QJsonObject learnt = jsonOf(root + "/det points/task.json");
     CHECK(learnt["flip_pairs"].toArray() == QJsonArray({0, 1}) && learnt["keypoints"].toArray()[0].toObject()["edges"].toArray()[0].toArray() == QJsonArray({0, 2}));
+
+    // Somebody with a box alone, and somebody of whom no point is marked: such an image would
+    // teach that nobody is there.
+    const int usable = r.images[0] + r.images[1] + r.images[2], supplied = supplyFor(p, Task::Keypoints).images;
+    edit(1, [&](FrameAnnotations &a) { a.addShape(box(20, 20, 60, 120, person)); });
+    edit(2, [&](FrameAnnotations &a) { a.addShape(AnnoShape::makeSkeleton({{0, 0}, {0, 0}, {0, 0}}, person, {0, 0, 0})); });
+    r = write(p, root + "/det points less", options);
+    CHECK(r.ok && r.images[0] + r.images[1] + r.images[2] == usable - 2 && r.notes.filter("no points").size() == 1);
+    CHECK(supplyFor(p, Task::Keypoints).images == supplied - 2);
 
     QFile again(p.framePath(0));
     CHECK(again.open(QIODevice::ReadOnly) && again.readAll() == before);   // the user's image is as it was

@@ -522,6 +522,15 @@ QString RemoteDisk::real(const QString &path)
     return answer.ok ? pathFor(computerOf(path), answer.data[QStringLiteral("path")].toString()) : QString();
 }
 
+QByteArray RemoteDisk::beginning(const QString &path, qint64 most)
+{
+    QJsonObject head = about("fs.read", path);
+    head.insert(QStringLiteral("offset"), 0);
+    head.insert(QStringLiteral("size"), most);
+    const RemoteAnswer answer = request(computerOf(path), head);
+    return answer.ok ? answer.parts.value(0) : QByteArray();
+}
+
 void RemoteDisk::forget(const QString &path)
 {
     const QString plain = tidy(path);

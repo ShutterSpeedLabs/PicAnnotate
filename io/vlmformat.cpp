@@ -220,16 +220,11 @@ QStringList VlmFormat::filesReplacedByExport(const Project &project,
         files.append(root.filePath(QLatin1String(kExportInfo)));
     if (options.copyImages || options.vlm.parts > 1) {
         // Images an earlier export copied in, never the project's own frames.
-        QSet<QString> sourceFiles;
-        for (int i = 0; i < project.frameCount(); ++i) {
-            const QString path = project.framePath(i);
-            if (!path.isEmpty())
-                sourceFiles.insert(QFileInfo(path).canonicalFilePath());
-        }
+        FrameExporter::OwnImages own(project);
         QDirIterator it(root.filePath(QStringLiteral("images")), QDir::Files);
         while (it.hasNext()) {
             const QString path = it.next();
-            if (!sourceFiles.contains(QFileInfo(path).canonicalFilePath()))
+            if (!own.contains(path))
                 files.append(path);
         }
     }
@@ -324,8 +319,13 @@ IoReport VlmFormat::exportDataset(const Project &project, const ExportOptions &o
             const QString fileName = names.claim(
                 QStringLiteral("images"), QStringLiteral("%1_part%2.%3").arg(whole.completeBaseName())
                                               .arg(part->number).arg(lossless ? QStringLiteral("png") : QStringLiteral("jpg")));
-            if (openImage.isNull() || !openImage.copy(part->area).save(root.filePath("images/" + fileName), nullptr,
-                                                                       lossless ? -1 : 95)) {
+            const QString path = root.filePath("images/" + fileName);
+            QString error;
+            if (!FrameExporter::makeRoom(project, path, &error)) {
+                report.fail(error);
+                return report;
+            }
+            if (openImage.isNull() || !openImage.copy(part->area).save(path, nullptr, lossless ? -1 : 95)) {
                 report.warn(QStringLiteral("A part of frame %1 could not be written.").arg(part->frame + 1));
                 continue;
             }
@@ -336,6 +336,10 @@ IoReport VlmFormat::exportDataset(const Project &project, const ExportOptions &o
             QString error;
             if (!FrameExporter::writeFrameImage(project, frame, root.filePath("images/" + fileName),
                                                 &error)) {
+                if (error == FrameExporter::ownImagesText()) {
+                    report.fail(error);
+                    return report;
+                }
                 report.warn(error);
                 ++report.skipped;
                 continue;
@@ -449,8 +453,12 @@ IoReport VlmFormat::exportDataset(const Project &project, const ExportOptions &o
                 name = names.claim(QStringLiteral("images"), name);
                 const QString path = root.filePath("images/" + name);
                 QString error;
-                const bool written = fromVideo ? project.frameAt(frame).save(path, nullptr, 92)
+                const bool written = fromVideo ? FrameExporter::makeRoom(project, path, &error) && project.frameAt(frame).save(path, nullptr, 92)
                                                : FrameExporter::writeFrameImage(project, frame, path, &error);
+                if (error == FrameExporter::ownImagesText()) {
+                    report.fail(error);
+                    return report;
+                }
                 if (written)
                     imageRef = QStringLiteral("images/") + name;
             } else if (imageRef.isEmpty()) {

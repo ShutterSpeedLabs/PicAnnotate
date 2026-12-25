@@ -331,6 +331,8 @@ void ScreensDialog::countPairs()
     m_pairState->setText(!pairs.problem().isEmpty() ? pairs.problem()
                          : count == 0 ? tr("None of the %1 images has a second one like this.").arg(all)
                                       : tr("%1 of %2 images have a second one.").arg(count).arg(all) + (rule.correction.isEmpty() ? QString() : QLatin1Char(' ') + tr("Labels are moved by the points that you matched.")));
+    if (const int unclear = pairs.unclear(); unclear > 0)
+        m_pairState->setText(m_pairState->text() + QLatin1Char(' ') + tr("%n image(s) have none, as several fit equally well by their name and folder.", nullptr, unclear));
 }
 
 void ScreensDialog::labelsForOthers()
@@ -342,11 +344,13 @@ void ScreensDialog::labelsForOthers()
         return;
     QString error;
     int images = 0;
+    const int unclear = ImagePairs(*m_host.project, rule).unclear();
     bool ok = false;
     const std::shared_ptr<void> still = m_host.holdStill();
     ProgressRunner::run(this, windowTitle(), tr("Image %1 of %2"), [&](const ProgressRunner::Progress &progress) { ok = ImagePairs::saveOther(*m_host.project, rule, path, &images, &error, progress); });
     if (ok)
-        m_pairState->setText(tr("%n image(s) have their labels in %1. Open it to look them through.", nullptr, images).arg(QDir::toNativeSeparators(path)));
+        m_pairState->setText(tr("%n image(s) have their labels in %1. Open it to look them through.", nullptr, images).arg(QDir::toNativeSeparators(path))
+                             + (unclear > 0 ? QLatin1Char(' ') + tr("%n image(s) have none, as several fit equally well by their name and folder.", nullptr, unclear) : QString()));
     else if (!error.isEmpty())
         QMessageBox::warning(this, windowTitle(), error);
 }

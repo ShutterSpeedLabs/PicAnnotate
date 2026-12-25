@@ -88,6 +88,11 @@ QStringList leftOutText(const Vlm::TalkReport &report, VlmModel model)
         lines << QStringLiteral("The events are not marked as complete, so nothing asks for a list of all that happens, or "
                                 "for something that does not.");
     }
+    if (report.sharedClips > 0) {
+        lines << QStringLiteral("%1 clip(s) show frames that clips in another part (training, validation or test) show too, "
+                                "because what happens in the video follows too closely to be kept apart. Scores will look "
+                                "better than on a video the model has never seen.").arg(report.sharedClips);
+    }
     return lines;
 }
 

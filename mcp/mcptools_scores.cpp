@@ -164,11 +164,13 @@ void McpTools::addScoreTools()
                 {"most", whole("How many mistakes to list (default 50).", 0, 1000)}, wait()}),
         NeedBoth, false, false, Handler([this, scored](const QJsonObject &args, const McpDone &done) {
             QString error;
-            const auto answer = [this, scored, args, done](ModelRun run) {
+            const auto answer = [this, scored, args, done](ModelRun run, const QStringList &notes = {}) {
                 QString problem;
                 if (run.id.isEmpty())
                     ModelRuns::save(w->project, &run);
-                const QJsonObject out = scored(run, args, &problem);
+                QJsonObject out = scored(run, args, &problem);
+                if (!notes.isEmpty())
+                    out.insert("notes_on_the_file", QJsonArray::fromStringList(notes));
                 done(problem.isEmpty() ? McpResult::ok(out) : McpResult::fail(problem));
             };
             if (args.contains("run")) {
@@ -186,14 +188,15 @@ void McpTools::addScoreTools()
                 }
                 const QString path = McpAccess::resolved(args.value("file").toString());
                 ModelRun run;
-                run.found = DetectionScores::read(w->project, path, &run.frames, &error);
+                QStringList notes;
+                run.found = DetectionScores::read(w->project, path, &run.frames, &error, &notes);
                 if (!error.isEmpty()) {
                     done(McpResult::fail(error));
                     return;
                 }
                 run.name = QFileInfo(path).completeBaseName();
                 run.outlines = std::any_of(run.found.cbegin(), run.found.cend(), [](const DetectionScores::Found &one) { return one.outline.size() >= 3; });
-                answer(run);
+                answer(run, notes);
                 return;
             }
             const QString by = args.value("by").toString();

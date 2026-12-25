@@ -51,6 +51,7 @@ struct TalkReport
     int noRate = 0;                // clips of a folder whose images per second are not known
     int tooLong = 0;               // events longer than `longestSeconds`
     bool listsLeftOut = false;     // events are not marked complete
+    int sharedClips = 0;           // clips that show frames of another part as well
 };
 
 // `parts` are the parts of the dataset the images are in, `seed` that of the split.

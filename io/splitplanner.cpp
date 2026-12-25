@@ -7,11 +7,13 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
+#include <QSet>
 
 #include <algorithm>
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <random>
 
@@ -28,9 +30,12 @@ struct Series
     bool numbered = false;
 };
 
-QVector<Series> findSeries(const Project &project, const QList<int> &frames)
+// `photo` tells the changed copies of one photograph: the same number for each of them.
+QVector<Series> findSeries(const Project &project, const QList<int> &frames, QVector<int> *photo)
 {
     QVector<Series> all;
+    photo->resize(frames.size());
+    std::iota(photo->begin(), photo->end(), 0);
     if (project.isVideoSource()) {
         Series video;
         video.numbered = true;
@@ -45,15 +50,34 @@ QVector<Series> findSeries(const Project &project, const QList<int> &frames)
     // frame's counts wherever it stands.
     static const QRegularExpression framed(QStringLiteral("^(.*\\bframe[-_]?)(\\d{1,18})(?:[-_].*)?$"),
                                            QRegularExpression::CaseInsensitiveOption);
+    // Roboflow's name for a changed copy: the old name, its type, and letters by chance.
+    static const QRegularExpression copy(QStringLiteral("_(?:jpe?g|png|bmp|webp|tiff?|gif|heic|avif)\\.rf\\.[0-9a-z]+$"),
+                                         QRegularExpression::CaseInsensitiveOption);
     QHash<QString, int> byPrefix;
+    QHash<QString, int> firstCopy;
+    QHash<int, int> seriesOf;           // of a photograph without a number
     QHash<int, qlonglong> numbers;
     for (int i = 0; i < frames.size(); ++i) {
         const QFileInfo info(project.frameLabel(frames.at(i)));
-        QRegularExpressionMatch match = framed.match(info.completeBaseName());
+        QString name = info.completeBaseName();
+        if (const QRegularExpressionMatch made = copy.match(name); made.hasMatch()) {
+            name.truncate(made.capturedStart());
+            const QString key = info.path() + QLatin1Char('/') + name.toLower();
+            if (!firstCopy.contains(key))
+                firstCopy.insert(key, i);
+            (*photo)[i] = firstCopy.value(key);
+        }
+        QRegularExpressionMatch match = framed.match(name);
         if (!match.hasMatch())
-            match = pattern.match(info.completeBaseName());
+            match = pattern.match(name);
         if (!match.hasMatch()) {
-            all.append({{i}, false});
+            const int first = photo->at(i);
+            if (first == i) {
+                seriesOf.insert(i, int(all.size()));
+                all.append({{i}, false});
+            } else {
+                all[seriesOf.value(first)].members.append(i);
+            }
             continue;
         }
         numbers.insert(i, match.captured(2).toLongLong());
@@ -67,10 +91,12 @@ QVector<Series> findSeries(const Project &project, const QList<int> &frames)
         }
     }
     for (Series &series : all) {
+        if (!series.numbered)
+            continue;
         std::stable_sort(series.members.begin(), series.members.end(), [&](int a, int b) {
-            return numbers.value(a) < numbers.value(b);
+            return numbers.value(a) != numbers.value(b) ? numbers.value(a) < numbers.value(b) : photo->at(a) < photo->at(b);
         });
-        series.numbered = series.numbered && series.members.size() > 1;
+        series.numbered = series.members.size() > 1;
     }
     return all;
 }
@@ -78,9 +104,9 @@ QVector<Series> findSeries(const Project &project, const QList<int> &frames)
 class Planner
 {
 public:
-    Planner(const QVector<Series> &series, const QVector<std::optional<DatasetPart>> &known,
+    Planner(const QVector<Series> &series, const QVector<int> &photo, const QVector<std::optional<DatasetPart>> &known,
             int valTarget, int testTarget, quint32 seed, bool mayMove)
-        : m_series(series), m_known(known), m_mayMove(mayMove), m_seed(seed)
+        : m_series(series), m_photo(photo), m_known(known), m_mayMove(mayMove), m_seed(seed)
     {
         m_target[int(DatasetPart::Val)] = valTarget;
         m_target[int(DatasetPart::Test)] = testTarget;
@@ -96,6 +122,7 @@ public:
     // came out near the sizes asked for.
     bool run(bool whole)
     {
+        m_whole = whole;
         m_parts = m_known;
         for (int &n : m_count)
             n = 0;
@@ -196,6 +223,7 @@ private:
     {
         Group run;
         std::optional<DatasetPart> before;
+        int last = -1;
         const auto close = [&](std::optional<DatasetPart> after) {
             if (run.isEmpty())
                 return;
@@ -207,17 +235,23 @@ private:
             run.clear();
         };
         for (int position : series.members) {
+            const bool again = last >= 0 && m_photo.at(position) == m_photo.at(last);   // of the photograph before it
+            last = position;
             if (const std::optional<DatasetPart> part = m_parts.at(position)) {
                 close(part);
                 before = part;
                 continue;
             }
-            run.append(position);
-            if (run.size() == m_runLength) {
+            if (again && run.isEmpty() && before) {
+                place({position}, *before);
+                continue;
+            }
+            if (run.size() >= m_runLength && !again) {
                 free->append(run);
                 run.clear();
                 before.reset();
             }
+            run.append(position);
         }
         close(std::nullopt);
     }
@@ -250,8 +284,11 @@ private:
     void topUp(QVector<Group> *groups, DatasetPart part, int wanted)
     {
         int best = -1;
+        // Copies of one photograph are never cut apart, so for a part that would get nothing
+        // the smallest group may be larger than was asked for.
+        const bool any = !m_whole && wanted > 0 && count(part) == 0 && groups->size() > 1;
         for (int i = 0; i < groups->size(); ++i) {
-            if (groups->at(i).size() <= wanted * 2
+            if ((any || groups->at(i).size() <= wanted * 2)
                 && (best < 0 || groups->at(i).size() < groups->at(best).size())) {
                 best = i;
             }
@@ -269,14 +306,17 @@ private:
         QVector<Group> groups;
         for (const Series &series : m_series) {
             Group run;
+            int last = -1;
             for (int position : series.members) {
                 const bool belongs = m_parts.at(position) == from;
-                if (belongs)
-                    run.append(position);
-                if (!run.isEmpty() && !whole && (!belongs || run.size() == m_runLength)) {
+                const bool again = last >= 0 && m_photo.at(position) == m_photo.at(last);
+                last = position;
+                if (!run.isEmpty() && !whole && (!belongs || (run.size() >= m_runLength && !again))) {
                     groups.append(run);
                     run.clear();
                 }
+                if (belongs)
+                    run.append(position);
             }
             if (!run.isEmpty())
                 groups.append(run);
@@ -303,12 +343,14 @@ private:
     }
 
     const QVector<Series> &m_series;
+    const QVector<int> &m_photo;
     QVector<std::optional<DatasetPart>> m_known;
     QVector<std::optional<DatasetPart>> m_parts;
     int m_target[3] = {0, 0, 0};   // indexed by DatasetPart
     int m_count[3] = {0, 0, 0};
     int m_runLength = 1;
     bool m_mayMove = false;
+    bool m_whole = true;
     quint32 m_seed = 0;
     std::mt19937 m_rng;
 };
@@ -471,9 +513,10 @@ SplitPlan planSplit(const Project &project, const QList<int> &frames, const Expo
         }
     }
 
-    const QVector<Series> series = findSeries(project, frames);
+    QVector<int> photo;
+    const QVector<Series> series = findSeries(project, frames, &photo);
     const auto divided = [&](quint32 by) {
-        Planner planner(series, known, valTarget, testTarget, by, repeat && !sameFractions);
+        Planner planner(series, photo, known, valTarget, testTarget, by, repeat && !sameFractions);
         if (!planner.run(true))
             planner.run(false);
         return planner.parts();
@@ -524,6 +567,18 @@ SplitPlan planSplit(const Project &project, const QList<int> &frames, const Expo
         plan.notes << QStringLiteral("%1 image(s) changed between training, validation and test. "
                                      "Scores from earlier exports can no longer be compared with "
                                      "new ones.").arg(moved);
+    }
+
+    // Only where they were divided earlier, as that stays as it is.
+    QSet<int> apart;
+    for (int i = 0; i < n; ++i) {
+        if (plan.parts.at(i) != plan.parts.at(photo.at(i)))
+            apart.insert(photo.at(i));
+    }
+    if (!apart.isEmpty()) {
+        plan.notes << QStringLiteral("%1 photograph(s) are there in several changed copies, as Roboflow makes them, and these are "
+                                     "divided between training and validation or test. Scores will look better than they are. "
+                                     "\"Divide the images afresh\" keeps the copies together.").arg(apart.size());
     }
 
     int shared = 0;

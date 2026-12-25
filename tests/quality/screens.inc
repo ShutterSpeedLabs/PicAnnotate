@@ -107,9 +107,30 @@ static void testPairs()
     CHECK(QLineF(moved, QPointF((1.05 * 0.5 + 0.1) * 400, (0.95 * 0.5 - 0.02) * 300)).length() < 1e-6);
     CHECK(ImagePairs::correctionFrom({{0.1, 0.1}, {0.5, 0.5}, {0.9, 0.9}}, {{0.1, 0.1}, {0.5, 0.5}, {0.9, 0.9}}, &off).isEmpty() && ImagePairs::correctionFrom({{0, 0}, {1, 0}}, {{0, 0}, {1, 0}}, &off).isEmpty());
     int images = 0;
+    { FrameAnnotations half; half.addShape(AnnoShape::makeRect(QRectF(20, 10, 40, 20), car)); project.setAnnotations(2, half); }
     CHECK(ImagePairs::saveOther(project, rule, folder.filePath("ir.json"), &images, &error) && images == 4);
     Project second;
     CHECK(second.loadProject(folder.filePath("ir.json")).ok && second.frameCount() == 4 && second.resolvedShapes(1).size() == 1 && std::as_const(second).annotationsAt(1).boxesComplete() && second.resolvedShapes(0).isEmpty());
+    // Half labelled here is half labelled there.
+    CHECK(second.resolvedShapes(2).size() == 1 && !std::as_const(second).annotationsAt(2).boxesComplete());
+    // In every sequence the same names: each image gets the one of its own sequence, and none
+    // where that cannot be told.
+    {
+        QTemporaryDir many;
+        for (const char *place : {"visible/set00/V000", "visible/set00/V001", "visible/loose", "lwir/set00/V000", "lwir/set00/V001"}) {
+            QDir().mkpath(many.filePath(place));
+            QImage image(20, 10, QImage::Format_RGB32);
+            image.fill(Qt::gray);
+            CHECK(image.save(many.filePath(QString(place) + "/I00000.png")));
+        }
+        Project sequences;
+        CHECK(sequences.openImageList(many.filePath("visible"), {"set00/V000/I00000.png", "set00/V001/I00000.png", "loose/I00000.png"}, &error));
+        PairRule both;
+        both.folder = many.filePath("lwir");
+        const ImagePairs each(sequences, both);
+        CHECK(each.of(0).path.endsWith("lwir/set00/V000/I00000.png") && each.of(1).path.endsWith("lwir/set00/V001/I00000.png"));
+        CHECK(!each.of(2).isValid() && each.count() == 2 && each.unclear() == 1);
+    }
     // By a table.
     { QFile table(folder.filePath("pairs.csv")); CHECK(table.open(QIODevice::WriteOnly)); table.write("rgb,ir\nx0.png,x3.jpg\nx1,x2\n"); }
     rule.from = PairRule::From::Table;

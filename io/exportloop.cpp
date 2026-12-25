@@ -74,6 +74,10 @@ bool run(const Project &project, const ExportOptions &options, const QList<int> 
             // on Linux and Mac.
             const QString target = root.filePath(folder.isEmpty() ? frame.fileName : folder + QLatin1Char('/') + frame.fileName);
             if (!FrameExporter::writeFrameImage(project, frame.index, target, &error)) {
+                if (error == FrameExporter::ownImagesText()) {
+                    report->fail(error);
+                    return false;
+                }
                 report->warn(error);
                 ++report->skipped;
                 continue;
@@ -111,16 +115,11 @@ QStringList leftovers(const Project &project, const QString &outputDir, const QS
     QStringList files;
     if (outputDir.isEmpty() || !QDir(outputDir).exists())
         return files;
-    QSet<QString> own;
-    for (int i = 0; i < project.frameCount(); ++i) {
-        const QString path = project.framePath(i);
-        if (!path.isEmpty())
-            own.insert(QFileInfo(path).absoluteFilePath().toLower());
-    }
+    FrameExporter::OwnImages own(project);
     for (const QString &folder : folders) {
         const QDir dir(QDir(outputDir).absoluteFilePath(folder));
         for (const QFileInfo &file : dir.entryInfoList(filters, QDir::Files)) {
-            if (!own.contains(file.absoluteFilePath().toLower()))
+            if (!own.contains(file.absoluteFilePath()))
                 files.append(file.absoluteFilePath());
         }
     }

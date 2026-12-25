@@ -521,12 +521,7 @@ QStringList YoloFormat::filesReplacedByExport(const Project &project,
 
     // The project's own images may live under the output folder; those are
     // never touched.
-    QSet<QString> sourceFiles;
-    for (int i = 0; i < project.frameCount(); ++i) {
-        const QString path = project.framePath(i);
-        if (!path.isEmpty())
-            sourceFiles.insert(QFileInfo(path).absoluteFilePath().toLower());
-    }
+    FrameExporter::OwnImages own(project);
 
     const QDir labelsRoot(root.absoluteFilePath(QStringLiteral("labels")));
     for (const QFileInfo &cache : labelsRoot.entryInfoList({QStringLiteral("*.cache")}, QDir::Files))
@@ -542,7 +537,7 @@ QStringList YoloFormat::filesReplacedByExport(const Project &project,
         const QDir images(root.absoluteFilePath(QStringLiteral("images/") + split));
         for (const QFileInfo &file :
              images.entryInfoList(ImageFolderSource::supportedNameFilters(), QDir::Files)) {
-            if (!sourceFiles.contains(file.absoluteFilePath().toLower()))
+            if (!own.contains(file.absoluteFilePath()))
                 result.append(file.absoluteFilePath());
         }
     }
@@ -898,6 +893,10 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                 outputRoot.absoluteFilePath(imagesRelative + QLatin1Char('/') + fileName);
             QString copyError;
             if (!FrameExporter::writeFrameImage(project, frameIndex, destPath, &copyError)) {
+                if (copyError == FrameExporter::ownImagesText()) {
+                    report.fail(copyError);
+                    return report;
+                }
                 report.warn(copyError);
                 ++report.skipped;
                 continue;

@@ -104,6 +104,10 @@ by size, for each class; the curve of precision and recall; the best threshold; 
 are taken for each other. The numbers are the same as those of COCO's own program, which our
 tests compare.
 
+Of images on which another program found nothing, its file mostly says nothing. The complete
+ones count too, of the parts (training, validation, test) that its results are about. The page
+says how many these are, what belongs to no image here, and how numbers of images were read.
+
 - **Search first:** only `tag = night`, or only `part = val`.
 - **Every number leads to its images**: what was missed, taken for something else, found twice,
   or put in the wrong place.

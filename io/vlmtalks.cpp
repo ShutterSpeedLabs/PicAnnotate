@@ -1,5 +1,7 @@
 #include "vlmtalks.h"
 
+#include "steadychance.h"
+
 #include "../core/project.h"
 
 #include <QCryptographicHash>
@@ -98,10 +100,95 @@ public:
             chats();
         if (m_options.events)
             events();
+        keepTogether();
         return m_talks;
     }
 
 private:
+    // A stretch of the video and the talks about it.
+    struct Clip
+    {
+        int from = 0;
+        int to = 0;
+        QString id;
+        QList<int> frames;         // whose part of the dataset decides
+        int first = 0;             // of m_talks
+        int count = 0;
+    };
+
+    bool isKnown(const QList<int> &frames) const
+    {
+        return std::any_of(frames.cbegin(), frames.cend(), [this](int frame) { return m_parts.contains(frame); });
+    }
+
+    void give(const Clip &clip, DatasetPart part)
+    {
+        for (int i = clip.first; i < clip.first + clip.count; ++i)
+            m_talks[i].part = part;
+    }
+
+    // Two events a few seconds apart show the same frames in their clips. Held out is only what
+    // no clip in training shows, so clips that overlap go to one part. Where that would be most
+    // of them, one stretch of the video is held out instead.
+    void keepTogether()
+    {
+        m_clips.removeIf([](const Clip &clip) { return clip.count == 0; });
+        if (m_val + m_test <= 0.0 || m_clips.size() < 2)
+            return;
+        std::stable_sort(m_clips.begin(), m_clips.end(), [](const Clip &a, const Clip &b) { return a.from != b.from ? a.from < b.from : a.to < b.to; });
+        for (qsizetype begin = 0; begin < m_clips.size();) {
+            qsizetype end = begin + 1;
+            QList<int> frames = m_clips.at(begin).frames;
+            for (int last = m_clips.at(begin).to; end < m_clips.size() && m_clips.at(end).from <= last; ++end) {
+                last = std::max(last, m_clips.at(end).to);
+                frames += m_clips.at(end).frames;
+            }
+            const bool most = (end - begin) * 2 > m_clips.size();
+            if (end - begin >= 4 && most) {
+                divide(begin, end, isKnown(frames));
+            } else if (end - begin > 1) {
+                const DatasetPart part = most && !isKnown(frames) ? DatasetPart::Train : partOf(m_clips.at(begin).id, frames);
+                for (qsizetype i = begin; i < end; ++i)
+                    give(m_clips.at(i), part);
+            }
+            begin = end;
+        }
+
+        QSet<qsizetype> shared;
+        for (qsizetype i = 0; i < m_clips.size(); ++i) {
+            for (qsizetype k = i + 1; k < m_clips.size() && m_clips.at(k).from <= m_clips.at(i).to; ++k) {
+                if (m_talks.at(m_clips.at(i).first).part != m_talks.at(m_clips.at(k).first).part)
+                    shared << i << k;
+            }
+        }
+        m_report->sharedClips = int(shared.size());
+    }
+
+    void divide(qsizetype begin, qsizetype end, bool known)
+    {
+        if (known) {
+            // The images are divided already, in long runs: each clip as its own, and one whose
+            // images say nothing as the clip beside it.
+            qsizetype at = begin;
+            while (!isKnown(m_clips.at(at).frames))
+                ++at;
+            DatasetPart part = m_talks.at(m_clips.at(at).first).part;
+            for (qsizetype i = begin; i < end; ++i) {
+                if (isKnown(m_clips.at(i).frames))
+                    part = m_talks.at(m_clips.at(i).first).part;
+                give(m_clips.at(i), part);
+            }
+            return;
+        }
+        const int all = int(end - begin);
+        const auto share = [all](double of, int most) { return of > 0.0 ? std::clamp(int(std::lround(all * of)), std::min(1, most), most) : 0; };
+        const int test = share(m_test, all - 1), val = share(m_val, all - 1 - test);
+        std::mt19937 rng(m_seed ^ 0x5b1eu);
+        const int from = int(SteadyChance::below(rng, quint32(all - val - test + 1)));
+        for (int i = 0; i < all; ++i)
+            give(m_clips.at(begin + i), i < from || i >= from + val + test ? DatasetPart::Train : i < from + val ? DatasetPart::Val : DatasetPart::Test);
+    }
+
     // A chat stays in one part in every export. Where the boxes of its images are
     // held out, so is it; else it goes by its name.
     DatasetPart partOf(const QString &id, const QList<int> &frames) const
@@ -171,6 +258,8 @@ private:
             if (talk.turns.isEmpty())
                 continue;
             talk.part = partOf(c.id, talk.frames);
+            if (talk.clip)
+                m_clips.append({c.from, c.to, c.id, talk.frames, int(m_talks.size()), 1});
             m_talks.append(talk);
         }
     }
@@ -233,7 +322,7 @@ private:
             std::seed_seq own{m_seed, quint32(event.from), quint32(event.to)};
             rng.seed(own);
             const int room = std::min(longest - length, std::max(int(4 * m_rate), 3 * length));
-            const int before = std::uniform_int_distribution<int>(0, room)(rng);
+            const int before = int(SteadyChance::below(rng, quint32(room) + 1));
             const int from = std::max(0, event.from - before);
             const int to = std::min(m_project.frameCount() - 1, event.to + room - before);
 
@@ -242,6 +331,11 @@ private:
             talk.language = language;
             talk.frames = Vlm::framesOfClip(from, to, m_rate, m_options, &talk.rate);
             talk.part = partOf(event.id, {(event.from + event.to) / 2});
+            m_clips.append({from, to, event.id, {(event.from + event.to) / 2}, int(m_talks.size()), 0});
+            const auto add = [this](const Talk &one) {
+                m_talks.append(one);
+                ++m_clips.last().count;
+            };
             const double end = talk.seconds(int(talk.frames.size()) - 1);
             const auto at = [&](int frame) { return std::clamp((frame - from) / m_rate, 0.0, std::max(end, (to - from) / m_rate)); };
 
@@ -267,7 +361,7 @@ private:
                 Talk when = talk;
                 when.task = QStringLiteral("event_when");
                 when.turns = {{withTimes(words.when(event.text.trimmed()), talk), words.during(spans)}};
-                m_talks.append(when);
+                add(when);
             }
             // ---- what happens then? Only where it is one thing.
             const bool alone = std::none_of(all.begin(), all.end(), [&event](const TimedEvent &other) {
@@ -277,7 +371,7 @@ private:
                 Talk what = talk;
                 what.task = QStringLiteral("event_what");
                 what.turns = {{withTimes(words.what(at(event.from), at(event.to)), talk), event.text.trimmed()}};
-                m_talks.append(what);
+                add(what);
             }
             // Something that is only told in another language would be missing in a list.
             const bool allTold = std::all_of(all.begin(), all.end(), [&](const TimedEvent &other) {
@@ -301,7 +395,7 @@ private:
                 list.turns = {{withTimes(words.list(), talk),
                                rows.isEmpty() ? QStringLiteral("```json\n[]\n```")
                                               : QStringLiteral("```json\n[\n%1\n]\n```").arg(rows.join(QStringLiteral(",\n")))}};
-                m_talks.append(list);
+                add(list);
             }
             if (++asked % 3 == 0) {
                 QStringList absent;
@@ -313,7 +407,7 @@ private:
                     Talk none = talk;
                     none.task = QStringLiteral("event_when");
                     none.turns = {{withTimes(words.when(absent.at(int(rng() % quint32(absent.size())))), talk), words.never()}};
-                    m_talks.append(none);
+                    add(none);
                 }
             }
         }
@@ -330,6 +424,7 @@ private:
     const MediaTexts &m_media;
     double m_rate;
     QVector<Talk> m_talks;
+    QVector<Clip> m_clips;
 };
 
 } // namespace
