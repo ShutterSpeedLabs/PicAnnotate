@@ -167,6 +167,15 @@ static void testDetectorDataset(const QString &root)
     const QJsonObject learnt = jsonOf(root + "/det points/task.json");
     CHECK(learnt["flip_pairs"].toArray() == QJsonArray({0, 1}) && learnt["keypoints"].toArray()[0].toObject()["edges"].toArray()[0].toArray() == QJsonArray({0, 2}));
 
+    // Somebody with a box alone, and somebody of whom no point is marked: such an image would
+    // teach that nobody is there.
+    const int usable = r.images[0] + r.images[1] + r.images[2], supplied = supplyFor(p, Task::Keypoints).images;
+    edit(1, [&](FrameAnnotations &a) { a.addShape(box(20, 20, 60, 120, person)); });
+    edit(2, [&](FrameAnnotations &a) { a.addShape(AnnoShape::makeSkeleton({{0, 0}, {0, 0}, {0, 0}}, person, {0, 0, 0})); });
+    r = write(p, root + "/det points less", options);
+    CHECK(r.ok && r.images[0] + r.images[1] + r.images[2] == usable - 2 && r.notes.filter("no points").size() == 1);
+    CHECK(supplyFor(p, Task::Keypoints).images == supplied - 2);
+
     QFile again(p.framePath(0));
     CHECK(again.open(QIODevice::ReadOnly) && again.readAll() == before);   // the user's image is as it was
 }
