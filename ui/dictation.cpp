@@ -223,9 +223,10 @@ void Dictation::begin(QWidget *field)
         m_raw += m_stream->readAll();
         const int seconds = int(m_clock.elapsed() / 1000);
         say(tr("Listening %1:%2. F9 ends.").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0')));
-        // Somebody has forgotten it.
+        // Somebody has forgotten it. Not from here: end() deletes the source, and this is its
+        // own stream that is still speaking.
         if (seconds > 300)
-            end();
+            QMetaObject::invokeMethod(this, [this] { if (m_listening) end(); }, Qt::QueuedConnection);
     });
     m_listening = true;
     m_clock.start();
