@@ -1,5 +1,6 @@
 #include "labelschema.h"
 
+#include <algorithm>
 #include <functional>
 
 #include <QJsonArray>
@@ -246,6 +247,69 @@ int LabelSchema::ensureClass(const QString &name, ShapeTypeFlags allowedTypes,
 
     return addClass(name, suggestedColorForIndex(m_classes.size()),
                     allowedTypes, keypointTemplateId);
+}
+
+LabelSchema LabelSchema::afterStep(const LabelSchema &from, const LabelSchema &to) const
+{
+    const auto templatesOf = [](const LabelSchema &schema) {
+        QJsonArray list;
+        for (const KeypointTemplate &tmpl : schema.m_keypointTemplates)
+            list.append(tmpl.toJson());
+        return list;
+    };
+    if (toJson() == from.toJson() && templatesOf(*this) == templatesOf(from)) {
+        // Nothing came between, so it is `to` exactly, in its order.
+        LabelSchema result = to;
+        result.m_nextId = qMax(m_nextId, to.m_nextId);
+        return result;
+    }
+
+    LabelSchema result = *this;
+    for (const LabelClass &was : from.m_classes) {
+        if (!to.findClass(was.id))
+            result.removeClass(was.id);
+    }
+    for (int i = 0; i < to.m_classes.size(); ++i) {
+        const LabelClass &wanted = to.m_classes.at(i);
+        const LabelClass *was = from.findClass(wanted.id);
+        const int at = result.classIndex(wanted.id);
+        if (!was && at < 0) {
+            result.insertClassAt(i, wanted);
+        } else if (was && at >= 0) {
+            // Its name may be the step's, and its colour somebody's choice since then.
+            const QJsonObject before = was->toJson();
+            const QJsonObject after = wanted.toJson();
+            QJsonObject now = result.m_classes.at(at).toJson();
+            const QStringList keys = before.keys() + after.keys();
+            for (const QString &key : keys) {
+                if (before.value(key) == after.value(key))
+                    continue;
+                if (after.contains(key))
+                    now.insert(key, after.value(key));
+                else
+                    now.remove(key);
+            }
+            result.m_classes[at] = LabelClass::fromJson(now);
+        }
+    }
+    for (const KeypointTemplate &tmpl : to.m_keypointTemplates) {
+        const KeypointTemplate *was = from.findKeypointTemplate(tmpl.id);
+        if (!was || was->toJson() != tmpl.toJson())
+            result.addKeypointTemplate(tmpl);
+    }
+    result.m_keypointTemplates.removeIf([&](const KeypointTemplate &tmpl) {
+        const bool used = std::any_of(result.m_classes.cbegin(), result.m_classes.cend(),
+                                      [&tmpl](const LabelClass &label) { return label.keypointTemplateId == tmpl.id; });
+        return !used && from.findKeypointTemplate(tmpl.id) && !to.findKeypointTemplate(tmpl.id);
+    });
+    result.keepNumbersOf(to);
+    return result;
+}
+
+void LabelSchema::keepNumbersOf(const LabelSchema &other)
+{
+    m_nextId = qMax(m_nextId, other.m_nextId);
+    m_nextExportIndex = qMax(m_nextExportIndex, other.m_nextExportIndex);
 }
 
 QVector<int> LabelSchema::orderedClassIds() const

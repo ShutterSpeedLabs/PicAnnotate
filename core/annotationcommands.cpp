@@ -240,6 +240,36 @@ void RemoveLabelClassCommand::undo()
     m_controller->notifyLabelSchemaChanged();
 }
 
+namespace {
+
+// As LabelSchema::afterStep(), with what images can have besides classes.
+ImageClassSet afterStep(const ImageClassSet &now, const ImageClassSet &from, const ImageClassSet &to)
+{
+    ImageClassSet result = now;
+    result.schema = now.schema.afterStep(from.schema, to.schema);
+    if (from.onlyOne != to.onlyOne)
+        result.onlyOne = to.onlyOne;
+    if (now.fields == from.fields) {
+        result.fields = to.fields;
+        return result;
+    }
+    result.fields.removeIf([&](const ClassField &one) { return from.field(one.name) && !to.field(one.name); });
+    for (const ClassField &wanted : to.fields) {
+        const ClassField *was = from.field(wanted.name);
+        if (was && *was == wanted)
+            continue;
+        const auto here = std::find_if(result.fields.begin(), result.fields.end(),
+                                       [&wanted](const ClassField &one) { return one.name.compare(wanted.name, Qt::CaseInsensitive) == 0; });
+        if (here != result.fields.end())
+            *here = wanted;
+        else
+            result.fields.append(wanted);
+    }
+    return result;
+}
+
+} // namespace
+
 ProjectStateCommand::ProjectStateCommand(AnnotationController *controller, Project *project,
                                          const ProjectAnnotationState &before,
                                          const ProjectAnnotationState &after,
@@ -258,21 +288,30 @@ void ProjectStateCommand::redo()
         m_applied = false;
         return;
     }
-    apply(m_after);
+    apply(m_before, m_after);
 }
 
 void ProjectStateCommand::undo()
 {
-    apply(m_before);
+    apply(m_after, m_before);
 }
 
-void ProjectStateCommand::apply(const ProjectAnnotationState &state)
+void ProjectStateCommand::apply(const ProjectAnnotationState &from, const ProjectAnnotationState &to)
 {
+    const ProjectAnnotationState now = m_project->annotationState();
     // Every frame either side touched may look different now.
-    QList<int> frames = m_project->annotationState().frames.keys();
-    frames.append(state.frames.keys());
+    QList<int> frames = now.frames.keys();
+    frames.append(to.frames.keys());
 
+    ProjectAnnotationState state = to;
+    state.schema = now.schema.afterStep(from.schema, to.schema);
+    state.imageClasses = afterStep(now.imageClasses, from.imageClasses, to.imageClasses);
+    if (from.wordings == to.wordings)
+        state.wordings = now.wordings;
     m_project->restoreAnnotationState(state);
+    // Exactly these, also the number that the next class exports with.
+    m_project->setLabelSchema(state.schema);
+    m_project->setImageClasses(state.imageClasses);
 
     m_controller->notifyLabelSchemaChanged();
     m_controller->notifyMediaTextsChanged();

@@ -81,3 +81,75 @@ static void testJoinAndSwapWithGaps()
     const int rest = ShapeEdits::splitTrack(&cut.state, 1, 10, &why);
     CHECK(rest > 0 && !cut.hidden(1, 9) && !cut.hidden(1, 5) && cut.hidden(rest, 10) && cut.hidden(rest, 15));
 }
+
+static void testUndoKeepsClasses(const QString &root)
+{
+    std::printf("-- undo of a step over the whole project leaves other classes alone\n");
+    const QString images = root + "/undo";
+    makeImages(images, {"u1.png", "u2.png"});
+    Project p;
+    QString error;
+    CHECK(p.openFolder(images, &error));
+    AnnotationController controller(&p);
+    const int car = p.labelSchema().addClass("car", Qt::red);
+    const auto labelOn = [&p](int frame) {
+        const QVector<AnnoShape> shapes = std::as_const(p).annotationsAt(frame).shapes();
+        const LabelClass *label = shapes.isEmpty() ? nullptr : std::as_const(p).labelSchema().findClass(shapes.first().labelId());
+        return label ? label->name : QString();
+    };
+    const auto undoAll = [&controller] { while (controller.undoStack()->canUndo()) controller.undoStack()->undo(); };
+    const auto redoAll = [&controller] { while (controller.undoStack()->canRedo()) controller.undoStack()->redo(); };
+    const auto classes = [&p] { return std::as_const(p).labelSchema().toJson(); };
+
+    // A step without classes, then a class (which is no step), then a shape of it.
+    DatasetChange tag;
+    tag.text = "odd";
+    tag.frames = {0};
+    CHECK(tag.apply(&p, &controller) == 1);
+    const int bus = p.labelSchema().addClass("bus", Qt::green);
+    ImageClassSet night;
+    night.schema.addClass("night", Qt::black);
+    p.setImageClasses(night);
+    controller.addShape(1, AnnoShape::makeRect(QRectF(1, 1, 9, 9), bus));
+    undoAll();
+    CHECK(p.labelSchema().findClass(bus) && !p.imageClasses().isEmpty() && std::as_const(p).annotationsAt(1).isEmpty() && std::as_const(p).annotationsAt(0).tags().isEmpty());
+    redoAll();
+    CHECK(labelOn(1) == "bus" && std::as_const(p).annotationsAt(0).tags() == QStringList{"odd"});
+
+    // A step that brings a class itself, as an import does.
+    undoAll();
+    controller.clearHistory();
+    const QJsonArray classesBefore = classes();
+    const ProjectAnnotationState before = p.annotationState();
+    const int truck = p.labelSchema().addClass("truck", Qt::blue);
+    p.annotationsAt(0).addShape(AnnoShape::makeRect(QRectF(2, 2, 9, 9), truck));
+    controller.recordProjectStateChange(before, p.annotationState(), "Import");
+    const QJsonArray classesAfter = classes();
+    controller.undoStack()->undo();
+    CHECK(classes() == classesBefore && labelOn(0).isEmpty());
+    controller.undoStack()->redo();
+    CHECK(classes() == classesAfter && labelOn(0) == "truck");
+    // A class and a colour after it: undone, only the import's class is gone, and its number stays its own.
+    const int van = p.labelSchema().addClass("van", Qt::gray);
+    p.labelSchema().setClassColor(car, Qt::yellow);
+    controller.addShape(1, AnnoShape::makeRect(QRectF(3, 3, 9, 9), van));
+    undoAll();
+    CHECK(!p.labelSchema().findClass(truck) && p.labelSchema().findClass(van) && p.labelSchema().findClass(car)->color == QColor(Qt::yellow));
+    CHECK(p.labelSchema().addClass("tram", Qt::cyan) > van);
+    redoAll();
+    CHECK(labelOn(0) == "truck" && labelOn(1) == "van" && p.labelSchema().classes().size() == 5 && p.labelSchema().findClass(car)->color == QColor(Qt::yellow));
+    QSet<int> exported;
+    for (const LabelClass &label : p.labelSchema().classes())
+        exported.insert(label.exportIndex);
+    CHECK(exported.size() == 5);
+
+    // Back to a state from before a class was made: its number is not given to another.
+    const ProjectAnnotationState now = p.annotationState();
+    p.restoreAnnotationState(before);
+    controller.recordProjectStateChange(now, p.annotationState(), "Go back");
+    CHECK(!p.labelSchema().findClass(van));
+    const int late = p.labelSchema().addClass("late", Qt::magenta);
+    CHECK(!now.schema.findClass(late));
+    controller.undoStack()->undo();
+    CHECK(labelOn(1) == "van" && p.labelSchema().findClass(late));
+}

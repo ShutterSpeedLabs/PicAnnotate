@@ -188,6 +188,9 @@ private:
 // outside the other commands (a dataset import merged into the open source), so
 // they are still one undo step. The change has already been made when the
 // command is pushed, so the first redo() is a no-op.
+// Classes and wordings are also edited without a step of their own. Of those it
+// only takes back what it changed itself: a class made since then stays, as
+// later steps put shapes of it back.
 class ProjectStateCommand : public QUndoCommand
 {
 public:
@@ -199,7 +202,7 @@ public:
     void redo() override;
 
 private:
-    void apply(const ProjectAnnotationState &state);
+    void apply(const ProjectAnnotationState &from, const ProjectAnnotationState &to);
 
     AnnotationController *m_controller;
     Project *m_project;

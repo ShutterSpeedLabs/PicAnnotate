@@ -490,8 +490,13 @@ void Project::restoreAnnotationState(const ProjectAnnotationState &state)
 {
     m_annotations = state.frames;
     m_tracks = state.tracks;
+    // A state from earlier does not know which numbers classes got since then.
+    const LabelSchema schema = m_labelSchema;
+    const LabelSchema imageSchema = m_imageClasses.schema;
     m_labelSchema = state.schema;
+    m_labelSchema.keepNumbersOf(schema);
     m_imageClasses = state.imageClasses;
+    m_imageClasses.schema.keepNumbersOf(imageSchema);
     m_wordings = state.wordings;
     m_media = state.media;
     m_orphanFrames = state.orphanFrames;

@@ -1224,6 +1224,7 @@ int main(int argc, char **argv)
     testVlmExport(tmp.path() + "/t13");
     testBoxShapedPolygons(tmp.path() + "/t14");
     testJoinAndSwapWithGaps();
+    testUndoKeepsClasses(tmp.path() + "/t15");
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
