@@ -440,10 +440,11 @@ void ChatServer::send(ChatCall *call, const Settings &settings, const Request &r
     message.setTransferTimeout(settings.timeoutSeconds * 1000);
     if (const QString key = local && !target.needsKey ? QString() : KeyStore::read(target.id); !key.isEmpty())
         message.setRawHeader("Authorization", "Bearer " + key.toUtf8());
+    const QSet<QString> leftOut = refusedParts().value(modelKey(settings));
     QNetworkReply *reply = (local ? m_network : m_internet)->post(message, body(settings, request));
     call->m_reply = reply;
     ++call->m_tries;
-    connect(reply, &QNetworkReply::finished, call, [this, call, reply, settings, request, target, local, done] {
+    connect(reply, &QNetworkReply::finished, call, [this, call, reply, settings, request, target, local, leftOut, done] {
         reply->deleteLater();
         call->m_reply = nullptr;
         if (call->m_cancelled)
@@ -456,16 +457,16 @@ void ChatServer::send(ChatCall *call, const Settings &settings, const Request &r
         }
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (!local && call->m_tries < 6) {
-            // A part of the request that this model does not know: once more without it.
+            // A part of the request that this model does not know: once more without it. One that was
+            // asked at the same time may have noted it by now, but this request still had it.
             if (status == 400 || status == 422) {
                 const QString said = QString::fromUtf8(content);
-                QSet<QString> &refused = refusedParts()[modelKey(settings)];
                 for (const char *part : {"max_completion_tokens", "reasoning_effort", "response_format"}) {
                     const QString name = QLatin1String(part);
                     const bool named = said.contains(name) || (name == QLatin1String("response_format") && (said.contains(QLatin1String("json_schema")) || said.contains(QLatin1String("schema"))))
                                        || (name == QLatin1String("reasoning_effort") && said.contains(QLatin1String("reasoning")));
-                    if (named && !refused.contains(name)) {
-                        refused.insert(name);
+                    if (named && !leftOut.contains(name)) {
+                        refusedParts()[modelKey(settings)].insert(name);
                         send(call, settings, request, done);
                         return;
                     }

@@ -151,6 +151,15 @@ static void testServices()
     ChatServer::Settings plain = settings;
     plain.model = "plain";
     CHECK(ask(plain).ok() && asked.last().body["messages"].toArray().last()["content"].toArray().last()["text"].toString().contains("fits this schema"));
+    // Several at once with a model that is new: each of them is asked again without it.
+    ChatServer::Settings fresh = settings;
+    fresh.model = "seer-3";
+    int answers = 0, good = 0;
+    refusals = 0;
+    for (int i = 0; i < 4; ++i)
+        chat.ask(fresh, request, [&](const ChatServer::Answer &a) { ++answers; good += a.ok(); });
+    CHECK(QTest::qWaitFor([&answers] { return answers == 4; }, 10000) && good == 4 && refusals == 4);
+    CHECK(ask(fresh).ok() && refusals == 4);
     // Busy: again after a while, but not for ever.
     busy = 2;
     qsizetype before = asked.size();
