@@ -160,6 +160,13 @@ with tempfile.TemporaryDirectory() as folder:
         with run.answers('val') as a: a.add({}, '', '', '', False); raise KeyError
     except KeyError: pass
     check(json.loads(open(folder + '/out/answers_val.jsonl', encoding='utf-8').readline())['task'] == 'detect_all' and not os.path.exists(folder + '/out/answers_val.jsonl.part'), 'the last answers stay when scoring is cut short')
+# Photos of phones: stored lying on their side with a mark to turn them, and labelled upright.
+with tempfile.TemporaryDirectory() as folder:
+    lying = Image.new('RGB', (80, 40), (255, 0, 0)); lying.paste((0, 0, 255), (40, 0, 80, 40)); mark = Image.Exif(); mark[0x0112] = 6
+    lying.save(folder + '/phone.jpg', quality=95, exif=mark)
+    for name, script in (('chat', vc), ('Florence-2', fl), ('PaliGemma', pg)):
+        photo = script.load_image(folder, 'phone.jpg'); top, bottom = photo.getpixel((20, 10)), photo.getpixel((20, 70)) if photo.size == (40, 80) else (0, 0, 0)
+        check(photo.size == (40, 80) and photo.mode == 'RGB' and top[0] > 200 and bottom[2] > 200, f'{name}: a photo of a phone is upright: {photo.size}')
 s = vs.Scores(); check(s.add_boxes('d', [('car', (0, 0, 1, 1))], [('car', (0, 0, 1, 1))]) and not s.add_boxes('d', [], [('car', (0, 0, 1, 1))]) and s.add_text('t', 'a', 'a ') and not s.add_text('t', 'a', 'b'), 'right or not')
 check(s.table()[0]['recall'] == .5 and s.table()[1]['exact'] == .5, 'the table for the Train window')
 # Every maker's card, pretended.
