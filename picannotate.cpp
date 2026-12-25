@@ -3381,8 +3381,7 @@ void PicAnnotate::onRectDrawn(const QRectF &imageRect)
     if (labelId == -2 || !labelAllowsType(labelId, ShapeType::Rect))
         return;
 
-    annotations->addShape(project.currentIndex(), AnnoShape::makeRect(imageRect, labelId));
-    noteLabelUsed(labelId);
+    addDrawnShape(AnnoShape::makeRect(imageRect, labelId));
 }
 
 void PicAnnotate::onMultiPointShapeDrawn(ShapeType type, const QVector<QPointF> &points)
@@ -3413,8 +3412,7 @@ void PicAnnotate::onMultiPointShapeDrawn(ShapeType type, const QVector<QPointF> 
         return;
     }
 
-    annotations->addShape(project.currentIndex(), shape);
-    noteLabelUsed(labelId);
+    addDrawnShape(shape);
 }
 
 void PicAnnotate::onShapeGeometryChanged(int shapeIndex, const QRectF &imageRect)

@@ -67,8 +67,7 @@ void PicAnnotate::setupShapeCommands()
         const int labelId = project.hasSource() ? labelForNewShape(ShapeType::Ellipse) : -2;
         if (labelId == -2 || !labelAllowsType(labelId, ShapeType::Ellipse))
             return;
-        annotations->addShape(project.currentIndex(), AnnoShape::makeEllipse(rect, labelId));
-        noteLabelUsed(labelId);
+        addDrawnShape(AnnoShape::makeEllipse(rect, labelId));
     });
     connect(ui->graphicsView, &AnnotationGraphicsView::curveDrawn, this,
             [this](ShapeType type, const QVector<QPointF> &points, const QVector<QPointF> &curve) {
@@ -77,8 +76,7 @@ void PicAnnotate::setupShapeCommands()
                     return;
                 AnnoShape shape = type == ShapeType::Polygon ? AnnoShape::makePolygon(points, labelId) : AnnoShape::makePolyline(points, labelId);
                 shape.setCurve(curve);
-                annotations->addShape(project.currentIndex(), shape);
-                noteLabelUsed(labelId);
+                addDrawnShape(shape);
             });
     connect(ui->graphicsView, &AnnotationGraphicsView::curveChanged, this,
             [this](int index, const QVector<QPointF> &points, const QVector<QPointF> &curve) {
@@ -146,15 +144,6 @@ void PicAnnotate::setupShapeCommands()
                             [this] { QSettings().setValue(QLatin1String(kOneEachKey), oneEachAction->isChecked()); });
     oneEachAction->setCheckable(true);
     oneEachAction->setChecked(QSettings().value(QLatin1String(kOneEachKey), false).toBool());
-    // By any tool; not for what was pasted, tracked or accepted.
-    const auto drawn = [this] {
-        if (oneEachAction->isChecked())
-            QTimer::singleShot(0, this, [this] { on_actionNext_Frame_triggered(); });
-    };
-    connect(ui->graphicsView, &AnnotationGraphicsView::rectDrawn, this, drawn);
-    connect(ui->graphicsView, &AnnotationGraphicsView::ellipseDrawn, this, drawn);
-    connect(ui->graphicsView, &AnnotationGraphicsView::curveDrawn, this, drawn);
-    connect(ui->graphicsView, &AnnotationGraphicsView::multiPointShapeDrawn, this, drawn);
     command(ui->menuAnnotate, tr("Fill in Fields..."), "actionFill_Fields",
             tr("Goes from object to object and asks for each empty field; number keys answer"), [this] { startFieldWalk(); });
 
@@ -288,6 +277,15 @@ void PicAnnotate::cutAlong(const QVector<QPointF> &line)
         return;
     }
     selectShapesById(ids);
+}
+
+void PicAnnotate::addDrawnShape(const AnnoShape &shape)
+{
+    annotations->addShape(project.currentIndex(), shape);
+    noteLabelUsed(shape.labelId());
+    // Through the command, which is locked while the tracker moves through the images.
+    if (oneEachAction->isChecked())
+        QTimer::singleShot(0, ui->actionNext_Frame, &QAction::trigger);
 }
 
 // ---- together ------------------------------------------------------------------------------------------

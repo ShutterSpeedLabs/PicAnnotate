@@ -189,6 +189,24 @@ static void testArranging(PicAnnotate &w, const QString &tmp)
     emit view->rectDrawn(QRectF(10, 10, 30, 30));
     QApplication::processEvents();
     CHECK(w.project.currentIndex() == 1);
+    // Not when nothing was added, as with a class that does not allow boxes, nor while the
+    // commands that move through the images are locked.
+    {
+        const int current = w.labelPanel->currentLabelId();
+        const ShapeTypeFlags allowed = std::as_const(w.project).labelSchema().findClass(current)->allowedTypes;
+        w.project.labelSchema().setClassAllowedTypes(current, shapeTypeToFlag(ShapeType::Keypoint));
+        const int before = shapesOn(w, 1);
+        emit view->rectDrawn(QRectF(10, 10, 30, 30));
+        QApplication::processEvents();
+        CHECK(w.project.currentIndex() == 1 && shapesOn(w, 1) == before);
+        w.project.labelSchema().setClassAllowedTypes(current, allowed);
+        w.setTrackingUiActive(true);
+        emit view->rectDrawn(QRectF(10, 10, 30, 30));
+        QApplication::processEvents();
+        CHECK(w.project.currentIndex() == 1 && shapesOn(w, 1) == before + 1);
+        w.setTrackingUiActive(false);
+        w.annotations->undoStack()->undo();
+    }
     action(w, "actionOne_Each")->trigger();
     CHECK(!w.oneEachAction->isChecked());
 

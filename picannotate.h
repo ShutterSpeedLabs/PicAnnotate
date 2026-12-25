@@ -424,6 +424,9 @@ private:
     FieldWalkBar *fieldWalkBar = nullptr;
     QAction *snapAction = nullptr;
     QAction *oneEachAction = nullptr;
+    // A shape that was drawn by hand with any tool, not one that was pasted, tracked or accepted:
+    // adds it, and goes on to the next image when that is wanted after each.
+    void addDrawnShape(const AnnoShape &shape);
 
     // ---- the whole dataset (picannotate_explore.cpp) ---------------------------
     void setupExploreCommands();
