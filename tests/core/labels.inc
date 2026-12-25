@@ -223,3 +223,72 @@ static void testTrackedBoxKeepsValues()
     CHECK(next.rect() == QRectF(14, 12, 20, 20) && next.labelId() == 3 && next.rotation() == 15.0 && next.text() == phrase);
     CHECK(next.attributes() == QVariantMap({{"colour", "red"}}) && next.source() == ShapeSource::Tracked && next.id() != start.id());
 }
+
+static void testLinksFollowTracks(const QString &root)
+{
+    std::printf("-- links of objects that become tracks, are joined, cut or deleted\n");
+    const QString images = root + "/links";
+    QStringList names;
+    for (int i = 0; i < 12; ++i)
+        names << QString("l%1.png").arg(i);
+    makeImages(images, names);
+    Project p;
+    QString error;
+    CHECK(p.openFolder(images, &error));
+    AnnotationController controller(&p);
+    const auto links = [&p](int frame) {
+        QStringList said;
+        for (const ShapeLink &link : std::as_const(p).annotationsAt(frame).links())
+            said << link.from + " " + link.name + " " + link.to;
+        return said.join("; ");
+    };
+    const AnnoShape rider = AnnoShape::makeRect(QRectF(1, 1, 10, 10), 0);
+    const AnnoShape bike = AnnoShape::makeRect(QRectF(1, 11, 10, 10), 1);
+    controller.addShape(0, rider);
+    controller.addShape(0, bike);
+    p.annotationsAt(0).setLinks({{rider.id(), bike.id(), "rides"}});
+    const QString drawn = links(0);
+
+    // The bicycle is followed: the rider still rides it, and undo brings the first link back.
+    const int track = controller.promoteToTrack(0, 1);
+    const QString ref = QString("track:%1").arg(track);
+    CHECK(track >= 0 && links(0) == rider.id() + " rides " + ref);
+    controller.undoStack()->undo();
+    CHECK(links(0) == drawn && std::as_const(p).annotationsAt(0).shapes().size() == 2);
+    controller.undoStack()->redo();
+    CHECK(links(0) == rider.id() + " rides " + ref);
+
+    // Deleted, it leaves no link that a later track with its number would take over.
+    controller.setTrackKeyframe(track, 9, bike);
+    FrameAnnotations later = std::as_const(p).annotationsAt(8);
+    later.addShape(rider);
+    later.setLinks({{rider.id(), ref, "rides"}});
+    controller.setFrameAnnotations(8, later, "Link");
+    const QString before = links(0);
+    controller.endTrackAt(track, 6);
+    CHECK(links(0) == before && links(8).isEmpty());
+    controller.undoStack()->undo();
+    CHECK(links(0) == before && links(8) == before);
+    controller.deleteTrack(track);
+    CHECK(links(0).isEmpty() && links(8).isEmpty());
+    controller.undoStack()->undo();
+    CHECK(links(0) == before && links(8) == before && p.tracks().track(track));
+    DatasetChange remove;
+    remove.kind = DatasetChange::Kind::RemoveTracks;
+    remove.objects = {{0, ref}};
+    CHECK(remove.apply(&p, &controller) == 1 && links(0).isEmpty() && links(8).isEmpty());
+    controller.undoStack()->undo();
+    CHECK(links(8) == before);
+
+    // Cut, from there on the link is to the second part; joined, to the one that is left.
+    ProjectAnnotationState state = p.annotationState();
+    QString why;
+    const int rest = ShapeEdits::splitTrack(&state, track, 5, &why);
+    CHECK(rest >= 0 && state.frames[0].links().value(0).to == ref && state.frames[8].links().value(0).to == QString("track:%1").arg(rest));
+    CHECK(ShapeEdits::joinTracks(&state, rest, track, &why) && state.frames[8].links().value(0).to == ref);
+    AnnoTrack other(40, 1, ShapeType::Rect);
+    other.setKeyframe(0, bike);
+    other.setKeyframe(9, bike);
+    state.tracks.insertTrack(other);
+    CHECK(ShapeEdits::swapTracks(&state, track, 40, 5, &why) && state.frames[0].links().value(0).to == ref && state.frames[8].links().value(0).to == "track:40");
+}

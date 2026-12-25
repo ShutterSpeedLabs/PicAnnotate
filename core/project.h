@@ -57,6 +57,9 @@ struct ProjectAnnotationState
     QuestionWordings wordings;
     MediaTexts media;
     QJsonObject orphanFrames;
+
+    // FrameAnnotations::relink() for every frame from `first` on.
+    void relink(const QHash<QString, QString> &names, int first = 0);
 };
 
 // Everything a project file holds, copied out of the project so it can be

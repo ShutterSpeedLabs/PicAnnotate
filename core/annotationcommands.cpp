@@ -1,6 +1,7 @@
 #include "annotationcommands.h"
 
 #include <algorithm>
+#include <utility>
 #include "annotationcontroller.h"
 #include "project.h"
 
@@ -204,12 +205,29 @@ void SetTrackCommand::applyState(const AnnoTrack &track, bool existed)
 
 void SetTrackCommand::redo()
 {
+    m_links.clear();
+    const QMap<int, FrameAnnotations> &frames = std::as_const(*m_project).storedFrames();
+    for (auto it = frames.lowerBound(m_before.firstFrame()); it != frames.constEnd() && it.key() <= m_before.lastFrame(); ++it) {
+        if (!it->links().isEmpty() && !m_after.spans(it.key()))
+            m_links.insert(it.key(), it->links());
+    }
+    const QList<int> linked = m_links.keys();
+    for (int frame : linked) {
+        if (!m_project->annotationsAt(frame).relink({{m_before.ref(), QString()}}))
+            m_links.remove(frame);
+    }
     applyState(m_after, true);
+    for (auto it = m_links.constBegin(); it != m_links.constEnd(); ++it)
+        m_controller->notifyFrameChanged(it.key());
 }
 
 void SetTrackCommand::undo()
 {
+    for (auto it = m_links.constBegin(); it != m_links.constEnd(); ++it)
+        m_project->annotationsAt(it.key()).setLinks(it.value());
     applyState(m_before, m_existedBefore);
+    for (auto it = m_links.constBegin(); it != m_links.constEnd(); ++it)
+        m_controller->notifyFrameChanged(it.key());
 }
 
 RemoveLabelClassCommand::RemoveLabelClassCommand(AnnotationController *controller, Project *project,

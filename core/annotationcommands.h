@@ -161,6 +161,8 @@ private:
     AnnoTrack m_before;
     AnnoTrack m_after;
     bool m_existedBefore = false;
+    // Of the frames that it is no longer on: a link with one end means nothing.
+    QMap<int, QVector<ShapeLink>> m_links;
 };
 
 // Removes a label class from the schema, remembering its position so undo puts it

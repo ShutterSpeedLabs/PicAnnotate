@@ -414,6 +414,8 @@ int AnnotationController::promoteToTrack(int frameIndex, int shapeIndex)
     // Spans the timeline and frame-shape track ids; see startTrack().
     const int trackId = m_project->nextTrackId();
 
+    const QVector<ShapeLink> links = m_project->annotationsAt(frameIndex).links();
+
     // One undo step: the frame shape leaves and the track appears together.
     m_undoStack->beginMacro(QStringLiteral("Convert shape to track"));
 
@@ -426,6 +428,12 @@ int AnnotationController::promoteToTrack(int frameIndex, int shapeIndex)
     AnnoTrack track(trackId, shape.labelId(), shape.type());
     track.setKeyframe(frameIndex, shape, false, isHidden(shape));
     pushTrackState(trackId, track, QStringLiteral("Start track %1").arg(trackId));
+
+    // What it was linked with belongs to it as before.
+    FrameAnnotations linked = std::as_const(*m_project).annotationsAt(frameIndex);
+    linked.setLinks(links);
+    if (linked.relink({{shape.ref(), track.ref()}}))
+        setFrameAnnotations(frameIndex, linked, QStringLiteral("Keep links"));
 
     m_undoStack->endMacro();
     return trackId;

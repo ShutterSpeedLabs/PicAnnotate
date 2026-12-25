@@ -45,6 +45,8 @@ public:
     AnnoTrack(int id, int labelId, ShapeType type);
 
     int id() const { return m_id; }
+    // What its shapes are called on every frame: AnnoShape::ref().
+    QString ref() const { return QStringLiteral("track:%1").arg(m_id); }
 
     int labelId() const { return m_labelId; }
     void setLabelId(int labelId);

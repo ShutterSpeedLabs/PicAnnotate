@@ -495,6 +495,18 @@ QList<int> Project::annotatedFrameIndices() const
     return sorted;
 }
 
+void ProjectAnnotationState::relink(const QHash<QString, QString> &names, int first)
+{
+    // Looked for first: changing the map would copy all of it, and links are few.
+    QList<int> linked;
+    for (auto it = std::as_const(frames).lowerBound(first); it != frames.constEnd(); ++it) {
+        if (!it->links().isEmpty())
+            linked.append(it.key());
+    }
+    for (int frame : std::as_const(linked))
+        frames[frame].relink(names);
+}
+
 ProjectAnnotationState Project::annotationState() const
 {
     ProjectAnnotationState state;

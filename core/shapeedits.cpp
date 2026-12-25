@@ -307,6 +307,7 @@ int splitTrack(ProjectAnnotationState *state, int trackId, int frame, QString *w
             *why = tr("There is nothing on one of the two sides.");
         return -1;
     }
+    state->relink({{track->ref(), rest.ref()}}, frame);
     state->tracks.insertTrack(rest);
     return id;
 }
@@ -364,6 +365,7 @@ bool joinTracks(ProjectAnnotationState *state, int a, int b, QString *why)
         }
     }
     const int gone = second->id();
+    state->relink({{second->ref(), joined.ref()}});
     state->tracks.insertTrack(joined);
     state->tracks.removeTrack(gone);
     return true;
@@ -392,6 +394,7 @@ bool swapTracks(ProjectAnnotationState *state, int a, int b, int frame, QString 
     const AnnoTrack restOfSecond = takeFrom(second, frame, a);
     goOnAs(first, restOfSecond);
     goOnAs(second, restOfFirst);
+    state->relink({{first->ref(), second->ref()}, {second->ref(), first->ref()}}, frame);
     if (first->isEmpty())
         state->tracks.removeTrack(a);
     if (second->isEmpty())

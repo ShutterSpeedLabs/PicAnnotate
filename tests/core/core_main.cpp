@@ -1227,6 +1227,7 @@ int main(int argc, char **argv)
     testUndoKeepsClasses(tmp.path() + "/t15");
     testHiddenStaysHidden(tmp.path() + "/t16");
     testTrackedBoxKeepsValues();
+    testLinksFollowTracks(tmp.path() + "/t17");
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
