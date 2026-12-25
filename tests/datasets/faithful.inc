@@ -573,6 +573,73 @@ static void testTurnedBoxes(const QString &r)
     CHECK(!ImageObject::asTurnedBox(AnnoShape::makePolygon({{10, 10}, {50, 20}, {60, 60}, {20, 50}}, ship)));    // a rhombus
 }
 
+// What was written and not read, or read and not written.
+static void testNothingLostOnTheWay(const QString &r)
+{
+    std::printf("-- LabelMe, CVAT, COCO, MOTS: what an export writes comes back\n");
+    colourImage(r + "/src/a.png", 1, 100, 80);
+    Project p;
+    QString error;
+    CHECK(p.openFolder(r + "/src", &error));
+    const int car = p.labelSchema().addClass("car", Qt::red);
+    p.labelSchema().setClassFields(car, {ClassField{"colour", ClassField::Kind::Text, {}, false, {}}});
+    AnnoShape box = AnnoShape::makeRect(QRectF(30, 30, 40, 10), car), outline = AnnoShape::makePolygon({{5, 5}, {25, 5}, {15, 25}}, car);
+    box.setRotation(25);
+    box.setAttributes({{"difficult", 1}, {kOccludedAttribute, true}, {"colour", "blue"}, {kOrderAttribute, 3}});
+    FrameAnnotations a;
+    a.addShape(box);
+    a.addShape(outline);
+    a.setLinks({{outline.id(), box.id(), "beside"}});
+    p.setAnnotations(0, a);
+
+    const auto there = [&](const char *id, DatasetTask task = DatasetTask::Detection) {
+        ExportOptions o;
+        o.outputDir = r + "/" + id;
+        o.task = task;
+        CHECK(FormatRegistry::formatById(id)->exportDataset(p, o).ok);
+        return load(o.outputDir);
+    };
+    auto l = there("labelme");
+    AnnoShape back = l->p.resolvedShapes(0).value(0);
+    CHECK(back.type() == ShapeType::Rect && std::abs(back.rotation() - 25) < 0.1 && near(back.rect(), QRectF(30, 30, 40, 10), 0.1));
+    CHECK(back.attributes().value("difficult").toInt() == 1 && back.attributes().value(kOccludedAttribute).toBool() && !back.attributes().contains(kTruncatedAttribute));
+    CHECK(back.attributes().value("colour") == "blue" && back.order() == 3 && !back.attributes().contains(kShapeTypeAttribute));
+    CHECK(l->p.resolvedShapes(0).value(1).type() == ShapeType::Polygon && l->p.resolvedShapes(0).value(1).attributes().isEmpty());
+
+    l = there("cvat");
+    CHECK(l->p.resolvedShapes(0).value(0).order() == 3 && l->p.resolvedShapes(0).value(1).attributes().isEmpty());
+
+    l = there("coco", DatasetTask::Segmentation);
+    const QVector<ShapeLink> links = std::as_const(l->p).annotationsAt(0).links();
+    const auto shapes = l->p.resolvedShapes(0);
+    CHECK(shapes.size() == 2 && links.size() == 1 && links.value(0) == (ShapeLink{shapes.value(1).id(), shapes.value(0).id(), "beside"}));
+
+    // Ten classes, with a track, a loose outline and a crowd of the last one.
+    Project many;
+    CHECK(many.openFolder(r + "/src", &error));
+    int last = -1;
+    for (int i = 1; i <= 10; ++i)
+        last = many.labelSchema().addClass(QString("class %1").arg(QChar('a' + i - 1)), Qt::red);
+    const int track = many.tracks().createTrack(last, ShapeType::Polygon);
+    many.tracks().track(track)->setKeyframe(0, AnnoShape::makePolygon({{5, 5}, {25, 5}, {15, 25}}, last));
+    AnnoShape loose = AnnoShape::makePolygon({{40, 5}, {60, 5}, {50, 25}}, last), crowd = AnnoShape::makePolygon({{5, 40}, {60, 40}, {30, 70}}, last);
+    crowd.setAttribute(ShapeAttribute::kCrowd, 1);
+    FrameAnnotations three;
+    three.addShape(loose);
+    three.addShape(crowd);
+    many.setAnnotations(0, three);
+    ExportOptions o;
+    o.outputDir = r + "/mots";
+    CHECK(FormatRegistry::formatById("mots")->exportDataset(many, o).ok);
+    l = load(o.outputDir);
+    int named = 0, ignored = 0;
+    for (const AnnoShape &s : l->p.resolvedShapes(0)) {
+        named += cls(l->p, s) == "class j" ? 1 : 0;
+        ignored += s.attributes().value(ShapeAttribute::kCrowd).toInt() == 1 ? 1 : 0;
+    }
+    CHECK(l->p.resolvedShapes(0).size() == 3 && named == 2 && ignored == 1);
+}
+
 static void testFaithful(const QString &r)
 {
     testSequencesKeepOriginals(r + "/seq");
@@ -587,4 +654,5 @@ static void testFaithful(const QString &r)
     testPhotosOfPhones(r + "/turned");
     testInstancePictures(r + "/instances");
     testTurnedBoxes(r + "/obb");
+    testNothingLostOnTheWay(r + "/kept");
 }

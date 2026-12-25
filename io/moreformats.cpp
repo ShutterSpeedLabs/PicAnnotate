@@ -1614,6 +1614,8 @@ Parts mots()
             if (list.open(QIODevice::ReadOnly)) {
                 for (const QByteArray &line : list.readAll().split('\n'))
                     names << QString::fromUtf8(line.trimmed());
+                while (!names.isEmpty() && names.last().isEmpty())
+                    names.removeLast();
             }
             // Its own challenge has cars and pedestrians.
             if (names.isEmpty())
@@ -1655,7 +1657,8 @@ Parts mots()
                     }
                     image->declaredSize = QSize(width, height);
                     QVariantMap attributes;
-                    const bool ignored = object == 10000 || number == 10;
+                    // Class 10 is what counts neither way, unless there is a tenth class.
+                    const bool ignored = object == 10000 || (number == 10 && names.size() < 10);
                     if (ignored)
                         attributes.insert(QLatin1String(ShapeAttribute::kCrowd), 1);
                     addMask(&image->content, mask, width, height, out->schema.ensureClass(ignored ? QStringLiteral("ignore") : names.value(number - 1, QStringLiteral("class %1").arg(number))),
@@ -1719,7 +1722,8 @@ Parts mots()
                 const int label = schema.exportIndex(shape.labelId()) + 1;
                 const bool crowd = isSet(shape, ShapeAttribute::kCrowd);
                 // One without a track is an object of this image alone.
-                const int id = crowd ? 10000 : shape.trackId() >= 0 ? label * 1000 + shape.trackId() % 1000 : 900000 + number * 100 + loose++;
+                const int track = label == 10 ? 1 + shape.trackId() % 999 : shape.trackId() % 1000;   // 10000 is taken
+                const int id = crowd ? 10000 : shape.trackId() >= 0 ? label * 1000 + track : 900000 + number * 100 + loose++;
                 rows.text[int(frame.part)] += QByteArray::number(number) + ' ' + QByteArray::number(id) + ' ' + QByteArray::number(crowd ? 10 : label) + ' '
                                               + QByteArray::number(frame.size.height()) + ' ' + QByteArray::number(frame.size.width()) + ' '
                                               + CocoRle::encodeCompressed(CocoRle::fromMask(mask, frame.size.width(), frame.size.height())).toLatin1() + '\n';

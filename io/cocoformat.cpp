@@ -715,6 +715,7 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
     }
 
     // --- annotations ---------------------------------------------------------
+    QHash<QString, QPair<DatasetAssembler::Image *, QString>> shapeOf;   // image and shape, by the annotation's id
     const QJsonArray annotationsArray = root["annotations"].toArray();
     for (const QJsonValue &value : annotationsArray) {
         const QJsonObject obj = value.toObject();
@@ -875,7 +876,19 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
             if (!id.isEmpty())
                 shape.setId(id);
             image->content.addShape(shape);
+            if (k == 0)
+                shapeOf.insert(DatasetPath::idOf(obj["id"]), {image, shape.id()});
         }
+    }
+    // Links between objects, as the export writes them.
+    for (const QJsonValue &value : root["relations"].toArray()) {
+        const auto from = shapeOf.value(DatasetPath::idOf(value["subject_id"])), to = shapeOf.value(DatasetPath::idOf(value["object_id"]));
+        const QString name = value["predicate"].toString();
+        if (!from.first || from.first != to.first || name.isEmpty())
+            continue;
+        QVector<ShapeLink> links = from.first->content.links();
+        links.append({from.second, to.second, name});
+        from.first->content.setLinks(links);
     }
     for (const DatasetAssembler::Image *image : std::as_const(images))
         tally->withoutLabels += image->content.shapes().isEmpty() ? 1 : 0;

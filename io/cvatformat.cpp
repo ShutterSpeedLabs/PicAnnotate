@@ -162,6 +162,8 @@ private:
         const QString group = a.value(QLatin1String("group_id")).toString();
         if (!group.isEmpty() && group != QLatin1String("0"))
             attributes.insert(QLatin1String(ShapeAttribute::kObjectGroup), group);
+        if (const int order = a.value(QLatin1String("z_order")).toInt(); order != 0)
+            attributes.insert(QLatin1String(kOrderAttribute), order);
 
         QVector<AnnoShape> shapes;
         const QVector<QPointF> points = parsePoints(a.value(QLatin1String("points")).toString());
