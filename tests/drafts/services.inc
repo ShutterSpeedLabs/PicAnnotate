@@ -265,6 +265,45 @@ static void testFindRun()
     CHECK(!run.start({0}, setup, &error) && !error.isEmpty());
 }
 
+// The project is locked while a service is being asked about its images.
+static void testCheckRun()
+{
+    std::printf("-- a check by a service that must not be asked any more\n");
+    QTemporaryDir folder;
+    for (int i = 0; i < 9; ++i)
+        QImage(60, 40, QImage::Format_RGB32).save(folder.filePath(QStringLiteral("i%1.png").arg(i)));
+    Project project;
+    QString error;
+    CHECK(project.openFolder(folder.path(), &error));
+    QObject parent;
+    QList<Asked> asked;
+    bool locks = true;
+    // An answer that cannot be read is asked for again, and that is refused by then.
+    QTcpServer *server = playedService(&parent, &asked, [&](const Asked &) -> QPair<QByteArray, QByteArray> {
+        if (locks)
+            AiServices::setLocked(true);
+        return {"200 OK", saying("I see nothing.")};
+    });
+    ChatServer::s_pretendInternet = QStringLiteral("127.0.0.1:%1").arg(server->serverPort());
+    AiService own = AiServices::add("Checker", QStringLiteral("http://127.0.0.1:%1/v1").arg(server->serverPort()));
+    own.enabled = true;
+    AiServices::save(own);
+    KeyStore::write(own.id, "sk-right");
+    VlmCheckRun run(&project);
+    VlmCheckRun::Setup setup;
+    setup.first.setService(own);
+    setup.first.model = "seer-2";
+    setup.options.labels = false;
+    setup.options.images = true;
+    QSignalSpy done(&run, &VlmCheckRun::finished);
+    CHECK(run.start({0, 1, 2, 3, 4, 5, 6, 7, 8}, setup, &error));
+    CHECK((!done.isEmpty() || done.wait(10000)) && !run.isRunning() && run.summary().error.contains("locked") && run.summary().failed == 5);
+    CHECK(asked.size() <= setup.first.atOnce);
+    AiServices::setLocked(false);
+    AiServices::remove(own.id);
+    ChatServer::s_pretendInternet.clear();
+}
+
 // A model server on a thread of its own, as ServerDetector waits for it. It fetches the
 // image as real ones do, and finds one box, one outline and one turned box.
 class ModelServerThread : public QThread

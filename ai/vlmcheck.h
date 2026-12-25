@@ -137,6 +137,7 @@ signals:
 private:
     struct Work;
     void next();
+    void ask(const std::shared_ptr<Work> &work);
     void take(const std::shared_ptr<Work> &work, const std::optional<VlmCheck::Opinion> &opinion);
     void secondRound();
     void end();

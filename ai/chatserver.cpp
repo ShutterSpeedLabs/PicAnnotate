@@ -409,13 +409,6 @@ void ChatServer::listModels(const Settings &settings, const ModelsHandler &done)
 
 ChatCall *ChatServer::ask(const Settings &settings, const Request &request, const AnswerHandler &done)
 {
-    QString why;
-    if (!mayAsk(settings, &why)) {
-        Answer refused;
-        refused.error = why;
-        done(refused);
-        return nullptr;
-    }
     auto *call = new ChatCall(this);
     send(call, settings, request, done);
     return call;
@@ -427,10 +420,15 @@ void ChatServer::send(ChatCall *call, const Settings &settings, const Request &r
     // since the run began.
     QString why;
     if (!mayAsk(settings, &why)) {
-        Answer refused;
-        refused.error = why;
-        call->deleteLater();
-        done(refused);
+        // Told later, as an answer is: whoever asks is still in the middle of something.
+        QTimer::singleShot(0, call, [call, why, done] {
+            if (call->m_cancelled)
+                return;
+            call->deleteLater();
+            Answer refused;
+            refused.error = why;
+            done(refused);
+        });
         return;
     }
     const AiService target = settings.target();
