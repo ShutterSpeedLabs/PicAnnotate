@@ -1075,7 +1075,14 @@ int main(int argc, char **argv)
     });
     watch.start(1000);
 
+    // What was chosen in Preferences the last time holds from the start.
+    AppSettings::setDetectorConfidence(0.35);
+    AppSettings::setDetectorNmsThreshold(0.55);
     PicAnnotate w;
+    CHECK(w.autoAnnotator->detectorOptions().confidenceThreshold == 0.35f && w.autoAnnotator->detectorOptions().nmsThreshold == 0.55f);
+    AppSettings::setDetectorConfidence(0.25);
+    AppSettings::setDetectorNmsThreshold(0.45);
+    w.applyDetectorSettings();
     w.show();
     QTest::qWaitForWindowExposed(&w);
     // The newest part alone, for when it is being worked on.

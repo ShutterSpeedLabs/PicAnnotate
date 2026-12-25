@@ -764,6 +764,7 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     applyAutoSaveSettings();
 
     applyDisplaySettings();
+    applyDetectorSettings();
     updateDrawToolsForLabel(labelPanel->currentLabelId());
     updateWindowModifiedState();
 
@@ -3101,12 +3102,16 @@ void PicAnnotate::on_actionPreferences_triggered()
     // pushed straight back out rather than waiting for a restart.
     applyAutoSaveSettings();
     applyDisplaySettings();
+    applyDetectorSettings();
+    updateWindowModifiedState();   // whether predictions count as unsaved may have changed
+}
 
+void PicAnnotate::applyDetectorSettings()
+{
     autoAnnotator->detectorOptions().confidenceThreshold =
         static_cast<float>(AppSettings::detectorConfidence());
     autoAnnotator->detectorOptions().nmsThreshold =
         static_cast<float>(AppSettings::detectorNmsThreshold());
-    updateWindowModifiedState();   // whether predictions count as unsaved may have changed
 }
 
 void PicAnnotate::on_actionAbout_triggered()

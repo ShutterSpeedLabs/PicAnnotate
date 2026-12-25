@@ -261,6 +261,8 @@ private:
     // Pushes the stored canvas preferences onto the actions and the view, so the
     // menu checkmarks and what is drawn cannot disagree.
     void applyDisplaySettings();
+    // How sure a model has to be, and when two of its boxes are one, as chosen in Preferences.
+    void applyDetectorSettings();
 
     // ---- label constraints --------------------------------------------------
 
