@@ -2,6 +2,7 @@
 
 #include "datasetdetector.h"
 #include "datasetimporter.h"
+#include "datasetrecipe.h"
 #include "formatregistry.h"
 #include "frameexporter.h"
 #include "imagelikeness.h"
@@ -145,6 +146,7 @@ DatasetMerge::Result DatasetMerge::merge(const QVector<Source> &sources, const Q
     QVector<Look> looks;
     int nextTrack = 1, nextGroup = 1;
     bool anyParts = false, severalClasses = false;
+    int notJoined = 0;
 
     for (int s = 0; s < sources.size(); ++s) {
         const Source &source = sources.at(s);
@@ -245,8 +247,26 @@ DatasetMerge::Result DatasetMerge::merge(const QVector<Source> &sources, const Q
             if (!double1.isEmpty()) {
                 ++result.doubled;
                 FrameAnnotations &first = merged.byFileName[double1];
-                if (options.doubles == Doubles::JoinLabels && first.imageSize() == labels.imageSize()) {
-                    for (const AnnoShape &shape : std::as_const(shapes)) {
+                if (options.doubles == Doubles::JoinLabels) {
+                    // Where nobody has labelled one of the two, only the other one says anything.
+                    const bool firstBlank = first.shapes().isEmpty() && !first.boxesComplete(), secondBlank = shapes.isEmpty() && !labels.boxesComplete();
+                    const bool complete = firstBlank ? labels.boxesComplete() : first.boxesComplete() && (labels.boxesComplete() || secondBlank);
+                    // The same picture may be there in another size: its labels go where the
+                    // same things are on the image that stays.
+                    const QSizeF to = first.imageSize(), of = labels.hasImageSize() ? labels.imageSize() : project.frameSize(frame);
+                    const bool known = first.hasImageSize() && !of.isEmpty();
+                    for (AnnoShape shape : std::as_const(shapes)) {
+                        if (known && to != of) {
+                            const auto scaled = DatasetTransform::moved(shape, QTransform::fromScale(to.width() / of.width(), to.height() / of.height()), to, 0.0);
+                            if (!scaled) {
+                                ++notJoined;
+                                continue;
+                            }
+                            shape = *scaled;
+                        } else if (!known) {
+                            ++notJoined;
+                            continue;
+                        }
                         const QVector<AnnoShape> there = first.shapes();
                         if (std::none_of(there.cbegin(), there.cend(), [&shape](const AnnoShape &one) {
                                 return one.labelId() == shape.labelId() && overlap(one.boundingRect(), shape.boundingRect()) > 0.5;
@@ -263,7 +283,7 @@ DatasetMerge::Result DatasetMerge::merge(const QVector<Source> &sources, const Q
                             both.append(id);
                     }
                     first.setImageClasses(both);
-                    first.setBoxesComplete(first.boxesComplete() && labels.boxesComplete());
+                    first.setBoxesComplete(complete);
                 }
                 continue;
             }
@@ -307,6 +327,8 @@ DatasetMerge::Result DatasetMerge::merge(const QVector<Source> &sources, const Q
     if (result.doubled > 0)
         result.notes << (options.doubles == Doubles::JoinLabels ? tr("%n image(s) were there twice; their labels were joined.", result.doubled)
                                                                 : tr("%n image(s) were there twice; the first one was kept.", result.doubled));
+    if (notJoined > 0)
+        result.notes << tr("%n label(s) of these could not be joined and are left out, as the size of their image is not known.", notJoined);
     if (anyParts)
         result.notes << tr("Images keep the part, training or validation, that they had.");
     result.ok = true;

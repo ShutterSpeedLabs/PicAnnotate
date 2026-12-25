@@ -220,8 +220,8 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
 
     // A dataset normally labels every object of its classes, so its images are
     // complete, unless the project already had classes the dataset knows nothing
-    // about.
-    const bool onlyThisDataset = replaceExisting || project.totalShapeCount() == 0;
+    // about. Images from projects of one's own say themselves whether they are.
+    const bool onlyThisDataset = !dataset.keepReview && (replaceExisting || project.totalShapeCount() == 0);
     // How the user sorted the images outlives their labels.
     const QMap<int, FrameAnnotations> before = replaceExisting ? project.storedFrames() : QMap<int, FrameAnnotations>();
     if (replaceExisting) {

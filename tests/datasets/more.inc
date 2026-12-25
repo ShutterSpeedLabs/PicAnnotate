@@ -218,10 +218,12 @@ static void testOthersFiles(const QString &r)
 }
 
 #include "ownimages.inc"
+#include "carried.inc"
 
 static void testRecipes(const QString &r)
 {
     testOwnImages(r + "/own");
+    testCarried(r + "/carried");
     std::printf("-- images and labels changed together\n");
     using namespace DatasetTransform;
     const QSizeF size(100, 80);
