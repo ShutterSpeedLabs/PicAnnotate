@@ -187,28 +187,38 @@ bool Project::openVideo(const QString &path, QString *error)
     return true;
 }
 
-bool Project::openDataset(const QString &videoPath, const QString &annotationPath, QString *error)
+ProjectLoadResult Project::openDataset(const QString &videoPath, const QString &annotationPath)
 {
+    ProjectLoadResult result;
     QFile file(annotationPath);
     if (!file.open(QIODevice::ReadOnly)) {
-        if (error)
-            *error = "Could not read annotation file: " + annotationPath;
-        return false;
+        result.error = "Could not read annotation file: " + annotationPath;
+        return result;
     }
 
     QJsonParseError parseError;
     const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    file.close();
     if (doc.isNull()) {
-        if (error)
-            *error = "Invalid annotation file: " + parseError.errorString();
-        return false;
+        result.error = "Invalid annotation file: " + parseError.errorString();
+        return result;
     }
 
-    if (!openVideo(videoPath, error))
-        return false;
-
-    applyAnnotationsFromJson(doc.object());
-    return true;
+    // The next save writes into this very file. Labels of another type would open as none at all,
+    // and be gone after it.
+    const QJsonObject source = doc.object()["source"].toObject();
+    if (!source.contains("type")) {
+        result.error = QString("%1 is not a PicAnnotate project. To load labels of another type, such as COCO, "
+                               "use File > Import Dataset.")
+                           .arg(QFileInfo(annotationPath).fileName());
+        return result;
+    }
+    if (source["type"].toString() != "video") {
+        result.error = QString("%1 holds annotations of images, not of a video. Open it with File > Open Project.")
+                           .arg(QFileInfo(annotationPath).fileName());
+        return result;
+    }
+    return loadProject(annotationPath, videoPath);
 }
 
 void Project::resetAnnotations()

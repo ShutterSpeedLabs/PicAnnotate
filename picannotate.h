@@ -616,6 +616,10 @@ private:
     // Opens a saved project with its source. When the source has moved, asks
     // the user to locate it and retries, so annotations are never stranded.
     bool openProjectFile(const QString &filePath);
+    // A video with the project file that belongs to it, chosen one after the other.
+    bool openVideoWithAnnotations(const QString &videoPath, const QString &annotationPath);
+    // Shows a project that was read from `filePath`, with what is to be said about it.
+    void projectLoaded(const QString &filePath, const ProjectLoadResult &result, bool relinked);
 
     Ui::PicAnnotate *ui;
     Project project;

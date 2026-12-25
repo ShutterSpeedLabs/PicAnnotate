@@ -2216,6 +2216,12 @@ bool PicAnnotate::openProjectFile(const QString &filePath)
         return false;
     }
 
+    projectLoaded(filePath, result, relinked);
+    return true;
+}
+
+void PicAnnotate::projectLoaded(const QString &filePath, const ProjectLoadResult &result, bool relinked)
+{
     currentProjectPath = filePath;
     onSourceOpened(result.predictions);
 
@@ -2243,7 +2249,6 @@ bool PicAnnotate::openProjectFile(const QString &filePath)
     }
 
     offerRecoveryAfterOpen();
-    return true;
 }
 
 void PicAnnotate::on_actionOpen_Project_triggered()
@@ -2456,16 +2461,20 @@ void PicAnnotate::on_actionOpen_Annotation_triggered()
     }
     RecentPaths::remember(RecentPaths::Videos, videoPath);
 
-    QString error;
-    if (!project.openDataset(videoPath, annotationPath, &error)) {
-        QMessageBox::critical(this, "Open Annotation", error);
-        return;
+    openVideoWithAnnotations(videoPath, annotationPath);
+}
+
+bool PicAnnotate::openVideoWithAnnotations(const QString &videoPath, const QString &annotationPath)
+{
+    const ProjectLoadResult result = project.openDataset(videoPath, annotationPath);
+    if (!result.ok) {
+        QMessageBox::critical(this, "Open Annotation", result.error);
+        return false;
     }
 
     // The annotation file the user picked is where a later Ctrl+S belongs.
-    currentProjectPath = annotationPath;
-    onSourceOpened();
-    offerRecoveryAfterOpen();
+    projectLoaded(annotationPath, result, false);
+    return true;
 }
 
 void PicAnnotate::on_actionImport_Dataset_triggered()

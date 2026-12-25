@@ -12,6 +12,8 @@
 #include "core/naturalorder.h"
 #include "io/yoloformat.h"
 
+#include <opencv2/videoio.hpp>
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -1197,6 +1199,62 @@ static void testBoxShapedPolygons(const QString &root)
     CHECK(project.annotationsAt(0).shapes().at(0).type() == ShapeType::Rect);
 }
 
+static void testVideoWithAnnotations(const QString &root)
+{
+    std::printf("-- a video with its annotation file: only a project of a video is taken\n");
+    QDir().mkpath(root + "/images");
+    makeImage(root + "/images/a.png");
+    const QString video = root + "/clip.avi", file = root + "/clip.json";
+    {
+        cv::VideoWriter out(FileIO::narrowPath(video), cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), 10.0, cv::Size(160, 120));
+        for (int i = 0; i < 12; ++i)
+            out.write(cv::Mat(120, 160, CV_8UC3, cv::Scalar(i * 10, 80, 160)));
+    }
+    const auto write = [](const QString &path, const QJsonObject &json) {
+        QFile out(path);
+        CHECK(out.open(QIODevice::WriteOnly) && out.write(QJsonDocument(json).toJson()) > 0);
+    };
+    const auto read = [](const QString &path) {
+        QFile in(path);
+        CHECK(in.open(QIODevice::ReadOnly));
+        return QJsonDocument::fromJson(in.readAll()).object();
+    };
+
+    QString error;
+    Project p;
+    CHECK(p.openVideo(video, &error));
+    const int car = p.labelSchema().addClass("car", Qt::red);
+    p.annotationsAt(3).addShape(AnnoShape::makeRect(QRectF(10, 10, 20, 20), car));
+    ProjectSnapshot snapshot = p.snapshot(file);
+    Prediction found;
+    found.box = QRectF(30, 30, 20, 20);
+    found.points = {found.box.topLeft(), found.box.bottomRight()};
+    found.score = 0.5f;
+    found.modelClassName = "car";
+    snapshot.predictions.frames.insert(5, {found});
+    CHECK(Project::writeSnapshot(snapshot, file, &error));
+
+    Project q;
+    const ProjectLoadResult opened = q.openDataset(video, file);
+    CHECK(opened.ok && q.resolvedShapes(3).size() == 1);
+    CHECK(opened.predictions.frames.value(5).size() == 1);       // they are saved again with it
+
+    // Labels of another type, images, and a file of a newer version; what is open stays.
+    write(root + "/coco.json", {{"images", QJsonArray()}, {"annotations", QJsonArray()}, {"categories", QJsonArray()}});
+    const ProjectLoadResult coco = q.openDataset(video, root + "/coco.json");
+    CHECK(!coco.ok && coco.error.contains("Import Dataset"));
+    Project images;
+    CHECK(images.openFolder(root + "/images", &error) && images.save(root + "/images.json", &error));
+    const ProjectLoadResult ofImages = q.openDataset(video, root + "/images.json");
+    CHECK(!ofImages.ok && ofImages.error.contains("Open Project"));
+    QJsonObject newer = read(file);
+    newer["version"] = Project::currentFormatVersion() + 1;
+    write(root + "/newer.json", newer);
+    const ProjectLoadResult tooNew = q.openDataset(video, root + "/newer.json");
+    CHECK(!tooNew.ok && tooNew.error.contains("newer version"));
+    CHECK(q.resolvedShapes(3).size() == 1);
+}
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -1221,6 +1279,7 @@ int main(int argc, char **argv)
     testVlmSyntaxAndRecords();
     testVlmExport(tmp.path() + "/t13");
     testBoxShapedPolygons(tmp.path() + "/t14");
+    testVideoWithAnnotations(tmp.path() + "/t15");
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

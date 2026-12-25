@@ -124,8 +124,9 @@ public:
 
     // Opens a video together with a separately-selected annotation JSON file,
     // so a dataset can be replayed without relying on the source path that
-    // may be embedded (and possibly stale) inside the JSON itself.
-    bool openDataset(const QString &videoPath, const QString &annotationPath, QString *error);
+    // may be embedded (and possibly stale) inside the JSON itself. Only a
+    // project of a video is taken: other JSON files are refused.
+    ProjectLoadResult openDataset(const QString &videoPath, const QString &annotationPath);
 
     bool hasSource() const;
     SourceKind sourceKind() const { return m_sourceKind; }
