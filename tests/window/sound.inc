@@ -9,6 +9,7 @@
 #include "ui/soundwindow.h"
 #undef private
 
+#include <QPointer>
 #include <QProcess>
 
 
@@ -171,6 +172,193 @@ static void testSoundFiles(const QString &tmp)
     CHECK(empty.openFolder(folder, &error) && read(&empty, tmp + "/soundout/cvat/annotations.tsv", &error) == 9);
     CHECK(empty.file(0).marks.size() == 3 && empty.file(0).marks[1].fields.value("far").toString() == "true" && empty.classes().findClassByName("horn") && empty.file(3).marks.size() == 3 && empty.file(0).marks[0].text == "Hello, \"you\" 0.");
     CHECK(empty.openFolder(folder, &error) && read(&empty, tmp + "/soundout/srt/a.srt", &error) == 1 && read(&empty, tmp + "/soundout/rttm/speakers.rttm", &error) == 6 && read(&empty, tmp + "/pairs.csv", &error) == -1);
+}
+
+// Recordings without a sound in them that is worth reading: for what the window does with marks.
+static QString quietFolder(const QString &tmp, const QString &name, int count)
+{
+    const QString folder = tmp + '/' + name;
+    QDir().mkpath(folder);
+    for (int i = 0; i < count; ++i) {
+        QFile file(folder + QString("/r%1.wav").arg(i));
+        CHECK(file.open(QIODevice::WriteOnly) && file.write(tones(1.0).wav()) > 0);
+    }
+    return folder;
+}
+
+static void testMarkFields(const QString &tmp)
+{
+    std::printf("-- recordings: fields of a class\n");
+    SoundWindow window;
+    CHECK(window.openFolder(quietFolder(tmp, "quiet-fields", 1)) && window.current() == 0);
+    const int horn = window.project().classes().addClass("horn", Qt::red);
+    window.project().classes().setClassFields(horn, {ClassField{"count", ClassField::Kind::Number, {}, false, {}}, ClassField{"far", ClassField::Kind::YesNo, {}, false, {}},
+                                                     ClassField{"where", ClassField::Kind::Text, {}, false, "far = yes"}});
+    const auto now = [&window] { return std::as_const(window).project().file(window.current()).marks; };
+    const auto editor = [&window](const QString &name) {
+        for (QWidget *one : std::as_const(window.m_fieldWidgets)) {
+            if (one->property("field").toString() == name) return one;
+        }
+        return static_cast<QWidget *>(nullptr);
+    };
+    window.addMark(0.1, 0.4, 0);
+    window.m_class->setCurrentIndex(window.m_class->findData(horn));
+    emit window.m_class->activated(window.m_class->currentIndex());
+    CHECK(now().size() == 1 && now()[0].labelId == horn && window.m_fieldWidgets.size() == 2);
+    // An editor is still in use while it says that it has a new value: it has to outlive that.
+    const QPointer<QLineEdit> count = qobject_cast<QLineEdit *>(editor("count"));
+    CHECK(!count.isNull());
+    if (count) {
+        count->setText("5");
+        emit count->editingFinished();
+    }
+    CHECK(!count.isNull() && now()[0].fields.value("count").toDouble() == 5.0 && editor("count") == count && count->text() == "5");
+    const QPointer<QComboBox> far = qobject_cast<QComboBox *>(editor("far"));
+    CHECK(!far.isNull());
+    if (far) {
+        far->setCurrentIndex(1);
+        emit far->activated(1);
+    }
+    CHECK(!far.isNull() && now()[0].fields.value("far").toBool() && editor("where") && window.m_fieldWidgets.size() == 3);
+    // Another mark without a class has no fields; back at the first they are as before.
+    const QString first = now()[0].id;
+    window.addMark(0.6, 0.9, 1);
+    CHECK(window.m_fieldWidgets.isEmpty() && now().size() == 2);
+    window.selectMark(first);
+    CHECK(window.m_fieldWidgets.size() == 3 && static_cast<QLineEdit *>(editor("count"))->text() == "5" && static_cast<QComboBox *>(editor("far"))->currentIndex() == 1);
+}
+
+// The text of one mark comes back later, when another mark or recording may be shown.
+static void testOneMarkWritten(const QString &tmp)
+{
+    std::printf("-- recordings: one mark written down\n");
+    SoundWindow window;
+    CHECK(window.openFolder(quietFolder(tmp, "quiet-part", 2)) && window.current() == 0);
+    const auto marks = [&window](int index) { return std::as_const(window).project().file(index).marks; };
+    window.addMark(0.1, 0.4, 0);
+    window.addMark(0.5, 0.9, 0);
+    const QString asked = marks(0)[0].id;
+    window.m_text->setPlainText("by hand");
+    window.takeMark();
+    window.m_partAt = 0;
+    window.m_partMark = asked;
+    emit window.m_transcriber->partWritten("from the model", "en", QString());
+    CHECK(marks(0)[0].text == "from the model" && marks(0)[0].origin.isDraft() && marks(0)[1].text == "by hand" && window.m_text->toPlainText() == "by hand");
+    // Another recording is shown.
+    window.goTo(1);
+    window.addMark(0.1, 0.4, 0);
+    emit window.m_transcriber->partWritten("once more", "en", QString());
+    CHECK(marks(0)[0].text == "once more" && marks(1).size() == 1 && marks(1)[0].text.isEmpty());
+    window.goTo(0);
+    window.selectMark(asked);
+    window.m_text->clearFocus();
+    window.removeMark();
+    CHECK(marks(0).size() == 1);
+    emit window.m_transcriber->partWritten("too late", "en", QString());
+    CHECK(marks(0).size() == 1 && marks(0)[0].text == "by hand");
+}
+
+// What is typed for a mark is kept, wherever one goes next.
+static void testTypedWords(const QString &tmp)
+{
+    std::printf("-- recordings: typing\n");
+    SoundWindow window;
+    window.show();          // the lines of its table have no places before that
+    CHECK(QTest::qWaitForWindowExposed(&window));
+    CHECK(window.openFolder(quietFolder(tmp, "quiet-typed", 1)) && window.current() == 0);
+    const auto now = [&window] { return std::as_const(window).project().file(0).marks; };
+    window.addMark(0.1, 0.4, 0);
+    window.addMark(0.5, 0.9, 0);
+    const QString first = now()[0].id, second = now()[1].id;
+    // A click on the other mark, or on its line in the table, right after the last key.
+    window.selectMark(first);
+    window.m_text->setPlainText("hello world");
+    window.selectMark(second);
+    CHECK(now()[0].text == "hello world" && now()[1].text.isEmpty() && window.m_view->selected() == second && window.m_text->toPlainText().isEmpty());
+    window.m_text->setPlainText("in the table");
+    window.m_marks->selectRow(0);
+    CHECK(now()[1].text == "in the table" && window.m_view->selected() == first && window.m_text->toPlainText() == "hello world" && window.m_marks->currentRow() == 0);
+    window.m_text->setPlainText("before a double click");
+    emit window.m_view->markActivated(window.m_view->m_marks.at(1).id);
+    CHECK(now()[0].text == "before a double click" && window.m_view->selected() == second);
+    window.m_text->setPlainText("before a move");
+    emit window.m_view->markMoved(second, 0.55, 0.9, 0);
+    CHECK(now()[1].text == "before a move" && now()[1].from == 0.55);
+    // A short stop after a space: the space and the cursor stay for the next word.
+    window.m_text->setPlainText("hello ");
+    window.m_text->moveCursor(QTextCursor::End);
+    window.takeMark();
+    CHECK(now()[1].text == "hello" && window.m_text->toPlainText() == "hello " && window.m_text->textCursor().position() == 6);
+    window.m_text->insertPlainText("world");
+    window.takeMark();
+    CHECK(now()[1].text == "hello world");
+    // Marks from a file that would be written otherwise here: looking at them changes nothing.
+    const int horn = window.project().classes().addClass("horn", Qt::red);
+    window.project().classes().setClassFields(horn, {ClassField{"far", ClassField::Kind::YesNo, {}, false, {}}});
+    SoundFile file = std::as_const(window).project().file(0);
+    file.marks[0].text = " with spaces ";
+    file.marks[0].speaker = "Bo  B";
+    file.marks[0].labelId = horn;
+    file.marks[0].fields = {{"far", "true"}};
+    file.marks[0].origin = TextOrigin::fromModel("whisper");
+    window.setRecording(0, file, "from a file");
+    const int steps = window.m_undo->count();
+    window.selectMark(first);
+    window.selectMark(second);
+    CHECK(window.m_undo->count() == steps && now()[0] == file.marks[0] && now()[0].origin.isDraft());
+    // Times in the table, before and after the first hour.
+    window.addMark(3590.0, 3723.5, 0);
+    CHECK(window.m_marks->rowCount() == 3 && window.m_marks->item(2, 0)->text() == "59:50.000" && window.m_marks->item(2, 1)->text() == "01:02:03.500");
+}
+
+// Another project is opened while a server still writes down: nothing of the old one gets into it.
+static void testOpenWhileWriting(const QString &tmp)
+{
+    std::printf("-- recordings: another project while writing down\n");
+    // Answers with a text without times, so that every loud part is asked for by itself, and
+    // keeps the second part waiting.
+    QTcpServer server;
+    int asked = 0;
+    CHECK(server.listen(QHostAddress::LocalHost));
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        while (QTcpSocket *socket = server.nextPendingConnection()) {
+            auto got = std::make_shared<QByteArray>();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&asked, socket, got] {
+                *got += socket->readAll();
+                const qsizetype end = got->indexOf("\r\n\r\n");
+                const QByteArray lower = got->left(std::max<qsizetype>(0, end)).toLower();
+                const qsizetype at = lower.indexOf("content-length:");
+                const int length = at < 0 ? 0 : lower.mid(at + 15).split('\r').first().trimmed().toInt();
+                if (end < 0 || got->size() < end + 4 + length) return;
+                got->clear();
+                if (++asked > 2) return;
+                const QByteArray body = R"({"text": "of the old one"})";
+                socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+            });
+        }
+    });
+    SpeechServer::Settings settings;
+    settings.url = QStringLiteral("http://127.0.0.1:%1/v1").arg(server.serverPort());
+    settings.model = "asr";
+    settings.save();
+    {
+        const QString old = quietFolder(tmp, "write-old", 0);
+        QFile file(old + "/long.wav");
+        CHECK(file.open(QIODevice::WriteOnly) && file.write(tones().wav()) > 0);
+        file.close();
+        SoundWindow window;
+        CHECK(window.openFolder(old) && QTest::qWaitFor([&window] { return !window.m_samples.isEmpty(); }, 10000));
+        SoundProject other;
+        QString error;
+        CHECK(other.openFolder(quietFolder(tmp, "write-new", 2), &error));
+        window.writeAll(false);
+        CHECK(QTest::qWaitFor([&asked] { return asked == 3; }, 15000) && window.m_writing == 0);
+        window.m_toWrite << 0;            // and one more to do
+        window.take(other, QString());
+        CHECK(window.project().count() == 2 && std::as_const(window).project().file(0).marks.isEmpty() && std::as_const(window).project().file(1).marks.isEmpty());
+        CHECK(window.m_writing == -1 && window.m_toWrite.isEmpty() && !window.m_transcriber->isRunning() && window.m_write->text() == "Write Down" && !window.isWindowModified());
+    }
+    QSettings().remove("ai/speechServer");
 }
 
 static void testSpeech(const QString &tmp)

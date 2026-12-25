@@ -42,6 +42,7 @@ private:
     const Project &m_project;
     ImageMaker *m_maker;
     QVector<ImageMaker::Made> m_made;
+    qint64 m_nextSeed = 1;          // goes on after saving: the same seed makes the same image
     QLineEdit *m_url;
     QComboBox *m_kind;
     QComboBox *m_where;

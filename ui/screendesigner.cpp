@@ -62,6 +62,7 @@ int DesignCanvas::partAt(const QPointF &at) const
 void DesignCanvas::select(int index)
 {
     m_selected = index;
+    m_moving = m_sizing = false;        // the mouse may still hold a part that is gone now
     update();
     emit selectionChanged(index);
 }
@@ -186,6 +187,8 @@ ScreenDesigner::ScreenDesigner(const Screen &screen, QWidget *parent)
 {
     setWindowTitle(tr("Design a Screen"));
     setObjectName(QStringLiteral("screenDesigner"));
+    for (const ScreenPart &part : screen.parts)
+        m_namesBefore << part.name;
     m_name->setObjectName(QStringLiteral("designName"));
     m_partName->setObjectName(QStringLiteral("designPartName"));
     m_title->setObjectName(QStringLiteral("designTitle"));
@@ -290,6 +293,7 @@ ScreenDesigner::ScreenDesigner(const Screen &screen, QWidget *parent)
         if (index < 0 || index >= m_screen.parts.size())
             return;
         m_screen.parts.removeAt(index);
+        m_namesBefore.removeAt(index);
         m_canvas->select(-1);
         updateProblems();
     };
@@ -371,9 +375,20 @@ void ScreenDesigner::add(ScreenPart::Kind kind)
         part.name = m_screen.freeName(part.title);
     part.cells = m_screen.freePlace(size);
     m_screen.parts.append(part);
+    m_namesBefore << QString();
     m_canvas->select(int(m_screen.parts.size()) - 1);
     m_canvas->setFocus();
     updateProblems();
+}
+
+QMap<QString, QString> ScreenDesigner::renamed() const
+{
+    QMap<QString, QString> names;
+    for (int i = 0; i < m_screen.parts.size(); ++i) {
+        if (const QString before = m_namesBefore.value(i); !before.isEmpty() && before != m_screen.parts.at(i).name)
+            names.insert(before, m_screen.parts.at(i).name);
+    }
+    return names;
 }
 
 void ScreenDesigner::showPart()

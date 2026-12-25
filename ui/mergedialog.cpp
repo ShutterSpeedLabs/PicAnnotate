@@ -92,6 +92,13 @@ MergeDialog::MergeDialog(QWidget *parent)
 
     connect(buttons, &QDialogButtonBox::accepted, this, [this] {
         takeNames();
+        // Said here, where another one can be typed: merging refuses it as well, but only
+        // after this window is gone with all that was chosen in it.
+        const QDir root(this->folder());
+        if (root.exists() && !root.isEmpty()) {
+            m_note->setText(QStringLiteral("<span style='color:#f0b95a'>%1</span>").arg(tr("%1 is not empty. Choose a new folder for the merged dataset.").arg(QDir::toNativeSeparators(root.path())).toHtmlEscaped()));
+            return;
+        }
         accept();
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -118,6 +125,7 @@ MergeDialog::MergeDialog(QWidget *parent)
         m_sources.removeAt(row);
         fill();
     });
+    connect(m_folder, &QLineEdit::textChanged, m_note, &QLabel::clear);
     connect(m_folder, &QLineEdit::textChanged, this, &MergeDialog::updateState);
     connect(m_table, &QTableWidget::itemSelectionChanged, this, &MergeDialog::updateState);
     updateState();
@@ -130,7 +138,14 @@ bool MergeDialog::addSource(const QString &path)
     DatasetMerge::Source source;
     QString error;
     bool ok = false;
-    ProgressRunner::run(this, windowTitle(), tr("Reading..."), [&](const ProgressRunner::Progress &) { ok = DatasetMerge::look(path, &source, &error); });
+    ProgressRunner::Progress goesOn;
+    ProgressRunner::run(this, windowTitle(), tr("Reading..."), [&](const ProgressRunner::Progress &progress) {
+        goesOn = progress;
+        ok = DatasetMerge::look(path, &source, &error);
+    });
+    // Reading cannot be broken off, but after Cancel nothing is added.
+    if (!goesOn(0, 0))
+        return false;
     if (!ok) {
         m_note->setText(QStringLiteral("<span style='color:#f0b95a'>%1</span>").arg(error.toHtmlEscaped()));
         return false;

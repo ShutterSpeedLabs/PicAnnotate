@@ -57,7 +57,7 @@ protected:
 
 private:
     void setupActions();
-    void opened();
+    void opened(const SoundProject &project, const QString &file);
     void fillFiles();
     void refresh();                 // everything about the recording that is shown
     void showMark();
@@ -66,13 +66,14 @@ private:
     void changeAt(int index, const SoundFile &after, const QString &what);
     void addMark(double from, double to, int lane);
     void removeMark();
-    void selectMark(const QString &id);
+    void selectMark(const QString &wanted);
     void stepMark(int by);
     void split();
     void editClasses();
     void cutLoudParts();
     void writeAll(bool everyFile);
     void writeNextFile();
+    void dropWriting();             // stops, and takes nothing more of what is still coming
     void takeWritten(const QVector<SoundMark> &marks, const QString &error);
     void play(double from, double to);
     void stopPlaying();
@@ -101,7 +102,8 @@ private:
     QComboBox *m_speaker;
     QPlainTextEdit *m_text;
     QCheckBox *m_checked;
-    QVector<QWidget *> m_fieldWidgets;
+    QVector<QWidget *> m_fieldWidgets;       // for m_fields, in the same order
+    QVector<ClassField> m_fields;
     QListWidget *m_recordingClasses;
     QCheckBox *m_done;
     QLabel *m_state;
@@ -117,6 +119,8 @@ private:
     QList<int> m_toWrite;
     int m_writing = -1;             // which recording is being written down
     SoundLoader *m_writeLoader;
+    int m_partAt = -1;              // the recording and the mark whose text alone was asked for
+    QString m_partMark;
 };
 
 #endif // SOUNDWINDOW_H

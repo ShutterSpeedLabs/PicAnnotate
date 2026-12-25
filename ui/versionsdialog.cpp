@@ -104,6 +104,5 @@ void VersionsDialog::updateButtons()
     const ProjectVersion one = current();
     for (QPushButton *button : {m_compare, m_restore, m_export, m_images, m_remove})
         button->setEnabled(!one.id.isEmpty());
-    if (!one.note.isEmpty())
-        m_note->setText(one.note);
+    m_note->setText(one.note);      // also when it has none: that of another version says nothing here
 }

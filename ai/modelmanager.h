@@ -106,6 +106,15 @@ public:
     ModelDownload *startDownload(const QString &modelId, QString *error);
     bool isDownloading(const QString &modelId) const;
 
+    // Fetches `parts` (see toDownload()) one after the other to use the model, whether or not
+    // a window still looks on. When its task had no model that can be used, it gets this one.
+    // fetchEnded() tells how it went.
+    void fetch(const QString &modelId, const QStringList &parts);
+    // Which part is being downloaded for a model right now: itself or its other half. Empty
+    // when none is.
+    QString fetching(const QString &modelId) const;
+    void cancelFetch(const QString &modelId);
+
 signals:
     // A model's file appeared, moved or was removed.
     void availabilityChanged(const QString &modelId);
@@ -115,9 +124,16 @@ signals:
 
     void preferredProviderChanged(ExecutionProvider provider);
 
+    // A download began or ended, whoever asked for it.
+    void downloadsChanged();
+    void downloadProgress(const QString &modelId, qint64 received, qint64 total);
+    // `error` is empty when all of it is there.
+    void fetchEnded(const QString &modelId, const QString &error, bool cancelled);
+
 private:
     ModelManager();
     void providerMayHaveChanged();
+    void fetchNext(const QString &modelId);
 
     ExecutionProvider m_provider = ExecutionProvider::Cpu;   // as last told to others
     QString settingsKeyForPath(const QString &modelId) const;
@@ -126,6 +142,12 @@ private:
     ModelRegistry m_registry;
     QNetworkAccessManager *m_network = nullptr;
     QHash<QString, ModelDownload *> m_downloads;
+    struct Fetch
+    {
+        QString now;
+        QStringList left;       // after that one
+    };
+    QHash<QString, Fetch> m_fetches;    // by the model that is wanted
 };
 
 #endif // MODELMANAGER_H

@@ -497,13 +497,70 @@ ModelDownload *ModelManager::startDownload(const QString &modelId, QString *erro
                     WorkPlace::instance().lookForModels();
                 if (ok)
                     emit availabilityChanged(modelId);
+                emit downloadsChanged();
                 download->deleteLater();
             });
+    connect(download, &ModelDownload::progress, this,
+            [this, modelId](qint64 received, qint64 total) { emit downloadProgress(modelId, received, total); });
 
     // Not before the caller listens: where no folder can be made it ends at once, and whoever
     // waits for the end would wait for ever.
     QMetaObject::invokeMethod(download, &ModelDownload::start, Qt::QueuedConnection);
+    emit downloadsChanged();
     return download;
+}
+
+void ModelManager::fetch(const QString &modelId, const QStringList &parts)
+{
+    if (m_fetches.contains(modelId))
+        return;
+    m_fetches.insert(modelId, {QString(), parts});
+    fetchNext(modelId);
+}
+
+void ModelManager::fetchNext(const QString &modelId)
+{
+    const auto fetch = m_fetches.find(modelId);
+    if (fetch == m_fetches.end())
+        return;
+    if (fetch->left.isEmpty()) {
+        m_fetches.erase(fetch);
+        // Whoever has no model for this task yet fetched this one to use it.
+        const ModelSpec *wanted = m_registry.model(modelId);
+        if (wanted && !isUsable(selectedModelId(wanted->task)))
+            use(modelId);
+        emit fetchEnded(modelId, QString(), false);
+        return;
+    }
+    const QString part = fetch->left.takeFirst();
+    fetch->now = part;
+    QString error;
+    ModelDownload *download = startDownload(part, &error);
+    if (!download) {
+        m_fetches.remove(modelId);
+        emit fetchEnded(modelId, error, false);
+        return;
+    }
+    connect(download, &ModelDownload::finished, this, [this, modelId, download](bool ok, const QString &why) {
+        if (ok) {
+            fetchNext(modelId);
+        } else {
+            m_fetches.remove(modelId);
+            emit fetchEnded(modelId, why, download->wasCancelled());
+        }
+    });
+}
+
+QString ModelManager::fetching(const QString &modelId) const
+{
+    const auto fetch = m_fetches.constFind(modelId);
+    return fetch != m_fetches.cend() ? fetch->now : m_downloads.contains(modelId) ? modelId : QString();
+}
+
+void ModelManager::cancelFetch(const QString &modelId)
+{
+    if (ModelDownload *download = m_downloads.value(fetching(modelId)))
+        download->cancel();
 }
 
 QString ModelManager::fileStamp(const QString &path)

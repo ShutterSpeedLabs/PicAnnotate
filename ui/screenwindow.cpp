@@ -173,11 +173,34 @@ void ScreenWindow::collect()
     }
 }
 
+int ScreenWindow::comparisonOf(const Item &item) const
+{
+    if (item.comparison < 0)
+        return -1;
+    const ScreenBook &book = std::as_const(*m_host.project).screens();
+    if (item.comparison < book.comparisons.size() && book.comparisons.at(item.comparison).id == item.key)
+        return item.comparison;
+    return book.indexOfComparison(item.key);
+}
+
+bool ScreenWindow::dropDeleted()
+{
+    if (m_at < 0 || m_at >= m_items.size() || m_items.at(m_at).comparison < 0 || comparisonOf(m_items.at(m_at)) >= 0)
+        return false;
+    m_items.clear();
+    m_at = -1;
+    m_view->setItem(ScreenView::Item());
+    m_shownAnswers = m_view->answers();
+    updatePosition();
+    m_problem->setText(tr("These questions were deleted. For others, open the screen again."));
+    return true;
+}
+
 bool ScreenWindow::isDone(const Item &item) const
 {
     const ScreenBook &book = std::as_const(*m_host.project).screens();
-    if (item.comparison >= 0 && item.comparison < book.comparisons.size())
-        return book.comparisons.at(item.comparison).isDecided();
+    if (const int at = comparisonOf(item); at >= 0)
+        return book.comparisons.at(at).isDecided();
     const QVariantMap given = book.answers.value(m_screen.id).value(item.key);
     return !given.isEmpty() && m_screen.missing(given).isEmpty();
 }
@@ -234,8 +257,8 @@ void ScreenWindow::showItem(int index)
         shown.sound = SoundStrip::besideImage(stored.framePath(item.frame));
     }
     const ScreenBook &book = stored.screens();
-    if (item.comparison >= 0)
-        shown.comparison = &book.comparisons.at(item.comparison);
+    if (const int at = comparisonOf(item); at >= 0)
+        shown.comparison = &book.comparisons.at(at);
     m_view->setItem(shown);
     QVariantMap given = book.answers.value(m_screen.id).value(item.key);
     if (shown.comparison) {
@@ -255,7 +278,7 @@ void ScreenWindow::showItem(int index)
 
 bool ScreenWindow::keep(bool complain)
 {
-    if (m_at < 0 || m_at >= m_items.size())
+    if (dropDeleted() || m_at < 0 || m_at >= m_items.size())
         return true;
     const QVariantMap given = m_view->answers();
     if (complain) {
@@ -267,6 +290,7 @@ bool ScreenWindow::keep(bool complain)
     if (m_tryOut || given == m_shownAnswers)
         return true;
     const Item &item = m_items.at(m_at);
+    const int comparison = comparisonOf(item);
     ScreenBook &book = m_host.project->screens();
     if (given.isEmpty())
         book.answers[m_screen.id].remove(item.key);
@@ -274,14 +298,14 @@ bool ScreenWindow::keep(bool complain)
         book.answers[m_screen.id].insert(item.key, given);
     for (const ScreenPart &part : m_screen.parts) {
         const QVariant value = given.value(part.name);
-        if (part.kind == ScreenPart::Kind::Answers && item.comparison >= 0) {
-            Comparison &one = book.comparisons[item.comparison];
+        if (part.kind == ScreenPart::Kind::Answers && comparison >= 0) {
+            Comparison &one = book.comparisons[comparison];
             const QString said = value.toString();
             one.equal = said == QLatin1String("equal");
             one.allBad = said == QLatin1String("all_bad");
             one.best = one.equal || one.allBad ? -1 : said.toInt() - 1;
-        } else if (part.kind == ScreenPart::Kind::Text && item.comparison >= 0 && part.name == QLatin1String("why")) {
-            book.comparisons[item.comparison].why = value.toString();
+        } else if (part.kind == ScreenPart::Kind::Text && comparison >= 0 && part.name == QLatin1String("why")) {
+            book.comparisons[comparison].why = value.toString();
         } else if (part.kind == ScreenPart::Kind::Choice && part.imageClass && item.frame >= 0 && m_host.giveImageClasses) {
             m_host.giveImageClasses(item.frame, value.toStringList(), part.options);
         }
@@ -294,7 +318,7 @@ bool ScreenWindow::keep(bool complain)
 
 bool ScreenWindow::next()
 {
-    if (m_items.isEmpty() || !keep(true))
+    if (dropDeleted() || m_items.isEmpty() || !keep(true))
         return false;
     if (m_at + 1 >= m_items.size()) {
         updatePosition();
@@ -307,7 +331,7 @@ bool ScreenWindow::next()
 
 void ScreenWindow::previous()
 {
-    if (m_at <= 0)
+    if (dropDeleted() || m_at <= 0)
         return;
     keep(false);
     showItem(m_at - 1);
@@ -315,7 +339,7 @@ void ScreenWindow::previous()
 
 void ScreenWindow::nextOpen()
 {
-    if (m_items.isEmpty())
+    if (dropDeleted() || m_items.isEmpty())
         return;
     keep(false);
     for (int step = 1; step <= m_items.size(); ++step) {
@@ -331,7 +355,7 @@ void ScreenWindow::nextOpen()
 
 void ScreenWindow::goTo(int index)
 {
-    if (index < 0 || index >= m_items.size())
+    if (dropDeleted() || index < 0 || index >= m_items.size())
         return;
     keep(false);
     showItem(index);

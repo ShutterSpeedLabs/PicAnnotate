@@ -60,6 +60,18 @@ static void testScreens(PicAnnotate &w, const QString &tmp)
     CHECK(designer.m_screen.parts[3].cells.y() == before.y() + 3 && designer.m_screen.parts[3].cells.size() == before.size());
     keepShot(designer, "screen_designer.png");
     const Screen made = designer.screen();
+    // Deleted while the mouse still holds it: what moves then is nothing.
+    const QPoint held = canvas->place(designer.m_screen.parts[3].cells).center().toPoint();
+    QTest::mousePress(canvas, Qt::LeftButton, {}, held);
+    CHECK(canvas->selected() == 3 && canvas->m_moving);
+    QTest::keyClick(canvas, Qt::Key_Delete);
+    CHECK(designer.m_screen.parts.size() == 3 && canvas->selected() == -1 && !canvas->m_moving && !canvas->m_sizing);
+    if (!canvas->m_moving) {
+        QMouseEvent move(QEvent::MouseMove, QPointF(held) + QPointF(0, cell.height() * 3), canvas->mapToGlobal(QPointF(held)), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas, &move);
+    }
+    QTest::mouseRelease(canvas, Qt::LeftButton, {}, held);
+    CHECK(designer.m_screen.parts.size() == 3 && designer.m_screen.parts == made.parts.mid(0, 3));
     designer.close();
     w.project.screens().setScreen(made);
     dialog->refresh();
@@ -190,4 +202,89 @@ static void testScreens(PicAnnotate &w, const QString &tmp)
     CHECK(w.project.save(tmp + "/screens.json", &error));
     Project again;
     CHECK(again.loadProject(tmp + "/screens.json").ok && again.screens() == std::as_const(w.project).screens());
+
+    // All questions deleted while one of them is shown: nothing of it is touched any more.
+    const QVector<Comparison> questions = std::as_const(w.project).screens().comparisons;
+    const auto deleteWhileOpen = [&]() -> ScreenWindow * {
+        w.project.screens().comparisons = questions;
+        w.openScreen(better, false);
+        QApplication::processEvents();
+        w.screenWindow->goTo(1);
+        QTest::keyClick(w.screenWindow, Qt::Key_1);
+        w.project.screens().comparisons.clear();
+        return w.screenWindow;
+    };
+    window = deleteWhileOpen();
+    CHECK(!window->next() && window->itemCount() == 0 && window->m_problem->text().contains("deleted") && !window->next());
+    window = deleteWhileOpen();
+    window->previous();
+    CHECK(window->itemCount() == 0);
+    window = deleteWhileOpen();
+    window->nextOpen();
+    CHECK(window->itemCount() == 0);
+    window = deleteWhileOpen();
+    window->close();
+    QApplication::processEvents();
+    CHECK(std::as_const(w.project).screens().comparisons.isEmpty());
+    // The dialog says so to the open window itself.
+    action(w, "actionScreens")->trigger();
+    window = deleteWhileOpen();
+    w.screensDialog->changed();
+    CHECK(window->itemCount() == 0 && !window->m_next->isEnabled());
+    window->close();
+    QApplication::processEvents();
+
+    // A question gets another name: its answers go along, also the one that is just being given.
+    dialog = w.screensDialog;
+    Screen asked = made;
+    asked.parts.removeAt(0);                                                        // without the canvas
+    w.project.screens().setScreen(asked);
+    w.project.screens().answers[made.id] = {{"b00.png", {{"light", "night"}, {"why", "lamps"}}}, {"b01.png", {{"light", "day"}, {"lamp", "of a deleted question"}}}};
+    w.openScreen(asked, false);
+    QApplication::processEvents();
+    w.screenWindow->goTo(2);
+    QTest::keyClick(w.screenWindow, Qt::Key_1);
+    ScreenDesigner anew(asked);
+    CHECK(anew.renamed().isEmpty());
+    anew.m_canvas->select(0);
+    anew.m_partName->setText("lamp");
+    anew.m_canvas->select(1);
+    anew.m_onlyWhen->setText("lamp = night");
+    anew.add(ScreenPart::Kind::Heading);
+    const QMap<QString, QString> renamed{{"light", "lamp"}};
+    CHECK(anew.m_ok->isEnabled() && anew.renamed() == renamed);
+    dialog->takeDesign(anew.screen(), anew.renamed());
+    CHECK(given()["b00.png"] == QVariantMap({{"lamp", "night"}, {"why", "lamps"}}) && given()["b01.png"] == QVariantMap({{"lamp", "day"}}) && given()["b02.png"].value("lamp").toString() == "day");
+    CHECK(w.screenWindow && w.screenWindow->screen() == anew.screen());             // goes on with the new design
+    w.screenWindow->close();
+    QApplication::processEvents();
+    ScreenBook swapped;
+    swapped.answers["one"]["a.png"] = {{"left", 1}, {"right", 2}, {"other", 3}};
+    ScreensDialog::renameAnswers(&swapped, "one", {{"left", "right"}, {"right", "left"}});
+    CHECK(swapped.answers["one"]["a.png"] == QVariantMap({{"left", 2}, {"right", 1}, {"other", 3}}));
+    // Pieces of another length: asked before, when there are answers.
+    Screen pieces = anew.screen();
+    pieces.id = "pieces";
+    pieces.unit = Screen::Unit::Stretches;
+    pieces.seconds = 10;
+    dialog->takeDesign(pieces, {});
+    pieces.seconds = 5;
+    dialog->takeDesign(pieces, {});                                                 // no answers yet, so no question
+    const auto length = [&] { return std::as_const(w.project).screens().screen("pieces")->seconds; };
+    CHECK(length() == 5);
+    w.project.screens().answers["pieces"]["1-50"] = {{"lamp", "day"}};
+    const auto press = [](QMessageBox::ButtonRole role) {
+        whenAsked([role](QMessageBox *box) {
+            for (QAbstractButton *button : box->buttons()) if (box->buttonRole(button) == role) { button->click(); break; }
+        });
+    };
+    pieces.seconds = 20;
+    press(QMessageBox::RejectRole);
+    dialog->takeDesign(pieces, {});
+    CHECK(length() == 5);
+    press(QMessageBox::AcceptRole);
+    dialog->takeDesign(pieces, {});
+    CHECK(length() == 20 && std::as_const(w.project).screens().answers["pieces"].size() == 1);
+    w.screensDialog->close();
+    QApplication::processEvents();
 }

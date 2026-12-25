@@ -27,6 +27,8 @@ public:
 
     // Classes whose checkbox is cleared: the canvas does not draw them.
     QSet<int> hiddenClassIds() const { return m_hiddenClassIds; }
+    // For another project: its classes may have the same ids.
+    void showAllClasses() { m_hiddenClassIds.clear(); }
 
 signals:
     void labelsChanged();

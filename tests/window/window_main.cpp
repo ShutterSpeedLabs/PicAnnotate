@@ -1023,6 +1023,7 @@ static void testClickThroughFindings(PicAnnotate &w, const QString &tempDir)
 #include "marks.inc"
 #include "training_data.inc"
 #include "datasets.inc"
+#include "panels.inc"
 #include "ai.inc"
 #include "review.inc"
 #include "curate.inc"
@@ -1124,7 +1125,16 @@ int main(int argc, char **argv)
     if (app.arguments().contains(QStringLiteral("sound"))) {
         testSamples(data.path());
         testSoundFiles(data.path());
+        testMarkFields(data.path());
+        testOneMarkWritten(data.path());
+        testTypedWords(data.path());
+        testOpenWhileWriting(data.path());
         testSpeech(data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (app.arguments().contains(QStringLiteral("panels"))) {
+        testPanels(w, data.path());
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
     }
@@ -1210,6 +1220,7 @@ int main(int argc, char **argv)
     testAgentExplore(w, data.path());
     testArranging(w, data.path());
     testTrackEdits(w, data.path());
+    testPanels(w, data.path());
     testScoresPage(w, data.path());
     testOtherLabels(w, data.path());
     testAlikeWindow(w, data.path());

@@ -190,12 +190,57 @@ void ScreensDialog::design(Screen screen, bool isNew)
     });
     if (designer.exec() != QDialog::Accepted)
         return;
-    m_host.project->screens().setScreen(designer.screen());
+    takeDesign(designer.screen(), designer.renamed());
+}
+
+void ScreensDialog::takeDesign(Screen screen, const QMap<QString, QString> &renamed)
+{
+    const Screen *stored = std::as_const(*m_host.project).screens().screen(screen.id);
+    const Screen before = stored ? *stored : screen;
+    const bool cutAnew = before.unit == Screen::Unit::Stretches && screen.unit == Screen::Unit::Stretches && before.seconds != screen.seconds;
+    // While it is in use it goes on with the old design, and would keep answers under the old names.
+    const bool inUse = (cutAnew || !renamed.isEmpty()) && m_host.close && m_host.close(screen.id);
+    if (cutAnew && !std::as_const(*m_host.project).screens().answers.value(screen.id).isEmpty()) {
+        QMessageBox box(QMessageBox::Question, windowTitle(),
+                        tr("There are answers for pieces of %1 s. With pieces of %2 s all of them count as open again; the old answers come back when the length does.").arg(before.seconds).arg(screen.seconds),
+                        QMessageBox::NoButton, this);
+        const QPushButton *change = box.addButton(tr("Change the Length"), QMessageBox::AcceptRole);
+        QPushButton *leave = box.addButton(tr("Keep %1 s").arg(before.seconds), QMessageBox::RejectRole);
+        box.setDefaultButton(leave);
+        box.setEscapeButton(leave);
+        box.exec();
+        if (box.clickedButton() != change)
+            screen.seconds = before.seconds;
+    }
+    ScreenBook &book = m_host.project->screens();
+    renameAnswers(&book, screen.id, renamed);
+    book.setScreen(screen);
     changed();
     refresh();
     for (int row = 0; row < m_table->rowCount(); ++row) {
-        if (m_table->item(row, 0)->data(Qt::UserRole).toString() == designer.screen().id)
+        if (m_table->item(row, 0)->data(Qt::UserRole).toString() == screen.id)
             m_table->selectRow(row);
+    }
+    if (inUse && m_host.open)
+        m_host.open(screen, false);
+}
+
+void ScreensDialog::renameAnswers(ScreenBook *book, const QString &screen, const QMap<QString, QString> &renamed)
+{
+    const auto all = book->answers.find(screen);
+    if (renamed.isEmpty() || all == book->answers.end())
+        return;
+    for (QVariantMap &given : *all) {
+        const QVariantMap before = given;
+        // Also what a deleted question of the same name had left there.
+        for (auto it = renamed.cbegin(); it != renamed.cend(); ++it) {
+            given.remove(it.key());
+            given.remove(it.value());
+        }
+        for (auto it = renamed.cbegin(); it != renamed.cend(); ++it) {
+            if (before.contains(it.key()))
+                given.insert(it.value(), before.value(it.key()));
+        }
     }
 }
 
