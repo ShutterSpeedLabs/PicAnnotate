@@ -130,7 +130,14 @@ bool MergeDialog::addSource(const QString &path)
     DatasetMerge::Source source;
     QString error;
     bool ok = false;
-    ProgressRunner::run(this, windowTitle(), tr("Reading..."), [&](const ProgressRunner::Progress &) { ok = DatasetMerge::look(path, &source, &error); });
+    ProgressRunner::Progress goesOn;
+    ProgressRunner::run(this, windowTitle(), tr("Reading..."), [&](const ProgressRunner::Progress &progress) {
+        goesOn = progress;
+        ok = DatasetMerge::look(path, &source, &error);
+    });
+    // Reading cannot be broken off, but after Cancel nothing is added.
+    if (!goesOn(0, 0))
+        return false;
     if (!ok) {
         m_note->setText(QStringLiteral("<span style='color:#f0b95a'>%1</span>").arg(error.toHtmlEscaped()));
         return false;
