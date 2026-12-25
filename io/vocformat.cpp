@@ -3,6 +3,7 @@
 #include "datasetassembler.h"
 #include "exportloop.h"
 #include "frameexporter.h"
+#include "imageobjects.h"
 #include "iogeometry.h"
 
 #include "../core/imagefoldersource.h"
@@ -286,7 +287,7 @@ IoReport VocFormat::exportDataset(const Project &project, const ExportOptions &o
                 continue;
             }
             // Parts of one object are one box around them all.
-            QRectF box = shape.boundingRect();
+            QRectF box = SkeletonBox::of(shape, frame.size);
             const QString group = shape.attributes().value(QLatin1String(ShapeAttribute::kObjectGroup)).toString();
             if (!group.isEmpty()) {
                 const QString key = QStringLiteral("%1/%2").arg(shape.labelId()).arg(group);
@@ -315,7 +316,11 @@ IoReport VocFormat::exportDataset(const Project &project, const ExportOptions &o
             xml.writeTextElement(QStringLiteral("pose"), QStringLiteral("Unspecified"));
             xml.writeTextElement(QStringLiteral("truncated"), flag("truncated"));
             xml.writeTextElement(QStringLiteral("occluded"), flag("occluded"));
-            xml.writeTextElement(QStringLiteral("difficult"), flag("difficult"));
+            // A crowd counts neither way, which is what VOC calls difficult.
+            const bool crowd = flag(ShapeAttribute::kCrowd) == QLatin1String("1");
+            xml.writeTextElement(QStringLiteral("difficult"), crowd ? QStringLiteral("1") : flag("difficult"));
+            if (crowd)
+                xml.writeTextElement(QStringLiteral("crowd"), QStringLiteral("1"));
             xml.writeStartElement(QStringLiteral("bndbox"));
             // Whole pixels: many readers of this format parse them as integers.
             xml.writeTextElement(QStringLiteral("xmin"), QString::number(qRound(box.left())));

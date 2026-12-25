@@ -1,6 +1,7 @@
 #include "cocoformat.h"
 #include "cocorle.h"
 #include "frameexporter.h"
+#include "imageobjects.h"
 #include "datasetassembler.h"
 #include "iogeometry.h"
 #include "maskpolygons.h"
@@ -316,7 +317,7 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
                     continue;
                 }
 
-                const QRectF box = IoGeometry::clampRectToImage(shape.boundingRect(), imageSize);
+                const QRectF box = IoGeometry::clampRectToImage(SkeletonBox::of(shape, imageSize), imageSize);
                 if (!IoGeometry::isExportableRect(box)) {
                     report.warn(QStringLiteral("Degenerate box skipped on frame %1.").arg(frameIndex));
                     ++report.skipped;
@@ -409,7 +410,9 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
                 // A Keypoint is a one-point skeleton. The slot loop below is sized
                 // from the class template and pads missing points as unlabeled, so
                 // it already handles a shape with fewer points than the template.
-                if (shape.type() != ShapeType::Skeleton && shape.type() != ShapeType::Keypoint) {
+                // A person of a pose dataset without marked points has a box or an outline alone.
+                const bool withoutPoints = SkeletonBox::isWithoutPoints(shape);
+                if (shape.type() != ShapeType::Skeleton && shape.type() != ShapeType::Keypoint && !withoutPoints) {
                     report.warn(QStringLiteral("%1 shapes were skipped for keypoint export.")
                                     .arg(shapeTypeToString(shape.type())));
                     ++report.skipped;
@@ -418,8 +421,8 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
 
                 const KeypointTemplate tmpl = schema.templateForClass(shape.labelId());
                 const int expected = tmpl.pointCount();
-                const QVector<QPointF> points = shape.points();
-                if (points.size() != expected) {
+                const QVector<QPointF> points = withoutPoints ? QVector<QPointF>() : shape.points();
+                if (points.size() != expected && !withoutPoints) {
                     report.warn(QStringLiteral("Skeleton on frame %1 has %2 points but its template "
                                                "defines %3; missing points written as unlabeled.")
                                     .arg(frameIndex).arg(points.size()).arg(expected));
@@ -455,18 +458,37 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
                     ++labeled;
                 }
 
-                if (labeled == 0) {
+                if (labeled == 0 && !withoutPoints) {
                     report.warn(QStringLiteral("Skeleton with no labeled points skipped on frame %1.")
                                     .arg(frameIndex));
                     ++report.skipped;
                     continue;
                 }
 
-                const QRectF box = IoGeometry::clampRectToImage(shape.boundingRect(), imageSize);
+                const QRectF box = IoGeometry::clampRectToImage(SkeletonBox::of(shape, imageSize), imageSize);
+                const QVector<QPointF> ring = withoutPoints && shape.type() == ShapeType::Polygon
+                    ? IoGeometry::clampPointsToImage(shape.points(), imageSize) : QVector<QPointF>();
+                const QString group = withoutPoints ? shape.attributes().value(QLatin1String(kGroupAttribute)).toString() : QString();
+                if (!group.isEmpty()) {
+                    const QString groupKey = QStringLiteral("%1/%2").arg(shape.labelId()).arg(group);
+                    const auto existing = groupAnnotations.constFind(groupKey);
+                    if (existing != groupAnnotations.constEnd()) {
+                        QJsonObject merged = target.annotations.at(existing.value()).toObject();
+                        mergePart(&merged, shape, ring, box);
+                        target.annotations.replace(existing.value(), merged);
+                        ++report.shapes;
+                        continue;
+                    }
+                    groupAnnotations.insert(groupKey, int(target.annotations.size()));
+                }
+                // As it came, without what turning it into fractions and back leaves behind.
+                const auto rounded = [](double value) { return std::round(value * 1e4) / 1e4; };
                 annotation["keypoints"] = keypoints;
                 annotation["num_keypoints"] = labeled;
-                annotation["bbox"] = rectToBbox(box);
-                annotation["area"] = box.width() * box.height();
+                annotation["bbox"] = QJsonArray{rounded(box.x()), rounded(box.y()), rounded(box.width()), rounded(box.height())};
+                annotation["area"] = ring.isEmpty() ? rounded(box.width() * box.height()) : IoGeometry::polygonArea(ring);
+                if (!ring.isEmpty())
+                    annotation["segmentation"] = ringsToSegmentation(pointsToRing(ring));
                 emitted = true;
             }
 
@@ -483,8 +505,8 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
                 QJsonObject attributes = annotation["attributes"].toObject();
                 const QVariantMap extra = shape.attributes();
                 for (auto it = extra.constBegin(); it != extra.constEnd(); ++it) {
-                    // iscrowd is a top-level COCO field, written above.
-                    if (it.key() != QLatin1String(kCrowdAttribute))
+                    // iscrowd is a top-level COCO field, written above; so is the box.
+                    if (it.key() != QLatin1String(kCrowdAttribute) && !SkeletonBox::isOwnAttribute(it.key()))
                         attributes.insert(it.key(), QJsonValue::fromVariant(it.value()));
                 }
                 // So a re-import into this project updates these shapes rather
@@ -637,7 +659,7 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
     }
 
     // --- categories -> schema classes (+ keypoint templates) ------------------
-    QHash<int, CocoCategory> categories;
+    QHash<QString, CocoCategory> categories;
     const QJsonArray categoriesArray = root["categories"].toArray();
     for (const QJsonValue &value : categoriesArray) {
         const QJsonObject obj = value.toObject();
@@ -645,7 +667,7 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
         CocoCategory category;
         category.name = obj["name"].toString();
         if (category.name.isEmpty())
-            category.name = QStringLiteral("category_%1").arg(obj["id"].toInt());
+            category.name = QStringLiteral("category_%1").arg(DatasetPath::idOf(obj["id"]));
 
         const QJsonArray keypointsArray = obj["keypoints"].toArray();
         for (const QJsonValue &kp : keypointsArray)
@@ -669,17 +691,17 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
         }
 
         category.labelId = out->schema.ensureClass(category.name, allowed, category.templateId);
-        categories.insert(obj["id"].toInt(), category);
+        categories.insert(DatasetPath::idOf(obj["id"]), category);
     }
 
     // --- images --------------------------------------------------------------
-    QHash<int, DatasetAssembler::Image *> images;
+    QHash<QString, DatasetAssembler::Image *> images;
     const QJsonArray imagesArray = root["images"].toArray();
     for (const QJsonValue &value : imagesArray) {
         const QJsonObject obj = value.toObject();
-        const int imageId = obj["id"].toInt(-1);
+        const QString imageId = DatasetPath::idOf(obj["id"]);
         const QString name = obj["file_name"].toString();
-        if (imageId < 0 || name.isEmpty()) {
+        if (imageId.isEmpty() || name.isEmpty()) {
             report.warn(QStringLiteral("Image entry without id/file_name skipped."));
             continue;
         }
@@ -693,10 +715,11 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
     }
 
     // --- annotations ---------------------------------------------------------
+    QHash<QString, QPair<DatasetAssembler::Image *, QString>> shapeOf;   // image and shape, by the annotation's id
     const QJsonArray annotationsArray = root["annotations"].toArray();
     for (const QJsonValue &value : annotationsArray) {
         const QJsonObject obj = value.toObject();
-        const int imageId = obj["image_id"].toInt(-1);
+        const QString imageId = DatasetPath::idOf(obj["image_id"]);
         DatasetAssembler::Image *image = images.value(imageId);
         if (!image) {
             report.warn(QStringLiteral("Annotation referencing unknown image_id %1 skipped.").arg(imageId));
@@ -704,7 +727,7 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
             continue;
         }
 
-        const CocoCategory category = categories.value(obj["category_id"].toInt(-1));
+        const CocoCategory category = categories.value(DatasetPath::idOf(obj["category_id"]));
         if (category.labelId < 0) {
             report.warn(QStringLiteral("Annotation with unknown category_id skipped."));
             ++report.skipped;
@@ -714,6 +737,9 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
         // One annotation can be several parts of one object.
         QVector<AnnoShape> parts;
 
+        // A person whose points nobody marked, which is common, has them all at 0: the outline
+        // or the box is what is known.
+        bool withoutPoints = false;
         const QJsonArray keypoints = obj["keypoints"].toArray();
         if (!keypoints.isEmpty() && !category.keypointNames.isEmpty()) {
             QVector<QPointF> points;
@@ -722,7 +748,8 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
                 points.append(QPointF(keypoints.at(i).toDouble(), keypoints.at(i + 1).toDouble()));
                 flags.append(keypoints.at(i + 2).toInt());
             }
-            if (!points.isEmpty())
+            withoutPoints = std::none_of(flags.cbegin(), flags.cend(), [](int flag) { return flag > 0; });
+            if (!withoutPoints)
                 parts.append(AnnoShape::makeSkeleton(points, category.labelId, flags));
         }
 
@@ -822,8 +849,7 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
             extra.insert(QLatin1String(kCrowdAttribute), 1);
         if (parts.size() > 1) {
             // Ties the parts together so export writes them back as one object.
-            extra.insert(QLatin1String(kGroupAttribute),
-                         QString::number(obj["id"].toVariant().toLongLong()));
+            extra.insert(QLatin1String(kGroupAttribute), DatasetPath::idOf(obj["id"]));
             ++tally->multiPart;
         }
 
@@ -838,6 +864,11 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
                 shape.setTrackId(trackOffset + trackId);
             if (!extra.isEmpty())
                 shape.setAttributes(extra);
+            if (withoutPoints)
+                SkeletonBox::markWithoutPoints(&shape);
+            const QJsonArray bbox = obj["bbox"].toArray();
+            if (shape.type() == ShapeType::Skeleton && bbox.size() == 4)
+                SkeletonBox::keep(&shape, bboxToRect(bbox), image->declaredSize);
 
             QString id = partIds.at(k).toString();
             if (id.isEmpty() && !shapeId.isEmpty())
@@ -845,7 +876,19 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
             if (!id.isEmpty())
                 shape.setId(id);
             image->content.addShape(shape);
+            if (k == 0)
+                shapeOf.insert(DatasetPath::idOf(obj["id"]), {image, shape.id()});
         }
+    }
+    // Links between objects, as the export writes them.
+    for (const QJsonValue &value : root["relations"].toArray()) {
+        const auto from = shapeOf.value(DatasetPath::idOf(value["subject_id"])), to = shapeOf.value(DatasetPath::idOf(value["object_id"]));
+        const QString name = value["predicate"].toString();
+        if (!from.first || from.first != to.first || name.isEmpty())
+            continue;
+        QVector<ShapeLink> links = from.first->content.links();
+        links.append({from.second, to.second, name});
+        from.first->content.setLinks(links);
     }
     for (const DatasetAssembler::Image *image : std::as_const(images))
         tally->withoutLabels += image->content.shapes().isEmpty() ? 1 : 0;

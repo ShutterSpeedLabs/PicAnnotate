@@ -11,6 +11,7 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <cmath>
 
 namespace {
 
@@ -608,6 +609,25 @@ QString stemOf(const QString &path)
     const QString name = path.mid(path.lastIndexOf(QLatin1Char('/')) + 1);
     const int dot = name.lastIndexOf(QLatin1Char('.'));
     return dot > 0 ? name.left(dot) : name;
+}
+
+QString inside(const QString &name)
+{
+    QString path = name;
+    path = QDir::cleanPath(path.replace(QLatin1Char('\\'), QLatin1Char('/')));
+    const bool outside = path.startsWith(QLatin1Char('/')) || path == QLatin1String("..") || path.startsWith(QLatin1String("../"))
+                         || path.startsWith(QLatin1Char(':')) || (path.size() > 1 && path.at(1) == QLatin1Char(':'));
+    return outside || path == QLatin1String(".") ? QString() : path;
+}
+
+QString idOf(const QJsonValue &value)
+{
+    if (value.isString())
+        return value.toString();
+    if (!value.isDouble())
+        return {};
+    const double number = value.toDouble();
+    return number == std::floor(number) && std::abs(number) < 9e18 ? QString::number(value.toInteger(qint64(number))) : QString::number(number, 'g', 17);
 }
 
 bool looksLikeMasks(const QString &folder)

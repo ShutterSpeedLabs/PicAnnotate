@@ -302,6 +302,12 @@ Legend legendFor(const FolderScan &scan, const QStringList &folders, const QStri
 
 } // namespace
 
+QString MaskFormat::cityscapesName(int id)
+{
+    const QString name = cityscapesIds().value(id);
+    return Legend::isBackground(name) ? QString() : name;
+}
+
 // A source's files are "folder" + kEnding + suffix: one folder can hold several
 // masks per image, told apart by how their names end.
 static const QLatin1String kEnding("|");
@@ -567,6 +573,8 @@ IoReport MaskFormat::exportDataset(const Project &project, const ExportOptions &
                         .arg(schema.exportClassCount()));
         return report;
     }
+    if (!mayHoldLabels(project, options, {QStringLiteral("masks/train"), QStringLiteral("masks/val"), QStringLiteral("masks/test")}, &report))
+        return report;
     if (options.replacePreviousExport) {
         for (const QString &path : filesReplacedByExport(project, options))
             QFile::remove(path);

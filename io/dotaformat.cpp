@@ -3,6 +3,7 @@
 #include "datasetassembler.h"
 #include "exportloop.h"
 #include "frameexporter.h"
+#include "imageobjects.h"
 #include "iogeometry.h"
 
 #include "../core/imagefoldersource.h"
@@ -191,27 +192,17 @@ IoReport DotaFormat::exportDataset(const Project &project, const ExportOptions &
     QSet<QString> renamed;
     const auto write = [&](const ExportLoop::Frame &frame) {
         QByteArray rows;
-        for (const AnnoShape &shape : frame.shapes) {
+        for (const ImageObject &object : ImageObject::of(frame.shapes)) {
+            const AnnoShape &shape = object.first();
             const LabelClass *label = project.labelSchema().findClass(shape.labelId());
             if (!label)
                 continue;
-            QVector<QPointF> corners;
-            if (shape.type() == ShapeType::Rect) {
-                corners = shape.rotatedRectCorners();
-            } else if (shape.points().size() >= 3) {
-                // The smallest turned box around an outline.
-                std::vector<cv::Point2f> outline;
-                for (const QPointF &p : shape.points())
-                    outline.emplace_back(float(p.x()), float(p.y()));
-                cv::Point2f around4[4];
-                cv::minAreaRect(outline).points(around4);
-                for (int i : {1, 2, 3, 0})   // clockwise from the top left, as far as there is one
-                    corners.append(QPointF(around4[i].x, around4[i].y));
-                ++around;
-            } else {
+            if (shape.type() != ShapeType::Rect && shape.points().size() < 3) {
                 ++points;
                 continue;
             }
+            around += shape.type() != ShapeType::Rect || object.pieces.size() > 1 ? 1 : 0;
+            QVector<QPointF> corners = object.turnedBox();
             corners = IoGeometry::clampPointsToImage(corners, frame.size);
             if (IoGeometry::polygonArea(corners) < 1.0) {
                 ++report.skipped;
@@ -226,7 +217,8 @@ IoReport DotaFormat::exportDataset(const Project &project, const ExportOptions &
             QStringList parts;
             for (const QPointF &p : std::as_const(corners))
                 parts << QString::number(p.x(), 'f', 1) << QString::number(p.y(), 'f', 1);
-            const bool difficult = shape.attributes().value(QStringLiteral("difficult")).toInt() > 0
+            // What "difficult" means here fits a crowd: it is not counted either way.
+            const bool difficult = object.isCrowd() || shape.attributes().value(QStringLiteral("difficult")).toInt() > 0
                                    || shape.attributes().value(QStringLiteral("difficult")).toBool();
             rows += (parts.join(QLatin1Char(' ')) + QLatin1Char(' ') + name).toUtf8() + (difficult ? " 1\n" : " 0\n");
             ++report.shapes;

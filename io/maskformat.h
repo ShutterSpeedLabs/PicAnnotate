@@ -27,6 +27,10 @@ public:
     QVector<DatasetSource> detect(const FolderScan &scan) const override;
     QStringList filesReplacedByExport(const Project &project,
                                       const ExportOptions &options) const override;
+
+    // What Cityscapes, and KITTI after it, call the class with this number. Empty for what
+    // is no class, such as the edge of the picture.
+    static QString cityscapesName(int id);
 };
 
 #endif // MASKFORMAT_H

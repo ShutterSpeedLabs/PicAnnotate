@@ -3,6 +3,7 @@
 #include "datasetassembler.h"
 #include "exportloop.h"
 #include "frameexporter.h"
+#include "imageobjects.h"
 #include "maskpolygons.h"
 
 #include "../core/imagefoldersource.h"
@@ -14,6 +15,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QtMath>
 
 namespace {
@@ -117,6 +119,9 @@ IoReport LabelMeFormat::importDataset(const ImportOptions &given, ImportedDatase
                     shapes.append(turnedBox(points, labelId));
             } else if (type == QLatin1String("rotation") && points.size() == 4) {
                 shapes.append(turnedBox(points, labelId));
+            } else if (type == QLatin1String("polygon") && points.size() == 4
+                       && obj["attributes"][QLatin1String(kShapeTypeAttribute)].toString() == shapeTypeToString(ShapeType::Rect)) {
+                shapes.append(turnedBox(points, labelId));   // LabelMe has no word for it
             } else if (type == QLatin1String("polygon") && points.size() >= 3) {
                 shapes.append(AnnoShape::makePolygon(points, labelId));
             } else if ((type == QLatin1String("linestrip") || type == QLatin1String("line"))
@@ -152,6 +157,7 @@ IoReport LabelMeFormat::importDataset(const ImportOptions &given, ImportedDatase
             }
 
             QVariantMap attributes = obj["attributes"].toObject().toVariantMap();
+            attributes.remove(QLatin1String(kShapeTypeAttribute));
             const QJsonObject own = obj["flags"].toObject();
             for (auto it = own.constBegin(); it != own.constEnd(); ++it) {
                 if (it->toBool())
@@ -219,8 +225,22 @@ IoReport LabelMeFormat::exportDataset(const Project &project, const ExportOption
         QHash<QString, int> groups;
         const auto add = [&](const AnnoShape &shape, const QString &label, const QString &type,
                              const QVector<QPointF> &points, int group) {
+            // LabelMe shows flags; it keeps the attributes, though it has no use for them.
+            QJsonObject flags, attributes;
+            const QVariantMap known = shape.attributes();
+            for (auto it = known.constBegin(); it != known.constEnd(); ++it) {
+                static const QSet<QString> kFlags{QStringLiteral("difficult"), QLatin1String(kOccludedAttribute), QLatin1String(kTruncatedAttribute), QLatin1String(ShapeAttribute::kCrowd)};
+                if (kFlags.contains(it.key()))
+                    flags[it.key()] = it->toBool() || it->toInt() > 0;
+                else if (it.key() != QLatin1String(ShapeAttribute::kObjectGroup) && !SkeletonBox::isOwnAttribute(it.key()))   // the group_id below
+                    attributes[it.key()] = QJsonValue::fromVariant(it.value());
+            }
+            if (shape.isRotated() && shape.type() == ShapeType::Rect)
+                attributes[QLatin1String(kShapeTypeAttribute)] = shapeTypeToString(ShapeType::Rect);
             QJsonObject obj{{"label", label}, {"points", pointsJson(points)}, {"shape_type", type},
-                            {"flags", QJsonObject()}, {"description", shape.text().text}};
+                            {"flags", flags}, {"description", shape.text().text}};
+            if (!attributes.isEmpty())
+                obj["attributes"] = attributes;
             obj["group_id"] = group > 0 ? QJsonValue(group) : QJsonValue(QJsonValue::Null);
             shapes.append(obj);
         };

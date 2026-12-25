@@ -5,8 +5,12 @@
 #include "exportloop.h"
 #include "folderscan.h"
 #include "frameexporter.h"
+#include "imageobjects.h"
 #include "iogeometry.h"
+#include "maskformat.h"
 #include "maskpolygons.h"
+#include "motformat.h"
+#include "splitplanner.h"
 
 #include "../core/project.h"
 #include "../core/fileio.h"
@@ -34,6 +38,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <utility>
 
 namespace {
 
@@ -63,18 +68,27 @@ bool isSet(const AnnoShape &shape, const char *name)
 
 // The usual way of an export: `perFrame` for each image, then `finish` for the files that
 // hold everything.
+enum ExportWay
+{
+    Usual = 0,
+    OwnImages = 1,     // `perFrame` writes the image, too
+    WithClasses = 2    // images with only a class of their own belong to it
+};
 IoReport exportAll(const Project &project, const ExportOptions &options, const std::function<QString(DatasetPart)> &imageFolder,
-                   const std::function<bool(const Frame &, IoReport *)> &perFrame, const std::function<bool(IoReport *)> &finish = {})
+                   const std::function<bool(const Frame &, IoReport *)> &perFrame, const std::function<bool(IoReport *)> &finish = {},
+                   int way = Usual)
 {
     IoReport report;
     if (!ExportLoop::ready(project, options, &report))
         return report;
-    const QList<int> frames = FrameExporter::framesToExport(project, options);
+    const QList<int> frames = way & WithClasses ? framesToExportAnd(project, options, hasImageClasses) : FrameExporter::framesToExport(project, options);
     if (frames.isEmpty()) {
         report.fail(QStringLiteral("Nothing to export: no annotated frames."));
         return report;
     }
-    if (!ExportLoop::run(project, options, frames, &report, [&](const Frame &frame) { return imageFolder(frame.part); },
+    ExportOptions loop = options;
+    loop.copyImages = options.copyImages && !(way & OwnImages);
+    if (!ExportLoop::run(project, loop, frames, &report, [&](const Frame &frame) { return imageFolder(frame.part); },
                          [&](const Frame &frame) { return perFrame(frame, &report); }))
         return report;
     if (finish && !finish(&report))
@@ -93,31 +107,40 @@ struct PerPart
 struct Region
 {
     const LabelClass *label = nullptr;
-    const AnnoShape *shape = nullptr;
-    QRectF box;                      // upright, inside of the image
-    QVector<QPointF> outline;        // of a turned box and an outline; empty for a box
+    const AnnoShape *shape = nullptr;   // the first of its pieces
+    int pieces = 1;
+    QRectF box;                         // upright, inside of the image, around all pieces
+    QVector<QPointF> outline;           // of a single turned box or outline; empty for a box
 };
 
-// The boxes and outlines on an image; what is none is counted.
-QVector<Region> regionsOf(const Project &project, const Frame &frame, IoReport *report)
+// The boxes and outlines on an image; what is none is counted. An object in several pieces is
+// one region, or one for each piece without `joined`. Given `crowds`, places with a crowd are
+// left out and counted there: for formats that would make a single large object of them.
+QVector<Region> regionsOf(const Project &project, const Frame &frame, IoReport *report, int *crowds = nullptr, bool joined = true)
 {
     QVector<Region> out;
-    for (const AnnoShape &shape : frame.shapes) {
+    for (const ImageObject &object : ImageObject::of(frame.shapes, joined)) {
+        const AnnoShape &shape = object.first();
         Region one;
         one.label = project.labelSchema().findClass(shape.labelId());
         one.shape = &shape;
+        one.pieces = int(object.pieces.size());
         if (!one.label)
             continue;
         if (shape.type() != ShapeType::Rect && shape.type() != ShapeType::Polygon) {
             ++report->skipped;
             continue;
         }
-        one.box = IoGeometry::clampRectToImage(shape.boundingRect(), frame.size);
+        if (crowds && object.isCrowd()) {
+            ++*crowds;
+            continue;
+        }
+        one.box = IoGeometry::clampRectToImage(object.box(frame.size), frame.size);
         if (!IoGeometry::isExportableRect(one.box))
             continue;
-        if (shape.type() == ShapeType::Polygon)
+        if (one.pieces == 1 && shape.type() == ShapeType::Polygon)
             one.outline = IoGeometry::clampPointsToImage(shape.points(), frame.size);
-        else if (shape.isRotated())
+        else if (one.pieces == 1 && shape.isRotated())
             one.outline = shape.rotatedRectCorners();
         out.append(one);
     }
@@ -500,7 +523,7 @@ Parts openImages()
                 if (!at) {
                     at = &assembler->add(id, relative);
                     const QVector<FolderScan::Match> match = assembler->scan().findImages(id, relative);
-                    sizes.insert(id, match.isEmpty() ? QSize() : QImageReader(assembler->scan().absolute(match.first().path)).size());
+                    sizes.insert(id, match.isEmpty() ? QSize() : FileIO::imageSize(assembler->scan().absolute(match.first().path)));
                 }
                 const QSize size = sizes.value(id);
                 if (size.isEmpty()) {
@@ -598,9 +621,10 @@ Parts createMl()
     f.write = [](const Project &project, const ExportOptions &options) {
         const QDir root(options.outputDir);
         PerPart rows;
+        int crowds = 0;
         return exportAll(project, options, [&](DatasetPart part) { return inPart(options, part, QString()); }, [&](const Frame &frame, IoReport *report) {
             QJsonArray list;
-            for (const Region &one : regionsOf(project, frame, report)) {
+            for (const Region &one : regionsOf(project, frame, report, &crowds)) {
                 list.append(QJsonObject{{"label", one.label->name}, {"coordinates", QJsonObject{{"x", one.box.center().x()}, {"y", one.box.center().y()},
                                                                                               {"width", one.box.width()}, {"height", one.box.height()}}}});
                 ++report->shapes;
@@ -608,6 +632,8 @@ Parts createMl()
             rows.list[int(frame.part)].append(QJsonObject{{"image", frame.fileName}, {"annotations", list}});
             return true;
         }, [&](IoReport *report) {
+            if (crowds > 0)
+                report->note(ImageObject::crowdNote(crowds));
             for (auto it = rows.list.constBegin(); it != rows.list.constEnd(); ++it) {
                 const QString path = inPart(options, DatasetPart(it.key()), QStringLiteral("_annotations.createml.json"));
                 if (!ExportLoop::writeFile(root.filePath(path), QJsonDocument(it.value()).toJson(), report))
@@ -811,9 +837,11 @@ Parts vott()
     f.write = [](const Project &project, const ExportOptions &options) {
         const QDir root(options.outputDir);
         QMap<int, QJsonObject> files;
+        int crowds = 0;
         return exportAll(project, options, [&](DatasetPart part) { return inPart(options, part, QString()); }, [&](const Frame &frame, IoReport *report) {
             QJsonArray regions;
-            for (const Region &one : regionsOf(project, frame, report)) {
+            // Its regions are outlines, too, so that pieces stay as they are.
+            for (const Region &one : regionsOf(project, frame, report, &crowds, false)) {
                 const QVector<QPointF> ring = one.outline.isEmpty() ? QVector<QPointF>{one.box.topLeft(), one.box.topRight(), one.box.bottomRight(), one.box.bottomLeft()} : one.outline;
                 QJsonArray points;
                 for (const QPointF &p : ring)
@@ -829,6 +857,8 @@ Parts vott()
                                                           {"regions", regions}, {"version", "2.2.0"}});
             return true;
         }, [&](IoReport *report) {
+            if (crowds > 0)
+                report->note(ImageObject::crowdNote(crowds));
             QJsonArray tags;
             for (const LabelClass &label : project.labelSchema().classes())
                 tags.append(QJsonObject{{"name", label.name}, {"color", label.color.name()}});
@@ -917,7 +947,7 @@ Parts supervisely()
                 tags.append(QJsonObject{{"name", label.name}, {"value_type", "none"}, {"color", label.color.name().toUpper()}});
             report->outputs << QStringLiteral("meta.json") << QStringLiteral("*/ann/*.json");
             return ExportLoop::writeFile(root.filePath(QStringLiteral("meta.json")), QJsonDocument(QJsonObject{{"classes", classes}, {"tags", tags}, {"projectType", "images"}}).toJson(), report);
-        });
+        }, WithClasses);
     };
     return f;
 }
@@ -1130,7 +1160,7 @@ Parts labelbox()
             }
             report->note(QStringLiteral("Upload the images with their file names as global keys first, then the labels."));
             return true;
-        });
+        }, WithClasses);
     };
     return f;
 }
@@ -1274,7 +1304,7 @@ Parts icdar()
         return exportAll(project, options, [&](DatasetPart part) { return inPart(options, part, QStringLiteral("images")); }, [&](const Frame &frame, IoReport *report) {
             QByteArray rows;
             for (const Region &one : regionsOf(project, frame, report)) {
-                QVector<QPointF> corners = one.shape->type() == ShapeType::Rect ? one.shape->rotatedRectCorners() : one.outline;
+                QVector<QPointF> corners = one.pieces == 1 && one.shape->type() == ShapeType::Rect ? one.shape->rotatedRectCorners() : one.outline;
                 if (corners.size() != 4) {
                     const QRectF &b = one.box;
                     corners = {b.topLeft(), b.topRight(), b.bottomRight(), b.bottomLeft()};
@@ -1282,7 +1312,7 @@ Parts icdar()
                 for (const QPointF &p : std::as_const(corners))
                     rows += QByteArray::number(int(std::lround(p.x()))) + ',' + QByteArray::number(int(std::lround(p.y()))) + ',';
                 // "###" is what nobody can read; it counts neither way.
-                const bool written = one.shape->text().kind == ShapeText::Kind::Words && !one.shape->text().isEmpty();
+                const bool written = !isSet(*one.shape, ShapeAttribute::kCrowd) && one.shape->text().kind == ShapeText::Kind::Words && !one.shape->text().isEmpty();
                 rows += (written ? one.shape->text().text.simplified() : QStringLiteral("###")).toUtf8() + '\n';
                 ++report->shapes;
             }
@@ -1327,36 +1357,58 @@ IoReport readIcdar(const ImportOptions &options, ImportedDataset *out, const IDa
 
 // ---- masks that number the objects, and MOTS ------------------------------------------------------------------------------------------------
 
+// The pictures of a folder that number the objects. Cityscapes has them among others, by the
+// end of their names.
+QStringList instancePictures(const FolderScan &scan, const QString &folder)
+{
+    const QStringList all = scan.images().value(folder);
+    const QStringList named = all.filter(QStringLiteral("_instanceIds."));
+    return named.isEmpty() ? all : named;
+}
+
+// KITTI's folder "instance" lies beside "semantic", or its images are numbered as 000000_10.
+// It counts class × 256 + object, others class × 1000 + object.
+bool isKittiInstance(const FolderScan &scan, const QString &folder)
+{
+    static const QRegularExpression numbered(QStringLiteral("^\\d{6}_1\\d$"));
+    return folder.section(QLatin1Char('/'), -1).compare(QLatin1String("instance"), Qt::CaseInsensitive) == 0
+           && (scan.images().contains(DatasetPath::join(DatasetPath::folderOf(folder), QStringLiteral("semantic")))
+               || numbered.match(DatasetPath::stemOf(scan.images().value(folder).value(0))).hasMatch());
+}
+
 Parts instanceMasks()
 {
     Parts f;
     f.id = QStringLiteral("instancemasks");
     f.name = QStringLiteral("Masks that number the objects");
-    f.description = QStringLiteral("One 16-bit PNG per image: class × 1000 + number of the object, as Cityscapes and MOTS have it. classes.txt names the classes from 1.");
+    f.description = QStringLiteral("One 16-bit PNG per image: class × 1000 + number of the object, as Cityscapes and MOTS have it. classes.txt names the classes from 1. KITTI, which counts class × 256, can be opened, too.");
     f.tasks = {DatasetTask::Segmentation};
     f.detect = [](const FolderScan &scan) {
-        // The pictures of labels lie in a folder that is called so, with classes.txt above.
+        // The pictures of labels lie in a folder that is called so, or are called so themselves.
         QVector<DatasetSource> found;
         QSet<QString> roots;
-        const QMap<QString, QStringList> texts = scan.files(QStringLiteral("txt"));
+        int cityscapes = 0;
         for (auto it = scan.images().constBegin(); it != scan.images().constEnd(); ++it) {
             const QString last = it.key().section(QLatin1Char('/'), -1), above = it.key().section(QLatin1Char('/'), -2, -2);
-            if (!last.contains(QLatin1String("instance"), Qt::CaseInsensitive) && !above.contains(QLatin1String("instance"), Qt::CaseInsensitive))
+            const QString first = instancePictures(scan, it.key()).value(0);
+            const bool named = first.contains(QLatin1String("_instanceIds."));
+            if (!named && !last.contains(QLatin1String("instance"), Qt::CaseInsensitive) && !above.contains(QLatin1String("instance"), Qt::CaseInsensitive))
                 continue;
-            const QImageReader reader(scan.absolute(DatasetPath::join(it.key(), it->first())));
+            const QImageReader reader(scan.absolute(DatasetPath::join(it.key(), first)));
             if (reader.imageFormat() != QImage::Format_Grayscale16)
                 continue;
             roots.insert(it.key());
+            cityscapes += named ? 1 : 0;
         }
-        Q_UNUSED(texts);
         if (!roots.isEmpty()) {
             DatasetSource source;
             source.formatId = QStringLiteral("instancemasks");
             source.files = QStringList(roots.begin(), roots.end());
             source.files.sort();
             for (const QString &folder : std::as_const(source.files))
-                source.labelFileCount += int(scan.images().value(folder).size());
-            source.confidence = 91;
+                source.labelFileCount += int(instancePictures(scan, folder).size());
+            // Cityscapes has the same as pictures of classes, which are what it is mostly used for.
+            source.confidence = cityscapes == roots.size() ? 58 : 91;
             found.append(source);
         }
         return found;
@@ -1385,9 +1437,10 @@ Parts instanceMasks()
         }
         int done = 0, total = 0, unread = 0;
         for (const QString &folder : given.source.files)
-            total += int(scan.images().value(folder).size());
+            total += int(instancePictures(scan, folder).size());
         for (const QString &folder : given.source.files) {
-            for (const QString &file : scan.images().value(folder)) {
+            const bool kitti = names.isEmpty() && isKittiInstance(scan, folder);
+            for (const QString &file : instancePictures(scan, folder)) {
                 if (!given.keepGoing(done++, total)) {
                     report.fail(QStringLiteral("Cancelled."));
                     return report;
@@ -1403,7 +1456,9 @@ Parts instanceMasks()
                 DatasetAssembler::Image *image = nullptr;
                 for (const QString &name : {stem, stem + QStringLiteral("_leftImg8bit")}) {
                     for (const FolderScan::Match &match : scan.findImages(name, DatasetPath::join(folder, file))) {
-                        if (!image && !given.source.files.contains(DatasetPath::folderOf(match.path)))
+                        // KITTI's "semantic" and "semantic_rgb" hold pictures of labels with the same names.
+                        const QString place = DatasetPath::folderOf(match.path);
+                        if (!image && !given.source.files.contains(place) && !place.section(QLatin1Char('/'), -1).startsWith(QLatin1String("semantic"), Qt::CaseInsensitive))
                             image = &assembler.add(match.path, DatasetPath::join(folder, QString()));
                     }
                 }
@@ -1423,7 +1478,21 @@ Parts instanceMasks()
                         mask[qsizetype(y) * picture.width() + x] = 1;
                     }
                 }
+                const bool cityscapes = names.isEmpty() && (kitti || file.contains(QLatin1String("_instanceIds.")));
                 for (auto it = objects.constBegin(); it != objects.constEnd(); ++it) {
+                    if (cityscapes) {
+                        const bool single = kitti ? it.key() % 256 > 0 : it.key() >= 1000;
+                        const int id = kitti ? it.key() / 256 : single ? it.key() / 1000 : it.key();
+                        const QString called = id > 33 ? QStringLiteral("class %1").arg(id) : MaskFormat::cityscapesName(id);
+                        if (called.isEmpty())
+                            continue;
+                        // From "person" on they are counted; without a number, many are together.
+                        QVariantMap group;
+                        if (!single && id >= 24)
+                            group.insert(QLatin1String(ShapeAttribute::kCrowd), 1);
+                        addMask(&image->content, it.value(), picture.width(), picture.height(), out->schema.ensureClass(called), QString::number(it.key()), group);
+                        continue;
+                    }
                     // Below 1000 the number is a class without single objects, or, without a
                     // list of classes, simply the object.
                     const int number = it.key() >= 1000 ? it.key() / 1000 : names.isEmpty() ? 0 : it.key();
@@ -1442,6 +1511,9 @@ Parts instanceMasks()
         return report;
     };
     f.made = {{QStringLiteral("instances"), {QStringLiteral("*.png")}}, {QStringLiteral("images"), {}}, {QString(), {QStringLiteral("classes.txt")}}};
+    f.allowed = [](const Project &project, const ExportOptions &options, IoReport *report) {
+        return mayHoldLabels(project, options, {QStringLiteral("instances"), QStringLiteral("train/instances"), QStringLiteral("val/instances"), QStringLiteral("test/instances")}, report);
+    };
     f.write = [](const Project &project, const ExportOptions &options) {
         const QDir root(options.outputDir);
         int boxes = 0, many = 0;
@@ -1490,6 +1562,30 @@ Parts instanceMasks()
     return f;
 }
 
+QString motsImage(const Project &project, const ExportOptions &options, int frame, DatasetPart part, int number)
+{
+    return QDir(options.outputDir).filePath(inPart(options, part, QStringLiteral("img1/")) + SequenceImages::nameOf(project, frame, number));
+}
+
+// Where the images of a MOTS export go; nothing, when that would touch the project's own.
+std::optional<SequenceImages> motsImages(const Project &project, const ExportOptions &options, IoReport *report)
+{
+    const QList<int> frames = FrameExporter::framesToExport(project, options);
+    const SplitPlan plan = planSplit(project, frames, options);
+    QMap<int, int> numbers;
+    QHash<int, QString> targets;
+    for (int i = 0; i < frames.size(); ++i) {
+        if (!project.frameSize(frames.at(i)).isEmpty())
+            targets.insert(frames.at(i), motsImage(project, options, frames.at(i), plan.parts.at(i), ++numbers[int(plan.parts.at(i))]));
+    }
+    SequenceImages images;
+    if (!images.plan(project, targets, report))
+        return std::nullopt;
+    for (auto it = numbers.constBegin(); it != numbers.constEnd(); ++it)
+        FileIO::makePath(QDir(options.outputDir).filePath(inPart(options, DatasetPart(it.key()), QStringLiteral("img1"))));
+    return images;
+}
+
 Parts mots()
 {
     Parts f;
@@ -1521,6 +1617,8 @@ Parts mots()
             if (list.open(QIODevice::ReadOnly)) {
                 for (const QByteArray &line : list.readAll().split('\n'))
                     names << QString::fromUtf8(line.trimmed());
+                while (!names.isEmpty() && names.last().isEmpty())
+                    names.removeLast();
             }
             // Its own challenge has cars and pedestrians.
             if (names.isEmpty())
@@ -1532,14 +1630,25 @@ Parts mots()
                     frames[cells.first().toInt()].append(cells);
             }
             int broken = 0;
-            for (auto it = frames.constBegin(); it != frames.constEnd(); ++it) {
-                DatasetAssembler::Image *image = nullptr;
-                for (const QString &name : {QStringLiteral("%1").arg(it.key(), 6, 10, QLatin1Char('0')), QStringLiteral("frame_%1").arg(it.key(), 6, 10, QLatin1Char('0'))}) {
+            QHash<int, DatasetAssembler::Image *> added;
+            const auto imageOf = [&](int number, bool wanted) {
+                DatasetAssembler::Image *&image = added[number];
+                const QString plain = QStringLiteral("%1").arg(number, 6, 10, QLatin1Char('0'));
+                for (const QString &name : {plain, QStringLiteral("frame_") + plain}) {
                     if (!image && !assembler->scan().findImages(name, relative).isEmpty())
                         image = &assembler->add(name, relative);
                 }
-                if (!image)
-                    image = &assembler->add(QStringLiteral("%1").arg(it.key(), 6, 10, QLatin1Char('0')), relative);
+                if (!image && wanted)
+                    image = &assembler->add(plain, relative);
+                return image;
+            };
+            // As for MOT: an object without a line is not there, also where no object has one.
+            bool everyFrame = false;
+            for (auto it = frames.constBegin(); it != frames.constEnd(); ++it)
+                everyFrame = everyFrame || frames.contains(it.key() + 1);
+            QHash<int, int> last;
+            for (auto it = frames.constBegin(); it != frames.constEnd(); ++it) {
+                DatasetAssembler::Image *image = imageOf(it.key(), true);
                 for (const QList<QByteArray> &cells : it.value()) {
                     const int height = cells.at(3).toInt(), width = cells.at(4).toInt(), object = cells.at(1).toInt(), number = cells.at(2).toInt();
                     bool ok = false;
@@ -1551,11 +1660,20 @@ Parts mots()
                     }
                     image->declaredSize = QSize(width, height);
                     QVariantMap attributes;
-                    const bool ignored = object == 10000 || number == 10;
+                    // Class 10 is what counts neither way, unless there is a tenth class.
+                    const bool ignored = object == 10000 || (number == 10 && names.size() < 10);
                     if (ignored)
                         attributes.insert(QLatin1String(ShapeAttribute::kCrowd), 1);
                     addMask(&image->content, mask, width, height, out->schema.ensureClass(ignored ? QStringLiteral("ignore") : names.value(number - 1, QStringLiteral("class %1").arg(number))),
                             QString::number(object), attributes, ignored ? -1 : object);
+                    if (ignored)
+                        continue;
+                    const int before = last.value(object, it.key());
+                    if (everyFrame && it.key() > before + 1) {
+                        if (DatasetAssembler::Image *away = imageOf(before + 1, false))
+                            away->tracksLeave.append(object);
+                    }
+                    last.insert(object, it.key());
                 }
             }
             assembler->alsoTakeAllFrames();
@@ -1565,8 +1683,19 @@ Parts mots()
         });
     };
     f.made = {{QStringLiteral("gt"), {QStringLiteral("gt.txt"), QStringLiteral("labels.txt")}}, {QStringLiteral("img1"), {}}};
+    f.allowed = [](const Project &project, const ExportOptions &options, IoReport *report) {
+        return !options.copyImages || motsImages(project, options, report).has_value();
+    };
     f.write = [](const Project &project, const ExportOptions &options) {
         const QDir root(options.outputDir);
+        SequenceImages images;
+        if (options.copyImages) {
+            IoReport report;
+            const std::optional<SequenceImages> planned = motsImages(project, options, &report);
+            if (!planned)
+                return report;
+            images = *planned;
+        }
         PerPart rows;
         QMap<int, int> numbers;
         int boxes = 0;
@@ -1574,16 +1703,12 @@ Parts mots()
         return exportAll(project, options, [&](DatasetPart part) { return inPart(options, part, QStringLiteral("img1")); }, [&](const Frame &frame, IoReport *report) {
             const Numbered all = numbered(frame, &boxes);
             // Its frames are numbered from 1, whatever the images are called.
-            const int number = ++numbers[int(frame.part)];
-            const QString wanted = QStringLiteral("%1.%2").arg(number, 6, 10, QLatin1Char('0')).arg(QFileInfo(frame.fileName).suffix());
-            const QString folder = inPart(options, frame.part, QStringLiteral("img1/"));
-            if (options.copyImages && wanted != frame.fileName) {
-                QFile::remove(root.filePath(folder + wanted));
-                if (!QFile::rename(root.filePath(folder + frame.fileName), root.filePath(folder + wanted))) {
-                    report->fail(QStringLiteral("Could not write ") + root.filePath(folder + wanted));
-                    return false;
-                }
+            const int number = numbers.value(int(frame.part)) + 1;
+            if (options.copyImages && !images.write(project, frame.index, motsImage(project, options, frame.index, frame.part, number), report)) {
+                --report->frames;   // the loop counts this one, but it is not there
+                return report->error.isEmpty();
             }
+            numbers[int(frame.part)] = number;
             int loose = 0;
             for (int object = 0; object < all.of.size(); ++object) {
                 QByteArray mask(all.pixels.size(), 0);
@@ -1600,7 +1725,8 @@ Parts mots()
                 const int label = schema.exportIndex(shape.labelId()) + 1;
                 const bool crowd = isSet(shape, ShapeAttribute::kCrowd);
                 // One without a track is an object of this image alone.
-                const int id = crowd ? 10000 : shape.trackId() >= 0 ? label * 1000 + shape.trackId() % 1000 : 900000 + number * 100 + loose++;
+                const int track = label == 10 ? 1 + shape.trackId() % 999 : shape.trackId() % 1000;   // 10000 is taken
+                const int id = crowd ? 10000 : shape.trackId() >= 0 ? label * 1000 + track : 900000 + number * 100 + loose++;
                 rows.text[int(frame.part)] += QByteArray::number(number) + ' ' + QByteArray::number(id) + ' ' + QByteArray::number(crowd ? 10 : label) + ' '
                                               + QByteArray::number(frame.size.height()) + ' ' + QByteArray::number(frame.size.width()) + ' '
                                               + CocoRle::encodeCompressed(CocoRle::fromMask(mask, frame.size.width(), frame.size.height())).toLatin1() + '\n';
@@ -1618,7 +1744,7 @@ Parts mots()
             if (boxes > 0)
                 report->warn(QStringLiteral("%1 object(s) have only a box, no outline, and are left out.").arg(boxes));
             return true;
-        });
+        }, OwnImages);
     };
     return f;
 }
@@ -1647,14 +1773,11 @@ Parts panoptic()
     f.read = [](const ImportOptions &options, ImportedDataset *out) {
         return readFiles(options, out, [out, &options](QFile *file, const QString &relative, DatasetAssembler *assembler, IoReport *report) {
             const QJsonObject root = QJsonDocument::fromJson(file->readAll()).object();
-            QHash<int, QString> names, images;
-            QHash<int, bool> things;
-            for (const QJsonValue &one : root["categories"].toArray()) {
-                names.insert(one[QLatin1String("id")].toInt(), one[QLatin1String("name")].toString());
-                things.insert(one[QLatin1String("id")].toInt(), one[QLatin1String("isthing")].toInt(1) == 1);
-            }
+            QHash<QString, QString> names, images;
+            for (const QJsonValue &one : root["categories"].toArray())
+                names.insert(DatasetPath::idOf(one[QLatin1String("id")]), one[QLatin1String("name")].toString());
             for (const QJsonValue &one : root["images"].toArray())
-                images.insert(one[QLatin1String("id")].toInt(), one[QLatin1String("file_name")].toString());
+                images.insert(DatasetPath::idOf(one[QLatin1String("id")]), one[QLatin1String("file_name")].toString());
             // The pictures lie in a folder that is called like the file, or near it.
             const QDir beside = QFileInfo(*file).absoluteDir();
             QStringList places{beside.filePath(QFileInfo(*file).completeBaseName()), beside.absolutePath()};
@@ -1667,11 +1790,18 @@ Parts panoptic()
                     report->fail(QStringLiteral("Cancelled."));
                     return false;
                 }
-                DatasetAssembler::Image &image = assembler->add(images.value(one[QLatin1String("image_id")].toInt()), relative);
+                const QString pictureName = DatasetPath::inside(one[QLatin1String("file_name")].toString());
+                // Picture and image are called alike, for a list that leaves the image out.
+                const QString imageName = images.value(DatasetPath::idOf(one[QLatin1String("image_id")]), DatasetPath::stemOf(pictureName));
+                if (pictureName.isEmpty() || imageName.isEmpty()) {
+                    ++missing;
+                    continue;
+                }
+                DatasetAssembler::Image &image = assembler->add(imageName, relative);
                 QImage picture;
                 for (const QString &place : std::as_const(places)) {
                     if (picture.isNull())
-                        picture = QImage(QDir(place).filePath(one[QLatin1String("file_name")].toString()));
+                        picture = QImage(QDir(place).filePath(pictureName));
                 }
                 if (picture.isNull()) {
                     ++missing;
@@ -1697,7 +1827,7 @@ Parts panoptic()
                 }
                 for (auto it = masks.constBegin(); it != masks.constEnd(); ++it) {
                     const QJsonObject segment = segments.value(it.key());
-                    const int category = segment["category_id"].toInt();
+                    const QString category = DatasetPath::idOf(segment["category_id"]);
                     QVariantMap attributes;
                     if (segment["iscrowd"].toInt() == 1)
                         attributes.insert(QLatin1String(ShapeAttribute::kCrowd), 1);
@@ -1713,6 +1843,9 @@ Parts panoptic()
     f.made = {{QStringLiteral("annotations"), {QStringLiteral("panoptic_*.json")}}, {QStringLiteral("annotations/panoptic_train"), {QStringLiteral("*.png")}},
               {QStringLiteral("annotations/panoptic_val"), {QStringLiteral("*.png")}}, {QStringLiteral("annotations/panoptic_test"), {QStringLiteral("*.png")}},
               {QStringLiteral("images"), {}}};
+    f.allowed = [](const Project &project, const ExportOptions &options, IoReport *report) {
+        return mayHoldLabels(project, options, {QStringLiteral("annotations/panoptic_train"), QStringLiteral("annotations/panoptic_val"), QStringLiteral("annotations/panoptic_test")}, report);
+    };
     f.write = [](const Project &project, const ExportOptions &options) {
         const QDir root(options.outputDir);
         const LabelSchema &schema = project.labelSchema();
@@ -2052,7 +2185,23 @@ Parts tfRecord()
                 }
                 QBuffer buffer;
                 buffer.setData(encoded);
-                const QSize size = QImageReader(&buffer).size();
+                const QImageReader reader(&buffer);
+                const QSize stored = reader.size();
+                // A photo of a phone can lie on its side and say how it is to be turned. It is
+                // shown upright here. TensorFlow does not look at that, so that the boxes of
+                // others are often those of the image as it is stored; its size tells.
+                const QImageIOHandler::Transformations turn = reader.transformation();
+                const QSize size = turn & QImageIOHandler::TransformationRotate90 ? stored.transposed() : stored;
+                const auto side = [&example](const char *name) { return int(example.value(QLatin1String(name)).numbers.value(0)); };
+                const bool lying = size != stored && QSize(side("image/width"), side("image/height")) == stored;
+                const auto shown = [&](double x, double y) {
+                    if (lying) {
+                        x = turn & QImageIOHandler::TransformationMirror ? 1.0 - x : x;
+                        y = turn & QImageIOHandler::TransformationFlip ? 1.0 - y : y;
+                        x = 1.0 - std::exchange(y, x);   // a quarter turn, clockwise
+                    }
+                    return QPointF(x * size.width(), y * size.height());
+                };
                 FrameAnnotations content;
                 const auto numbers = [&example](const char *name) { return example.value(QLatin1String(name)).numbers; };
                 const QVector<double> x1 = numbers("image/object/bbox/xmin"), x2 = numbers("image/object/bbox/xmax"), y1 = numbers("image/object/bbox/ymin"), y2 = numbers("image/object/bbox/ymax"),
@@ -2061,7 +2210,7 @@ Parts tfRecord()
                 for (qsizetype i = 0; i < std::min({x1.size(), x2.size(), y1.size(), y2.size()}); ++i) {
                     const int number = int(labels.value(i));
                     const QString label = i < texts.size() && !texts.at(i).isEmpty() ? QString::fromUtf8(texts.at(i)) : names.value(number, QStringLiteral("class %1").arg(number));
-                    AnnoShape shape = AnnoShape::makeRect(QRectF(QPointF(x1.at(i) * size.width(), y1.at(i) * size.height()), QPointF(x2.at(i) * size.width(), y2.at(i) * size.height())).normalized(),
+                    AnnoShape shape = AnnoShape::makeRect(QRectF(shown(x1.at(i), y1.at(i)), shown(x2.at(i), y2.at(i))).normalized(),
                                                           out->schema.ensureClass(label));
                     if (crowd.value(i) > 0)
                         shape.setAttribute(QLatin1String(ShapeAttribute::kCrowd), 1);
@@ -2115,13 +2264,23 @@ Parts tfRecord()
             image.remove();
             QByteArray kind = QFileInfo(frame.fileName).suffix().toLower().toLatin1();
             kind = kind == "jpg" ? QByteArray("jpeg") : kind;
-            if (kind != "jpeg" && kind != "png") {
-                // TensorFlow reads these two.
+            // TensorFlow reads these two, and does not turn a photo that asks for it: the labels
+            // are those of the upright picture.
+            const bool known = kind == "jpeg" || kind == "png";
+            QImage picture;
+            {
                 QBuffer buffer(&encoded);
-                const QImage picture = QImage::fromData(encoded);
+                buffer.open(QIODevice::ReadOnly);
+                QImageReader reader(&buffer);
+                reader.setAutoTransform(true);
+                if (!known || reader.transformation() != QImageIOHandler::TransformationNone)
+                    picture = reader.read();
+            }
+            if (!picture.isNull()) {
+                QBuffer buffer(&encoded);
                 buffer.open(QIODevice::WriteOnly | QIODevice::Truncate);
-                picture.save(&buffer, "PNG");
-                kind = "png";
+                picture.save(&buffer, kind == "jpeg" ? "JPG" : "PNG", kind == "jpeg" ? 95 : -1);
+                kind = kind == "jpeg" ? kind : QByteArray("png");
             }
             QVector<float> x1, x2, y1, y2;
             QVector<qint64> labels, crowds;
@@ -2191,6 +2350,9 @@ IoReport SimpleFormat::importDataset(const ImportOptions &options, ImportedDatas
 
 IoReport SimpleFormat::exportDataset(const Project &project, const ExportOptions &options) const
 {
+    IoReport refused;
+    if (m_parts.allowed && ExportLoop::ready(project, options, &refused) && !m_parts.allowed(project, options, &refused))
+        return refused;
     if (options.replacePreviousExport) {
         for (const QString &path : filesReplacedByExport(project, options))
             QFile::remove(path);

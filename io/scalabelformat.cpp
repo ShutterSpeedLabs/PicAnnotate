@@ -251,7 +251,7 @@ IoReport ScalabelFormat::exportDataset(const Project &project, const ExportOptio
     IoReport report;
     if (!ExportLoop::ready(project, options, &report))
         return report;
-    const QList<int> frames = FrameExporter::framesToExport(project, options);
+    const QList<int> frames = framesToExportAnd(project, options, hasImageClasses);
     if (frames.isEmpty()) {
         report.fail(QStringLiteral("Nothing to export: no annotated frames."));
         return report;

@@ -74,13 +74,20 @@ it off for tags such as weather and time of day.
   the rest in order.
 - *MOT* holds tracks only; shapes without a track are left out. All frames are written, also
   those without objects, and named by their number. Class names go into `gt/labels.txt`, as
-  CVAT does it. Boxes that a dataset marks as not to be scored are left out when it is opened.
+  CVAT does it. As the images get new names, *MOT* and *MOTS* are not written into the folder
+  that your images are in, unless they are called so already. Boxes that a dataset marks as
+  not to be scored are left out when it is opened.
 - *DOTA* has no spaces in class names, so they are written with hyphens. Outlines become the
   smallest turned box around them.
 - *Pascal VOC* holds upright boxes only, so outlines and rotated boxes are written
   as the box around them.
 - *WIDER Face* knows only faces, so all boxes are written as such. *KITTI*, *Open Images*,
   *CreateML*, *TFRecord* and *WIDER Face* hold upright boxes only.
+- An object in several pieces, such as a car behind a pole, gets one box around them all.
+  A *crowd*, one mark for many objects, is left out where a format has no word for it (*YOLO*,
+  *CreateML*, *VoTT*); the report says how many.
+- Pose datasets (*COCO*, *YOLO*) give each person a box as well, larger than the points. It is
+  kept and written again. A person without marked points opens as a box or an outline.
 
 **File > Import Dataset** adds labels to the images that are open, and lets you
 choose the type yourself.

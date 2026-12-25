@@ -5,6 +5,7 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QJsonValue>
 #include <QMap>
 #include <QSet>
 #include <QString>
@@ -109,6 +110,15 @@ QString withoutPart(const QString &path);
 QString join(const QString &folder, const QString &name);   // "" for the root
 QString folderOf(const QString &path);   // "" for a file in the root
 QString stemOf(const QString &path);     // file name without its extension
+
+// The name of a file as a label file gives it, for opening it below the dataset's folder.
+// Empty for one that leads anywhere else: another drive, a folder above, or the server of a
+// stranger, which Windows would sign in to.
+QString inside(const QString &name);
+
+// What a JSON file identifies something by. COCO counts, but others write "frankfurt_000294"
+// or numbers too long for an int. Empty without one.
+QString idOf(const QJsonValue &value);
 
 // The deepest folder that holds every one of the paths; "" for the root.
 QString commonFolder(const QStringList &paths);

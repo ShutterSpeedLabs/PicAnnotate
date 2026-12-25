@@ -1,5 +1,6 @@
 #include "yoloformat.h"
 #include "frameexporter.h"
+#include "imageobjects.h"
 #include "datasetassembler.h"
 #include "iogeometry.h"
 #include "splitplanner.h"
@@ -99,39 +100,45 @@ QString quoteYaml(const QString &value)
     return QLatin1Char('\'') + escaped + QLatin1Char('\'');
 }
 
-QStringList parseInlineList(const QString &raw)
+// The items of "[a, 'b, c']" or "{0: a, 1: b}", as they are written. False while the closing
+// bracket is missing: such a list goes on in the next line.
+bool splitInline(const QString &text, QStringList *items)
 {
-    QString text = raw.trimmed();
-    if (text.startsWith('[') && text.endsWith(']'))
-        text = text.mid(1, text.size() - 2);
-
-    // Split on commas outside quotes.
-    QStringList parts;
+    const QChar close = text.startsWith(QLatin1Char('{')) ? QLatin1Char('}') : QLatin1Char(']');
+    items->clear();
     QString current;
     QChar quote;
-    for (const QChar c : text) {
+    for (int i = 1; i < text.size(); ++i) {
+        const QChar c = text.at(i);
         if (!quote.isNull()) {
-            if (c == quote)
+            const bool pair = i + 1 < text.size()
+                              && ((quote == QLatin1Char('"') && c == QLatin1Char('\\')) || (quote == QLatin1Char('\'') && c == quote && text.at(i + 1) == quote));
+            if (pair)
+                current.append(text.at(i++));
+            else if (c == quote)
                 quote = QChar();
         } else if (c == QLatin1Char('\'') || c == QLatin1Char('"')) {
-            quote = c;
-        } else if (c == QLatin1Char(',')) {
-            parts.append(current);
+            // Only at the beginning of an item, not in "driver's".
+            const QString before = current.trimmed();
+            if (before.isEmpty() || before.endsWith(QLatin1Char(':')))
+                quote = c;
+        } else if (c == QLatin1Char(',') || c == close) {
+            items->append(current);
             current.clear();
+            if (c == close)
+                return true;
             continue;
         }
-        current.append(c);
+        current.append(text.at(i));
     }
-    parts.append(current);
-
-    QStringList items;
-    for (const QString &part : std::as_const(parts)) {
-        const QString item = unquoteYaml(part);
-        if (!item.isEmpty())
-            items.append(item);
-    }
-    return items;
+    items->append(current);
+    return false;
 }
+
+// More than any dataset has. What a file claims beyond it is not believed, or a single line
+// could fill the memory.
+constexpr int kMostClasses = 100000;
+constexpr int kMostKeypoints = 1000;
 
 int indentOf(const QString &line)
 {
@@ -139,6 +146,81 @@ int indentOf(const QString &line)
     while (indent < line.size() && line.at(indent) == QLatin1Char(' '))
         ++indent;
     return indent;
+}
+
+// What a key holds: one value, a list or a table by number, each on one line or several.
+struct YamlValue
+{
+    QStringList list;
+    QMap<int, QString> table;
+};
+
+// With `commas` a plain "a, b" is a list as well.
+YamlValue yamlValue(const QStringList &lines, int at, bool commas = false)
+{
+    const auto lineAt = [&lines](int i) { return stripInlineComment(lines.at(i)); };
+    const auto addPair = [](const QString &pair, QMap<int, QString> *table) {
+        const int colon = pair.indexOf(QLatin1Char(':'));
+        bool ok = false;
+        const int number = colon < 0 ? -1 : unquoteYaml(pair.left(colon)).toInt(&ok);
+        if (ok && number >= 0 && number < kMostClasses)
+            table->insert(number, unquoteYaml(pair.mid(colon + 1)));
+    };
+    YamlValue out;
+    QString value = lineAt(at);
+    value = value.mid(value.indexOf(QLatin1Char(':')) + 1).trimmed();
+    int next = at + 1;
+    if (value.isEmpty()) {
+        while (next < lines.size() && lineAt(next).trimmed().isEmpty())
+            ++next;
+        const QString first = next < lines.size() ? lineAt(next).trimmed() : QString();
+        if (first.startsWith(QLatin1Char('[')) || first.startsWith(QLatin1Char('{'))) {
+            value = first;
+            ++next;
+        }
+    }
+    if (value.startsWith(QLatin1Char('[')) || value.startsWith(QLatin1Char('{'))) {
+        // Long lists are broken into lines, also between the words of a name.
+        QStringList items;
+        QString text = value;
+        const QChar close = value.startsWith(QLatin1Char('{')) ? QLatin1Char('}') : QLatin1Char(']');
+        for (QString line = value; !(line.contains(close) && splitInline(text, &items)); text += QLatin1Char(' ') + line) {
+            if (next == lines.size()) {
+                splitInline(text, &items);
+                break;
+            }
+            line = lineAt(next++).trimmed();
+        }
+        for (const QString &item : std::as_const(items)) {
+            if (value.startsWith(QLatin1Char('{')))
+                addPair(item, &out.table);
+            else if (const QString one = unquoteYaml(item); !one.isEmpty())
+                out.list.append(one);
+        }
+        return out;
+    }
+    if (!value.isEmpty()) {
+        QStringList items{value};
+        if (commas)
+            splitInline(QLatin1Char('[') + value + QLatin1Char(']'), &items);
+        for (const QString &item : std::as_const(items))
+            out.list.append(unquoteYaml(item));
+        return out;
+    }
+    for (; next < lines.size(); ++next) {
+        const QString line = lineAt(next), child = line.trimmed();
+        if (child.isEmpty())
+            continue;
+        // The dashes of a list may stand right below the key, without being indented.
+        const bool dash = child == QLatin1String("-") || child.startsWith(QLatin1String("- "));
+        if (indentOf(line) == 0 && !dash)
+            break;
+        if (child.startsWith(QLatin1Char('-')))
+            out.list.append(unquoteYaml(child.mid(1)));
+        else
+            addPair(child, &out.table);
+    }
+    return out;
 }
 
 bool parseDataYaml(const QString &path, DataYaml *out, QString *error)
@@ -155,8 +237,7 @@ bool parseDataYaml(const QString &path, DataYaml *out, QString *error)
     while (!stream.atEnd())
         rawLines.append(stream.readLine());
 
-    QMap<int, QString> indexedNames;
-    QStringList listedNames;
+    YamlValue names;
 
     for (int i = 0; i < rawLines.size(); ++i) {
         const QString line = stripInlineComment(rawLines.at(i));
@@ -170,80 +251,36 @@ bool parseDataYaml(const QString &path, DataYaml *out, QString *error)
             continue;
 
         const QString key = line.left(colon).trimmed();
-        const QString value = line.mid(colon + 1).trimmed();
-
-        // One folder, or several: "[a, b]", or a line with a dash for each.
-        const auto places = [&]() -> QStringList {
-            if (value.startsWith(QLatin1Char('[')))
-                return parseInlineList(value);
-            if (!value.isEmpty())
-                return {unquoteYaml(value)};
-            QStringList several;
-            for (int j = i + 1; j < rawLines.size(); ++j) {
-                const QString child = stripInlineComment(rawLines.at(j)).trimmed();
-                if (child.isEmpty())
-                    continue;
-                if (!child.startsWith(QLatin1Char('-')))
-                    break;
-                several.append(unquoteYaml(child.mid(1)));
-            }
-            return several;
-        };
-
         if (key == QStringLiteral("path")) {
-            out->rootPath = unquoteYaml(value);
+            out->rootPath = yamlValue(rawLines, i).list.value(0);
         } else if (key == QStringLiteral("train")) {
-            out->train = places();
+            out->train = yamlValue(rawLines, i).list;   // one folder, or several
         } else if (key == QStringLiteral("val")) {
-            out->val = places();
+            out->val = yamlValue(rawLines, i).list;
         } else if (key == QStringLiteral("test")) {
-            out->test = places();
+            out->test = yamlValue(rawLines, i).list;
         } else if (key == QStringLiteral("kpt_shape")) {
-            const QStringList dims = parseInlineList(value);
-            if (dims.size() >= 1)
-                out->keypointCount = dims.at(0).toInt();
+            const QStringList dims = yamlValue(rawLines, i, true).list;
+            out->keypointCount = dims.value(0).toInt();
             if (dims.size() >= 2)
                 out->keypointDims = dims.at(1).toInt();
+            if (out->keypointCount < 0 || out->keypointCount > kMostKeypoints || out->keypointDims < 2 || out->keypointDims > 3) {
+                if (error)
+                    *error = QStringLiteral("data.yaml has a kpt_shape that cannot be right: [%1]. It is the number of points, then 2 or 3.").arg(dims.join(QStringLiteral(", ")));
+                return false;
+            }
         } else if (key == QStringLiteral("names")) {
-            if (!value.isEmpty()) {
-                listedNames = parseInlineList(value);
-                continue;
-            }
-
-            // Block form: consume the indented lines that follow.
-            for (int j = i + 1; j < rawLines.size(); ++j) {
-                const QString child = stripInlineComment(rawLines.at(j));
-                if (child.trimmed().isEmpty())
-                    continue;
-                if (indentOf(child) == 0)
-                    break;
-
-                const QString trimmed = child.trimmed();
-                if (trimmed.startsWith('-')) {
-                    listedNames.append(unquoteYaml(trimmed.mid(1)));
-                    continue;
-                }
-
-                const int childColon = trimmed.indexOf(':');
-                if (childColon < 0)
-                    continue;
-
-                bool ok = false;
-                const int index = unquoteYaml(trimmed.left(childColon)).toInt(&ok);
-                const QString item = unquoteYaml(trimmed.mid(childColon + 1));
-                if (ok)
-                    indexedNames.insert(index, item);
-            }
+            names = yamlValue(rawLines, i, true);
         }
     }
 
-    if (!indexedNames.isEmpty()) {
+    if (!names.table.isEmpty()) {
         // Fill gaps so class indices keep lining up with positions.
-        const int highest = indexedNames.lastKey();
+        const int highest = names.table.lastKey();
         for (int i = 0; i <= highest; ++i)
-            out->names.append(indexedNames.value(i, QStringLiteral("class_%1").arg(i)));
+            out->names.append(names.table.value(i, QStringLiteral("class_%1").arg(i)));
     } else {
-        out->names = listedNames;
+        out->names = names.list.mid(0, kMostClasses);
     }
 
     if (out->names.isEmpty()) {
@@ -645,6 +682,8 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
     QMap<FrameExporter::Split, int> splitCounts;
     int sameNameSkipped = 0;
     int keypointsOutside = 0;
+    int crowds = 0;
+    int around = 0;
 
     for (int ordinal = 0; ordinal < frameIndices.size(); ++ordinal) {
         if (!options.keepGoing(ordinal, frameIndices.size())) {
@@ -666,8 +705,16 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
         const QString splitDir = FrameExporter::splitName(splitKind);
 
         QStringList rows;
+        const int crowdsBefore = crowds;
         // The resolved view, so interpolated track frames get labels too.
-        for (const AnnoShape &shape : project.plainShapes(frameIndex)) {
+        const QVector<AnnoShape> shapes = project.plainShapes(frameIndex);
+        // An object has one box, in however many pieces it is; outlines are written one by one.
+        for (const ImageObject &object : ImageObject::of(shapes, options.task != DatasetTask::Segmentation)) {
+            const AnnoShape &shape = object.first();
+            if (object.isCrowd()) {
+                ++crowds;
+                continue;
+            }
             const int classIndex = schema.exportIndex(shape.labelId());
             if (classIndex < 0) {
                 report.warn(QStringLiteral("Shape with no label skipped on frame %1.").arg(frameIndex));
@@ -685,7 +732,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                     continue;
                 }
 
-                const QRectF box = IoGeometry::clampRectToImage(shape.boundingRect(), imageSize);
+                const QRectF box = IoGeometry::clampRectToImage(object.box(imageSize), imageSize);
                 if (!IoGeometry::isExportableRect(box)) {
                     ++report.skipped;
                     continue;
@@ -705,24 +752,26 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                 ++report.shapes;
 
             } else if (options.task == DatasetTask::OrientedDetection) {
-                if (shape.type() != ShapeType::Rect) {
+                const bool single = shape.type() == ShapeType::Rect && object.pieces.size() == 1;
+                if (shape.type() != ShapeType::Rect && shape.type() != ShapeType::Polygon) {
                     report.warn(QStringLiteral("%1 shapes were skipped for OBB export; only "
-                                               "boxes carry an angle.")
+                                               "boxes and outlines have an angle.")
                                     .arg(shapeTypeToString(shape.type())));
                     ++report.skipped;
                     continue;
                 }
 
-                if (!IoGeometry::isExportableRect(shape.rect())) {
+                if (!IoGeometry::isExportableRect(single ? shape.rect() : object.box(imageSize))) {
                     ++report.skipped;
                     continue;
                 }
+                around += single ? 0 : 1;
 
                 // Four corners, clockwise from the box's own top-left. Clamped
                 // individually: a rotated box can poke past an edge at one corner
                 // while the others stay inside.
                 const QVector<QPointF> corners =
-                    IoGeometry::clampPointsToImage(shape.rotatedRectCorners(), imageSize);
+                    IoGeometry::clampPointsToImage(object.turnedBox(), imageSize);
                 if (corners.size() != 4) {
                     ++report.skipped;
                     continue;
@@ -769,14 +818,16 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
             } else if (options.task == DatasetTask::Keypoints) {
                 // A Keypoint is a one-point skeleton; the slot loop below pads to
                 // the dataset-wide kpt_shape and already handles short shapes.
-                if (shape.type() != ShapeType::Skeleton && shape.type() != ShapeType::Keypoint) {
+                // A person of a pose dataset without marked points has a box alone.
+                const bool withoutPoints = SkeletonBox::isWithoutPoints(shape);
+                if (shape.type() != ShapeType::Skeleton && shape.type() != ShapeType::Keypoint && !withoutPoints) {
                     report.warn(QStringLiteral("%1 shapes were skipped for pose export.")
                                     .arg(shapeTypeToString(shape.type())));
                     ++report.skipped;
                     continue;
                 }
 
-                const QRectF box = IoGeometry::clampRectToImage(shape.boundingRect(), imageSize);
+                const QRectF box = IoGeometry::clampRectToImage(object.box(imageSize), imageSize);
                 if (!IoGeometry::isExportableRect(box)) {
                     // A pose row is an instance box plus its points, so a shape
                     // with no extent has nothing to anchor. COCO keypoints can
@@ -799,7 +850,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                 parts.append(IoGeometry::formatNormalized(IoGeometry::clamp01(box.width() / width)));
                 parts.append(IoGeometry::formatNormalized(IoGeometry::clamp01(box.height() / height)));
 
-                const QVector<QPointF> points = shape.points();
+                const QVector<QPointF> points = withoutPoints ? QVector<QPointF>() : shape.points();
                 for (int i = 0; i < keypointCount; ++i) {
                     const PointVisibility visibility =
                         i < points.size() ? shape.visibilityAt(i) : PointVisibility::NotLabeled;
@@ -824,7 +875,8 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
             }
         }
 
-        if (rows.isEmpty() && !options.includesEmptyFrames())
+        // An image with nothing but a crowd is no image without objects.
+        if (rows.isEmpty() && (!options.includesEmptyFrames() || crowds > crowdsBefore))
             continue;
 
         const QString imagesRelative = QStringLiteral("images/") + splitDir;
@@ -895,6 +947,10 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                                    "images\" to export them renamed.")
                         .arg(sameNameSkipped));
     }
+    if (crowds > 0)
+        report.note(ImageObject::crowdNote(crowds));
+    if (around > 0)
+        report.note(QStringLiteral("%1 outline(s) were written as the smallest turned box around them.").arg(around));
     if (keypointsOutside > 0) {
         report.warn(QStringLiteral("%1 keypoint(s) lay outside their image and were written as "
                                    "not labeled.")
@@ -1265,7 +1321,16 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
                                      ? static_cast<int>(values.at(base + 2))
                                      : static_cast<int>(PointVisibility::Visible));
                 }
-                image.content.addShape(AnnoShape::makeSkeleton(points, labelId, flags));
+                const QRectF box(values.at(0) - values.at(2) / 2.0, values.at(1) - values.at(3) / 2.0, values.at(2), values.at(3));
+                AnnoShape shape = AnnoShape::makeSkeleton(points, labelId, flags);
+                if (shape.labeledPointCount() > 0) {
+                    SkeletonBox::keep(&shape, box, QSize(1, 1));
+                } else {
+                    // Somebody whose points nobody marked is there all the same.
+                    shape = AnnoShape::makeRect(box.intersected(QRectF(0, 0, 1, 1)), labelId);
+                    SkeletonBox::markWithoutPoints(&shape);
+                }
+                image.content.addShape(shape);
                 continue;
             }
             if (count == 5) {
@@ -1305,6 +1370,18 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
     }
     if (!assembler.finish())
         return report;
+    // Turned boxes are written as their corners. Whether these are square shows only in pixels.
+    int turned = 0;
+    for (FrameAnnotations &frame : out->byFileName) {
+        for (int i = 0; i < frame.shapes().size(); ++i) {
+            if (const std::optional<AnnoShape> box = ImageObject::asTurnedBox(frame.shapes().at(i))) {
+                frame.replaceShapeAt(i, *box);
+                ++turned;
+            }
+        }
+    }
+    if (turned > 0)
+        report.note(QStringLiteral("%1 row(s) are the corners of turned boxes and were opened as such.").arg(turned));
     if (!namesKnown) {
         report.warn(QStringLiteral("The dataset does not say what its classes are called (no "
                                    "data.yaml or classes.txt), so they are named class_0, class_1 "

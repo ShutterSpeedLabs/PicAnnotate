@@ -85,6 +85,7 @@ private:
         int tries = 0;
     };
 
+    void begin();
     void fetchLabels();
     // From `offset` so many bytes, or all of it.
     void fetchTable(const QString &url, const QString &path, qint64 offset, qint64 length, const std::function<void()> &then);
@@ -107,6 +108,7 @@ private:
     int m_done = 0;
     int m_failed = 0;
     bool m_running = false;
+    bool m_beginLater = false;   // once m_thread is done with the last one
 
     // The archive that is being read.
     int m_archive = 0;

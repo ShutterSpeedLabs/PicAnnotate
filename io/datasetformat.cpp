@@ -1,5 +1,13 @@
 #include "datasetformat.h"
 
+#include "frameexporter.h"
+
+#include "../core/project.h"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QHash>
+
 QString datasetTaskToString(DatasetTask task)
 {
     switch (task) {
@@ -22,6 +30,59 @@ IoReport IDatasetFormat::exportDataset(const Project &, const ExportOptions &) c
     IoReport report;
     report.fail(QStringLiteral("%1 can only be imported.").arg(displayName()));
     return report;
+}
+
+QList<int> framesToExportAnd(const Project &project, const ExportOptions &options, const std::function<bool(const FrameAnnotations &)> &also)
+{
+    const QList<int> usual = FrameExporter::framesToExport(project, options);
+    const QSet<int> known(usual.begin(), usual.end());
+    ExportOptions wider = options;
+    wider.includeTextFrames = true;
+    QList<int> frames = FrameExporter::framesToExport(project, wider);
+    frames.removeIf([&](int frame) { return !known.contains(frame) && !also(project.annotationsAt(frame)); });
+    return frames;
+}
+
+QMap<int, QString> originalsIn(const Project &project, const QStringList &folders)
+{
+    // One folder can be written in several ways. One that is not there yet holds no images.
+    QHash<QString, QString> real;
+    const auto place = [&real](const QString &folder) {
+        auto it = real.find(folder);
+        if (it == real.end())
+            it = real.insert(folder, QFileInfo(folder).canonicalFilePath().toLower());
+        return it.value();
+    };
+    QSet<QString> wanted;
+    for (const QString &folder : folders)
+        wanted.insert(place(folder));
+    wanted.remove(QString());
+    QMap<int, QString> found;
+    for (int frame = 0; !wanted.isEmpty() && frame < project.frameCount(); ++frame) {
+        const QString path = project.framePath(frame);
+        const QString file = path.isEmpty() ? QString() : QFileInfo(path).canonicalFilePath();
+        if (!file.isEmpty() && wanted.contains(place(QFileInfo(file).path())))
+            found.insert(frame, file);
+    }
+    return found;
+}
+
+bool mayHoldLabels(const Project &project, const ExportOptions &options, const QStringList &folders, IoReport *report)
+{
+    QStringList full;
+    for (const QString &folder : folders)
+        full << QDir(options.outputDir).filePath(folder);
+    const QMap<int, QString> originals = originalsIn(project, full);
+    if (originals.isEmpty())
+        return true;
+    report->fail(QStringLiteral("The images of this project are in %1, where this format puts its pictures of labels. They would replace "
+                                "your images. Choose another folder.").arg(QDir::toNativeSeparators(QFileInfo(originals.first()).path())));
+    return false;
+}
+
+bool hasImageClasses(const FrameAnnotations &frame)
+{
+    return !frame.imageClasses().isEmpty();
 }
 
 QString datasetTaskDisplayName(DatasetTask task)
