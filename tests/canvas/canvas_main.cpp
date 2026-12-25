@@ -676,6 +676,22 @@ static void testRubberBand()
     CHECK(view->selectedShapeIndices() == QVector<int>({0, 1}));
     view->selectAllShapes();
     CHECK(view->selectedShapeIndices() == QVector<int>({0, 1, 2}));
+    // A plain click on one of them selects it alone; a drag and Ctrl+click are something else.
+    QSignalSpy changes(view, &AnnotationGraphicsView::selectionChanged);
+    clickAt(view, QPointF(225, 125));
+    CHECK(view->selectedShapeIndices() == QVector<int>{1} && changes.size() == 1);
+    view->selectAllShapes();
+    clickAt(view, QPointF(125, 420));
+    CHECK(view->selectedShapeIndices() == QVector<int>{2});
+    view->selectAllShapes();
+    clickAt(view, QPointF(125, 450));   // on a point of the polygon
+    CHECK(view->selectedShapeIndices() == QVector<int>{2} && itemsOf<MultiPointShapeItem>(view).value(0)->activeVertex() == 2);
+    view->selectAllShapes();
+    clickAt(view, QPointF(225, 125), Qt::ControlModifier);
+    CHECK(view->selectedShapeIndices() == QVector<int>({0, 2}));
+    view->selectAllShapes();
+    dragAt(view, QPointF(225, 125), QPointF(235, 135));
+    CHECK(view->selectedShapeIndices() == QVector<int>({0, 1, 2}));
     QSignalSpy deleted(view, &AnnotationGraphicsView::deleteRequested);
     CHECK(view->deleteSelection());
     CHECK(deleted.size() == 1 && deleted.at(0).at(0).value<QVector<int>>() == QVector<int>({0, 1, 2}));

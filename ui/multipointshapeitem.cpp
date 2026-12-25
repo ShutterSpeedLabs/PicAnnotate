@@ -586,16 +586,19 @@ void MultiPointShapeItem::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
 
 void MultiPointShapeItem::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
 {
-    Q_UNUSED(event);
     if (m_curveHandle >= 0) {
         m_curveHandle = -1;
         if (m_config.curve != m_curveAtPress)
             emit curveChanged(m_shapeIndex, m_points, m_config.curve);
         return;
     }
-    if (!m_movingBody)
-        return;
+    const bool wasMoving = m_movingBody;
     m_movingBody = false;
+    // Not after Alt+click, which has put a new point on the edge.
+    if (!event->modifiers().testFlag(Qt::AltModifier))
+        CanvasUtil::selectOnRelease(this, event);
+    if (!wasMoving)
+        return;
     // Emitted last: the handler may update this item.
     if (m_points != m_pointsAtPress)
         emit geometryChanged(m_shapeIndex, m_points);

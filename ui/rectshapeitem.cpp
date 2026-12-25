@@ -391,9 +391,9 @@ void RectShapeItem::updateLabelPos()
 
 void RectShapeItem::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
 {
-    Q_UNUSED(event);
     const DragMode finished = m_dragMode;
     m_dragMode = DragMode::None;
+    CanvasUtil::selectOnRelease(this, event);
 
     // Emitted last, and after m_dragMode is already cleared: the handler rebuilds
     // the scene, so nothing may touch this object afterwards.

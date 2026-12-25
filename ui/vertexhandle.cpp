@@ -1,4 +1,5 @@
 #include "vertexhandle.h"
+#include "canvasutil.h"
 #include "multipointshapeitem.h"
 
 #include <QCursor>
@@ -86,6 +87,8 @@ void VertexHandle::mousePressEvent(QGraphicsSceneMouseEvent *event)
 void VertexHandle::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
 {
     QGraphicsEllipseItem::mouseReleaseEvent(event);
+    if (!event->modifiers().testFlag(Qt::ShiftModifier))   // that one has removed the point
+        CanvasUtil::selectOnRelease(m_owner, event);
     // Last: the owner may emit an edit that updates this handle.
     m_owner->handleReleased();
 }
