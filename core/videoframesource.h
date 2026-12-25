@@ -24,7 +24,8 @@ class QThread;
 // The timestamps come from a scan of the whole file on a low-priority thread
 // started at open. Labels are kept by frame number, so a jump to where the scan
 // has not been yet gives no picture: N / fps would be another one in a video
-// with a variable frame rate. Stepping on from the start is exact without it.
+// with a variable frame rate. Stepping on from the start is exact without it, and
+// so is a jump where the file says itself that its frames come evenly.
 class VideoFrameSource : public FrameSource
 {
 public:
@@ -74,6 +75,7 @@ private:
     // all. Without them a seek cannot be checked and is taken as is.
     double m_firstTimestamp = 0.0;
     bool m_timestampsUsable = false;
+    double m_evenMs = 0.0;      // from each frame to the next, when that is known beforehand
 
     // Grows while the scan thread reads.
     std::vector<double> m_timestamps;

@@ -1,5 +1,6 @@
 #include "videoframesource.h"
 #include "fileio.h"
+#include "videotimes.h"
 
 #include <QThread>
 
@@ -67,6 +68,9 @@ bool VideoFrameSource::openVideo(const QString &path, QString *error)
         for (int i = 0; i < 4 && !m_timestampsUsable && m_capture.grab(); ++i)
             m_timestampsUsable = m_capture.get(cv::CAP_PROP_POS_MSEC) > m_firstTimestamp;
     }
+    // Most videos have even times and say so: then nobody has to wait for the scan.
+    const std::optional<VideoTimes::Even> even = VideoTimes::evenFrames(path);
+    m_evenMs = even && even->frames == m_statedCount && m_timestampsUsable ? even->frameMs : 0.0;
     m_capture.set(cv::CAP_PROP_POS_FRAMES, 0);
     m_lastDecodedIndex = -1;
 
@@ -121,7 +125,7 @@ bool VideoFrameSource::isReady(int index) const
 {
     // The first frame needs no search. For the others the one after it has to be known as
     // well: a timestamp in between belongs to the nearer.
-    return index <= 0 || !m_scanning.load(std::memory_order_acquire) || index + 1 < readCount();
+    return index <= 0 || m_evenMs > 0.0 || !m_scanning.load(std::memory_order_acquire) || index + 1 < readCount();
 }
 
 bool VideoFrameSource::takeExactCount()
@@ -136,11 +140,20 @@ bool VideoFrameSource::takeExactCount()
 double VideoFrameSource::timestampOf(int index) const
 {
     const std::lock_guard<std::mutex> lock(m_timestampsMutex);
-    return index >= 0 && index < static_cast<int>(m_timestamps.size()) ? m_timestamps[index] : std::numeric_limits<double>::quiet_NaN();
+    if (index >= 0 && index < static_cast<int>(m_timestamps.size()))
+        return m_timestamps[index];
+    if (index >= 0 && m_evenMs > 0.0 && m_scanning.load(std::memory_order_acquire))
+        return m_firstTimestamp + index * m_evenMs;
+    return std::numeric_limits<double>::quiet_NaN();
 }
 
 int VideoFrameSource::frameWithTimestamp(double timestamp) const
 {
+    if (m_evenMs > 0.0 && m_scanning.load(std::memory_order_acquire)) {
+        const double steps = (timestamp - m_firstTimestamp) / m_evenMs;
+        const double whole = std::round(steps);
+        return whole >= 0.0 && whole < m_statedCount && std::abs(steps - whole) < 0.25 ? static_cast<int>(whole) : -1;
+    }
     const std::lock_guard<std::mutex> lock(m_timestampsMutex);
     int nearest = -1;
     double away = std::numeric_limits<double>::infinity();

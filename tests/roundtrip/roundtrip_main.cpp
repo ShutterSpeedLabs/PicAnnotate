@@ -5,6 +5,7 @@
 #include "core/fileio.h"
 #include "core/project.h"
 #include "core/videoframesource.h"
+#include "core/videotimes.h"
 #include "io/cocoformat.h"
 #include "io/datasetformat.h"
 #include "trackers/objecttracker.h"
@@ -170,6 +171,29 @@ static void testUnevenVideo(const QString &root)
     const QString path = root + "/uneven.mp4";
     CHECK(UnevenVideo::write(path));
     using UnevenVideo::numberOn;
+
+    // Most videos are even and say so in their table of times: no jump has to wait there.
+    CHECK(!VideoTimes::evenFrames(path));
+    const QString evenPath = root + "/even.mp4";
+    CHECK(UnevenVideo::write(evenPath, true));
+    const std::optional<VideoTimes::Even> even = VideoTimes::evenFrames(evenPath);
+    CHECK(even && even->frames == UnevenVideo::kFrames && std::fabs(even->frameMs - 40.0) < 1e-6);
+    {
+        QString problem;
+        VideoFrameSource at;
+        CHECK(at.openVideo(evenPath, &problem) && at.isReady(250) && numberOn(at.frameAt(250)) == 250 && numberOn(at.frameAt(100)) == 100 && numberOn(at.frameAt(299)) == 299);
+        while (!at.isIndexed())
+            QThread::msleep(5);
+        CHECK(numberOn(at.frameAt(180)) == 180 && numberOn(at.frameAt(181)) == 181);
+    }
+    // No video, and one that is cut off.
+    CHECK(!VideoTimes::evenFrames(root + "/none.mp4"));
+    {
+        QFile whole(evenPath), part(root + "/part.mp4");
+        CHECK(whole.open(QIODevice::ReadOnly) && part.open(QIODevice::WriteOnly) && part.write(whole.read(whole.size() - 700)) > 0);
+        part.close();
+        CHECK(!VideoTimes::evenFrames(root + "/part.mp4"));
+    }
 
     // A jump right after opening gives nothing or the right picture, never another one.
     QString error;

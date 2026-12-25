@@ -21,7 +21,8 @@ namespace UnevenVideo {
 constexpr int kFrames = 300;
 constexpr int kTooMany = 5;
 
-inline bool write(const QString &path)
+// `even`: as it comes from OpenCV, with all frames at the same distance and the right number.
+inline bool write(const QString &path, bool even = false)
 {
     {
         const cv::Size size(640, 96);
@@ -37,6 +38,8 @@ inline bool write(const QString &path)
             writer.write(frame);
         }
     }
+    if (even)
+        return true;
     QFile file(path);
     if (!file.open(QIODevice::ReadWrite))
         return false;

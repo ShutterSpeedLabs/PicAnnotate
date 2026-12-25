@@ -112,6 +112,7 @@ SOURCES += \
     $$PWD/core/tracktimeline.cpp \
     $$PWD/core/tsne.cpp \
     $$PWD/core/videoframesource.cpp \
+    $$PWD/core/videotimes.cpp \
     $$PWD/io/classificationformat.cpp \
     $$PWD/io/cocoformat.cpp \
     $$PWD/io/cocorle.cpp \
@@ -135,8 +136,8 @@ SOURCES += \
     $$PWD/io/frameexporter.cpp \
     $$PWD/io/framenames.cpp \
     $$PWD/io/imagelikeness.cpp \
-    $$PWD/io/imagepairs.cpp \
     $$PWD/io/imageobjects.cpp \
+    $$PWD/io/imagepairs.cpp \
     $$PWD/io/imageparts.cpp \
     $$PWD/io/imagesonlyformat.cpp \
     $$PWD/io/iogeometry.cpp \
@@ -390,6 +391,7 @@ HEADERS += \
     $$PWD/core/tracktimeline.h \
     $$PWD/core/tsne.h \
     $$PWD/core/videoframesource.h \
+    $$PWD/core/videotimes.h \
     $$PWD/io/classificationformat.h \
     $$PWD/io/cocoformat.h \
     $$PWD/io/cocorle.h \
@@ -413,8 +415,8 @@ HEADERS += \
     $$PWD/io/frameexporter.h \
     $$PWD/io/framenames.h \
     $$PWD/io/imagelikeness.h \
-    $$PWD/io/imagepairs.h \
     $$PWD/io/imageobjects.h \
+    $$PWD/io/imagepairs.h \
     $$PWD/io/imageparts.h \
     $$PWD/io/imagesonlyformat.h \
     $$PWD/io/iogeometry.h \
