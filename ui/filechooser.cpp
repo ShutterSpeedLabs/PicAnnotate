@@ -540,9 +540,11 @@ void FileChooser::changePlace()
     }
     // The first time: the home folder there, which it has to be asked for.
     const int asked = ++m_asked;
+    m_loading = true;
     m_state->setStyleSheet(QString());
     m_state->setText(tr("Connecting to %1 ...").arg(m_place->currentText()));
     m_model->setEntries({});
+    updateButtons();
     QPointer<FileChooser> self(this);
     QThread *thread = QThread::create([self, id, asked] {
         QString error;
@@ -551,8 +553,10 @@ void FileChooser::changePlace()
             if (!self || self->m_asked != asked)
                 return;
             if (places.isEmpty()) {
+                self->m_loading = false;
                 self->m_state->setStyleSheet(QStringLiteral("color: #f0b95a;"));
                 self->m_state->setText(error);
+                self->updateButtons();
                 return;
             }
             self->enter(places.first().path);
@@ -629,6 +633,7 @@ void FileChooser::enter(const QString &folder, bool remember)
 {
     const bool remote = RemoteDisk::isRemote(folder);
     const int asked = ++m_asked;
+    m_loading = true;
     if (remember && !m_folder.isEmpty() && m_folder != folder) {
         m_back << m_folder;
         m_forward.clear();
@@ -663,6 +668,7 @@ void FileChooser::take(int asked, const QString &folder, const std::optional<QVe
 {
     if (asked != m_asked)
         return;     // another one was entered since
+    m_loading = false;
     if (!entries) {
         m_state->setStyleSheet(QStringLiteral("color: #f0b95a;"));
         m_state->setText(error);
@@ -730,13 +736,17 @@ void FileChooser::updateButtons()
     m_goOn->setEnabled(!m_forward.isEmpty());
     m_goUp->setEnabled(!m_folder.isEmpty() && above(m_folder) != m_folder);
     m_system->setVisible(!RemoteDisk::isRemote(m_folder));
-    m_ok->setEnabled(m_wanted == Wanted::Folder ? !m_folder.isEmpty() : !m_name->text().trimmed().isEmpty());
+    // Not while a folder is being read. Enter in the field for the path reads the one that was
+    // typed and is then passed on to this button, which would take the folder before it.
+    m_ok->setEnabled(!m_loading && (m_wanted == Wanted::Folder ? !m_folder.isEmpty() : !m_name->text().trimmed().isEmpty()));
     if (m_wanted == Wanted::Folder)
         m_ok->setText(m_name->text().trimmed().isEmpty() ? tr("Choose This Folder") : tr("Choose \"%1\"").arg(m_name->text().trimmed().left(30)));
 }
 
 void FileChooser::accept()
 {
+    if (m_loading)
+        return;     // see updateButtons()
     const QString typed = QDir::fromNativeSeparators(m_name->text().trimmed());
     const auto finish = [this](const QStringList &paths) {
         m_chosen = paths;

@@ -38,6 +38,7 @@
 #include "ui/classeditdialog.h"
 #include "ui/fieldspanel.h"
 #include "ui/fieldtable.h"
+#include "ui/filechooser.h"
 #include "ui/findtracksdialog.h"
 #include "ui/outlinedialog.h"
 #include "ui/reviewbar.h"
@@ -537,6 +538,37 @@ static void testFrameBox()
     CHECK(asked.isEmpty());
     QTest::keyClick(box, Qt::Key_Return);
     CHECK(asked.size() == 1 && asked.value(0).value(0).toInt() == 1499);
+}
+
+static void testFileWindow(const QString &tmp)
+{
+    std::printf("-- the program's own file window: another path with Enter\n");
+    const QString one = QFileInfo(tmp).canonicalFilePath() + "/files/one", two = QFileInfo(tmp).canonicalFilePath() + "/files/two";
+    QDir().mkpath(one);
+    QDir().mkpath(two);
+    FileChooser save(nullptr, "Save", one + "/labels.json", "PicAnnotate Project (*.json)", FileChooser::Wanted::NewFile);
+    save.show();
+    auto *path = save.findChild<QLineEdit *>("filePath");
+    auto *ok = save.findChild<QPushButton *>("fileOk");
+    CHECK(path && ok);
+    if (!path || !ok)
+        return;
+    CHECK(QTest::qWaitFor([&] { return save.folder() == one && ok->isEnabled(); }, 10000));
+    path->setText(QDir::toNativeSeparators(two));
+    QTest::keyClick(path, Qt::Key_Return);
+    // The window stays, and nothing can be taken until the other folder is there.
+    CHECK(save.isVisible() && save.chosen().isEmpty() && !ok->isEnabled());
+    CHECK(QTest::qWaitFor([&] { return save.folder() == two; }, 10000) && ok->isEnabled());
+    ok->click();
+    CHECK(save.result() == QDialog::Accepted && save.chosen() == QStringList{two + "/labels.json"});
+    // One that is not there: the one before stays, and can be used.
+    FileChooser folder(nullptr, "Folder", one, {}, FileChooser::Wanted::Folder);
+    folder.show();
+    CHECK(QTest::qWaitFor([&] { return folder.folder() == one && !folder.m_loading; }, 10000));
+    folder.m_path->setText(one + "/nothing");
+    QTest::keyClick(folder.m_path, Qt::Key_Return);
+    CHECK(folder.isVisible() && !folder.m_ok->isEnabled());
+    CHECK(QTest::qWaitFor([&] { return !folder.m_loading; }, 10000) && folder.folder() == one && folder.m_ok->isEnabled() && !folder.m_state->text().isEmpty());
 }
 
 static void testNavigation(PicAnnotate &w)
@@ -1209,6 +1241,7 @@ int main(int argc, char **argv)
     testFramePanelAndShapeTable(w, data.path());
     testNavigation(w);
     testFrameBox();
+    testFileWindow(data.path());
     testImageAdjustPanel(w);
     testSaveAndExport(w, data.path());
     testTextPanel(w);
