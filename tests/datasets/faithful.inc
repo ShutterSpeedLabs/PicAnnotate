@@ -353,6 +353,33 @@ static void testStoppedAndStartedAgain(const QString &r)
     CHECK(said.mid(2) == QStringList({"stopped", "stopped"}) && !wentOn && !job.m_thread);
 }
 
+// Label Studio's template for text in images: one region comes in three results.
+static void testLabelStudioRegions(const QString &r)
+{
+    std::printf("-- Label Studio: several results are one region\n");
+    colourImage(r + "/full/k.png", 1);
+    put(r + "/full/tasks.json", R"([{"id": 1, "data": {"image": "/data/upload/1/0f3a9c1e-k.png"}, "annotations": [{"was_cancelled": false, "result": [
+        {"original_width": 64, "original_height": 48, "value": {"x": 25, "y": 25, "width": 50, "height": 25, "rotation": 0}, "id": "aa", "from_name": "bbox", "to_name": "image", "type": "rectangle"},
+        {"original_width": 64, "original_height": 48, "value": {"x": 25, "y": 25, "width": 50, "height": 25, "rotation": 0, "labels": ["Sign"]}, "id": "aa", "from_name": "label", "to_name": "image", "type": "labels"},
+        {"original_width": 64, "original_height": 48, "value": {"x": 25, "y": 25, "width": 50, "height": 25, "rotation": 0, "text": ["STOP"]}, "id": "aa", "from_name": "transcription", "to_name": "image", "type": "textarea"},
+        {"original_width": 64, "original_height": 48, "value": {"x": 25, "y": 25, "width": 50, "height": 25, "rotation": 0, "choices": ["dirty"]}, "id": "aa", "from_name": "state", "to_name": "image", "type": "choices"},
+        {"value": {"choices": ["rain"]}, "id": "bb", "from_name": "weather", "to_name": "image", "type": "choices"},
+        {"value": {"text": ["A street."]}, "id": "cc", "from_name": "caption", "to_name": "image", "type": "textarea"}]}]}])");
+    auto l = load(r + "/full");
+    const auto shapes = l->p.resolvedShapes(0);
+    CHECK(l->format == "labelstudio" && shapes.size() == 1 && l->p.labelSchema().classes().size() == 1);
+    CHECK(near(shapes.value(0).rect(), QRectF(16, 12, 32, 12)) && cls(l->p, shapes.value(0)) == "Sign" && shapes.value(0).text().kind == ShapeText::Kind::Words && shapes.value(0).text().text == "STOP");
+    CHECK(shapes.value(0).attributes().value("state") == "dirty" && l->p.labelSchema().classes().value(0).fields.size() == 1);
+    CHECK(tags(l->p, 0) == QStringList{"rain"} && std::as_const(l->p).annotationsAt(0).texts().size() == 1);
+
+    colourImage(r + "/min/k.png", 1);
+    put(r + "/min/min.json", R"([{"id": 1, "image": "/data/upload/1/0f3a9c1e-k.png", "annotation_id": 3, "annotator": 1, "lead_time": 2,
+        "bbox": [{"x": 25, "y": 25, "width": 50, "height": 25, "rotation": 0, "original_width": 64, "original_height": 48}],
+        "label": [{"x": 25, "y": 25, "width": 50, "height": 25, "rotation": 0, "labels": ["Sign"], "original_width": 64, "original_height": 48}]}])");
+    l = load(r + "/min");
+    CHECK(l->format == "labelstudio" && l->p.resolvedShapes(0).size() == 1 && cls(l->p, l->p.resolvedShapes(0).value(0)) == "Sign" && l->p.labelSchema().classes().size() == 1);
+}
+
 static void testFaithful(const QString &r)
 {
     testSequencesKeepOriginals(r + "/seq");
@@ -362,4 +389,5 @@ static void testFaithful(const QString &r)
     testIdsAndHostileFiles(r + "/ids");
     testObjectsThatReturn(r + "/away");
     testStoppedAndStartedAgain(r + "/again");
+    testLabelStudioRegions(r + "/ls");
 }

@@ -20,6 +20,8 @@
 #include <QRegularExpression>
 #include <QUrlQuery>
 
+#include <algorithm>
+
 namespace {
 
 // Label Studio packs a brush stroke's RGBA pixels as runs in a stream of bits:
@@ -113,22 +115,53 @@ public:
         if (predicted)
             results = task["predictions"][0][QLatin1String("result")].toArray();
 
+        // A region can come in several results with one id: its place, its class, the words in
+        // it, what was chosen for it. Without a place, a result is about the whole image.
+        QSet<QString> placed;
+        for (const QJsonValue &value : std::as_const(results)) {
+            if (hasPlace(value[QLatin1String("value")].toObject()))
+                placed.insert(value[QLatin1String("id")].toString());
+        }
+        placed.remove(QString());
         DatasetAssembler::Image &target = add(image);
         QVector<int> classes;
+        QVector<Region> regions;
+        QHash<QString, qsizetype> known;
         for (const QJsonValue &value : std::as_const(results)) {
             const QJsonObject result = value.toObject();
-            QJsonObject region = result["value"].toObject();
-            region["original_width"] = result["original_width"];
-            region["original_height"] = result["original_height"];
-            const QString type = result["type"].toString();
-            if (type == QLatin1String("choices") || type == QLatin1String("taxonomy")) {
-                takeChoices(region["choices"], &classes);
-            } else if (type == QLatin1String("textarea")) {
-                takeCaption(region["text"], &target, predicted);
-            } else {
-                takeRegion(region, &target, predicted);
+            const QJsonObject said = result["value"].toObject();
+            const QString type = result["type"].toString(), id = result["id"].toString();
+            const bool choice = type == QLatin1String("choices") || type == QLatin1String("taxonomy");
+            if (!placed.contains(id) && choice) {
+                takeChoices(said["choices"], &classes);
+                continue;
+            }
+            if (!placed.contains(id) && type == QLatin1String("textarea")) {
+                takeCaption(said["text"], &target, predicted);
+                continue;
+            }
+            const auto before = id.isEmpty() ? known.constEnd() : known.constFind(id);
+            const qsizetype at = before == known.constEnd() ? regions.size() : before.value();
+            if (at == regions.size()) {
+                regions.append(Region());
+                known.insert(id, at);
+            }
+            Region &region = regions[at];
+            if (choice)
+                region.chosen[result["from_name"].toString()] += choicesIn(said["choices"]);
+            else if (type == QLatin1String("textarea"))
+                region.words += textsIn(said["text"]);
+            for (auto it = said.constBegin(); it != said.constEnd(); ++it)
+                region.value.insert(it.key(), it.value());
+            if (type == QLatin1String("keypoint") && !region.value.contains("keypointlabels"))
+                region.value["keypointlabels"] = QJsonArray();   // a point, whose class comes apart
+            for (const char *key : {"original_width", "original_height"}) {
+                if (result.contains(QLatin1String(key)))
+                    region.value[QLatin1String(key)] = result[QLatin1String(key)];
             }
         }
+        for (const Region &region : std::as_const(regions))
+            takeRegion(region, &target, predicted);
         target.content.setImageClasses(classes);
     }
 
@@ -140,22 +173,91 @@ public:
                                         "lead_time", "image", "img"};
         DatasetAssembler::Image &target = add(task[task.contains("image") ? "image" : "img"].toString());
         QVector<int> classes;
+        // Without ids; the same place in the results of two controls is one region.
+        QVector<Region> regions;
+        QHash<QByteArray, qsizetype> known;
         for (auto it = task.constBegin(); it != task.constEnd(); ++it) {
             if (kOwn.contains(it.key()))
                 continue;
             if (it->isArray() && it->toArray().first().isObject()) {
-                for (const QJsonValue &region : it->toArray())
-                    takeRegion(region.toObject(), &target, false);
+                for (const QJsonValue &one : it->toArray()) {
+                    const QJsonObject said = one.toObject();
+                    QJsonObject place;
+                    for (const char *key : kPlace)
+                        place[QLatin1String(key)] = said[QLatin1String(key)];
+                    const QByteArray key = QJsonDocument(place).toJson(QJsonDocument::Compact);
+                    if (!hasPlace(said) || !known.contains(key)) {
+                        known.insert(key, regions.size());
+                        regions.append(Region());
+                    }
+                    QJsonObject &value = regions[known.value(key)].value;
+                    for (auto part = said.constBegin(); part != said.constEnd(); ++part)
+                        value.insert(part.key(), part.value());
+                }
             } else if (it->isObject()) {
                 takeChoices((*it)[QLatin1String("choices")], &classes);
             } else if (it->isString() && !it->toString().contains(QLatin1Char('/'))) {
                 takeChoices(*it, &classes);
             }
         }
+        for (const Region &region : std::as_const(regions))
+            takeRegion(region, &target, false);
         target.content.setImageClasses(classes);
     }
 
 private:
+    struct Region
+    {
+        QJsonObject value;                    // place and class
+        QStringList words;                    // written in it
+        QMap<QString, QStringList> chosen;    // by the name of the control
+    };
+    static constexpr const char *kPlace[] = {"x", "y", "width", "height", "radiusX", "radiusY", "rotation", "points", "rle"};
+
+    static bool hasPlace(const QJsonObject &value)
+    {
+        return value.contains("x") || value.contains("points") || value.contains("rle");
+    }
+
+    static QStringList choicesIn(const QJsonValue &value)
+    {
+        QStringList names;
+        const QJsonArray choices = value.isArray() ? value.toArray() : QJsonArray{value};
+        for (const QJsonValue &choice : choices)
+            names << (choice.isArray() ? choice.toArray().last().toString() : choice.toString());
+        names.removeAll(QString());
+        return names;
+    }
+
+    static QStringList textsIn(const QJsonValue &value)
+    {
+        QStringList texts;
+        const QJsonArray lines = value.isArray() ? value.toArray() : QJsonArray{value};
+        for (const QJsonValue &line : lines)
+            texts << line.toString().trimmed();
+        texts.removeAll(QString());
+        return texts;
+    }
+
+    // What was chosen for a region is a field of its class here.
+    void addField(int labelId, const QString &name, const QStringList &choices)
+    {
+        const LabelClass *label = m_out->schema.findClass(labelId);
+        if (!label)
+            return;
+        QVector<ClassField> fields = label->fields;
+        auto field = std::find_if(fields.begin(), fields.end(), [&name](const ClassField &one) { return one.name == name; });
+        if (field == fields.end()) {
+            fields.append(ClassField{name, ClassField::Kind::Choice, {}, false, {}});
+            field = fields.end() - 1;
+        }
+        for (const QString &choice : choices) {
+            if (!field->choices.contains(choice))
+                field->choices.append(choice);
+        }
+        m_out->schema.setClassFields(labelId, fields);
+    }
+
     DatasetAssembler::Image &add(QString name)
     {
         // "/data/local-files/?d=photos/a.jpg", and uploads, whose names get eight
@@ -172,36 +274,27 @@ private:
 
     void takeChoices(const QJsonValue &value, QVector<int> *classes)
     {
-        if (value.isString()) {
-            if (!value.toString().isEmpty())
-                classes->append(DatasetReading::imageClass(m_out, value.toString()));
-            return;
-        }
-        for (const QJsonValue &choice : value.toArray()) {
-            const QString name = choice.isArray() ? choice.toArray().last().toString() : choice.toString();
-            if (!name.isEmpty())
-                classes->append(DatasetReading::imageClass(m_out, name));
-        }
+        for (const QString &name : choicesIn(value))
+            classes->append(DatasetReading::imageClass(m_out, name));
     }
 
     static void takeCaption(const QJsonValue &value, DatasetAssembler::Image *target, bool predicted)
     {
         QVector<ImageText> texts = target->content.texts();
-        const QJsonArray lines = value.isArray() ? value.toArray() : QJsonArray{value};
-        for (const QJsonValue &line : lines) {
+        for (const QString &line : textsIn(value)) {
             ImageText text;
-            text.text = line.toString().trimmed();
+            text.text = line;
             if (predicted)
                 text.origin = TextOrigin::fromModel(QString());
-            if (!text.text.isEmpty())
-                texts.append(text);
+            texts.append(text);
         }
         target->content.setTexts(texts);
     }
 
     // A shape. Positions are percent of the image.
-    void takeRegion(const QJsonObject &region, DatasetAssembler::Image *target, bool predicted)
+    void takeRegion(const Region &whole, DatasetAssembler::Image *target, bool predicted)
     {
+        const QJsonObject &region = whole.value;
         const QSize size(region["original_width"].toInt(), region["original_height"].toInt());
         QString name;
         for (const char *key : {"rectanglelabels", "polygonlabels", "keypointlabels", "brushlabels",
@@ -258,7 +351,23 @@ private:
         if (shapes.isEmpty())
             ++skipped;
         const QString group = shapes.size() > 1 ? QString::number(++m_nextGroup) : QString();
+        QVariantMap chosen;
+        for (auto it = whole.chosen.constBegin(); it != whole.chosen.constEnd() && !shapes.isEmpty(); ++it) {
+            const QString value = it->join(QStringLiteral(", "));
+            if (value.isEmpty() || !ClassField::isGoodName(it.key()))
+                continue;
+            chosen.insert(it.key(), value);
+            addField(id, it.key(), {value});
+        }
         for (AnnoShape &shape : shapes) {
+            if (!chosen.isEmpty())
+                shape.setAttributes(chosen);
+            if (!whole.words.isEmpty()) {
+                ShapeText said;
+                said.kind = ShapeText::Kind::Words;
+                said.text = whole.words.join(QLatin1Char('\n'));
+                shape.setText(said);
+            }
             if (!group.isEmpty())
                 shape.setAttribute(QLatin1String(ShapeAttribute::kObjectGroup), group);
             if (predicted)
