@@ -51,6 +51,9 @@ public:
     void nextOpen();
     // The project's labels have changed: draw them anew.
     void refreshShapes();
+    // When the question that is shown was deleted meanwhile, so were the others: none is left
+    // to answer. True then.
+    bool dropDeleted();
     const Screen &screen() const { return m_screen; }
 
     // What answers of an image or stretch are kept under.
@@ -73,6 +76,7 @@ private:
     void showItem(int index);
     bool keep(bool complain);
     bool isDone(const Item &item) const;
+    int comparisonOf(const Item &item) const;      // where it is in the project now; -1 when it is gone
     void updatePosition();
     void giveBack();
     void copyAcross();

@@ -190,4 +190,36 @@ static void testScreens(PicAnnotate &w, const QString &tmp)
     CHECK(w.project.save(tmp + "/screens.json", &error));
     Project again;
     CHECK(again.loadProject(tmp + "/screens.json").ok && again.screens() == std::as_const(w.project).screens());
+
+    // All questions deleted while one of them is shown: nothing of it is touched any more.
+    const QVector<Comparison> questions = std::as_const(w.project).screens().comparisons;
+    const auto deleteWhileOpen = [&]() -> ScreenWindow * {
+        w.project.screens().comparisons = questions;
+        w.openScreen(better, false);
+        QApplication::processEvents();
+        w.screenWindow->goTo(1);
+        QTest::keyClick(w.screenWindow, Qt::Key_1);
+        w.project.screens().comparisons.clear();
+        return w.screenWindow;
+    };
+    window = deleteWhileOpen();
+    CHECK(!window->next() && window->itemCount() == 0 && window->m_problem->text().contains("deleted") && !window->next());
+    window = deleteWhileOpen();
+    window->previous();
+    CHECK(window->itemCount() == 0);
+    window = deleteWhileOpen();
+    window->nextOpen();
+    CHECK(window->itemCount() == 0);
+    window = deleteWhileOpen();
+    window->close();
+    QApplication::processEvents();
+    CHECK(std::as_const(w.project).screens().comparisons.isEmpty());
+    // The dialog says so to the open window itself.
+    action(w, "actionScreens")->trigger();
+    window = deleteWhileOpen();
+    w.screensDialog->changed();
+    CHECK(window->itemCount() == 0 && !window->m_next->isEnabled());
+    window->close();
+    w.screensDialog->close();
+    QApplication::processEvents();
 }

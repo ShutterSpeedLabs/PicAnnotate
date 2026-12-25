@@ -42,6 +42,8 @@ void PicAnnotate::openScreens(int page)
         host.changed = [this] {
             unsavedOutsideUndo = true;
             updateWindowModifiedState();
+            if (screenWindow)
+                screenWindow->dropDeleted();
         };
         host.open = [this](const Screen &screen, bool tryOut) { openScreen(screen, tryOut); };
         screensDialog = new ScreensDialog(host, this);
