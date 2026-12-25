@@ -1197,6 +1197,8 @@ static void testBoxShapedPolygons(const QString &root)
     CHECK(project.annotationsAt(0).shapes().at(0).type() == ShapeType::Rect);
 }
 
+#include "labels.inc"
+
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -1221,6 +1223,7 @@ int main(int argc, char **argv)
     testVlmSyntaxAndRecords();
     testVlmExport(tmp.path() + "/t13");
     testBoxShapedPolygons(tmp.path() + "/t14");
+    testJoinAndSwapWithGaps();
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -87,6 +87,10 @@ public:
     // Whether shapeAt(frame) would return a shape, without building it.
     bool isLiveAt(int frame) const;
 
+    // Whether it is hidden there: that holds from a keyframe until the next, so a new
+    // keyframe in between has to say it as well.
+    bool isOccludedAt(int frame) const;
+
     // The frames the track is live on, as [first, end) runs in order. Computed
     // from the keyframes alone, so a track spanning 100k frames costs as much
     // as its keyframe count, not its length.
