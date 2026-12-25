@@ -226,10 +226,51 @@ static void testWhileTracking(PicAnnotate &w, const QString &tmp)
     CHECK(stops([&] { CHECK(openFolder(w, folder)); }));
 }
 
+static void testImportOtherImages(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- Import Dataset for other images: its classes only\n");
+    const QString here = tmp + "/import_a", there = tmp + "/import_b";
+    makeFolder(here, 2);
+    QDir().mkpath(there);
+    QImage image(64, 48, QImage::Format_RGB32);
+    image.fill(Qt::gray);
+    CHECK(image.save(there + "/other.png"));
+    CHECK(openFolder(w, here));
+    const int car = newClasses(w, {"car", "bus"});
+    w.annotations->addShape(0, AnnoShape::makeRect(QRectF(10, 10, 50, 40), car));
+    const auto names = [&] {
+        QStringList all;
+        for (const LabelClass &label : std::as_const(w.project).labelSchema().classes())
+            all << label.name;
+        return all;
+    };
+
+    ImportedDataset dataset;
+    const int dog = dataset.schema.addClass("dog", Qt::blue);
+    dataset.imageFileNames = QStringList{"other.png"};
+    dataset.byFileName["other.png"].addShape(AnnoShape::makeRect(QRectF(5, 5, 20, 20), dog));
+    IoReport read;
+    read.ok = true;
+    // Its images are not there: nothing changes.
+    CHECK(!w.applyImportedDataset(dataset, ImportOptions(), "YOLO", read).ok);
+    CHECK(names() == QStringList({"car", "bus"}) && shapesOn(w, 0) == 1 && w.hasUnsavedChanges() && w.annotations->undoStack()->canUndo());
+    dataset.imageDirectory = there;
+    CHECK(w.applyImportedDataset(dataset, ImportOptions(), "YOLO", read).ok);
+    CHECK(names() == QStringList{"dog"} && w.project.frameCount() == 1 && shapesOn(w, 0) == 1 && w.hasUnsavedChanges());
+    // Into the images that are open the classes are added, as before.
+    dataset.schema = LabelSchema();
+    const int cat = dataset.schema.addClass("cat", Qt::green);
+    dataset.byFileName.clear();
+    dataset.byFileName["other.png"].addShape(AnnoShape::makeRect(QRectF(5, 5, 20, 20), cat));
+    CHECK(w.applyImportedDataset(dataset, ImportOptions(), "YOLO", read).ok && names() == QStringList({"dog", "cat"}));
+    w.annotations->clearHistory();
+}
+
 static void testSafety(PicAnnotate &w, const QString &tmp)
 {
     testNewSourceKeepsWork(w, tmp);
     testSaveBesideImages(w, tmp);
     testCopiesAreObjects(w, tmp);
     testWhileTracking(w, tmp);
+    testImportOtherImages(w, tmp);
 }

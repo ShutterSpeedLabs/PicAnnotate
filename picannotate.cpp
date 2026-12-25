@@ -2365,16 +2365,21 @@ void PicAnnotate::openFolderPath(const QString &folder)
     offerRecoveryAfterOpen();
 }
 
-IoReport PicAnnotate::openDataset(const ImportedDataset &dataset)
+// The dataset brings its own classes. Adding them to those of whatever was
+// open before would mix up the two.
+static void dropClassesFor(Project &project, const ImportedDataset &dataset)
 {
-    // The dataset brings its own classes. Adding them to those of whatever was
-    // open before would mix up the two.
-    const LabelSchema schemaBefore = project.labelSchema();
-    const ImageClassSet imageClassesBefore = project.imageClasses();
     if (!dataset.schema.classes().isEmpty() || !dataset.imageClasses.schema.classes().isEmpty()) {
         project.setLabelSchema(LabelSchema());
         project.setImageClasses(ImageClassSet());
     }
+}
+
+IoReport PicAnnotate::openDataset(const ImportedDataset &dataset)
+{
+    const LabelSchema schemaBefore = project.labelSchema();
+    const ImageClassSet imageClassesBefore = project.imageClasses();
+    dropClassesFor(project, dataset);
     const IoReport report = DatasetImporter::apply(project, dataset, true, true, true);
     if (!report.ok) {
         project.setLabelSchema(schemaBefore);
@@ -2563,9 +2568,19 @@ IoReport PicAnnotate::applyImportedDataset(const ImportedDataset &dataset,
     // The read succeeded; applying it can still fail if the images cannot be
     // matched to frames, so carry the reader's warnings into the result.
     const QStringList readWarnings = report.warnings;
+    const LabelSchema schemaBefore = project.labelSchema();
+    const ImageClassSet imageClassesBefore = project.imageClasses();
+    if (opensNewSource && project.hasSource())
+        dropClassesFor(project, dataset);
     report = DatasetImporter::apply(project, dataset, options.replaceExisting,
                                     options.groupTracks);
     report.warnings = readWarnings + report.warnings;
+    // What was open stays as it was when the images of the dataset cannot be opened.
+    if (!report.ok && project.sourcePath() == sourceBefore) {
+        project.setLabelSchema(schemaBefore);
+        project.setImageClasses(imageClassesBefore);
+        return report;
+    }
 
     const bool sourceChanged = project.sourcePath() != sourceBefore || opensNewSource;
     if (sourceChanged && project.hasSource()) {
