@@ -9,6 +9,8 @@
 #include <QString>
 #include <QVector>
 
+#include <memory>
+
 class Project;
 struct ExportOptions;
 
@@ -20,8 +22,32 @@ namespace FrameExporter {
 // keep their original name; video frames get a zero-padded PNG name.
 QString imageFileName(const Project &project, int index);
 
-// Copies (folder source) or encodes (video source) the frame image to destPath.
+// Copies (folder source) or encodes (video source) the frame image to destPath. Never
+// replaces another image of the project: that fails, with ownImagesText() as the error.
 bool writeFrameImage(const Project &project, int index, const QString &destPath, QString *error);
+
+// Takes a file of an earlier export away, for an image that is written there. False, with
+// ownImagesText() as the error, where it is an image of the project.
+bool makeRoom(const Project &project, const QString &destPath, QString *error);
+
+// The image files that no export may delete, replace or rename: those of the project, and
+// those its images were made from for one export (Project::madeFrom()). They are known also
+// where the way to them is another one: through a link, a short name, or other capitals.
+class OwnImages
+{
+public:
+    explicit OwnImages(const Project &project);
+    bool contains(const QString &path);
+
+    struct Files;
+
+private:
+    QVector<std::shared_ptr<const Files>> m_files;
+    QHash<QString, QString> m_places;      // the folders that were asked about
+};
+
+// What to say where one is in the way.
+QString ownImagesText();
 
 // Frames the export should cover, in ascending order: those with shapes, those
 // with text when options.includeTextFrames asks for them, and the frames without

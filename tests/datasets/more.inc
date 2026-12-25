@@ -217,8 +217,11 @@ static void testOthersFiles(const QString &r)
     CHECK(l->p.resolvedShapes(1).value(0).text().language == "hi" && l->p.resolvedShapes(1).value(0).text().text == QString::fromUtf8("नमस्ते"));
 }
 
+#include "ownimages.inc"
+
 static void testRecipes(const QString &r)
 {
+    testOwnImages(r + "/own");
     std::printf("-- images and labels changed together\n");
     using namespace DatasetTransform;
     const QSizeF size(100, 80);

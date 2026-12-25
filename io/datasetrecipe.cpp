@@ -810,6 +810,26 @@ IoReport DatasetTransform::exportWith(const IDatasetFormat &format, const Projec
     // Images that lie on another computer are changed there.
     const bool there = RemoteDisk::isRemote(project.sourcePath()) && !project.isVideoSource();
     const bool thither = RemoteDisk::isRemote(options.outputDir);
+    // Formats clear and fill their folders by the images of the project they are given, which
+    // are the changed ones here. So it is looked at beforehand whether those of the project
+    // itself lie there: among them, the changed ones would replace or be mixed with them.
+    const auto isInTheWay = [&format, &project, &options](const Project &given) {
+        FrameExporter::OwnImages own(project);
+        for (const QString &path : format.filesReplacedByExport(given, options)) {
+            if (own.contains(path))
+                return true;
+        }
+        return false;
+    };
+    options.copyImages = true;
+    // One without images, but with the classes that folders may be named after.
+    Project bare;
+    bare.setLabelSchema(project.labelSchema());
+    bare.setImageClasses(project.imageClasses());
+    if (isInTheWay(bare)) {
+        report.fail(FrameExporter::ownImagesText());
+        return report;
+    }
     QTemporaryDir made(there || thither ? QDir::tempPath() + QStringLiteral("/being-made-XXXXXX") : QDir(options.outputDir).filePath(QStringLiteral(".being-made-XXXXXX")));
     if (!made.isValid()) {
         report.fail(made.errorString());
@@ -828,8 +848,12 @@ IoReport DatasetTransform::exportWith(const IDatasetFormat &format, const Projec
         report.fail(prepared.error.isEmpty() ? QStringLiteral("Export cancelled.") : prepared.error);
         return report;
     }
+    if (isInTheWay(changed)) {
+        report.fail(FrameExporter::ownImagesText());
+        return report;
+    }
     changed.setImagesAreTemporary(true);
-    options.copyImages = true;
+    changed.setMadeFrom(project);
     options.newSplit = false;
     // What is in there was chosen already.
     options.everyNth = 1;

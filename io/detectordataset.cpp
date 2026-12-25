@@ -9,6 +9,7 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -154,7 +155,8 @@ bool putImage(const Project &project, int frame, const QString &path, bool link,
     const QString source = project.framePath(frame);
     if (link && !source.isEmpty()) {
         std::error_code failed;
-        QFile::remove(path);
+        if (!FrameExporter::makeRoom(project, path, error))
+            return false;
         std::filesystem::create_hard_link(std::filesystem::path(source.toStdWString()), std::filesystem::path(path.toStdWString()), failed);
         if (!failed)
             return true;
@@ -322,6 +324,14 @@ Result write(const Project &project, const QString &folder, const Options &optio
     const QDir root(folder);
     if (!root.mkpath(QStringLiteral(".")))
         return fail(tr("Could not make the folder %1.").arg(QDir::toNativeSeparators(folder)));
+    FrameExporter::OwnImages own(project);
+    for (const char *part : kParts) {
+        // This may be a dataset that somebody opened to add to it.
+        for (QDirIterator it(root.filePath(QLatin1String(part)), QDir::Files | QDir::Hidden, QDirIterator::Subdirectories | QDirIterator::FollowSymlinks); it.hasNext();) {
+            if (own.contains(it.next()))
+                return fail(FrameExporter::ownImagesText());
+        }
+    }
     for (const char *part : kParts) {
         QDir old(root.filePath(QLatin1String(part)));
         // Only a folder that this has made is cleared.

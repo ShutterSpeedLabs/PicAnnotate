@@ -71,6 +71,25 @@ static void testDetectorDataset(const QString &root)
     QDir().mkpath(root + "/strange/train");
     CHECK(!write(p, root + "/strange", options).ok && QDir(root + "/strange/train").exists());
 
+    // A dataset that was opened to add to it: its images are those of the project, and stay.
+    {
+        Project again;
+        CHECK(again.openFolder(root + "/det boxes/train", &error));
+        const int one = again.labelSchema().addClass("car", Qt::red);
+        const QStringList names = QDir(root + "/det boxes/train").entryList(QDir::Files);
+        for (int f = 0; f < again.frameCount(); ++f) {
+            FrameAnnotations a;
+            a.addShape(box(100, 100, 200, 100, one));
+            again.setAnnotations(f, a);
+        }
+        for (const bool link : {false, true}) {
+            Options same = options;
+            same.link = link;
+            const Result refused = write(again, root + "/det boxes", same);
+            CHECK(!refused.ok && !refused.error.isEmpty() && QDir(root + "/det boxes/train").entryList(QDir::Files) == names);
+        }
+    }
+
     // Turned boxes as outlines with four corners.
     edit(0, [&](FrameAnnotations &a) {
         AnnoShape turned = box(300, 300, 100, 40, car);

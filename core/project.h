@@ -235,6 +235,11 @@ public:
     // instead of copying them.
     void setImagesAreTemporary(bool temporary) { m_imagesAreTemporary = temporary; }
     bool imagesAreTemporary() const { return m_imagesAreTemporary; }
+    // Which project they were made from: its images are as untouchable for that export as
+    // they are for one of their own project. See FrameExporter::OwnImages.
+    void setMadeFrom(const Project &original) { m_madeFrom = original.m_source; }
+    std::shared_ptr<const FrameSource> madeFrom() const { return m_madeFrom; }
+    std::shared_ptr<const FrameSource> source() const { return m_source; }
 
     QString sourcePath() const { return m_sourcePath; }
     // What a project file is about, without opening it: another computer may have to be
@@ -291,6 +296,7 @@ private:
     std::unique_ptr<FrameCache> m_frames = std::make_unique<FrameCache>();
     SourceKind m_sourceKind = SourceKind::None;
     bool m_imagesAreTemporary = false;
+    std::shared_ptr<const FrameSource> m_madeFrom;
     QString m_sourcePath;
     int m_currentIndex = -1;
 
