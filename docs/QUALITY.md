@@ -88,7 +88,8 @@ nothing is asked twice.
 
 Objects and images of each class, sizes, places as a heat map, objects per image, classes that
 appear together, values of fields, lengths of tracks. A click on a bar shows those images. The
-tables can be saved as CSV.
+tables can be saved as CSV. When you change labels while this page is open, **Count Again** brings
+the numbers up to date.
 
 ## Map
 
