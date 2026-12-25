@@ -6,6 +6,7 @@
 #include "ai/labelmistakes.h"
 #include "ai/predictioncontroller.h"
 #include "core/annotationcontroller.h"
+#include "core/shapeedits.h"
 #include "ui/annotationgraphicsview.h"
 #include "ui/framelistpanel.h"
 #include "ui/mistakesdialog.h"
@@ -194,6 +195,18 @@ bool PicAnnotate::correctMistake(const LabelMistake &mistake)
             copy.setId(QUuid::createUuid().toString(QUuid::WithoutBraces));
             copy.setLabelId(labelId);
             copy.setTrackId(-1);
+            // The number that ties its parts may be that of another object here. The parts come
+            // one at a time, so what the first one got is kept for the others.
+            const QLatin1String objectKey(ShapeAttribute::kObjectGroup);
+            const std::pair<int, QString> theirObject(mistake.frame, copy.attributes().value(objectKey).toString());
+            if (!theirObject.second.isEmpty()) {
+                if (!theirObjects.contains(theirObject)) {
+                    QVector<AnnoShape> part{copy};
+                    ShapeEdits::tieAnew(&part, project.resolvedShapes(mistake.frame));
+                    theirObjects.insert(theirObject, part.first().attributes().value(objectKey).toString());
+                }
+                copy.setAttribute(objectKey, theirObjects.value(theirObject));
+            }
             annotations->addShape(mistake.frame, copy);
         }
         return true;

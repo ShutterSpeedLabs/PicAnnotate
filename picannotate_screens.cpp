@@ -4,6 +4,7 @@
 #include "ui_picannotate.h"
 
 #include "core/annotationcontroller.h"
+#include "core/shapeedits.h"
 #include "ui/annotationgraphicsview.h"
 #include "ui/labelpanel.h"
 #include "ui/screensdialog.h"
@@ -108,7 +109,9 @@ void PicAnnotate::openScreen(const Screen &screen, bool tryOut)
     host.giveImageClasses = [this](int frame, const QStringList &holds, const QStringList &of) { takeScreenClasses(frame, holds, of); };
     host.addShapes = [this](int frame, const QVector<AnnoShape> &shapes) {
         annotations->beginCompound(tr("Copy labels to the second image"));
-        for (const AnnoShape &shape : shapes)
+        QVector<AnnoShape> copies = shapes;
+        ShapeEdits::tieAnew(&copies, project.resolvedShapes(frame));
+        for (const AnnoShape &shape : std::as_const(copies))
             annotations->addShape(frame, shape);
         annotations->endCompound();
     };

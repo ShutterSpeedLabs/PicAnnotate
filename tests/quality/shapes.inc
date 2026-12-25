@@ -224,6 +224,36 @@ static void testTracksAndGroups()
     CHECK(ShapeEdits::copyAhead(&state, 5, {ref}, 3, 8) == 2 && state.frames[7].shapes().size() == 1 && state.frames[7].shapes().first().id() != ref);
     CHECK(ShapeEdits::copyAhead(&state, 5, {ref}, 3, 8) == 0 && ShapeEdits::copyAhead(&state, 5, {ref}, -9, 8) == 5);
 
+    // Two parts of one object, copied to where another object has their number: still two parts of
+    // one object there, and not of that one. A free number stays.
+    {
+        ProjectAnnotationState tied;
+        const auto part = [&](double x, const char *number) {
+            AnnoShape shape = at(x, car);
+            shape.setAttribute(QLatin1String(ShapeAttribute::kObjectGroup), QString::fromLatin1(number));
+            return shape;
+        };
+        const auto numberOf = [&](int frame, int index) { return tied.frames.value(frame).shapes().value(index).attributes().value(QLatin1String(ShapeAttribute::kObjectGroup)).toString(); };
+        tied.frames[0].addShape(part(10, "1"));
+        tied.frames[0].addShape(part(60, "1"));
+        tied.frames[1].addShape(part(200, "1"));
+        const QStringList refs{tied.frames[0].shapes().at(0).ref(), tied.frames[0].shapes().at(1).ref()};
+        CHECK(ShapeEdits::copyAhead(&tied, 0, refs, 2, 9) == 4);
+        CHECK(numberOf(1, 0) == "1" && numberOf(1, 1) == "2" && numberOf(1, 2) == "2");
+        CHECK(numberOf(2, 0) == "1" && numberOf(2, 1) == "1");
+        // One of the copies was deleted: it comes back as a part of the same object.
+        tied.frames[2].removeShapeAt(0);
+        CHECK(ShapeEdits::copyAhead(&tied, 0, refs, 2, 9) == 1 && numberOf(2, 0) == "1" && numberOf(2, 1) == "1");
+        // On the image they come from, the originals have the number. Groups go the same way.
+        QVector<AnnoShape> copies = tied.frames[0].shapes();
+        for (AnnoShape &copy : copies)
+            copy.setAttribute(QLatin1String(kTogetherAttribute), 4);
+        const QVector<AnnoShape> there = copies;
+        ShapeEdits::tieAnew(&copies, there);
+        CHECK(copies[0].attributes().value(ShapeAttribute::kObjectGroup) == QVariant(QString("2")) && copies[1].attributes() == copies[0].attributes()
+              && copies[0].attributes().value(kTogetherAttribute) == QVariant(5));
+    }
+
     state.frames[5].addShape(at(12, person));
     const QStringList both{ref, state.frames[5].shapes().last().ref()};
     CHECK(ShapeEdits::group(&state, 5, both) == 1 && ShapeEdits::group(&state, 5, {both.last()}) == 2);

@@ -126,8 +126,53 @@ static void testSaveBesideImages(PicAnnotate &w, const QString &tmp)
     CHECK(kept() == 0 && w.currentProjectPath == file && !w.hasUnsavedChanges());
 }
 
+static void testCopiesAreObjects(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- a copy of an object of several parts is an object of its own\n");
+    const QString folder = tmp + "/parts";
+    makeFolder(folder, 3);
+    CHECK(openFolder(w, folder));
+    const int car = newClasses(w, {"car"});
+    const QLatin1String key(ShapeAttribute::kObjectGroup);
+    const auto part = [&](double x, const char *number) {
+        AnnoShape shape = AnnoShape::makePolygon({{x, 10}, {x + 30, 10}, {x + 30, 40}}, car);
+        shape.setAttribute(key, QString::fromLatin1(number));
+        return shape;
+    };
+    const auto numbers = [&](int frame) {
+        QStringList all;
+        for (const AnnoShape &shape : w.project.resolvedShapes(frame))
+            all << shape.attributes().value(key).toString();
+        return all;
+    };
+    w.annotations->addShape(0, part(10, "1"));
+    w.annotations->addShape(0, part(60, "1"));
+    w.annotations->addShape(1, part(200, "1"));
+    w.displayCurrentFrame();
+    w.ui->graphicsView->selectShapes({0, 1});
+    w.duplicateSelection();
+    CHECK(numbers(0) == QStringList({"1", "1", "2", "2"}));
+    w.onFrameRequested(1);
+    w.repeatPreviousFrame();
+    CHECK(numbers(1) == QStringList({"1", "3", "3", "2", "2"}));
+
+    // The parts of another person's object, taken one at a time.
+    w.theirObjects.clear();
+    LabelMistake missing;
+    missing.kind = LabelMistake::Kind::Missing;
+    missing.frame = 1;
+    missing.labelId = car;
+    missing.theirs = part(300, "1");
+    CHECK(w.correctMistake(missing));
+    missing.theirs = part(400, "1");
+    CHECK(w.correctMistake(missing));
+    CHECK(numbers(1) == QStringList({"1", "3", "3", "2", "2", "4", "4"}));
+    w.annotations->clearHistory();
+}
+
 static void testSafety(PicAnnotate &w, const QString &tmp)
 {
     testNewSourceKeepsWork(w, tmp);
     testSaveBesideImages(w, tmp);
+    testCopiesAreObjects(w, tmp);
 }

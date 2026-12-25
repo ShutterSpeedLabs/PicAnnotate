@@ -26,6 +26,9 @@ QVector<QPointF> along(const Ring &ring, bool closed, const QPointF &from, const
 // The place on an outline nearest to a point, and how far it is.
 QPointF nearestOn(const Ring &ring, bool closed, const QPointF &point, double *distance);
 
+// Copies are objects of their own: where the number that ties the parts of one of them together
+// is used on its new image already (`there`: what that shows now), they get a free one.
+void tieAnew(QVector<AnnoShape> *copies, const QVector<AnnoShape> &there);
 // Copies shapes of `frame` (AnnoShape::ref()) to the `count` frames after it, or before it
 // when `count` is negative. How many copies were made; tracks are left out, as they are
 // there already.

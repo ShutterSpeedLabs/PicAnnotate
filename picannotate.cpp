@@ -17,6 +17,7 @@
 #include "ai/samcontroller.h"
 #include "ai/scorerun.h"
 #include "core/annotationcontroller.h"
+#include "core/shapeedits.h"
 #include "core/annoshape.h"
 #include "core/appsettings.h"
 #include "core/frameannotations.h"
@@ -3657,8 +3658,10 @@ void PicAnnotate::pasteShapes(const QVector<AnnoShape> &shapes, bool offsetIfOve
     }
 
     const int firstNew = std::as_const(project).annotationsAt(frameIndex).shapes().size();
+    QVector<AnnoShape> copies = shapes;
+    ShapeEdits::tieAnew(&copies, project.resolvedShapes(frameIndex));
     annotations->beginCompound(commandText);
-    for (AnnoShape shape : shapes) {
+    for (AnnoShape &shape : copies) {
         shape.setId(QUuid::createUuid().toString(QUuid::WithoutBraces));
         if (!offset.isNull()) {
             if (shape.type() == ShapeType::Rect) {

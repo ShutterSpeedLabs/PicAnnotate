@@ -139,6 +139,7 @@ void PicAnnotate::compareLabels()
 
 bool PicAnnotate::compareLabelsWith(const QString &path, LabelComparison::Result *result, QString *error)
 {
+    theirObjects.clear();
     bool ok = false;
     bool stopped = false;
     ProgressRunner::run(this, tr("Compare with Other Labels"), tr("Reading %1 of %2"), [&](const ProgressRunner::Progress &progress) {

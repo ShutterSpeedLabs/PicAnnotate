@@ -1,6 +1,8 @@
 #include "shapeedits.h"
 
 #include <QCoreApplication>
+#include <QHash>
+#include <QSet>
 #include <QUuid>
 
 #include <algorithm>
@@ -248,6 +250,32 @@ QVector<QPointF> along(const Ring &ring, bool closed, const QPointF &from, const
     return lengthOf(one) <= lengthOf(other) ? one : other;
 }
 
+void tieAnew(QVector<AnnoShape> *copies, const QVector<AnnoShape> &there)
+{
+    for (const char *name : {ShapeAttribute::kObjectGroup, kTogetherAttribute}) {
+        const QLatin1String key(name);
+        const auto tieOf = [key](const AnnoShape &shape) { return shape.attributes().value(key).toString(); };
+        QSet<QString> taken;
+        int free = 1;
+        for (const AnnoShape &shape : there) {
+            taken.insert(tieOf(shape));
+            free = std::max(free, tieOf(shape).toInt() + 1);
+        }
+        for (const AnnoShape &copy : std::as_const(*copies))
+            free = std::max(free, tieOf(copy).toInt() + 1);
+        QHash<QString, int> anew;
+        for (AnnoShape &copy : *copies) {
+            const QString tie = tieOf(copy);
+            if (tie.isEmpty() || !taken.contains(tie))
+                continue;
+            if (!anew.contains(tie))
+                anew.insert(tie, free++);
+            const int number = anew.value(tie);
+            copy.setAttribute(key, name == kTogetherAttribute ? QVariant(number) : QVariant(QString::number(number)));
+        }
+    }
+}
+
 int copyAhead(ProjectAnnotationState *state, int frame, const QStringList &refs, int count, int frameCount)
 {
     int made = 0;
@@ -256,24 +284,41 @@ int copyAhead(ProjectAnnotationState *state, int frame, const QStringList &refs,
         if (const AnnoShape *shape = shapeOf(*state, frame, ref))
             shapes.append(*shape);
     }
+    const bool tied = std::any_of(shapes.cbegin(), shapes.cend(), [](const AnnoShape &shape) {
+        return shape.attributes().contains(QLatin1String(ShapeAttribute::kObjectGroup)) || shape.attributes().contains(QLatin1String(kTogetherAttribute));
+    });
     const int step = count < 0 ? -1 : 1;
     for (int i = 1; i <= std::abs(count) && !shapes.isEmpty(); ++i) {
         const int target = frame + i * step;
         if (target < 0 || target >= frameCount)
             break;
         FrameAnnotations &there = state->frames[target];
+        // What the copies meet there. Parts of the same object that an earlier copy left are not
+        // among it: those that are added now join them.
+        QVector<AnnoShape> strangers = there.shapes();
+        if (tied) {
+            for (const AnnoTrack &track : state->tracks.tracks()) {
+                if (const std::optional<AnnoShape> shape = track.shapeAt(target))
+                    strangers.append(*shape);
+            }
+        }
+        QVector<AnnoShape> copies;
         for (const AnnoShape &shape : std::as_const(shapes)) {
             // Done twice, it should not lie there twice.
-            const bool same = std::any_of(there.shapes().begin(), there.shapes().end(), [&](const AnnoShape &one) {
+            const auto same = [&](const AnnoShape &one) {
                 return one.labelId() == shape.labelId() && one.type() == shape.type() && one.points() == shape.points();
-            });
-            if (same)
+            };
+            strangers.removeIf(same);
+            if (std::any_of(there.shapes().begin(), there.shapes().end(), same) || std::any_of(copies.cbegin(), copies.cend(), same))
                 continue;
             AnnoShape copy = shape;
             copy.setId(QUuid::createUuid().toString(QUuid::WithoutBraces));
-            there.addShape(copy);
-            ++made;
+            copies.append(copy);
         }
+        tieAnew(&copies, strangers);
+        for (const AnnoShape &copy : std::as_const(copies))
+            there.addShape(copy);
+        made += int(copies.size());
         if (there.status() == ReviewStatus::Unlabeled && there.hasContent())
             there.setStatus(ReviewStatus::InProgress);
     }

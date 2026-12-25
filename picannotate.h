@@ -522,6 +522,9 @@ private:
     void showMistake(const LabelMistake &mistake);
     // Puts the label right as the model sees it. False when it is not there any more.
     bool correctMistake(const LabelMistake &mistake);
+    // Objects of several parts in the labels compared with last, by image and number there: the
+    // number they got here.
+    QMap<std::pair<int, QString>, QString> theirObjects;
     // The index of a shape by LabelMistakes::refOf(), or -1.
     int shapeByRef(int frame, const QString &ref) const;
     // Something drawn dashed on a frame that is no prediction of the store; -1 for none.
