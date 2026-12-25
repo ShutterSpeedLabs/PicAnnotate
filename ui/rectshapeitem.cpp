@@ -107,8 +107,6 @@ QRectF RectShapeItem::boundingRect() const
 
 QPainterPath RectShapeItem::shape() const
 {
-    // Without the handle in the shape, clicks on it fall through to the scene and
-    // rotation becomes unreachable.
     QPainterPath path;
     // The corners of an ellipse are its handles, once it is selected.
     if (m_ellipse && !isSelected())
@@ -116,8 +114,13 @@ QPainterPath RectShapeItem::shape() const
     else
         path.addRect(rect());
 
-    const QPointF handle = rotationHandlePos();
-    path.addEllipse(handle, kRotateHandleRadius + 3.0, kRotateHandleRadius + 3.0);
+    // Without the handle in the shape, clicks on it fall through to the scene and
+    // rotation becomes unreachable. Only while it is shown: a click there on a box that is
+    // not selected is meant for the image, or for the box below.
+    if (isSelected()) {
+        const QPointF handle = rotationHandlePos();
+        path.addEllipse(handle, kRotateHandleRadius + 3.0, kRotateHandleRadius + 3.0);
+    }
     return path;
 }
 
@@ -208,8 +211,11 @@ void RectShapeItem::mousePressEvent(QGraphicsSceneMouseEvent *event)
     }
     // Selection as the default handler does it: a plain click selects this box
     // alone, Ctrl+click toggles it.
+    const bool wasSelected = isSelected();
     CanvasUtil::selectOnPress(this, event->modifiers());
     m_dragMode = isSelected() && !m_locked ? hitTest(event->pos()) : DragMode::None;
+    if (m_dragMode == DragMode::Rotate && !wasSelected)
+        m_dragMode = DragMode::None;   // nobody could see the handle yet
     m_dragStartRect = rect();
     m_dragStartScene = event->scenePos();
     m_dragStartRotation = rotation();

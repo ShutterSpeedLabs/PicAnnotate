@@ -501,6 +501,19 @@ static void testTurnedBoxes()
             CHECK(isAt(cornerOf(now, degrees, (corner + 2) % 4), cornerOf(box, degrees, (corner + 2) % 4)));
         }
     }
+    // The handle to turn it is there only while it is selected: it lies on what is above the box.
+    QSignalSpy turned(view, &AnnotationGraphicsView::shapeRotationChanged);
+    view->setShapes({}, schema);   // so that the large box comes to lie on top
+    view->setShapes({withId(AnnoShape::makeRect(QRectF(480, 300, 40, 30), cls), QStringLiteral("small")),
+                     withId(AnnoShape::makeRect(box, cls), QStringLiteral("t"))}, schema);
+    view->selectShapes({});
+    QApplication::processEvents();
+    const QPointF handle(500, 340 - 22);
+    drag(handle, QPointF(8, 0));
+    CHECK(turned.isEmpty() && view->selectedShapeIndices() == QVector<int>{0});   // the small one under it
+    view->selectShapes({1});
+    drag(handle, QPointF(30, 0));
+    CHECK(turned.size() == 1 && turned.value(0).value(0).toInt() == 1 && turned.value(0).value(1).toDouble() > 5.0);
     // Inside the image it stays, turned or not, moved or made larger.
     AnnoShape shape = withId(AnnoShape::makeRect(QRectF(150, 340, 200, 120), cls), QStringLiteral("t"));
     shape.setRotation(45);
