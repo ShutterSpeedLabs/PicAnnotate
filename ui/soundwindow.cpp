@@ -418,13 +418,12 @@ bool SoundWindow::mayClose()
     return answer == QMessageBox::Discard || (answer == QMessageBox::Save && save());
 }
 
-void SoundWindow::opened()
+void SoundWindow::opened(const SoundProject &project, const QString &file)
 {
     stopPlaying();
-    m_transcriber->stop();
-    m_toWrite.clear();
-    m_writing = -1;
-    m_partAt = -1;
+    dropWriting();         // before the old recordings are gone: it is about them
+    m_project = project;
+    m_file = file;
     m_undo->clear();
     m_classesChanged = false;
     m_at = -1;
@@ -436,9 +435,7 @@ void SoundWindow::opened()
 
 void SoundWindow::take(const SoundProject &project, const QString &file)
 {
-    m_project = project;
-    m_file = file;
-    opened();
+    opened(project, file);
 }
 
 bool SoundWindow::openFolder(const QString &folder)
@@ -450,9 +447,7 @@ bool SoundWindow::openFolder(const QString &folder)
         return false;
     }
     RecentPaths::remember(RecentPaths::Datasets, folder);
-    m_project = project;
-    m_file.clear();
-    opened();
+    opened(project, QString());
     return true;
 }
 
@@ -464,9 +459,7 @@ bool SoundWindow::openFile(const QString &file)
         QMessageBox::warning(this, tr("Recordings"), error);
         return false;
     }
-    m_project = project;
-    m_file.clear();
-    opened();
+    opened(project, QString());
     return true;
 }
 
@@ -479,9 +472,7 @@ bool SoundWindow::openProject(const QString &file)
         return false;
     }
     RecentPaths::remember(RecentPaths::Projects, QFileInfo(file).absolutePath());
-    m_project = project;
-    m_file = file;
-    opened();
+    opened(project, file);
     return true;
 }
 
@@ -516,7 +507,7 @@ void SoundWindow::closeEvent(QCloseEvent *event)
         return;
     }
     stopPlaying();
-    m_transcriber->stop();
+    dropWriting();
     emit closed();
     QMainWindow::closeEvent(event);
 }
@@ -914,6 +905,17 @@ void SoundWindow::writeNextFile()
         m_transcriber->write(m_samples, SpeechServer::Settings::saved());
     else
         m_writeLoader->load(m_project.pathOf(m_writing));
+}
+
+void SoundWindow::dropWriting()
+{
+    // First, because stop() hands over at once what has come so far.
+    m_toWrite.clear();
+    m_writing = -1;
+    m_partAt = -1;
+    m_writeLoader->stop();
+    m_transcriber->stop();
+    m_write->setText(tr("Write Down"));
 }
 
 void SoundWindow::takeWritten(const QVector<SoundMark> &marks, const QString &error)

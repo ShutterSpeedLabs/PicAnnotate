@@ -57,7 +57,7 @@ protected:
 
 private:
     void setupActions();
-    void opened();
+    void opened(const SoundProject &project, const QString &file);
     void fillFiles();
     void refresh();                 // everything about the recording that is shown
     void showMark();
@@ -73,6 +73,7 @@ private:
     void cutLoudParts();
     void writeAll(bool everyFile);
     void writeNextFile();
+    void dropWriting();             // stops, and takes nothing more of what is still coming
     void takeWritten(const QVector<SoundMark> &marks, const QString &error);
     void play(double from, double to);
     void stopPlaying();

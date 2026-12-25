@@ -281,6 +281,56 @@ static void testTypedWords(const QString &tmp)
     CHECK(window.m_undo->count() == steps && now()[0] == file.marks[0] && now()[0].origin.isDraft());
 }
 
+// Another project is opened while a server still writes down: nothing of the old one gets into it.
+static void testOpenWhileWriting(const QString &tmp)
+{
+    std::printf("-- recordings: another project while writing down\n");
+    // Answers with a text without times, so that every loud part is asked for by itself, and
+    // keeps the second part waiting.
+    QTcpServer server;
+    int asked = 0;
+    CHECK(server.listen(QHostAddress::LocalHost));
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        while (QTcpSocket *socket = server.nextPendingConnection()) {
+            auto got = std::make_shared<QByteArray>();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&asked, socket, got] {
+                *got += socket->readAll();
+                const qsizetype end = got->indexOf("\r\n\r\n");
+                const QByteArray lower = got->left(std::max<qsizetype>(0, end)).toLower();
+                const qsizetype at = lower.indexOf("content-length:");
+                const int length = at < 0 ? 0 : lower.mid(at + 15).split('\r').first().trimmed().toInt();
+                if (end < 0 || got->size() < end + 4 + length) return;
+                got->clear();
+                if (++asked > 2) return;
+                const QByteArray body = R"({"text": "of the old one"})";
+                socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+            });
+        }
+    });
+    SpeechServer::Settings settings;
+    settings.url = QStringLiteral("http://127.0.0.1:%1/v1").arg(server.serverPort());
+    settings.model = "asr";
+    settings.save();
+    {
+        const QString old = quietFolder(tmp, "write-old", 0);
+        QFile file(old + "/long.wav");
+        CHECK(file.open(QIODevice::WriteOnly) && file.write(tones().wav()) > 0);
+        file.close();
+        SoundWindow window;
+        CHECK(window.openFolder(old) && QTest::qWaitFor([&window] { return !window.m_samples.isEmpty(); }, 10000));
+        SoundProject other;
+        QString error;
+        CHECK(other.openFolder(quietFolder(tmp, "write-new", 2), &error));
+        window.writeAll(false);
+        CHECK(QTest::qWaitFor([&asked] { return asked == 3; }, 15000) && window.m_writing == 0);
+        window.m_toWrite << 0;            // and one more to do
+        window.take(other, QString());
+        CHECK(window.project().count() == 2 && std::as_const(window).project().file(0).marks.isEmpty() && std::as_const(window).project().file(1).marks.isEmpty());
+        CHECK(window.m_writing == -1 && window.m_toWrite.isEmpty() && !window.m_transcriber->isRunning() && window.m_write->text() == "Write Down" && !window.isWindowModified());
+    }
+    QSettings().remove("ai/speechServer");
+}
+
 static void testSpeech(const QString &tmp)
 {
     std::printf("-- writing down\n");
