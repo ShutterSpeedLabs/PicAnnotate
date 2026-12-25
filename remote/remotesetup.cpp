@@ -492,9 +492,13 @@ bool RemoteSetup::install(RemoteComputer *computer, const QString &package, cons
     } else if (info.isDir()) {
         unpack = QStringLiteral("rm -rf %1 && mv %2 %1").arg(kApp, to);
     } else if (kind == QLatin1String("dmg")) {
-        unpack = QStringLiteral("cd %1 && mkdir -p disk && hdiutil attach -nobrowse -readonly -noautoopen -mountpoint \"$PWD/disk\" %2 >/dev/null && rm -rf new && mkdir new && "
-                                "cp -R disk/PicAnnotate.app new/; done=$?; hdiutil detach disk >/dev/null 2>&1; [ $done = 0 ] && xattr -dr com.apple.quarantine new 2>/dev/null; "
-                                "cd - >/dev/null; [ $done = 0 ] && rm -rf %3 && mv %1/new %3 && rm -rf %1").arg(kIncoming, name, kApp);
+        // Opened outside of the folder that is cleared afterwards, so that clearing never gets
+        // to it. The system looks through every new disk, and does not let go of it meanwhile.
+        unpack = QStringLiteral("cd %1 && d=$(mktemp -d /tmp/picannotate.XXXXXX) && hdiutil attach -nobrowse -readonly -noautoopen -mountpoint \"$d\" %2 >/dev/null && rm -rf new && mkdir new && "
+                                "cp -R \"$d/PicAnnotate.app\" new/; ended=$?; "
+                                "for i in 1 2 3 4 5 6 7 8; do hdiutil detach \"$d\" >/dev/null 2>&1 && break; sleep 1; if [ $i = 7 ]; then hdiutil detach -force \"$d\" >/dev/null 2>&1 && break; fi; done; "
+                                "rmdir \"$d\" 2>/dev/null; [ $ended = 0 ] && xattr -dr com.apple.quarantine new 2>/dev/null; "
+                                "cd - >/dev/null; [ $ended = 0 ] && rm -rf %3 && mv %1/new %3 && rm -rf %1").arg(kIncoming, name, kApp);
     } else if (kind == QLatin1String("deb")) {
         unpack = QStringLiteral("rm -rf %1/x && dpkg-deb -x %1/%2 %1/x && rm -rf %3 && mv %1/x/opt/picannotate %3 && rm -rf %1").arg(kIncoming, name, kApp);
     } else {
