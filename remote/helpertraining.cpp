@@ -1,6 +1,7 @@
 #include "helpertraining.h"
 
 #include "helperfiles.h"
+#include "helperpython.h"
 
 #include "../ai/trainrun.h"
 
@@ -39,30 +40,6 @@ QByteArray pieceOf(const QString &path, qint64 from, qint64 most)
     if (!file.open(QIODevice::ReadOnly) || !file.seek(from))
         return QByteArray();
     return file.read(most);
-}
-
-QString systemPython()
-{
-    for (const char *name : {"python3.14", "python3.13", "python3.12", "python3.11", "python3", "python"}) {
-        QString path = QStandardPaths::findExecutable(QLatin1String(name));
-#ifdef Q_OS_MACOS
-        // What launchctl starts does not look where Homebrew and python.org put it.
-        if (path.isEmpty() || path.startsWith(QLatin1String("/usr/bin/")))
-            path = QStandardPaths::findExecutable(QLatin1String(name), {QStringLiteral("/opt/homebrew/bin"), QStringLiteral("/usr/local/bin"), QStringLiteral("/usr/bin")});
-#endif
-        // Windows has a "python" that only opens its shop.
-        if (!path.isEmpty() && !path.contains(QLatin1String("WindowsApps")))
-            return path;
-    }
-#ifdef Q_OS_WIN
-    const QDir programs(QDir::homePath() + QStringLiteral("/AppData/Local/Programs/Python"));
-    for (const QString &version : programs.entryList({QStringLiteral("Python3*")}, QDir::Dirs, QDir::Name | QDir::Reversed)) {
-        const QString path = programs.filePath(version + QStringLiteral("/python.exe"));
-        if (QFileInfo::exists(path))
-            return path;
-    }
-#endif
-    return QString();
 }
 
 } // namespace
@@ -113,7 +90,7 @@ void HelperTraining::python(const HelperCallPtr &call)
     const bool detectors = call->head()[QStringLiteral("detectors")].toBool();
     const QString path = TrainRun::findPython(detectors);
     if (path.isEmpty()) {
-        call->answer({{"path", QString()}, {"system", systemPython()}});
+        call->answer({{"path", QString()}, {"system", HelperPython::best()}});
         return;
     }
     QStringList wanted;
@@ -209,9 +186,9 @@ void HelperTraining::makeEnvironment(const HelperCallPtr &call)
 {
     const bool detectors = call->head()[QStringLiteral("detectors")].toBool();
     const QString job = detectors ? QStringLiteral("environment-detectors") : QStringLiteral("environment-language");
-    const QString python = systemPython();
+    const QString python = HelperPython::best();
     if (python.isEmpty()) {
-        call->refuse(QStringLiteral("python"), tr("There is no Python on that computer. Install Python 3.12 from python.org there, then try again."));
+        call->refuse(QStringLiteral("python"), tr("There is no Python on that computer. AI > Computers > What Is There installs one."));
         return;
     }
     if (TrainRun *run = m_runs.value(job); run && run->isActive()) {

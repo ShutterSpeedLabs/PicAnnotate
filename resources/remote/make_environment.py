@@ -40,6 +40,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--kind", choices=list(NEEDED), required=True)
     parser.add_argument("--target", type=Path, required=True)
+    parser.add_argument("--again", action="store_true", help="fetches PyTorch anew: the one that is there does not know the graphics card")
     parser.add_argument("--dry-run", action="store_true", help="makes the environment and installs nothing; for tests")
     # What PicAnnotate gives to every script that it starts.
     parser.add_argument("--data")
@@ -73,7 +74,7 @@ def main():
 
     install("--upgrade", "pip")
     index = card()
-    install("torch", "torchvision", *(["--index-url", f"https://download.pytorch.org/whl/{index}"] if index else []))
+    install(*(["--force-reinstall"] if args.again else []), "torch", "torchvision", *(["--index-url", f"https://download.pytorch.org/whl/{index}"] if index else []))
     say("step", step=2, steps=steps, loss=0.0, seconds=0)
     packages = DETECTORS if args.kind == "detectors" else LANGUAGE
     if sys.platform == "darwin":

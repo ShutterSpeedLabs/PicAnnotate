@@ -29,3 +29,9 @@ Runtime Library Exception.
 Models that you add yourself have licences of their own. SAM 3 is under Meta's SAM License,
 which does not allow military, weapons, nuclear or espionage use. YOLO by Ultralytics is
 AGPL-3.0, and PaliGemma and Gemma have Google's terms; neither is in the installers.
+
+Not in the installers, but fetched onto a computer when you tick it there
+([the list](REMOTE.md#what-is-there-and-what-is-missing)): Python, built by
+<https://github.com/astral-sh/python-build-standalone> (the licences are in its folder), PyTorch
+(BSD-3-Clause), NVIDIA's CUDA libraries (NVIDIA's own terms), and Ollama (MIT). Models for
+Ollama have licences of their own, which `ollama show` prints.

@@ -84,8 +84,35 @@ PicAnnotate starts the `ssh` program of your system and uses what that knows. Wh
   one that you choose: the AppImage or `.deb` for Linux, the setup program for Windows, the
   `.dmg` for a Mac.
 
-On a computer with an NVIDIA card press **Get CUDA There...** after that: it downloads about 2 GB
-from pypi.org and makes models much faster.
+Which file is sent follows from the system and the processor that Test has found. It is the same with
+and without an NVIDIA card: what a card needs comes afterwards.
+
+### What is there, and what is missing
+
+After Set Up and Test, PicAnnotate looks at what that computer has. When something is missing that you
+have not been told of yet, one list opens; **What Is There...** opens it at any time. You tick what you
+want and press **Install** once. Nothing is installed without a tick.
+
+| Part | Good for | Size | Ubuntu | Windows | Mac |
+|---|---|---|---|---|---|
+| NVIDIA's driver | the graphics card | 0.5 GB | in a terminal, asks for your password; restart after it | get it from nvidia.com/drivers there | not needed |
+| CUDA | AI models of PicAnnotate, much faster on NVIDIA cards | 1 to 2 GB | by itself | by itself | not needed |
+| Python and PyTorch, for detectors | training detectors, keypoints, classes of images | up to 8 GB with an NVIDIA card | by itself | by itself | by itself |
+| Python and PyTorch, for vision-language models | training PaliGemma, Gemma 4, Qwen, InternVL, Florence-2 | up to 8 GB with an NVIDIA card | by itself | by itself | by itself |
+| Ollama | drafts of captions, questions and answers | 0.2 to 2 GB | in a terminal, asks for your password | by itself | by itself |
+| A model for Ollama | the same | 3 to 18 GB, what fits the card | by itself | by itself | by itself |
+
+- **By itself** means: into your account there, without an administrator. Downloads are compared with fixed
+  fingerprints. Where there is no Python 3.11 or newer, one is fetched into `~/picannotate/python`
+  (31 MB); the system's own is left alone.
+- **In a terminal** means: a terminal opens that is connected to that computer, with the command
+  ready. You type your password there; PicAnnotate never sees it. Then press **Look Again**. This way
+  is made for Ubuntu and systems like it. On another Linux install these two parts as usual there.
+- **The other computer downloads by itself.** When it has no internet, everything comes through this
+  computer and the SSH connection, as long as the window is open. This computer then only leads to
+  pypi.org, pytorch.org, github.com and ollama.com. Two things cannot come that way: NVIDIA's driver
+  and Ollama's models.
+- You can close the window while it installs; it goes on there. **What Is There...** shows how far it is.
 
 When this PicAnnotate becomes newer, the window says **Update...**. A training that is at work
 there is never ended for that.

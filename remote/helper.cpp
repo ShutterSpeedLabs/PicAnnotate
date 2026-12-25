@@ -5,6 +5,7 @@
 #include "helperimages.h"
 #include "helpermodels.h"
 #include "helpertraining.h"
+#include "helperparts.h"
 #include "helpertunnels.h"
 #include "helperwork.h"
 
@@ -93,6 +94,7 @@ RemoteHelper::RemoteHelper(QObject *parent)
     new HelperTunnels(this);
     new HelperDisk(this);
     new HelperWork(this);
+    new HelperParts(this);
 }
 
 RemoteHelper::~RemoteHelper()

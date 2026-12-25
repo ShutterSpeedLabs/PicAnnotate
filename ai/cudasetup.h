@@ -7,6 +7,7 @@
 
 class ModelDownload;
 class QNetworkAccessManager;
+class QNetworkProxy;
 
 // Fetches what an NVIDIA card needs for CUDA: ONNX Runtime's part for it and NVIDIA's own
 // libraries, about 1 GB. They are too large for the installers and good for nothing on
@@ -33,6 +34,10 @@ public:
 
     // NVIDIA's own number of a driver ("610.17"), from Windows' ("32.0.16.1017") or as it is.
     static double nvidiaDriver(const QString &version);
+    static double leastDriver();          // the oldest that this CUDA works with
+
+    // How start() gets to the internet.
+    void setProxy(const QNetworkProxy &proxy);
 
     void start();
     void cancel();

@@ -216,7 +216,7 @@ QString RemoteComputers::publicKeyFile(const RemoteComputer &computer)
     return QString();
 }
 
-QString RemoteComputers::byHand(const RemoteComputer &computer, bool allowKey)
+QString RemoteComputers::byHand(const RemoteComputer &computer, bool allowKey, const QString &command)
 {
     QString ssh = QStringLiteral("ssh");
     if (computer.port > 0)
@@ -225,6 +225,15 @@ QString RemoteComputers::byHand(const RemoteComputer &computer, bool allowKey)
         ssh += QStringLiteral(" -i \"%1\"").arg(QDir::toNativeSeparators(computer.keyFile));
     // The name of a user on Windows may have a space.
     ssh += computer.address().contains(QLatin1Char(' ')) ? QStringLiteral(" \"%1\"").arg(computer.address()) : QLatin1Char(' ') + computer.address();
+    // With a terminal there as well (-t): what runs there may ask for a password.
+    if (!command.isEmpty()) {
+        ssh.insert(3, QStringLiteral(" -t"));
+#ifdef Q_OS_WIN
+        return ssh + QStringLiteral(" \"%1\"").arg(command);
+#else
+        return ssh + QLatin1Char(' ') + forShell(command);
+#endif
+    }
     if (!allowKey)
         return ssh + QStringLiteral(" exit");
     const QString key = publicKeyFile(computer);
@@ -245,7 +254,7 @@ QString RemoteComputers::byHand(const RemoteComputer &computer, bool allowKey)
     return show + QStringLiteral(" | ") + ssh + QLatin1Char(' ') + there;
 }
 
-bool RemoteComputers::openTerminal(const RemoteComputer &computer, bool allowKey, QString *error)
+bool RemoteComputers::openTerminal(const RemoteComputer &computer, bool allowKey, QString *error, const QString &command)
 {
     if (const QString wrong = problem(computer); !wrong.isEmpty()) {
         *error = wrong;
@@ -272,8 +281,8 @@ bool RemoteComputers::openTerminal(const RemoteComputer &computer, bool allowKey
         text += QStringLiteral("echo You have no SSH key yet. One is made now; Enter takes what is suggested.\r\nssh-keygen -t ed25519 -f \"%USERPROFILE%\\.ssh\\id_ed25519\"\r\n");
     text += QStringLiteral("echo.\r\necho The first time you are asked whether it is the right computer. Compare the fingerprint, then answer yes.\r\n"
                            "echo A password that you type here goes to SSH only, not to PicAnnotate.\r\necho.\r\n");
-    text += byHand(computer, allowKey).replace(QLatin1Char('%'), QLatin1String("%%")) + QStringLiteral("\r\necho.\r\n");
-    text += QStringLiteral("if errorlevel 1 (echo It did not work. The lines above say why.) else (echo Done. You can close this window and press Test in PicAnnotate.)\r\npause\r\n");
+    text += byHand(computer, allowKey, command).replace(QLatin1Char('%'), QLatin1String("%%")) + QStringLiteral("\r\necho.\r\n");
+    text += QStringLiteral("if errorlevel 1 (echo It did not work. The lines above say why.) else (echo Done. You can close this window and go on in PicAnnotate.)\r\npause\r\n");
 #else
     const QString path = QDir::temp().filePath(QStringLiteral("picannotate-connect.command"));
     QString text = QStringLiteral("#!/bin/sh\n");
@@ -281,7 +290,7 @@ bool RemoteComputers::openTerminal(const RemoteComputer &computer, bool allowKey
         text += QStringLiteral("echo 'You have no SSH key yet. One is made now; Enter takes what is suggested.'\nssh-keygen -t ed25519 -f ~/.ssh/id_ed25519\n");
     text += QStringLiteral("echo\necho 'The first time you are asked whether it is the right computer. Compare the fingerprint, then answer yes.'\n"
                            "echo 'A password that you type here goes to SSH only, not to PicAnnotate.'\necho\n");
-    text += QStringLiteral("if ") + byHand(computer, allowKey) + QStringLiteral("; then echo; echo 'Done. You can close this window and press Test in PicAnnotate.'\n"
+    text += QStringLiteral("if ") + byHand(computer, allowKey, command) + QStringLiteral("; then echo; echo 'Done. You can close this window and go on in PicAnnotate.'\n"
                            "else echo; echo 'It did not work. The lines above say why.'; fi\nprintf 'Enter closes this window. '; read -r answer\n");
 #endif
     QFile file(path);
@@ -311,6 +320,6 @@ bool RemoteComputers::openTerminal(const RemoteComputer &computer, bool allowKey
     }
 #endif
     if (!opened)
-        *error = tr("No terminal window could be opened. Type this in one yourself:\n%1").arg(byHand(computer, allowKey));
+        *error = tr("No terminal window could be opened. Type this in one yourself:\n%1").arg(byHand(computer, allowKey, command));
     return opened;
 }

@@ -303,7 +303,7 @@ int runHelperForget(bool everything)
             QFile::remove(path);
             QDir().rmdir(QFileInfo(path).absolutePath());    // only when it is empty
         }
-        for (const char *own : {"training-env", "detector-env"}) {
+        for (const char *own : {"training-env", "detector-env", "python"}) {
             QDir made(TrainRun::homeFolder() + QLatin1Char('/') + QLatin1String(own));
             if (made.exists(QStringLiteral("made-by-helper.txt")))
                 made.removeRecursively();

@@ -557,38 +557,3 @@ bool RemoteSetup::uninstall(RemoteComputer *computer, bool models, QString *erro
     computer->version.clear();
     return true;
 }
-
-bool RemoteSetup::getCuda(const RemoteComputer &computer, const Progress &progress, QString *error)
-{
-    QProcess process;
-    prepare(&process, computer, RemoteComputers::commandLine(computer, computer.program, {QStringLiteral("--get-cuda")}));
-    process.setProcessChannelMode(QProcess::MergedChannels);
-    process.start();
-    if (!process.waitForStarted(15000)) {
-        *error = process.errorString();
-        return false;
-    }
-    process.closeWriteChannel();
-    QByteArray all;
-    static const QRegularExpression part(QStringLiteral("(\\d+) of (\\d+) MB"));
-    while (process.state() != QProcess::NotRunning) {
-        process.waitForReadyRead(500);
-        all += process.readAll();
-        QRegularExpressionMatch last;
-        for (auto it = part.globalMatch(QString::fromUtf8(all.right(400))); it.hasNext();)
-            last = it.next();
-        const double total = last.captured(2).toDouble();
-        if (progress && !progress(total > 0 ? tr("Downloading CUDA there: %1 of %2 MB").arg(last.captured(1), last.captured(2)) : tr("Downloading CUDA there ..."),
-                                  total > 0 ? last.captured(1).toDouble() / total : -1.0)) {
-            process.kill();
-            process.waitForFinished(2000);
-            *error = tr("Cancelled.");
-            return false;
-        }
-    }
-    all += process.readAll();
-    if (process.exitCode() == 0)
-        return true;
-    *error = said({process.exitCode(), all, {}}, computer);
-    return false;
-}

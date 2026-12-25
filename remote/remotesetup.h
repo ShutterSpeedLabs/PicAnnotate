@@ -55,8 +55,6 @@ bool install(RemoteComputer *computer, const QString &package, const Progress &p
 // Takes everything away that was sent. `models`: also the models and the Python that were
 // downloaded there.
 bool uninstall(RemoteComputer *computer, bool models, QString *error);
-// Fetches there what an NVIDIA card needs (see CudaSetup), about 2 GB.
-bool getCuda(const RemoteComputer &computer, const Progress &progress, QString *error);
 
 // What --version says there, taken apart. `helper` is the protocol, 0 for one that cannot
 // be a helper.

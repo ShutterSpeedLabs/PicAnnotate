@@ -63,6 +63,7 @@
     </qresource>
     <qresource prefix="/remote">
         <file alias="make_environment.py">resources/remote/make_environment.py</file>
+        <file alias="programs.json">resources/remote/programs.json</file>
     </qresource>
     <qresource prefix="/detector">
         <file alias="train_detector.py">resources/detector/train_detector.py</file>

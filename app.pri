@@ -5,7 +5,7 @@ QT += core gui widgets network svg core-private
 CONFIG += c++17
 INCLUDEPATH += $$PWD
 
-isEmpty(VERSION): VERSION = 0.1.0
+isEmpty(VERSION): VERSION = 0.2.0
 DEFINES += APP_VERSION=\\\"$$VERSION\\\"
 
 # The tests get these files as a library and only need the settings.
@@ -190,8 +190,11 @@ SOURCES += \
     $$PWD/remote/helperfiles.cpp \
     $$PWD/remote/helperimages.cpp \
     $$PWD/remote/helpermodels.cpp \
+    $$PWD/remote/helperparts.cpp \
+    $$PWD/remote/helperpython.cpp \
     $$PWD/remote/helpertraining.cpp \
     $$PWD/remote/helpertunnels.cpp \
+    $$PWD/remote/helperweb.cpp \
     $$PWD/remote/helperwork.cpp \
     $$PWD/remote/relay.cpp \
     $$PWD/remote/remotecomputer.cpp \
@@ -200,9 +203,11 @@ SOURCES += \
     $$PWD/remote/remoteimages.cpp \
     $$PWD/remote/remotelink.cpp \
     $$PWD/remote/remotemodel.cpp \
+    $$PWD/remote/remoteparts.cpp \
     $$PWD/remote/remotesetup.cpp \
     $$PWD/remote/remotetraining.cpp \
     $$PWD/remote/remotetunnel.cpp \
+    $$PWD/remote/remoteweb.cpp \
     $$PWD/remote/remotework.cpp \
     $$PWD/remote/wire.cpp \
     $$PWD/remote/workplace.cpp \
@@ -255,6 +260,7 @@ SOURCES += \
     $$PWD/ui/modelmanagerdialog.cpp \
     $$PWD/ui/multipointshapeitem.cpp \
     $$PWD/ui/outlinedialog.cpp \
+    $$PWD/ui/partsdialog.cpp \
     $$PWD/ui/placechooser.cpp \
     $$PWD/ui/placestatus.cpp \
     $$PWD/ui/predictionpanel.cpp \
@@ -451,8 +457,11 @@ HEADERS += \
     $$PWD/remote/helperfiles.h \
     $$PWD/remote/helperimages.h \
     $$PWD/remote/helpermodels.h \
+    $$PWD/remote/helperparts.h \
+    $$PWD/remote/helperpython.h \
     $$PWD/remote/helpertraining.h \
     $$PWD/remote/helpertunnels.h \
+    $$PWD/remote/helperweb.h \
     $$PWD/remote/helperwork.h \
     $$PWD/remote/relay.h \
     $$PWD/remote/remotecomputer.h \
@@ -461,9 +470,11 @@ HEADERS += \
     $$PWD/remote/remoteimages.h \
     $$PWD/remote/remotelink.h \
     $$PWD/remote/remotemodel.h \
+    $$PWD/remote/remoteparts.h \
     $$PWD/remote/remotesetup.h \
     $$PWD/remote/remotetraining.h \
     $$PWD/remote/remotetunnel.h \
+    $$PWD/remote/remoteweb.h \
     $$PWD/remote/remotework.h \
     $$PWD/remote/wire.h \
     $$PWD/remote/workplace.h \
@@ -518,6 +529,7 @@ HEADERS += \
     $$PWD/ui/modelmanagerdialog.h \
     $$PWD/ui/multipointshapeitem.h \
     $$PWD/ui/outlinedialog.h \
+    $$PWD/ui/partsdialog.h \
     $$PWD/ui/placechooser.h \
     $$PWD/ui/placestatus.h \
     $$PWD/ui/predictionpanel.h \

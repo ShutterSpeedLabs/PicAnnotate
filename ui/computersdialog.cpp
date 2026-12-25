@@ -1,6 +1,7 @@
 #include "computersdialog.h"
 
 #include "recentpaths.h"
+#include "partsdialog.h"
 #include "theme.h"
 
 #include "../remote/remotelink.h"
@@ -70,7 +71,7 @@ ComputersDialog::ComputersDialog(QWidget *parent)
     , m_setUp(new QPushButton(tr("Set Up..."), this))
     , m_hand(new QPushButton(tr("Connect by Hand"), this))
     , m_allow(new QPushButton(tr("Allow My Key"), this))
-    , m_cuda(new QPushButton(tr("Get CUDA There..."), this))
+    , m_parts(new QPushButton(tr("What Is There..."), this))
     , m_takeAway(new QPushButton(tr("Take PicAnnotate Away..."), this))
     , m_cancel(new QPushButton(tr("Cancel"), this))
     , m_place(new QComboBox(this))
@@ -107,7 +108,8 @@ ComputersDialog::ComputersDialog(QWidget *parent)
     m_setUp->setToolTip(tr("Puts this version of PicAnnotate there, into a folder of your account. Needs no administrator."));
     m_hand->setToolTip(tr("Opens a terminal that connects once. There you see the computer's fingerprint and say whether it is the right one."));
     m_allow->setToolTip(tr("Opens a terminal that puts your public SSH key there. It asks for your password of that computer once; PicAnnotate never sees it."));
-    m_cuda->setToolTip(tr("NVIDIA's libraries, about 2 GB: models run much faster with them"));
+    m_parts->setObjectName(QStringLiteral("computerParts"));
+    m_parts->setToolTip(tr("What that computer has and lacks: driver, CUDA, Python with PyTorch, Ollama. Installs what you tick."));
     m_place->setToolTip(tr("Where AI models run and trainings are done"));
 
     auto *chooseKey = new QPushButton(tr("Choose..."), this);
@@ -127,7 +129,7 @@ ComputersDialog::ComputersDialog(QWidget *parent)
     first->addWidget(m_allow);
     first->addStretch();
     auto *second = new QHBoxLayout;
-    second->addWidget(m_cuda);
+    second->addWidget(m_parts);
     second->addWidget(m_takeAway);
     second->addStretch();
     auto *working = new QHBoxLayout;
@@ -201,7 +203,7 @@ ComputersDialog::ComputersDialog(QWidget *parent)
     connect(m_setUp, &QPushButton::clicked, this, &ComputersDialog::setUp);
     connect(m_hand, &QPushButton::clicked, this, [this] { byHand(false); });
     connect(m_allow, &QPushButton::clicked, this, [this] { byHand(true); });
-    connect(m_cuda, &QPushButton::clicked, this, &ComputersDialog::getCuda);
+    connect(m_parts, &QPushButton::clicked, this, [this] { showParts({}); });
     connect(m_takeAway, &QPushButton::clicked, this, &ComputersDialog::takeAway);
     connect(m_cancel, &QPushButton::clicked, this, [this] {
         if (m_cancelled)
@@ -384,8 +386,8 @@ void ComputersDialog::updateButtons()
     m_allow->setEnabled(!busy && some);
     m_setUp->setEnabled(!busy && some && !m_current.system.isEmpty());
     m_setUp->setText(m_current.isSetUp() && m_current.version != QLatin1String(APP_VERSION) ? tr("Update...") : m_current.isSetUp() ? tr("Send Anew...") : tr("Set Up..."));
-    m_cuda->setVisible(m_about.value(QStringLiteral("cuda")).toString() == QLatin1String("lacking"));
-    m_cuda->setEnabled(!busy);
+    m_parts->setVisible(m_current.isSetUp());
+    m_parts->setEnabled(!busy);
     m_takeAway->setVisible(m_current.isSetUp());
     m_takeAway->setEnabled(!busy);
     m_progress->setVisible(busy);
@@ -470,6 +472,7 @@ void ComputersDialog::test()
             showState(tr("It works. PicAnnotate there is version %1 and here %2: press Update.").arg(m_current.version, QStringLiteral(APP_VERSION)), true);
         else
             showState(tr("It works. Choose %1 at the bottom to have the heavy work done there.").arg(m_current.name), true);
+        lookForParts();
     });
 }
 
@@ -572,32 +575,49 @@ void ComputersDialog::send(const QString &package)
         fillPlaces();
         showAbout(m_about);
         updateButtons();
-        if (outcome.ok)
+        if (outcome.ok) {
             showState(tr("PicAnnotate is on %1 now and works. Choose %1 at the bottom to have the heavy work done there.").arg(m_current.name), true);
-        else
+            lookForParts();
+        } else {
             showState(outcome.error, false);
+        }
     });
 }
 
-void ComputersDialog::getCuda()
+void ComputersDialog::lookForParts()
 {
-    if (QMessageBox::question(this, windowTitle(), tr("%1 downloads NVIDIA's CUDA libraries, about 2 GB, from pypi.org into your account there. They are under NVIDIA's own licence. Go on?").arg(m_current.name)) != QMessageBox::Yes)
+    RemoteLink *link = WorkPlace::linkTo(m_current.id);
+    if (!link || !m_current.isSetUp())
         return;
-    run(tr("Downloading CUDA there ..."), [computer = m_current](const RemoteSetup::Progress &progress) {
-        Outcome outcome;
-        outcome.ok = RemoteSetup::getCuda(computer, progress, &outcome.error);
-        outcome.computer = computer;
-        if (!outcome.ok)
-            return outcome;
-        // A helper that is at work does not know of it: a new one tries the card.
-        RemoteSetup::run(computer, RemoteComputers::commandLine(computer, computer.program, {QStringLiteral("--helper-stop")}));
-        return lookAt(computer);
-    }, [this](const Outcome &outcome) {
-        m_about = outcome.about;
-        showAbout(m_about);
-        updateButtons();
-        showState(outcome.ok ? tr("CUDA is on %1 now. It is tried at once; press Test in a minute to see whether models run with it.").arg(m_current.name) : outcome.error, outcome.ok);
+    // By itself the list opens only when it has something new to say.
+    link->ask({{"op", "parts.look"}}, {}, this, [this, id = m_current.id](const RemoteAnswer &answer) {
+        if (!answer.ok || id != m_current.id || m_cancelled || !isVisible())
+            return;
+        const QVector<RemoteParts::Part> parts = RemoteParts::from(answer.data);
+        if (RemoteParts::isNews(id, parts) && !findChild<PartsDialog *>())
+            showParts(answer.data);
+        else
+            RemoteParts::setShown(id, parts);
+    }, 90000);
+}
+
+void ComputersDialog::showParts(const QJsonObject &known)
+{
+    auto *dialog = new PartsDialog(m_current, known, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    // The card may have been found or tried anew meanwhile.
+    connect(dialog, &QDialog::finished, this, [this] {
+        if (RemoteLink *link = WorkPlace::linkTo(m_current.id); link && !m_cancelled) {
+            link->ask({{"op", "hello"}}, {}, this, [this, id = m_current.id](const RemoteAnswer &answer) {
+                if (!answer.ok || id != m_current.id)
+                    return;
+                m_about = answer.data;
+                showAbout(m_about);
+                updateButtons();
+            });
+        }
     });
+    dialog->open();
 }
 
 void ComputersDialog::takeAway()

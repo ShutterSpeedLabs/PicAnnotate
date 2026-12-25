@@ -237,6 +237,8 @@ The window stays on one computer, and a stronger one of the user's own does the 
 5. **Folders there (done):** opening and saving on every computer in the same windows, copying, renaming and deleting; projects are kept on both computers.
 6. **Checks and exports there (done):** the quality check measures images where they are, and exports copy and change them there.
 
+7. **What is missing there (done):** one list of driver, CUDA, Python with PyTorch, Ollama and a fitting model, with ticks; for Linux, Windows and Mac, through this computer's internet where the other has none.
+
 **Planned, not built:** a connection without SSH. Qt's encryption was tried for it and works.
 
 **Not tried yet:** a real graphics card on the other computer, and a slow or wireless network. The tests use two programs on one computer, and on GitHub a computer that connects to itself through a real SSH server, on Linux, Windows and Mac.

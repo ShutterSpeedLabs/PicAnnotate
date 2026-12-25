@@ -58,7 +58,8 @@ private:
     void send(const QString &package);
     void choosePackage(const QString &why);
     void takeAway();
-    void getCuda();
+    void lookForParts();         // opens the list when something is missing that is new
+    void showParts(const QJsonObject &known);
     void byHand(bool allowKey);
     static Outcome lookAt(RemoteComputer computer);
 
@@ -74,7 +75,7 @@ private:
     QSpinBox *m_port;
     QLabel *m_state, *m_facts;
     QProgressBar *m_progress;
-    QPushButton *m_test, *m_setUp, *m_hand, *m_allow, *m_cuda, *m_takeAway, *m_cancel;
+    QPushButton *m_test, *m_setUp, *m_hand, *m_allow, *m_parts, *m_takeAway, *m_cancel;
     QComboBox *m_place;
 };
 

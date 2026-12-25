@@ -59,9 +59,11 @@ QString quoted(const RemoteComputer &computer, const QString &text);
 // A terminal window in which the user connects by hand: to see whether it is the right
 // computer, the first time, and to enter a password. `allowKey` also puts the user's own
 // key there, so that no password is needed again. False with `error` where none opens.
-bool openTerminal(const RemoteComputer &computer, bool allowKey, QString *error);
+// `command`: what is run there instead, with a terminal of its own, so that it can ask for a
+// password. It must have no double quotes.
+bool openTerminal(const RemoteComputer &computer, bool allowKey, QString *error, const QString &command = {});
 // The same as text, for those who rather type it themselves.
-QString byHand(const RemoteComputer &computer, bool allowKey);
+QString byHand(const RemoteComputer &computer, bool allowKey, const QString &command = {});
 // The public key that would be used, or empty when there is none yet.
 QString publicKeyFile(const RemoteComputer &computer);
 // SSH wants the private key, but the public one lies beside it under nearly the same name and

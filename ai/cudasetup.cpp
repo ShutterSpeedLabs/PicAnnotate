@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QStorageInfo>
@@ -29,11 +30,6 @@ QJsonObject catalogue()
     return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
 }
 
-double leastDriver()
-{
-    return catalogue().value(QLatin1String("least_driver")).toDouble();
-}
-
 bool isWanted(const QString &name)
 {
     const QString lower = name.toLower();
@@ -47,6 +43,16 @@ bool isWanted(const QString &name)
 CudaSetup::CudaSetup()
     : m_network(new QNetworkAccessManager(this))
 {
+}
+
+double CudaSetup::leastDriver()
+{
+    return catalogue().value(QLatin1String("least_driver")).toDouble();
+}
+
+void CudaSetup::setProxy(const QNetworkProxy &proxy)
+{
+    m_network->setProxy(proxy);
 }
 
 CudaSetup &CudaSetup::instance()

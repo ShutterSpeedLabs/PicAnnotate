@@ -40,7 +40,10 @@
 #include "remote/helperimages.h"
 #include "remote/relay.h"
 #include "remote/helperdisk.h"
+#include "remote/helperparts.h"
 #include "remote/remotedisk.h"
+#include "remote/remoteparts.h"
+#include "remote/remoteweb.h"
 #include "remote/remotework.h"
 #include "remote/remoteimages.h"
 #include "remote/remotemodel.h"
@@ -52,6 +55,7 @@
 #include "trackers/cvimageconvert.h"
 #include "ui/computersdialog.h"
 #include "ui/filechooser.h"
+#include "ui/partsdialog.h"
 #include "ui/placestatus.h"
 #include "ui/thumbnails.h"
 
@@ -86,6 +90,7 @@
 #include <QStatusBar>
 #include <QToolButton>
 #include <QTreeView>
+#include <QTreeWidget>
 #include <QMenu>
 
 #include <opencv2/imgproc.hpp>
@@ -1064,6 +1069,7 @@ static void testTraining(const QString &root)
 }
 
 #include "disk.inc"
+#include "parts.inc"
 
 // ---- servers there ----------------------------------------------------------------------------------
 
@@ -1525,6 +1531,8 @@ static int throughSsh(const QString &host, const QString &package, const QString
         testFetch();
         testDisk(root);
         testProjectThere(root);
+        testParts(root);
+        testPartsInTruth(root);
     }
     {
         Part part("taking it away");
@@ -1621,6 +1629,12 @@ int main(int argc, char **argv)
         testDisk(root);
         testChooser(root);
         testProjectThere(root);
+    }
+    if (wanted("parts")) {
+        testPartWords();
+        testWeb();
+        testParts(root);
+        testPartsWindow();
     }
     if (wanted("window")) {
         testWindow();

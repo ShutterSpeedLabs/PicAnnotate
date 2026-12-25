@@ -1,0 +1,45 @@
+{
+  "about": "Programs that a computer needs for all of PicAnnotate's work, fetched there after asking: from where, how large, and their fingerprints. The models are for drafts; the first one whose least_gb the graphics card has is proposed.",
+  "python": {
+    "version": "3.12.16",
+    "windows": {
+      "name": "cpython-3.12.16-windows.tar.gz",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+      "sha256": "51ce1061f62891598a63d3adefd55d4e6381ac82f2d2dbc7fe352511789831da",
+      "bytes": 22404750
+    },
+    "linux": {
+      "name": "cpython-3.12.16-linux.tar.gz",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+      "sha256": "482ab7e324d42b0701f9ae88a8a86e9591b84a9a89d69e91d760796474609aad",
+      "bytes": 31010528
+    },
+    "mac": {
+      "name": "cpython-3.12.16-mac.tar.gz",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-aarch64-apple-darwin-install_only_stripped.tar.gz",
+      "sha256": "608715a9847420a9928bdf8d2fb8138b85fdd688880a5f957c25513160597255",
+      "bytes": 22754654
+    }
+  },
+  "ollama": {
+    "version": "0.40.26",
+    "windows": {
+      "name": "OllamaSetup.exe",
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.26/OllamaSetup.exe",
+      "sha256": "c9863bd8abebee1edc956b10513ee80e553e8a9e23c23b3b2ba342e9d4ffcd66",
+      "bytes": 2109369192
+    },
+    "mac": {
+      "name": "Ollama-darwin.zip",
+      "url": "https://github.com/ollama/ollama/releases/download/v0.40.26/Ollama-darwin.zip",
+      "sha256": "307d687c55c9272cf3e67ed1cd5b66c8f567c10524e88bbcedccb5bd0fe0e2d6",
+      "bytes": 242325423
+    }
+  },
+  "models": [
+    { "name": "qwen3.8:27b", "bytes": 17700000000, "least_gb": 22 },
+    { "name": "qwen3.5:9b", "bytes": 6600000000, "least_gb": 9 },
+    { "name": "qwen3.5:4b", "bytes": 3300000000, "least_gb": 5.5 },
+    { "name": "qwen3.5:2b", "bytes": 2700000000, "least_gb": 0 }
+  ]
+}
