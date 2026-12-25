@@ -27,6 +27,9 @@ void ActionRegistry::add(QAction *action, const QString &category,
     entry.category = category;
     entry.defaults = defaults;
     entry.shortcutInToolTip = shortcutInToolTip;
+    // Without one of its own an action gives its text as tooltip.
+    if (const QString tip = action->toolTip(); tip != entry.name && tip != action->text())
+        entry.explanation = tip;
     m_entries.append(entry);
 
     if (!iconName.isEmpty())
@@ -104,10 +107,12 @@ void ActionRegistry::refreshToolTip(QAction *action) const
 
     const QString text = plainText(action);
     const QKeySequence shortcut = action->shortcut();
-    action->setToolTip(shortcut.isEmpty()
-                           ? text
-                           : QStringLiteral("%1 (%2)").arg(
-                                 text, shortcut.toString(QKeySequence::NativeText)));
+    QString tip = shortcut.isEmpty() ? text
+                                     : QStringLiteral("%1 (%2)").arg(
+                                           text, shortcut.toString(QKeySequence::NativeText));
+    if (!entry->explanation.isEmpty())
+        tip += QLatin1Char('\n') + entry->explanation;
+    action->setToolTip(tip);
 }
 
 QIcon ActionRegistry::icon(const QString &name)

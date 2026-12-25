@@ -27,6 +27,7 @@ public:
         QString name;   // as registered; Undo's own text goes on to name the edit
         QString category;
         QList<QKeySequence> defaults;
+        QString explanation;   // its tooltip when it was registered: what the command does
         bool shortcutInToolTip = true;
     };
 
@@ -47,7 +48,8 @@ public:
     void setShortcuts(QAction *action, const QList<QKeySequence> &shortcuts);
     void resetAll();
 
-    // Rewrites an action's tooltip as "Text (Shortcut)". Callers that set a
+    // Rewrites an action's tooltip as "Text (Shortcut)", with what the command
+    // does on a line of its own below it. Callers that set a
     // tooltip of their own (a disabled tool's reason) call this to restore it.
     void refreshToolTip(QAction *action) const;
 

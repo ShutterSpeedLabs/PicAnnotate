@@ -75,6 +75,7 @@
 #include <QTreeWidget>
 #include <QApplication>
 #include <QMenu>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QDir>
@@ -181,7 +182,12 @@ static void testShortcutsAndTools(PicAnnotate &w)
     CHECK(action(w, "actionNext_Frame")->shortcut() == QKeySequence(Qt::Key_D));
     CHECK(action(w, "actionDetect_On_Frame")->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_M));
     CHECK(action(w, "actionEdit_Label")->shortcuts().size() == 2);
-    CHECK(rect->toolTip() == QStringLiteral("Box (R)"));
+    // Its name and key, and below them what it does; in the menus as well.
+    CHECK(rect->toolTip() == QStringLiteral("Box (R)\nDraw an axis-aligned bounding box"));
+    CHECK(action(w, "actionCheck_Quality")->toolTip().count(QLatin1Char('\n')) == 1);
+    CHECK(!action(w, "actionExit")->toolTip().contains(QLatin1Char('\n')));
+    for (const QAction *top : w.menuBar()->actions())
+        CHECK(top->menu() && top->menu()->toolTipsVisible());
 
     // Icons render (the SVG engine is present and the files are in resources).
     const QImage icon = rect->icon().pixmap(18, 18).toImage();
@@ -230,7 +236,7 @@ static void testShortcutsAndTools(PicAnnotate &w)
         dialog.accept();
     }
     CHECK(rect->shortcut() == QKeySequence(Qt::Key_B));
-    CHECK(rect->toolTip() == QStringLiteral("Box (B)"));
+    CHECK(rect->toolTip() == QStringLiteral("Box (B)\nDraw an axis-aligned bounding box"));
     CHECK(QSettings().value(QStringLiteral("shortcuts/actionRectBox")).toString()
           == QStringLiteral("B"));
     rect->setShortcut(QKeySequence());

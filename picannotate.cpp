@@ -730,6 +730,16 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     more("actionFind_Alike", tr("AI"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F)});
     more("actionLeave_Out", datasetKeys, {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_X)});
     registerMainWindowActions(actionRegistry, ui, codeActions);
+    // What a command does is said in the menus too.
+    const std::function<void(const QList<QAction *> &)> explain = [&explain](const QList<QAction *> &actions) {
+        for (const QAction *action : actions) {
+            if (QMenu *menu = action->menu()) {
+                menu->setToolTipsVisible(true);
+                explain(menu->actions());
+            }
+        }
+    };
+    explain(menuBar()->actions());
 
     // The empty canvas offers the ways to start, until something is open.
     welcomeOverlay = new WelcomeOverlay(ui->graphicsView,
