@@ -315,7 +315,11 @@ IoReport VocFormat::exportDataset(const Project &project, const ExportOptions &o
             xml.writeTextElement(QStringLiteral("pose"), QStringLiteral("Unspecified"));
             xml.writeTextElement(QStringLiteral("truncated"), flag("truncated"));
             xml.writeTextElement(QStringLiteral("occluded"), flag("occluded"));
-            xml.writeTextElement(QStringLiteral("difficult"), flag("difficult"));
+            // A crowd counts neither way, which is what VOC calls difficult.
+            const bool crowd = flag(ShapeAttribute::kCrowd) == QLatin1String("1");
+            xml.writeTextElement(QStringLiteral("difficult"), crowd ? QStringLiteral("1") : flag("difficult"));
+            if (crowd)
+                xml.writeTextElement(QStringLiteral("crowd"), QStringLiteral("1"));
             xml.writeStartElement(QStringLiteral("bndbox"));
             // Whole pixels: many readers of this format parse them as integers.
             xml.writeTextElement(QStringLiteral("xmin"), QString::number(qRound(box.left())));

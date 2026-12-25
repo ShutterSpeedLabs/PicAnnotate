@@ -85,7 +85,41 @@ static void testSequencesKeepOriginals(const QString &r)
     }
 }
 
+// A car behind a pole is one car, and a crowd is not a very large one.
+static void testObjectsInPieces(const QString &r)
+{
+    std::printf("-- objects in several pieces, and crowds\n");
+    colourImage(r + "/in/a.png", 1, 100, 80);
+    colourImage(r + "/in/b.png", 2, 100, 80);
+    const QJsonArray pieces{QJsonArray{10, 10, 30, 10, 30, 28, 20, 30, 10, 28}, QJsonArray{50, 10, 70, 12, 60, 30}};
+    const QJsonObject car{{"id", 1}, {"image_id", 1}, {"category_id", 1}, {"iscrowd", 0}, {"bbox", QJsonArray{10, 10, 60, 20}}, {"segmentation", pieces}};
+    const auto crowd = [](int id, int image) { return QJsonObject{{"id", id}, {"image_id", image}, {"category_id", 1}, {"iscrowd", 1}, {"bbox", QJsonArray{5, 40, 90, 30}}}; };
+    put(r + "/in/instances.json", QJsonDocument(QJsonObject{{"images", QJsonArray{QJsonObject{{"id", 1}, {"file_name", "a.png"}, {"width", 100}, {"height", 80}}, QJsonObject{{"id", 2}, {"file_name", "b.png"}, {"width", 100}, {"height", 80}}}},
+                                                                {"annotations", QJsonArray{car, crowd(2, 1), crowd(3, 2)}}, {"categories", QJsonArray{QJsonObject{{"id", 1}, {"name", "car"}}}}}).toJson());
+    auto l = load(r + "/in");
+    CHECK(l->format == "coco" && l->p.resolvedShapes(0).size() == 3);
+    const QRectF whole(10, 10, 60, 20);
+    // Which of them have a word for a crowd.
+    const struct { const char *id; bool crowd; } all[] = {{"yolo", false}, {"createml", false}, {"kitti", true}, {"openimages", true}, {"widerface", true}, {"icdar", true}, {"tfrecord", true}, {"voc", true}, {"dota", true}};
+    for (const auto &one : all) {
+        ExportOptions o;
+        o.outputDir = r + "/" + one.id;
+        o.emptyFrames = ExportOptions::EmptyFrames::All;
+        const IoReport report = FormatRegistry::formatById(one.id)->exportDataset(l->p, o);
+        CHECK(report.ok && report.toText().contains("crowd") == !one.crowd);
+        auto back = load(o.outputDir);
+        const auto shapes = back->p.resolvedShapes(frame(back->p, "a.png"));
+        const bool right = shapes.size() == (one.crowd ? 2 : 1) && sharedPart(shapes[0].boundingRect(), whole) > 0.9;
+        if (!right) { std::printf("   %s:", one.id); for (const AnnoShape &s : shapes) std::printf(" [%.0f %.0f %.0f %.0f]", s.boundingRect().x(), s.boundingRect().y(), s.boundingRect().width(), s.boundingRect().height()); std::printf("\n"); }
+        CHECK(right);
+    }
+    // The second image holds a crowd alone: that is no image without cars.
+    CHECK(QFile::exists(r + "/yolo/labels/train/a.txt") && !QFile::exists(r + "/yolo/labels/train/b.txt") && !QFile::exists(r + "/yolo/images/train/b.png"));
+    CHECK(bytesOf(r + "/yolo/labels/train/a.txt").trimmed() == "0 0.4 0.25 0.6 0.25");
+}
+
 static void testFaithful(const QString &r)
 {
     testSequencesKeepOriginals(r + "/seq");
+    testObjectsInPieces(r + "/pieces");
 }

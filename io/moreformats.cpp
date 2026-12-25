@@ -5,6 +5,7 @@
 #include "exportloop.h"
 #include "folderscan.h"
 #include "frameexporter.h"
+#include "imageobjects.h"
 #include "iogeometry.h"
 #include "maskpolygons.h"
 #include "motformat.h"
@@ -98,31 +99,40 @@ struct PerPart
 struct Region
 {
     const LabelClass *label = nullptr;
-    const AnnoShape *shape = nullptr;
-    QRectF box;                      // upright, inside of the image
-    QVector<QPointF> outline;        // of a turned box and an outline; empty for a box
+    const AnnoShape *shape = nullptr;   // the first of its pieces
+    int pieces = 1;
+    QRectF box;                         // upright, inside of the image, around all pieces
+    QVector<QPointF> outline;           // of a single turned box or outline; empty for a box
 };
 
-// The boxes and outlines on an image; what is none is counted.
-QVector<Region> regionsOf(const Project &project, const Frame &frame, IoReport *report)
+// The boxes and outlines on an image; what is none is counted. An object in several pieces is
+// one region, or one for each piece without `joined`. Given `crowds`, places with a crowd are
+// left out and counted there: for formats that would make a single large object of them.
+QVector<Region> regionsOf(const Project &project, const Frame &frame, IoReport *report, int *crowds = nullptr, bool joined = true)
 {
     QVector<Region> out;
-    for (const AnnoShape &shape : frame.shapes) {
+    for (const ImageObject &object : ImageObject::of(frame.shapes, joined)) {
+        const AnnoShape &shape = object.first();
         Region one;
         one.label = project.labelSchema().findClass(shape.labelId());
         one.shape = &shape;
+        one.pieces = int(object.pieces.size());
         if (!one.label)
             continue;
         if (shape.type() != ShapeType::Rect && shape.type() != ShapeType::Polygon) {
             ++report->skipped;
             continue;
         }
-        one.box = IoGeometry::clampRectToImage(shape.boundingRect(), frame.size);
+        if (crowds && object.isCrowd()) {
+            ++*crowds;
+            continue;
+        }
+        one.box = IoGeometry::clampRectToImage(object.box(), frame.size);
         if (!IoGeometry::isExportableRect(one.box))
             continue;
-        if (shape.type() == ShapeType::Polygon)
+        if (one.pieces == 1 && shape.type() == ShapeType::Polygon)
             one.outline = IoGeometry::clampPointsToImage(shape.points(), frame.size);
-        else if (shape.isRotated())
+        else if (one.pieces == 1 && shape.isRotated())
             one.outline = shape.rotatedRectCorners();
         out.append(one);
     }
@@ -603,9 +613,10 @@ Parts createMl()
     f.write = [](const Project &project, const ExportOptions &options) {
         const QDir root(options.outputDir);
         PerPart rows;
+        int crowds = 0;
         return exportAll(project, options, [&](DatasetPart part) { return inPart(options, part, QString()); }, [&](const Frame &frame, IoReport *report) {
             QJsonArray list;
-            for (const Region &one : regionsOf(project, frame, report)) {
+            for (const Region &one : regionsOf(project, frame, report, &crowds)) {
                 list.append(QJsonObject{{"label", one.label->name}, {"coordinates", QJsonObject{{"x", one.box.center().x()}, {"y", one.box.center().y()},
                                                                                               {"width", one.box.width()}, {"height", one.box.height()}}}});
                 ++report->shapes;
@@ -613,6 +624,8 @@ Parts createMl()
             rows.list[int(frame.part)].append(QJsonObject{{"image", frame.fileName}, {"annotations", list}});
             return true;
         }, [&](IoReport *report) {
+            if (crowds > 0)
+                report->note(ImageObject::crowdNote(crowds));
             for (auto it = rows.list.constBegin(); it != rows.list.constEnd(); ++it) {
                 const QString path = inPart(options, DatasetPart(it.key()), QStringLiteral("_annotations.createml.json"));
                 if (!ExportLoop::writeFile(root.filePath(path), QJsonDocument(it.value()).toJson(), report))
@@ -816,9 +829,11 @@ Parts vott()
     f.write = [](const Project &project, const ExportOptions &options) {
         const QDir root(options.outputDir);
         QMap<int, QJsonObject> files;
+        int crowds = 0;
         return exportAll(project, options, [&](DatasetPart part) { return inPart(options, part, QString()); }, [&](const Frame &frame, IoReport *report) {
             QJsonArray regions;
-            for (const Region &one : regionsOf(project, frame, report)) {
+            // Its regions are outlines, too, so that pieces stay as they are.
+            for (const Region &one : regionsOf(project, frame, report, &crowds, false)) {
                 const QVector<QPointF> ring = one.outline.isEmpty() ? QVector<QPointF>{one.box.topLeft(), one.box.topRight(), one.box.bottomRight(), one.box.bottomLeft()} : one.outline;
                 QJsonArray points;
                 for (const QPointF &p : ring)
@@ -834,6 +849,8 @@ Parts vott()
                                                           {"regions", regions}, {"version", "2.2.0"}});
             return true;
         }, [&](IoReport *report) {
+            if (crowds > 0)
+                report->note(ImageObject::crowdNote(crowds));
             QJsonArray tags;
             for (const LabelClass &label : project.labelSchema().classes())
                 tags.append(QJsonObject{{"name", label.name}, {"color", label.color.name()}});
@@ -1279,7 +1296,7 @@ Parts icdar()
         return exportAll(project, options, [&](DatasetPart part) { return inPart(options, part, QStringLiteral("images")); }, [&](const Frame &frame, IoReport *report) {
             QByteArray rows;
             for (const Region &one : regionsOf(project, frame, report)) {
-                QVector<QPointF> corners = one.shape->type() == ShapeType::Rect ? one.shape->rotatedRectCorners() : one.outline;
+                QVector<QPointF> corners = one.pieces == 1 && one.shape->type() == ShapeType::Rect ? one.shape->rotatedRectCorners() : one.outline;
                 if (corners.size() != 4) {
                     const QRectF &b = one.box;
                     corners = {b.topLeft(), b.topRight(), b.bottomRight(), b.bottomLeft()};
@@ -1287,7 +1304,7 @@ Parts icdar()
                 for (const QPointF &p : std::as_const(corners))
                     rows += QByteArray::number(int(std::lround(p.x()))) + ',' + QByteArray::number(int(std::lround(p.y()))) + ',';
                 // "###" is what nobody can read; it counts neither way.
-                const bool written = one.shape->text().kind == ShapeText::Kind::Words && !one.shape->text().isEmpty();
+                const bool written = !isSet(*one.shape, ShapeAttribute::kCrowd) && one.shape->text().kind == ShapeText::Kind::Words && !one.shape->text().isEmpty();
                 rows += (written ? one.shape->text().text.simplified() : QStringLiteral("###")).toUtf8() + '\n';
                 ++report->shapes;
             }

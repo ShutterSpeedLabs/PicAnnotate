@@ -3,6 +3,7 @@
 #include "datasetassembler.h"
 #include "exportloop.h"
 #include "frameexporter.h"
+#include "imageobjects.h"
 #include "iogeometry.h"
 
 #include "../core/fileio.h"
@@ -316,7 +317,8 @@ IoReport MotFormat::exportDataset(const Project &project, const ExportOptions &g
         if (!size.isValid())
             size = frame.size;
         extension = QLatin1Char('.') + QFileInfo(frame.fileName).suffix();
-        for (const AnnoShape &shape : frame.shapes) {
+        for (const ImageObject &object : ImageObject::of(frame.shapes)) {
+            const AnnoShape &shape = object.first();
             const LabelClass *label = project.labelSchema().findClass(shape.labelId());
             if (!label)
                 continue;
@@ -324,7 +326,7 @@ IoReport MotFormat::exportDataset(const Project &project, const ExportOptions &g
                 ++loose;
                 continue;
             }
-            const QRectF box = IoGeometry::clampRectToImage(shape.boundingRect(), frame.size);
+            const QRectF box = IoGeometry::clampRectToImage(object.box(), frame.size);
             if (!IoGeometry::isExportableRect(box)) {
                 ++report.skipped;
                 continue;

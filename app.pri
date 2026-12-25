@@ -135,6 +135,7 @@ SOURCES += \
     $$PWD/io/frameexporter.cpp \
     $$PWD/io/imagelikeness.cpp \
     $$PWD/io/imagepairs.cpp \
+    $$PWD/io/imageobjects.cpp \
     $$PWD/io/imageparts.cpp \
     $$PWD/io/imagesonlyformat.cpp \
     $$PWD/io/iogeometry.cpp \
@@ -411,6 +412,7 @@ HEADERS += \
     $$PWD/io/frameexporter.h \
     $$PWD/io/imagelikeness.h \
     $$PWD/io/imagepairs.h \
+    $$PWD/io/imageobjects.h \
     $$PWD/io/imageparts.h \
     $$PWD/io/imagesonlyformat.h \
     $$PWD/io/iogeometry.h \

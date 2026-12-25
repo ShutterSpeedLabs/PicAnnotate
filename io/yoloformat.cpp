@@ -1,5 +1,6 @@
 #include "yoloformat.h"
 #include "frameexporter.h"
+#include "imageobjects.h"
 #include "datasetassembler.h"
 #include "iogeometry.h"
 #include "splitplanner.h"
@@ -645,6 +646,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
     QMap<FrameExporter::Split, int> splitCounts;
     int sameNameSkipped = 0;
     int keypointsOutside = 0;
+    int crowds = 0;
 
     for (int ordinal = 0; ordinal < frameIndices.size(); ++ordinal) {
         if (!options.keepGoing(ordinal, frameIndices.size())) {
@@ -666,8 +668,17 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
         const QString splitDir = FrameExporter::splitName(splitKind);
 
         QStringList rows;
+        const int crowdsBefore = crowds;
         // The resolved view, so interpolated track frames get labels too.
-        for (const AnnoShape &shape : project.plainShapes(frameIndex)) {
+        const QVector<AnnoShape> shapes = project.plainShapes(frameIndex);
+        // An object has one box, in however many pieces it is; outlines are written one by one.
+        const bool boxes = options.task == DatasetTask::Detection || options.task == DatasetTask::OrientedDetection;
+        for (const ImageObject &object : ImageObject::of(shapes, boxes)) {
+            const AnnoShape &shape = object.first();
+            if (object.isCrowd()) {
+                ++crowds;
+                continue;
+            }
             const int classIndex = schema.exportIndex(shape.labelId());
             if (classIndex < 0) {
                 report.warn(QStringLiteral("Shape with no label skipped on frame %1.").arg(frameIndex));
@@ -685,7 +696,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                     continue;
                 }
 
-                const QRectF box = IoGeometry::clampRectToImage(shape.boundingRect(), imageSize);
+                const QRectF box = IoGeometry::clampRectToImage(object.box(), imageSize);
                 if (!IoGeometry::isExportableRect(box)) {
                     ++report.skipped;
                     continue;
@@ -824,7 +835,8 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
             }
         }
 
-        if (rows.isEmpty() && !options.includesEmptyFrames())
+        // An image with nothing but a crowd is no image without objects.
+        if (rows.isEmpty() && (!options.includesEmptyFrames() || crowds > crowdsBefore))
             continue;
 
         const QString imagesRelative = QStringLiteral("images/") + splitDir;
@@ -895,6 +907,8 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                                    "images\" to export them renamed.")
                         .arg(sameNameSkipped));
     }
+    if (crowds > 0)
+        report.note(ImageObject::crowdNote(crowds));
     if (keypointsOutside > 0) {
         report.warn(QStringLiteral("%1 keypoint(s) lay outside their image and were written as "
                                    "not labeled.")

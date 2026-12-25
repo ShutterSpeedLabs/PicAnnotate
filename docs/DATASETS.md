@@ -82,6 +82,10 @@ it off for tags such as weather and time of day.
 - *WIDER Face* knows only faces, so all boxes are written as such. *KITTI*, *Open Images*,
   *CreateML*, *TFRecord* and *WIDER Face* hold upright boxes only.
 
+- An object in several pieces, such as a car behind a pole, gets one box around them all.
+  A *crowd*, one mark for many objects, is left out where a format has no word for it (*YOLO*,
+  *CreateML*, *VoTT*); the report says how many.
+
 **File > Import Dataset** adds labels to the images that are open, and lets you
 choose the type yourself.
 
