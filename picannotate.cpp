@@ -225,6 +225,17 @@ PicAnnotate::PicAnnotate(QWidget *parent)
             [this] { updateModelStatus(); });
     connect(&ModelManager::instance(), &ModelManager::availabilityChanged, this,
             [this] { updateModelStatus(); });
+    // The window that asked for it may be closed by then.
+    connect(&ModelManager::instance(), &ModelManager::fetchEnded, this, [this](const QString &modelId, const QString &error, bool cancelled) {
+        const ModelSpec *spec = ModelManager::instance().registry().model(modelId);
+        const QString name = spec ? spec->displayName : modelId;
+        if (cancelled)
+            statusBar()->showMessage(tr("The download of %1 was cancelled.").arg(name), 10000);
+        else if (error.isEmpty())
+            statusBar()->showMessage(tr("%1 is downloaded.").arg(name), 10000);
+        else
+            statusBar()->showMessage(tr("%1 could not be downloaded: %2").arg(name, error));
+    });
     updateModelStatus();
     predictionPanel->setStore(predictionStore);
     predictionPanel->setLabelSchema(&project.labelSchema());

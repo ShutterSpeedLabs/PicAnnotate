@@ -1,8 +1,12 @@
 // Panels and dialogs that keep something longer than they should, or lose it.
+#include "ai/modeldownload.h"
+#include "ai/modelmanager.h"
+#include <QProgressBar>
 #include <QProgressDialog>
 #define private public
 #include "ui/makeimagesdialog.h"
 #include "ui/mergedialog.h"
+#include "ui/modelmanagerdialog.h"
 #include "ui/recipedialog.h"
 #include "ui/versionsdialog.h"
 #undef private
@@ -191,8 +195,86 @@ static void testColourOfMixedDataset(const QString &tmp)
     CHECK(std::abs(dialog.recipe().colour - 0.4) < 0.001 && dialog.m_colour->isEnabled());
 }
 
+// A model with its other half goes on being fetched when the Model Manager is closed. Nothing
+// is asked of any server here: how the downloads end is played, before they could begin.
+static void testFetchWithoutItsWindow(PicAnnotate &w)
+{
+    std::printf("-- models: fetched one after the other\n");
+    ModelManager &manager = ModelManager::instance();
+    QString error;
+    for (const char *id : {"panels-first", "panels-second"}) {
+        ModelSpec spec;
+        spec.id = id;
+        spec.displayName = QString("Model ") + id;
+        spec.task = ModelTask::Detection;
+        spec.runtime = ModelRuntime::OpenCvDnn;
+        spec.fileName = QString(id) + ".onnx";
+        spec.downloadUrl = QString("https://localhost:1/%1.onnx").arg(id);
+        CHECK(manager.registry().addUserModel(spec, &error));
+    }
+    const QString inUse = manager.selectedModelId(ModelTask::Detection);
+    const QStringList parts{"panels-first", "panels-second"};
+    int ended = 0;
+    QString why;
+    bool cancelled = false;
+    QObject here;
+    QObject::connect(&manager, &ModelManager::fetchEnded, &here, [&](const QString &id, const QString &problem, bool stopped) {
+        ++ended;
+        why = problem;
+        cancelled = stopped;
+        CHECK(id == "panels-first");
+    });
+    const auto end = [&manager](const QString &id, bool ok, const QString &problem) {
+        for (ModelDownload *one : manager.findChildren<ModelDownload *>()) {
+            if (one->spec().id != id)
+                continue;
+            emit one->finished(ok, problem);
+            delete one;
+            return true;
+        }
+        return false;
+    };
+    const auto choose = [](ModelManagerDialog &dialog, const QString &id) {
+        for (QTreeWidgetItemIterator it(dialog.m_tree); *it; ++it) {
+            dialog.m_tree->setCurrentItem(*it);
+            if (dialog.currentModelId() == id)
+                return true;
+        }
+        return false;
+    };
+    {
+        ModelManagerDialog dialog(&w);
+        CHECK(choose(dialog, "panels-first") && dialog.m_downloadButton->isEnabled() && !dialog.m_progress->isVisibleTo(&dialog));
+        manager.fetch("panels-first", parts);
+        CHECK(dialog.m_downloadButton->text() == "Cancel Download" && dialog.m_downloadButton->isEnabled() && dialog.m_progress->isVisibleTo(&dialog));
+        emit manager.downloadProgress("panels-first", 50, 200);
+        CHECK(dialog.m_progress->value() == 25);
+    }
+    // The window is gone; the second one is fetched all the same, and its failure is told.
+    CHECK(manager.fetching("panels-first") == "panels-first" && end("panels-first", true, QString()));
+    CHECK(manager.fetching("panels-first") == "panels-second" && ended == 0);
+    CHECK(end("panels-second", false, "The line broke.") && ended == 1 && why == "The line broke." && !cancelled);
+    CHECK(manager.fetching("panels-first").isEmpty() && w.statusBar()->currentMessage().contains("The line broke."));
+    // Both arrive.
+    manager.fetch("panels-first", parts);
+    CHECK(end("panels-first", true, QString()) && end("panels-second", true, QString()) && ended == 2 && why.isEmpty());
+    CHECK(w.statusBar()->currentMessage().contains("Model panels-first") && manager.selectedModelId(ModelTask::Detection) == inUse);
+    // Cancelled in a window that was opened after it began: no further part, and no complaint.
+    manager.fetch("panels-first", parts);
+    {
+        ModelManagerDialog dialog(&w);
+        CHECK(choose(dialog, "panels-first") && dialog.m_downloadButton->text() == "Cancel Download" && dialog.m_progress->isVisibleTo(&dialog));
+        dialog.m_downloadButton->click();
+        CHECK(ended == 3 && cancelled && manager.fetching("panels-first").isEmpty() && !manager.isDownloading("panels-second"));
+        CHECK(dialog.m_downloadButton->text() != "Cancel Download" && !dialog.m_progress->isVisibleTo(&dialog));
+    }
+    for (const QString &id : parts)
+        CHECK(manager.registry().removeUserModel(id, &error));
+}
+
 static void testPanels(PicAnnotate &w, const QString &tmp)
 {
+    testFetchWithoutItsWindow(w);
     testSeedsAfterSaving();
     testColourOfMixedDataset(tmp);
     testMergeIntoFullFolder(tmp);

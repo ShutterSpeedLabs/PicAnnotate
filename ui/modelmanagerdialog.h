@@ -44,7 +44,6 @@ private slots:
     void onAvailabilityChanged(const QString &modelId);
 
 private:
-    void startNextDownload();
     void buildTree();
     void refreshItem(QTreeWidgetItem *item);
     void refreshDetails();
@@ -72,11 +71,9 @@ private:
     QPushButton *m_removeButton;
     QDialogButtonBox *m_buttons;
 
-    // The download currently attached to the progress bar, so Cancel knows what
-    // to stop and a second row's selection does not orphan the bar.
-    QString m_downloadingId;
-    QStringList m_toDownload;   // after that one
-    QString m_wantedId;         // what the user asked for
+    // Whose download the progress bar shows: the selected model's, or its other half's.
+    // The downloads themselves belong to ModelManager, and go on without this window.
+    QString m_shownPart;
     QStringList m_projectClasses;
 };
 

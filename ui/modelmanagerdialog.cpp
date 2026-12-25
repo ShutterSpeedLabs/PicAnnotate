@@ -2,7 +2,6 @@
 #include "runonwidget.h"
 
 #include "../ai/bundledmodels.h"
-#include "../ai/modeldownload.h"
 #include "../ai/modelmanager.h"
 #include "../ai/onnxsession.h"
 #include "../ai/serverdetector.h"
@@ -296,6 +295,23 @@ ModelManagerDialog::ModelManagerDialog(QWidget *parent)
     connect(m_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(&ModelManager::instance(), &ModelManager::availabilityChanged, this,
             &ModelManagerDialog::onAvailabilityChanged);
+    connect(&ModelManager::instance(), &ModelManager::downloadsChanged, this, &ModelManagerDialog::refreshDetails);
+    connect(&ModelManager::instance(), &ModelManager::downloadProgress, this, [this](const QString &modelId, qint64 received, qint64 total) {
+        if (m_shownPart != modelId)
+            return;
+        if (total > 0) {
+            m_progress->setRange(0, 100);
+            m_progress->setValue(static_cast<int>(received * 100 / total));
+            m_progress->setFormat(QStringLiteral("%1 of %2 (%p%)").arg(formatBytes(received), formatBytes(total)));
+        } else {
+            m_progress->setFormat(QStringLiteral("%1 downloaded").arg(formatBytes(received)));
+        }
+    });
+    connect(&ModelManager::instance(), &ModelManager::fetchEnded, this, [this](const QString &, const QString &error, bool cancelled) {
+        onAvailabilityChanged(QString());      // all of them: another one may be in use now
+        if (!error.isEmpty() && !cancelled)
+            QMessageBox::warning(this, QStringLiteral("Download Model"), error);
+    });
 
     refreshRuntimeBanner();
     buildTree();
@@ -427,6 +443,8 @@ void ModelManagerDialog::refreshDetails()
         m_downloadButton->setEnabled(false);
         m_clearButton->setEnabled(false);
         m_removeButton->setEnabled(false);
+        m_progress->setVisible(false);
+        m_shownPart.clear();
         return;
     }
 
@@ -469,19 +487,25 @@ void ModelManagerDialog::refreshDetails()
     else
         m_detailHint->clear();
 
-    const bool downloading = manager.isDownloading(id);
+    const QString part = manager.fetching(id);
+    const bool downloading = !part.isEmpty();
     m_useButton->setEnabled(manager.isUsable(id)
                             && manager.selectedModelId(spec->task) != id);
     m_locateButton->setEnabled(!downloading);
-    m_downloadButton->setEnabled(spec->isDownloadable() && !downloading);
-    m_downloadButton->setText(downloading ? QStringLiteral("Downloading...")
+    m_downloadButton->setEnabled(spec->isDownloadable() || downloading);
+    m_downloadButton->setText(downloading ? QStringLiteral("Cancel Download")
                                           : WorkPlace::isAway() ? QStringLiteral("Download to %1").arg(WorkPlace::instance().name())
                                                                 : QStringLiteral("Download"));
     m_clearButton->setEnabled(pinned && !downloading);
     m_removeButton->setEnabled(manager.registry().isUserModel(id) && !downloading);
 
-    if (!downloading && m_downloadingId != id)
-        m_progress->setVisible(false);
+    m_progress->setVisible(downloading);
+    if (downloading && m_shownPart != part) {
+        const ModelSpec *fetched = manager.registry().model(part);
+        m_progress->setRange(0, 0);   // indeterminate until the first size is known
+        m_progress->setFormat(QStringLiteral("%1 — starting...").arg(fetched ? fetched->displayName : part));
+    }
+    m_shownPart = part;
 }
 
 void ModelManagerDialog::onUseClicked()
@@ -529,6 +553,10 @@ void ModelManagerDialog::onDownloadClicked()
     const ModelSpec *spec = currentSpec();
     if (!spec)
         return;
+    if (!ModelManager::instance().fetching(spec->id).isEmpty()) {
+        ModelManager::instance().cancelFetch(spec->id);
+        return;
+    }
 
     // Downloading executes nothing, but it does put a multi-hundred-megabyte
     // file on disk from a third party, so the source and the licence are stated
@@ -559,6 +587,7 @@ void ModelManagerDialog::onDownloadClicked()
                                     "recorded SHA-256.");
     message += QStringLiteral("\n\nIt will be saved to:\n%1")
                    .arg(ModelManager::downloadDirectory());
+    message += tr("\n\nIt goes on when this window is closed.");
 
     if (QMessageBox::question(this, QStringLiteral("Download Model"), message,
                               QMessageBox::Ok | QMessageBox::Cancel)
@@ -566,71 +595,7 @@ void ModelManagerDialog::onDownloadClicked()
         return;
     }
 
-    m_wantedId = spec->id;
-    m_toDownload = parts;
-    startNextDownload();
-}
-
-void ModelManagerDialog::startNextDownload()
-{
-    ModelManager &manager = ModelManager::instance();
-    if (m_toDownload.isEmpty()) {
-        // Whoever has no model for this task yet fetched this one to use it.
-        const ModelSpec *wanted = manager.registry().model(m_wantedId);
-        if (wanted && !manager.isUsable(manager.selectedModelId(wanted->task)))
-            manager.use(m_wantedId);
-        for (int g = 0; g < m_tree->topLevelItemCount(); ++g) {
-            for (int i = 0; i < m_tree->topLevelItem(g)->childCount(); ++i)
-                refreshItem(m_tree->topLevelItem(g)->child(i));
-        }
-        refreshDetails();
-        return;
-    }
-    const QString modelId = m_toDownload.takeFirst();
-    QString error;
-    ModelDownload *download = manager.startDownload(modelId, &error);
-    if (!download) {
-        m_toDownload.clear();
-        QMessageBox::warning(this, QStringLiteral("Download Model"), error);
-        return;
-    }
-
-    m_downloadingId = modelId;
-    m_progress->setVisible(true);
-    m_progress->setRange(0, 0);   // indeterminate until the first size is known
-    m_progress->setFormat(QStringLiteral("%1 — starting...").arg(manager.registry().model(modelId)->displayName));
-
-    connect(download, &ModelDownload::progress, this,
-            [this, modelId](qint64 received, qint64 total) {
-                if (m_downloadingId != modelId)
-                    return;
-                if (total > 0) {
-                    m_progress->setRange(0, 100);
-                    m_progress->setValue(static_cast<int>(received * 100 / total));
-                    m_progress->setFormat(QStringLiteral("%1 of %2 (%p%)")
-                                              .arg(formatBytes(received), formatBytes(total)));
-                } else {
-                    m_progress->setFormat(QStringLiteral("%1 downloaded")
-                                              .arg(formatBytes(received)));
-                }
-            });
-    connect(download, &ModelDownload::finished, this,
-            [this, modelId](bool ok, const QString &failure) {
-                if (m_downloadingId == modelId) {
-                    m_downloadingId.clear();
-                    m_progress->setVisible(false);
-                }
-                if (!ok) {
-                    m_toDownload.clear();
-                    QMessageBox::warning(this, QStringLiteral("Download Model"), failure);
-                    refreshDetails();
-                    return;
-                }
-                onAvailabilityChanged(modelId);
-                startNextDownload();
-            });
-
-    refreshDetails();
+    ModelManager::instance().fetch(spec->id, parts);
 }
 
 void ModelManagerDialog::showTask(ModelTask task)
