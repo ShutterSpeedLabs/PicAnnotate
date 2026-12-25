@@ -1578,14 +1578,25 @@ Parts mots()
                     frames[cells.first().toInt()].append(cells);
             }
             int broken = 0;
-            for (auto it = frames.constBegin(); it != frames.constEnd(); ++it) {
-                DatasetAssembler::Image *image = nullptr;
-                for (const QString &name : {QStringLiteral("%1").arg(it.key(), 6, 10, QLatin1Char('0')), QStringLiteral("frame_%1").arg(it.key(), 6, 10, QLatin1Char('0'))}) {
+            QHash<int, DatasetAssembler::Image *> added;
+            const auto imageOf = [&](int number, bool wanted) {
+                DatasetAssembler::Image *&image = added[number];
+                const QString plain = QStringLiteral("%1").arg(number, 6, 10, QLatin1Char('0'));
+                for (const QString &name : {plain, QStringLiteral("frame_") + plain}) {
                     if (!image && !assembler->scan().findImages(name, relative).isEmpty())
                         image = &assembler->add(name, relative);
                 }
-                if (!image)
-                    image = &assembler->add(QStringLiteral("%1").arg(it.key(), 6, 10, QLatin1Char('0')), relative);
+                if (!image && wanted)
+                    image = &assembler->add(plain, relative);
+                return image;
+            };
+            // As for MOT: an object without a line is not there, also where no object has one.
+            bool everyFrame = false;
+            for (auto it = frames.constBegin(); it != frames.constEnd(); ++it)
+                everyFrame = everyFrame || frames.contains(it.key() + 1);
+            QHash<int, int> last;
+            for (auto it = frames.constBegin(); it != frames.constEnd(); ++it) {
+                DatasetAssembler::Image *image = imageOf(it.key(), true);
                 for (const QList<QByteArray> &cells : it.value()) {
                     const int height = cells.at(3).toInt(), width = cells.at(4).toInt(), object = cells.at(1).toInt(), number = cells.at(2).toInt();
                     bool ok = false;
@@ -1602,6 +1613,14 @@ Parts mots()
                         attributes.insert(QLatin1String(ShapeAttribute::kCrowd), 1);
                     addMask(&image->content, mask, width, height, out->schema.ensureClass(ignored ? QStringLiteral("ignore") : names.value(number - 1, QStringLiteral("class %1").arg(number))),
                             QString::number(object), attributes, ignored ? -1 : object);
+                    if (ignored)
+                        continue;
+                    const int before = last.value(object, it.key());
+                    if (everyFrame && it.key() > before + 1) {
+                        if (DatasetAssembler::Image *away = imageOf(before + 1, false))
+                            away->tracksLeave.append(object);
+                    }
+                    last.insert(object, it.key());
                 }
             }
             assembler->alsoTakeAllFrames();

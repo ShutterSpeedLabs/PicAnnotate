@@ -171,7 +171,7 @@ static void testMotAndDota(const QString &r)
         QString on;
         for (int f = 0; f < 8; ++f)
             on += QString::number(l->p.resolvedShapes(frame(l->p, QString("S-01/img1/%1.jpg").arg(f + 1, 6, 10, QChar('0')))).size());
-        CHECK(on == "11121100" || on == "11110100");   // frame 5 has no row at all, so nothing is said about it
+        CHECK(on == "11110100");   // away on frame 4, where another object is, and on frame 5, which has no row at all
         const auto s = l->p.resolvedShapes(frame(l->p, "S-01/img1/000002.jpg"));
         CHECK(s.size() == 1 && cls(l->p, s.value(0)) == "forklift" && near(s.value(0).rect(), QRectF(6, 6, 20, 10)));
         QStringList names;

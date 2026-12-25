@@ -271,6 +271,50 @@ static void testIdsAndHostileFiles(const QString &r)
     CHECK(CocoRle::toMask({2, 3, 1}, 3, 2, &ok).size() == 6 && ok);
 }
 
+// One person who leaves and comes back: nobody is there in between.
+static void testObjectsThatReturn(const QString &r)
+{
+    std::printf("-- tracks with a gap in which nothing is labelled\n");
+    const auto there = [](const Project &p) {
+        QString on;
+        for (int f = 0; f < p.frameCount(); ++f)
+            on += QString::number(p.resolvedShapes(f).size());
+        return on;
+    };
+    for (const char *kind : {"mot", "sparse"})
+        for (int i = 1; i <= 8; ++i)
+            colourImage(r + QString("/%1/S/img1/%2.png").arg(kind).arg(i, 6, 10, QChar('0')), i);
+    put(r + "/mot/S/gt/gt.txt", "1,1,5,6,20,10,1,1,1\n2,1,5,6,20,10,1,1,1\n3,1,5,6,20,10,1,1,1\n7,1,25,6,20,10,1,1,1\n8,1,25,6,20,10,1,1,1\n");
+    auto l = load(r + "/mot");
+    CHECK(l->format == "mot" && l->p.frameCount() == 8 && l->p.tracks().trackCount() == 1 && there(l->p) == "11100011");
+    // Where only every third frame was labelled, a gap says nothing.
+    put(r + "/sparse/S/gt/gt.txt", "1,1,5,6,20,10,1,1,1\n4,1,5,6,20,10,1,1,1\n7,1,5,6,20,10,1,1,1\n");
+    CHECK(there(load(r + "/sparse")->p).startsWith("1111111"));
+
+    // The program's own tracks, out of view for two frames, there and back.
+    for (int i = 0; i < 7; ++i)
+        colourImage(r + QString("/own/%1.png").arg(i), i);
+    for (const ShapeType type : {ShapeType::Rect, ShapeType::Polygon}) {
+        Project p;
+        QString error;
+        CHECK(p.openFolder(r + "/own", &error));
+        const int car = p.labelSchema().addClass("car", Qt::red);
+        const AnnoShape shape = type == ShapeType::Rect ? AnnoShape::makeRect(QRectF(4, 4, 20, 10), car) : AnnoShape::makePolygon({{4, 4}, {30, 6}, {12, 30}}, car);
+        const int id = p.tracks().createTrack(car, type);
+        p.tracks().track(id)->setKeyframe(0, shape);
+        p.tracks().track(id)->setKeyframe(3, shape, true);
+        p.tracks().track(id)->setKeyframe(5, shape);
+        p.tracks().track(id)->setKeyframe(6, shape);
+        CHECK(there(p) == "1110011");
+        ExportOptions o;
+        o.emptyFrames = ExportOptions::EmptyFrames::All;
+        o.outputDir = r + (type == ShapeType::Rect ? "/out_mot" : "/out_mots");
+        CHECK(FormatRegistry::formatById(type == ShapeType::Rect ? "mot" : "mots")->exportDataset(p, o).ok);
+        l = load(o.outputDir);
+        CHECK(l->p.frameCount() == 7 && l->p.tracks().trackCount() == 1 && there(l->p) == "1110011");
+    }
+}
+
 static void testFaithful(const QString &r)
 {
     testSequencesKeepOriginals(r + "/seq");
@@ -278,4 +322,5 @@ static void testFaithful(const QString &r)
     testPeopleOfPoseDatasets(r + "/pose");
     testDataYaml(r + "/yaml");
     testIdsAndHostileFiles(r + "/ids");
+    testObjectsThatReturn(r + "/away");
 }

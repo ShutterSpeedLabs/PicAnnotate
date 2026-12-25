@@ -198,7 +198,7 @@ IoReport MotFormat::importDataset(const ImportOptions &given, ImportedDataset *o
         const QString extension = info.value(QStringLiteral("Sequence/imExt"), QStringLiteral(".jpg")).toString();
 
         // Images by their number, however many zeros they are written with.
-        QHash<int, QString> images;
+        QMap<int, QString> images;
         for (const QString &name : scan.images().value(imageFolder)) {
             static const QRegularExpression digits(QStringLiteral("(\\d+)$"));
             const QRegularExpressionMatch number = digits.match(DatasetPath::stemOf(name));
@@ -223,9 +223,16 @@ IoReport MotFormat::importDataset(const ImportOptions &given, ImportedDataset *o
                 highest = std::max(highest, row.object);
             }
         }
+        // Every frame has its rows, unless no two neighbours have any: then only some were labelled.
+        bool everyFrame = false;
+        for (auto it = frames.constBegin(); it != frames.constEnd(); ++it)
+            everyFrame = everyFrame || frames.contains(it.key() + 1);
+        QHash<int, int> last;    // the frame of each object's last row
+        QHash<int, DatasetAssembler::Image *> added;
         for (auto it = frames.constBegin(); it != frames.constEnd(); ++it) {
             const QString name = images.value(it.key(), QStringLiteral("%1%2").arg(it.key(), 6, 10, QLatin1Char('0')).arg(extension));
             DatasetAssembler::Image &image = assembler.add(DatasetPath::join(imageFolder, name), relative);
+            added.insert(it.key(), &image);
             if (size.width() > 0 && size.height() > 0)
                 image.declaredSize = size;
             for (const Row &row : it.value()) {
@@ -233,8 +240,20 @@ IoReport MotFormat::importDataset(const ImportOptions &given, ImportedDataset *o
                                           : names.isEmpty() ? challengeClass(row.classId)
                                                             : names.value(row.classId - 1, QStringLiteral("class %1").arg(row.classId));
                 AnnoShape shape = AnnoShape::makeRect(row.rect, out->schema.ensureClass(className));
-                if (row.object >= 0)
+                if (row.object >= 0) {
                     shape.setTrackId(firstId + row.object);
+                    // Back after some frames without a row: it was not there. That has to be said,
+                    // as a frame may have no row of any object.
+                    const int before = last.value(row.object, it.key());
+                    const auto gap = images.upperBound(before);
+                    if (everyFrame && it.key() > before && gap != images.constEnd() && gap.key() < it.key()) {
+                        DatasetAssembler::Image *&away = added[gap.key()];
+                        if (!away)
+                            away = &assembler.add(DatasetPath::join(imageFolder, gap.value()), relative);
+                        away->tracksLeave.append(firstId + row.object);
+                    }
+                    last.insert(row.object, it.key());
+                }
                 if (row.visible <= 0.0)
                     shape.setAttribute(QLatin1String(kOccludedAttribute), true);
                 image.content.addShape(shape);
