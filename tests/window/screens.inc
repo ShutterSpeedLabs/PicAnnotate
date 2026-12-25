@@ -60,6 +60,18 @@ static void testScreens(PicAnnotate &w, const QString &tmp)
     CHECK(designer.m_screen.parts[3].cells.y() == before.y() + 3 && designer.m_screen.parts[3].cells.size() == before.size());
     keepShot(designer, "screen_designer.png");
     const Screen made = designer.screen();
+    // Deleted while the mouse still holds it: what moves then is nothing.
+    const QPoint held = canvas->place(designer.m_screen.parts[3].cells).center().toPoint();
+    QTest::mousePress(canvas, Qt::LeftButton, {}, held);
+    CHECK(canvas->selected() == 3 && canvas->m_moving);
+    QTest::keyClick(canvas, Qt::Key_Delete);
+    CHECK(designer.m_screen.parts.size() == 3 && canvas->selected() == -1 && !canvas->m_moving && !canvas->m_sizing);
+    if (!canvas->m_moving) {
+        QMouseEvent move(QEvent::MouseMove, QPointF(held) + QPointF(0, cell.height() * 3), canvas->mapToGlobal(QPointF(held)), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(canvas, &move);
+    }
+    QTest::mouseRelease(canvas, Qt::LeftButton, {}, held);
+    CHECK(designer.m_screen.parts.size() == 3 && designer.m_screen.parts == made.parts.mid(0, 3));
     designer.close();
     w.project.screens().setScreen(made);
     dialog->refresh();

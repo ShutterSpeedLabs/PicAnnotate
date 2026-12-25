@@ -62,6 +62,7 @@ int DesignCanvas::partAt(const QPointF &at) const
 void DesignCanvas::select(int index)
 {
     m_selected = index;
+    m_moving = m_sizing = false;        // the mouse may still hold a part that is gone now
     update();
     emit selectionChanged(index);
 }
