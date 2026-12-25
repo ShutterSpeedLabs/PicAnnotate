@@ -500,7 +500,9 @@ ModelDownload *ModelManager::startDownload(const QString &modelId, QString *erro
                 download->deleteLater();
             });
 
-    download->start();
+    // Not before the caller listens: where no folder can be made it ends at once, and whoever
+    // waits for the end would wait for ever.
+    QMetaObject::invokeMethod(download, &ModelDownload::start, Qt::QueuedConnection);
     return download;
 }
 

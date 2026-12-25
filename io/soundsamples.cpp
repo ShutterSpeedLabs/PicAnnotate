@@ -316,13 +316,15 @@ void SoundLoader::load(const QString &path)
         if (decoder->duration() > 0)
             emit progress(std::clamp(double(decoder->position()) / double(decoder->duration()), 0.0, 1.0));
     });
+    // These two may come while start() still runs, for a damaged file. Whoever called load()
+    // hears of it afterwards, as in the cases above.
     connect(decoder, &QAudioDecoder::finished, this, [this, decoder] {
         if (m_decoder != decoder)
             return;
         m_decoder = nullptr;
         decoder->deleteLater();
         finish(m_samples.isEmpty() ? tr("There is no sound in this file.") : QString());
-    });
+    }, Qt::QueuedConnection);
     connect(decoder, qOverload<QAudioDecoder::Error>(&QAudioDecoder::error), this, [this, decoder, path] {
         if (m_decoder != decoder)
             return;
@@ -330,7 +332,7 @@ void SoundLoader::load(const QString &path)
         decoder->deleteLater();
         m_samples.values.clear();
         finish(tr("%1 cannot be played: %2").arg(QFileInfo(path).fileName(), decoder->errorString()));
-    });
+    }, Qt::QueuedConnection);
     decoder->start();
 #else
     QTimer::singleShot(0, this, [this, job] {

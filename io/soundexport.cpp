@@ -50,13 +50,16 @@ SoundSamples samplesOf(const QString &path, QString *error)
     SoundLoader loader;
     SoundSamples got;
     QEventLoop loop;
+    bool there = false;
     QObject::connect(&loader, &SoundLoader::loaded, &loop, [&](const SoundSamples &samples, const QString &why) {
         got = samples;
         *error = why;
+        there = true;
         loop.quit();
     });
     loader.load(path);
-    loop.exec(QEventLoop::ExcludeUserInputEvents);
+    if (!there)
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
     return got;
 }
 
@@ -247,7 +250,8 @@ IoReport SoundExport::save(const SoundProject &project, Format format, const Opt
             QString error;
             const SoundSamples samples = samplesOf(project.pathOf(i), &error);
             if (!error.isEmpty()) {
-                report.warn(error);
+                const QString name = QFileInfo(file.name).fileName();
+                report.warn(error.contains(name) ? error : name + QStringLiteral(": ") + error);
                 continue;
             }
             const int part = valid.contains(i) ? 1 : 0;
