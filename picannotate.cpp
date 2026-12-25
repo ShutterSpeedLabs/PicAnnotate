@@ -71,6 +71,7 @@
 #include "ui/shapetablepanel.h"
 #include "ui/shortcutsdialog.h"
 #include "ui/statusinfo.h"
+#include "ui/fieldspanel.h"
 #include "ui/textpanel.h"
 #include "ui/theme.h"
 #include "ui/trackpanel.h"
@@ -600,17 +601,23 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     connect(annotations, &AnnotationController::mediaTextsChanged, this, &PicAnnotate::refreshMediaPanel);
     connect(imageClassPanel, &ImageClassPanel::classToggled, this, &PicAnnotate::toggleImageClass);
     connect(imageClassPanel, &ImageClassPanel::classesEdited, this, &PicAnnotate::onImageClassesEdited);
-    connect(imageClassPanel, &ImageClassPanel::tagsEdited, this, [this](const QStringList &tags) {
-        FrameAnnotations updated = std::as_const(project).annotationsAt(project.currentIndex());
+    connect(textPanel, &TextPanel::committing, imageClassPanel, &ImageClassPanel::commitPending);
+    connect(imageClassPanel, &ImageClassPanel::tagsEdited, this, [this](int frameIndex, const QStringList &tags) {
+        // The image they were typed on, which need not be the current one.
+        if (!project.hasSource() || frameIndex < 0 || frameIndex >= project.frameCount())
+            return;
+        FrameAnnotations updated = std::as_const(project).annotationsAt(frameIndex);
         updated.setTags(tags);
-        if (updated.tags() != std::as_const(project).annotationsAt(project.currentIndex()).tags())
-            annotations->setFrameAnnotations(project.currentIndex(), updated, tr("Change tags"));
+        if (updated.tags() != std::as_const(project).annotationsAt(frameIndex).tags())
+            annotations->setFrameAnnotations(frameIndex, updated, tr("Change tags"));
         refreshImageClassPanel();
     });
-    connect(imageClassPanel, &ImageClassPanel::fieldEdited, this, [this](const QString &field, const QVariant &value) {
+    connect(imageClassPanel, &ImageClassPanel::fieldEdited, this, [this](int frameIndex, const QString &field, const QVariant &value) {
+        if (!project.hasSource() || frameIndex < 0 || frameIndex >= project.frameCount())
+            return;
         DatasetChange change;
         change.kind = DatasetChange::Kind::SetImageField;
-        change.frames = {project.currentIndex()};
+        change.frames = {frameIndex};
         change.text = field;
         change.value = value;
         changeDataset(change);
@@ -1303,6 +1310,12 @@ void PicAnnotate::offerRecoveryAfterOpen()
 
 void PicAnnotate::displayCurrentFrame()
 {
+    if (shownFrame != project.currentIndex()) {
+        // What is still being typed belongs to the image that was shown until now.
+        imageClassPanel->commitPending();
+        fieldsPanel->commitPending();
+        shownFrame = project.currentIndex();
+    }
     const QImage frame = project.currentFrame();
     ui->graphicsView->setImage(frame);
     statusInfo->setImageSize(frame.size());
@@ -1445,7 +1458,7 @@ void PicAnnotate::refreshImageClassPanel()
     imageClassPanel->setContents(project.hasSource(), std::as_const(project).imageClasses(),
                           frameIndex >= 0 ? std::as_const(project).annotationsAt(frameIndex).imageClasses()
                                           : QVector<int>());
-    imageClassPanel->setSorting(std::as_const(project).annotationsAt(frameIndex), knownTags());
+    imageClassPanel->setSorting(frameIndex, std::as_const(project).annotationsAt(frameIndex), knownTags());
 }
 
 void PicAnnotate::toggleImageClass(int classId)
@@ -1688,6 +1701,9 @@ void PicAnnotate::onSourceOpened(const ProjectPredictions &predictions)
     clipboardFromBefore = true;
     // What these panels show belongs to the previous source.
     textPanel->clear();
+    imageClassPanel->clear();
+    fieldsPanel->clear();
+    shownFrame = -1;
     refreshMediaPanel();
     predictionPanel->clearStatus();
     trackPanel->setStatusText(tr("Idle"));

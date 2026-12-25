@@ -67,7 +67,8 @@ void PicAnnotate::setupReviewCommands()
     // ---- the fields of the selected shapes ---------------------------------------
     fieldsPanel = new FieldsPanel(this);
     ui->dockAnnotationsLayout->addWidget(fieldsPanel);
-    connect(fieldsPanel, &FieldsPanel::valueChanged, this, &PicAnnotate::onFieldChanged);
+    connect(fieldsPanel, &FieldsPanel::shapeValueChanged, this, &PicAnnotate::onFieldChanged);
+    connect(textPanel, &TextPanel::committing, fieldsPanel, &FieldsPanel::commitPending);
     connect(ui->graphicsView, &AnnotationGraphicsView::selectionChanged, this, [this] { refreshFieldsPanel(); });
 }
 
@@ -157,17 +158,26 @@ void PicAnnotate::refreshFieldsPanel()
                                   [&](const AnnoShape &shape) { return shape.labelId() == selected.first().labelId(); });
     const LabelClass *label = selected.isEmpty() || !same ? nullptr
                                                           : std::as_const(project).labelSchema().findClass(selected.first().labelId());
-    fieldsPanel->setShapes(label, selected);
+    fieldsPanel->setShapes(label, selected, project.currentIndex());
 }
 
-void PicAnnotate::onFieldChanged(const QString &field, const QVariant &value)
+void PicAnnotate::onFieldChanged(int frame, const QStringList &shapes, const QString &field, const QVariant &value)
 {
-    const int frame = project.currentIndex();
-    const QVector<int> selected = ui->graphicsView->selectedShapeIndices();
-    if (selected.isEmpty() || !project.hasSource())
+    if (!project.hasSource() || frame < 0 || frame >= project.frameCount())
         return;
-    setShapeField(frame, selected, field, value);
-    ui->graphicsView->selectShapes(selected);
+    // Found by their ids: the selection may already be on others, or on another image.
+    const QVector<AnnoShape> there = std::as_const(project).resolvedShapes(frame);
+    QVector<int> indices;
+    for (int i = 0; i < there.size(); ++i) {
+        if (shapes.contains(there.at(i).id()))
+            indices.append(i);
+    }
+    if (indices.isEmpty())
+        return;
+    const QVector<int> selected = ui->graphicsView->selectedShapeIndices();
+    setShapeField(frame, indices, field, value);
+    if (frame == project.currentIndex())
+        ui->graphicsView->selectShapes(selected);
 }
 
 void PicAnnotate::setShapeField(int frame, const QVector<int> &indices, const QString &field, const QVariant &value)
