@@ -164,37 +164,77 @@ QJsonObject MediaTexts::toJson() const
     return obj;
 }
 
-MediaTexts MediaTexts::fromJson(const QJsonObject &obj, const std::function<int(int)> &mapFrame)
+MediaTexts MediaTexts::fromJson(const QJsonObject &obj, const std::function<int(int)> &mapFrame,
+                                const std::function<QString(int)> &nameOf, const std::function<int(const QString &)> &frameOf)
 {
     MediaTexts media;
     media.eventsComplete = obj["eventsComplete"].toBool();
     media.imagesPerSecond = obj["imagesPerSecond"].toDouble();
-    media.missing = obj["missing"].toArray();
-    for (const QJsonValue &value : obj["conversations"].toArray()) {
-        Conversation c = Conversation::fromJson(value.toObject());
-        bool all = true;
-        if (c.kind == Conversation::Kind::Clip) {
-            c.from = mapFrame(c.from);
-            c.to = mapFrame(c.to);
-            all = c.from >= 0 && c.to >= c.from;
+
+    // The numbers of the images an entry is about, in their order; and the entry with others.
+    const auto framesOf = [](const QJsonObject &entry) {
+        QList<int> frames;
+        if (!entry.contains(QLatin1String("frames")))
+            return QList<int>{entry["from"].toInt(-1), entry["to"].toInt(-1)};
+        for (const QJsonValue &frame : entry["frames"].toArray())
+            frames.append(frame.toInt(-1));
+        return frames;
+    };
+    // Adds the entry when all of its images are there.
+    const auto take = [&media](QJsonObject entry, const QList<int> &frames, bool isChat) {
+        if (std::any_of(frames.begin(), frames.end(), [](int frame) { return frame < 0; }))
+            return false;
+        if (entry.contains(QLatin1String("frames"))) {
+            QJsonArray list;
+            for (int frame : frames)
+                list.append(frame);
+            entry["frames"] = list;
         } else {
-            for (int &frame : c.frames) {
-                frame = mapFrame(frame);
-                all = all && frame >= 0;
-            }
+            if (frames.at(1) < frames.at(0))
+                return false;
+            entry["from"] = frames.at(0);
+            entry["to"] = frames.at(1);
         }
-        if (all)
-            media.conversations.append(c);
+        if (isChat)
+            media.conversations.append(Conversation::fromJson(entry));
         else
-            media.missing.append(value);
+            media.events.append(TimedEvent::fromJson(entry));
+        return true;
+    };
+
+    for (const char *kind : {"conversations", "events"}) {
+        for (const QJsonValue &value : obj[QLatin1String(kind)].toArray()) {
+            QJsonObject entry = value.toObject();
+            const QList<int> saved = framesOf(entry);
+            QList<int> frames;
+            for (int frame : saved)
+                frames.append(mapFrame(frame));
+            if (take(entry, frames, qstrcmp(kind, "conversations") == 0))
+                continue;
+            if (nameOf) {
+                QJsonArray files;
+                for (int frame : saved)
+                    files.append(nameOf(frame));
+                entry["files"] = files;
+            }
+            media.missing.append(entry);
+        }
     }
-    for (const QJsonValue &value : obj["events"].toArray()) {
-        TimedEvent event = TimedEvent::fromJson(value.toObject());
-        event.from = mapFrame(event.from);
-        event.to = mapFrame(event.to);
-        if (event.from >= 0 && event.to >= event.from)
-            media.events.append(event);
-        else
+    // Those that were missing before. In a video a number stays what it was; one of a folder
+    // from before their files were kept cannot be told any more.
+    for (const QJsonValue &value : obj["missing"].toArray()) {
+        QJsonObject entry = value.toObject();
+        QList<int> frames;
+        if (entry.contains(QLatin1String("files")) && frameOf) {
+            for (const QJsonValue &file : entry["files"].toArray())
+                frames.append(frameOf(file.toString()));
+            entry.remove(QLatin1String("files"));
+        } else if (!nameOf) {
+            const QList<int> saved = framesOf(entry);
+            for (int frame : saved)
+                frames.append(mapFrame(frame));
+        }
+        if (frames.isEmpty() || frames.size() != framesOf(entry).size() || !take(entry, frames, entry.contains(QLatin1String("turns"))))
             media.missing.append(value);
     }
     return media;

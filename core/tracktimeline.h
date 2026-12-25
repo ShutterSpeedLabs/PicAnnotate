@@ -130,6 +130,8 @@ public:
     // Track ids live on the same frame that carries them, so a shape's trackId
     // must be unique across the whole project.
     int nextTrackId() const;
+    // No new track gets this one: a track that is not here now has it.
+    void reserveId(int trackId) { m_nextId = qMax(m_nextId, trackId + 1); }
 
     // Ids of tracks live on this frame, ascending — the order the resolver uses.
     QList<int> tracksOnFrame(int frame) const;

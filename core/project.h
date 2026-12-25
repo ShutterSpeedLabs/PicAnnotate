@@ -15,6 +15,7 @@
 
 #include <QHash>
 #include <QImage>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
 #include <QSize>
@@ -57,6 +58,7 @@ struct ProjectAnnotationState
     QuestionWordings wordings;
     MediaTexts media;
     QJsonObject orphanFrames;
+    QJsonArray orphanTracks;
 
     // FrameAnnotations::relink() for every frame from `first` on.
     void relink(const QHash<QString, QString> &names, int first = 0);
@@ -76,6 +78,7 @@ struct ProjectSnapshot
     TrackTimeline tracks;
     QMap<int, FrameAnnotations> frames;
     QJsonObject orphanFrames;
+    QJsonArray orphanTracks;
     DatasetSplit split;
     ProjectNotes notes;
     ScreenBook screens;
@@ -309,8 +312,15 @@ private:
     // import), so reopening keeps that list rather than every file present.
     bool m_explicitFileList = false;
 
+    // All files of that list in their order, also those that are not in the folder now:
+    // they take their places again when they are back.
+    QStringList m_listedFiles;
+
     // Frame JSON for images missing from the folder, keyed by file name.
     QJsonObject m_orphanFrames;
+    // Tracks with their keyframes on such images: "file" instead of "frame". Unless it is
+    // a "whole" track without any others, they go when the track is deleted.
+    QJsonArray m_orphanTracks;
 
     LabelSchema m_labelSchema;
     ImageClassSet m_imageClasses;

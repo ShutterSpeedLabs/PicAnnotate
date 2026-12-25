@@ -7,6 +7,7 @@
 
 #include <QThread>
 
+#include <algorithm>
 #include <memory>
 
 namespace {
@@ -372,4 +373,96 @@ static void testClassNumbersAreNotReused(const QString &root)
     QJsonObject old = p.labelSchema().toJsonObject();
     old.remove("nextId");
     CHECK(LabelSchema::fromJsonObject(old).addClass("van", Qt::blue) == bus);
+}
+
+static void testMissingImagesKeepEverything(const QString &root)
+{
+    std::printf("-- images that are missing for a while lose nothing\n");
+    const QString images = root + "/away";
+    const QString file = root + "/away.json";
+    QStringList names;
+    for (int i = 0; i < 8; ++i)
+        names << QString("m%1.png").arg(i);
+    makeImages(images, names);
+    const auto readJson = [&file] { return QJsonDocument::fromJson(readText(file).toUtf8()).object(); };
+    const auto hide = [&](const QString &name) { return QFile::rename(images + "/" + name, root + "/" + name); };
+    const auto show = [&](const QString &name) { return QFile::rename(root + "/" + name, images + "/" + name); };
+
+    QString error;
+    Conversation chat;
+    TimedEvent event;
+    for (const bool listed : {true, false}) {
+        // As an import opens it, in an order of its own; then as a plain folder.
+        Project p;
+        QStringList order = names;
+        if (listed)
+            std::reverse(order.begin(), order.end());
+        CHECK(listed ? p.openImageList(images, order, &error) : p.openFolder(images, &error));
+        const auto box = [](double x) { return AnnoShape::makeRect(QRectF(x, 1, 5, 5), 0); };
+        AnnoTrack part(1, 0, ShapeType::Rect);      // on 0 to 7, hidden from 3 on
+        part.setKeyframe(0, box(0));
+        part.setKeyframe(3, box(30), false, true);
+        part.setKeyframe(7, box(70));
+        p.tracks().insertTrack(part);
+        AnnoTrack whole(2, 0, ShapeType::Rect);     // only on the image that will be missing
+        whole.setKeyframe(3, box(33));
+        p.tracks().insertTrack(whole);
+        DatasetSplit split;
+        split.frames = {{0, DatasetPart::Train}, {3, DatasetPart::Val}, {5, DatasetPart::Test}};
+        p.setDatasetSplit(split);
+        chat = Conversation::aboutImages({0, 3});
+        chat.turns.append(Conversation::Turn{"What is different?", "The car is gone."});
+        event = TimedEvent::between(3, 6, "a car leaves");
+        MediaTexts media;
+        media.conversations.append(chat);
+        media.events.append(event);
+        p.setMediaTexts(media);
+        CHECK(p.save(file, &error));
+        const QJsonObject before = readJson();
+
+        // Two are missing, one of them without any label. It is opened and saved twice like that.
+        CHECK(hide(order.at(3)) && hide(order.at(4)));
+        for (int round = 0; round < 2; ++round) {
+            Project q;
+            const ProjectLoadResult read = q.loadProject(file);
+            CHECK(read.ok && q.frameCount() == 6);
+            const QString said = read.warnings.join("\n");
+            CHECK(said.contains(listed || round == 0 ? "2 image(s) of this project are missing" : "1 image(s) of this project are missing")
+                  && said.contains("1 of them have labels"));
+            CHECK(q.tracks().trackCount() == 1 && q.nextTrackId() == 3 && q.mediaTexts().conversations.isEmpty() && q.mediaTexts().missing.size() == 2);
+            CHECK(q.datasetSplit().count(DatasetPart::Val) == 0 && q.datasetSplit().missing.size() == 1);
+            CHECK(q.save(file, &error));
+        }
+        CHECK(show(order.at(3)) && show(order.at(4)));
+        Project back;
+        const ProjectLoadResult read = back.loadProject(file);
+        CHECK(read.ok && back.fileNames() == order && !read.warnings.join("\n").contains("missing from"));
+        CHECK(back.mediaTexts() == media && back.datasetSplit() == split);
+        CHECK(back.save(file, &error));
+        const QJsonObject after = readJson();
+        if (after != before)
+            std::printf("     %s\n     %s\n", QJsonDocument(before).toJson(QJsonDocument::Compact).constData(), QJsonDocument(after).toJson(QJsonDocument::Compact).constData());
+        CHECK(after == before);
+    }
+
+    // Where the image is missing on which the object went away, no box appears instead.
+    Project p;
+    CHECK(p.openFolder(images, &error));
+    AnnoTrack gap(1, 0, ShapeType::Rect);
+    gap.setKeyframe(0, AnnoShape::makeRect(QRectF(1, 1, 5, 5), 0));
+    gap.setKeyframe(2, AnnoShape::makeRect(QRectF(1, 1, 5, 5), 0), true);
+    gap.setKeyframe(6, AnnoShape::makeRect(QRectF(9, 1, 5, 5), 0));
+    p.tracks().insertTrack(gap);
+    CHECK(p.save(file, &error) && hide("m2.png"));
+    {
+        Project q;
+        CHECK(q.loadProject(file).ok);
+        const AnnoTrack *track = q.tracks().track(1);
+        CHECK(track && track->isLiveAt(1) && !track->isLiveAt(2) && !track->isLiveAt(4) && track->isLiveAt(5));   // m6 is the sixth now
+        // Deleted while an image was missing, the track does not come back with it.
+        q.tracks().removeTrack(1);
+        CHECK(q.save(file, &error) && show("m2.png"));
+    }
+    Project q;
+    CHECK(q.loadProject(file).ok && q.tracks().isEmpty());
 }
