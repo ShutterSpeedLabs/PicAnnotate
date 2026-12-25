@@ -77,7 +77,9 @@ RemoteHelper::RemoteHelper(QObject *parent)
     handle(QStringLiteral("quit"), [this](const HelperCallPtr &call) {
         // For a newer version, which cannot replace a program that runs.
         if (!m_busy.isEmpty()) {
-            call->refuse(QStringLiteral("busy"), tr("A training is at work there. The new version can come when it is over."));
+            call->refuse(QStringLiteral("busy"), m_busy.size() == 1 && m_busy.contains(QStringLiteral("parts"))
+                                                     ? tr("Something is being installed there. The new version can come when it is done.")
+                                                     : tr("A training is at work there. The new version can come when it is over."));
             return;
         }
         call->answer();

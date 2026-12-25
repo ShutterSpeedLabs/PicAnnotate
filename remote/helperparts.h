@@ -2,16 +2,15 @@
 #define HELPERPARTS_H
 
 #include "helper.h"
+#include "../ai/modeldownload.h"
 
 #include <QJsonObject>
-#include <QNetworkProxy>
 #include <QObject>
 #include <QStringList>
 
 #include <functional>
 
 class HelperWeb;
-class ModelDownload;
 class QNetworkAccessManager;
 class QNetworkReply;
 class QProcess;
@@ -54,6 +53,7 @@ private:
     void startOllama();
     void installModel();
 
+    ModelDownload::Way way() const;      // through the window's internet, where that was asked for
     void fetch(const QJsonObject &file, const std::function<void(const QString &path)> &done);
     // `line` gets what it writes, line by line.
     void run(const QString &program, const QStringList &arguments, const std::function<void(const QString &line)> &line, const std::function<void(int code, const QString &said)> &done);
@@ -61,13 +61,13 @@ private:
 
     RemoteHelper *m_helper;
     HelperWeb *m_web;
-    QNetworkAccessManager *m_network;       // through the window's internet where that was asked for
+    QNetworkAccessManager *m_network;       // for downloads
     QNetworkAccessManager *m_here;          // of this computer itself
 
     QStringList m_queue;
     QString m_part, m_model;
     bool m_running = false, m_cancelled = false, m_dry = false, m_again = false, m_webKept = false, m_fetchPython = false;
-    QNetworkProxy m_through{QNetworkProxy::NoProxy};
+    quint16 m_through = 0;       // the port of the window's internet, where that was asked for
     QString m_text;
     double m_share = -1.0;
     QJsonObject m_results;

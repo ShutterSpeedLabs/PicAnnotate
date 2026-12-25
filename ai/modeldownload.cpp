@@ -8,7 +8,13 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QSaveFile>
+#include <QTimer>
 #include <QUrl>
+
+#include <algorithm>
+
+int ModelDownload::s_quietMs = 30000;
+int ModelDownload::s_pauseMs = 2000;
 
 ModelDownload::ModelDownload(const ModelSpec &spec, const QString &destinationPath,
                              QNetworkAccessManager *network, QObject *parent)
@@ -89,20 +95,57 @@ void ModelDownload::startItem()
         return;
     }
 
+    resetHashes();
+    m_received = 0;
+    m_before = 0;
+    m_tries = 0;
+    ask(url, 0);
+}
+
+void ModelDownload::resetHashes()
+{
+    const Item &item = m_items.at(m_current);
     m_hash.reset();
     m_gitHash.reset();
     // A git blob id is the SHA-1 of "blob <size>\0" followed by the content.
     if (!item.gitBlobSha1.isEmpty())
         m_gitHash.addData(QByteArray("blob ") + QByteArray::number(item.bytes) + QByteArray(1, '\0'));
-    m_received = 0;
+}
 
+void ModelDownload::ask(const QUrl &url, int redirects)
+{
+    const Item &item = m_items.at(m_current);
     QNetworkRequest request(url);
-    // Release URLs on GitHub and Hugging Face both redirect to a CDN host.
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    // Release URLs on GitHub and Hugging Face both redirect to a CDN host. That is followed in
+    // onReplyFinished(), since `m_way` has to lead there as well.
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("PicAnnotate"));
+    request.setTransferTimeout(s_quietMs);
+    const qint64 first = std::max<qint64>(0, item.offset) + m_received;
     if (item.offset >= 0 && item.bytes > 0)
-        request.setRawHeader("Range", "bytes=" + QByteArray::number(item.offset) + '-' + QByteArray::number(item.offset + item.bytes - 1));
+        request.setRawHeader("Range", "bytes=" + QByteArray::number(first) + '-' + QByteArray::number(item.offset + item.bytes - 1));
+    else if (m_received > 0)
+        request.setRawHeader("Range", "bytes=" + QByteArray::number(first) + '-');
+    if (m_way) {
+        QString error;
+        const quint16 port = m_way(url, &error);
+        if (port == 0) {
+            if (m_received == 0 || !goOn())
+                fail(error);
+            return;
+        }
+        QUrl door = url;
+        door.setHost(QStringLiteral("127.0.0.1"));
+        door.setPort(port);
+        request.setUrl(door);
+        request.setRawHeader("Host", url.port() > 0 ? url.host().toUtf8() + ':' + QByteArray::number(url.port()) : url.host().toUtf8());
+        request.setPeerVerifyName(url.host());
+        // It would name the door instead of the place.
+        request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+    }
+    m_url = url.toString();
+    m_redirects = redirects;
+    m_from = m_received;
 
     m_reply = m_network->get(request);
     m_reply->setParent(this);
@@ -132,8 +175,17 @@ void ModelDownload::onReadyRead()
         return;
 
     const QByteArray chunk = m_reply->readAll();
-    if (chunk.isEmpty())
+    if (chunk.isEmpty() || !isFile())
         return;
+    if (m_from > 0 && m_received == m_from && m_items.at(m_current).offset < 0
+        && m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200) {
+        // This server does not know parts and begins anew.
+        m_file->seek(0);
+        m_file->resize(0);
+        resetHashes();
+        m_received = 0;
+        m_from = 0;
+    }
 
     if (m_file->write(chunk) != chunk.size()) {
         // Fail first, then abort: abort() finishes the reply at once, and
@@ -159,6 +211,11 @@ void ModelDownload::onReadyRead()
 
 void ModelDownload::onDownloadProgress(qint64 received, qint64 total)
 {
+    if (!m_reply || !isFile())
+        return;
+    received += m_from;
+    if (total > 0)
+        total += m_from;
     // Of all files together, where the catalogue knows every size.
     qint64 before = 0, all = 0;
     bool known = true;
@@ -221,22 +278,42 @@ void ModelDownload::onReplyFinished()
         return;
     }
 
-    if (m_reply->error() != QNetworkReply::NoError) {
-        const QString reason = m_cancelled ? tr("Download cancelled.")
-                                           : m_reply->errorString();
-        fail(reason);
+    // Anything still buffered when finished() fires would otherwise be dropped,
+    // producing a file that is short by a few KB and fails the hash check.
+    onReadyRead();
+    if (m_finished)
         return;
-    }
 
     const Item &item = m_items.at(m_current);
+    // A connection may still break after the last byte: that is no loss.
+    const bool whole = item.bytes > 0 && m_received == item.bytes && isFile();
+    if (m_reply->error() != QNetworkReply::NoError && (m_cancelled || !whole)) {
+        // The other end of the way knows better why it led nowhere.
+        if (QString why; !m_cancelled && m_received == 0 && m_way && m_way(QUrl(m_url), &why) == 0) {
+            fail(why);
+            return;
+        }
+        if (!m_cancelled && isPassing() && goOn())
+            return;
+        fail(m_cancelled                                                   ? tr("Download cancelled.")
+             : m_reply->error() == QNetworkReply::OperationCanceledError ? tr("Nothing came from %1 any more.").arg(QUrl(m_url).host())
+                                                                           : m_reply->errorString());
+        return;
+    }
+    if (const QUrl to = m_reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl(); !to.isEmpty()) {
+        const QUrl next = QUrl(m_url).resolved(to);
+        m_reply->deleteLater();
+        m_reply = nullptr;
+        if (next.scheme() != QLatin1String("https") || m_redirects >= 10)
+            fail(tr("%1 leads to an address that is not safe, or from one to the next without end.").arg(item.url));
+        else
+            ask(next, m_redirects + 1);
+        return;
+    }
     if (item.offset >= 0 && m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 206) {
         fail(tr("The server sent another part of %1 than was asked for.").arg(QFileInfo(item.path).fileName()));
         return;
     }
-
-    // Anything still buffered when finished() fires would otherwise be dropped,
-    // producing a file that is short by a few KB and fails the hash check.
-    onReadyRead();
 
     const QString mismatch = verifyItem();
     if (!mismatch.isEmpty()) {
@@ -262,6 +339,48 @@ void ModelDownload::onReplyFinished()
 
     m_finished = true;
     emit finished(true, QString());
+}
+
+bool ModelDownload::isFile() const
+{
+    const int status = m_reply ? m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() : 0;
+    return status == 200 || status == 206;
+}
+
+bool ModelDownload::isPassing() const
+{
+    switch (m_reply->error()) {
+    case QNetworkReply::RemoteHostClosedError:
+    case QNetworkReply::OperationCanceledError:      // nothing came for too long
+    case QNetworkReply::TimeoutError:
+    case QNetworkReply::TemporaryNetworkFailureError:
+    case QNetworkReply::NetworkSessionFailedError:
+        return true;
+    case QNetworkReply::HostNotFoundError:           // a wireless network that is gone for a moment
+    case QNetworkReply::ConnectionRefusedError:
+    case QNetworkReply::UnknownNetworkError:
+        return m_received > 0;
+    default:
+        return false;
+    }
+}
+
+bool ModelDownload::goOn()
+{
+    if (m_received > m_before)
+        m_tries = 0;
+    m_before = m_received;
+    if (++m_tries > (m_received > 0 ? 5 : 2))
+        return false;
+    if (m_reply)
+        m_reply->deleteLater();
+    m_reply = nullptr;
+    // From its first address: the one that it leads to is often good for some minutes only.
+    QTimer::singleShot(s_pauseMs << (m_tries - 1), this, [this] {
+        if (!m_finished)
+            ask(QUrl(m_items.at(m_current).url), 0);
+    });
+    return true;
 }
 
 void ModelDownload::fail(const QString &error)

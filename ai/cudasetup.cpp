@@ -1,7 +1,6 @@
 #include "cudasetup.h"
 
 #include "graphicscards.h"
-#include "modeldownload.h"
 #include "onnxsession.h"
 
 #include <QCryptographicHash>
@@ -50,9 +49,10 @@ double CudaSetup::leastDriver()
     return catalogue().value(QLatin1String("least_driver")).toDouble();
 }
 
-void CudaSetup::setProxy(const QNetworkProxy &proxy)
+void CudaSetup::setWay(const ModelDownload::Way &way)
 {
-    m_network->setProxy(proxy);
+    m_way = way;
+    m_network->setProxy(way ? QNetworkProxy(QNetworkProxy::NoProxy) : QNetworkProxy(QNetworkProxy::DefaultProxy));
 }
 
 CudaSetup &CudaSetup::instance()
@@ -168,6 +168,7 @@ void CudaSetup::start()
         spec.extraFiles.append(file);
     }
     m_download = new ModelDownload(spec, downloads + QLatin1Char('/') + all.first().name, m_network, this);
+    m_download->setWay(m_way);
     connect(m_download, &ModelDownload::progress, this, &CudaSetup::progress);
     connect(m_download, &ModelDownload::finished, this, [this](bool ok, const QString &error) {
         m_download->deleteLater();

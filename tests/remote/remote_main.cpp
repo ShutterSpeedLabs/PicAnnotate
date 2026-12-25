@@ -65,16 +65,23 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QElapsedTimer>
+#include <QEventLoop>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
+#include <QMutex>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QNetworkReply>
 #include <QPainter>
 #include <QProcess>
 #include <QPushButton>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QSemaphore>
 #include <QSettings>
 #include <QSslCertificate>
 #include <QSslConfiguration>
@@ -82,16 +89,16 @@
 #include <QSslServer>
 #include <QSslSocket>
 #include <QStandardPaths>
+#include <QStatusBar>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
-#include <QStatusBar>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeView>
 #include <QTreeWidget>
-#include <QMenu>
 
 #include <opencv2/imgproc.hpp>
 
@@ -1070,6 +1077,7 @@ static void testTraining(const QString &root)
 
 #include "disk.inc"
 #include "parts.inc"
+#include "downloads.inc"
 
 // ---- servers there ----------------------------------------------------------------------------------
 
@@ -1574,6 +1582,10 @@ int main(int argc, char **argv)
     }
 
     watchForCrashes();
+#ifdef Q_OS_WIN
+    // As where PicAnnotate is installed; here OpenSSL may lie around, which behaves otherwise.
+    QSslSocket::setActiveBackend(QStringLiteral("schannel"));
+#endif
     QApplication app(argc, argv);
     QApplication::setOrganizationName("PicAnnotateTests");
     // Parts of the tests that run side by side have helpers of their own.
@@ -1633,6 +1645,7 @@ int main(int argc, char **argv)
     if (wanted("parts")) {
         testPartWords();
         testWeb();
+        testDownloads(root);
         testParts(root);
         testPartsWindow();
     }

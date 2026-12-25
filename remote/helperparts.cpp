@@ -16,6 +16,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkAccessManager>
+#include <QNetworkProxy>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QPointer>
@@ -179,7 +180,11 @@ HelperParts::HelperParts(RemoteHelper *helper)
     // For a terminal of the person's: the installer that runs in it fetches things as well.
     helper->handle(QStringLiteral("parts.web"), [this](const HelperCallPtr &call) {
         m_webKept = true;      // until that connection ends
-        call->answer({{"port", int(m_web->open(call->session()))}});
+        const quint16 port = m_web->open(call->session());
+        // Or the port that leads to one place.
+        QString error;
+        const QString url = call->text("url");
+        call->answer({{"port", int(url.isEmpty() ? port : m_web->to(QUrl(url), &error))}, {"why", error}});
     });
     helper->handle(QStringLiteral("parts.cancel"), [this](const HelperCallPtr &call) {
         call->answer();
@@ -356,12 +361,9 @@ void HelperParts::install(const HelperCallPtr &call)
         call->refuse(QStringLiteral("what"), tr("There is nothing to install."));
         return;
     }
-    m_through = QNetworkProxy(QNetworkProxy::NoProxy);
-    if (call->head()[QStringLiteral("through")].toBool()) {
-        const quint16 port = m_web->open(call->session());
-        m_through = QNetworkProxy(QNetworkProxy::HttpProxy, QStringLiteral("127.0.0.1"), port);
-    }
-    m_network->setProxy(m_through.type() == QNetworkProxy::NoProxy ? QNetworkProxy(QNetworkProxy::DefaultProxy) : m_through);
+    m_through = call->head()[QStringLiteral("through")].toBool() ? m_web->open(call->session()) : quint16(0);
+    // What leads through the window ends at this computer's own ports, where no proxy belongs.
+    m_network->setProxy(m_through > 0 ? QNetworkProxy(QNetworkProxy::NoProxy) : QNetworkProxy(QNetworkProxy::DefaultProxy));
     m_dry = call->head()[QStringLiteral("dry")].toBool();
     m_again = call->head()[QStringLiteral("again")].toBool();
     m_fetchPython = call->head()[QStringLiteral("fetch")].toBool();      // also where there is one
@@ -417,6 +419,13 @@ void HelperParts::say(const QString &text, double share)
     m_share = share;
 }
 
+ModelDownload::Way HelperParts::way() const
+{
+    if (m_through == 0)
+        return {};
+    return [web = m_web](const QUrl &url, QString *error) { return web->to(url, error); };
+}
+
 void HelperParts::fetch(const QJsonObject &file, const std::function<void(const QString &)> &done)
 {
     ModelSpec spec;
@@ -426,6 +435,7 @@ void HelperParts::fetch(const QJsonObject &file, const std::function<void(const 
     spec.downloadBytes = file[QStringLiteral("bytes")].toInteger();
     const QString path = workFolder() + QLatin1Char('/') + spec.id;
     m_download = new ModelDownload(spec, path, m_network, this);
+    m_download->setWay(way());
     connect(m_download, &ModelDownload::progress, this, [this, spec](qint64 received, qint64) {
         say(tr("Downloading %1: %2 of %3 MB").arg(spec.id).arg(received / 1000000).arg(spec.downloadBytes / 1000000), double(received) / double(std::max<qint64>(1, spec.downloadBytes)));
     });
@@ -453,9 +463,9 @@ void HelperParts::run(const QString &program, const QStringList &arguments, cons
     // Of the AppImage or the folder that this program lies in; Python has its own.
     for (const char *mine : {"LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONPATH"})
         environment.remove(QLatin1String(mine));
-    if (m_through.type() == QNetworkProxy::HttpProxy) {
+    if (m_through > 0) {
         for (const char *name : {"HTTPS_PROXY", "https_proxy"})
-            environment.insert(QLatin1String(name), QStringLiteral("http://127.0.0.1:%1").arg(m_through.port()));
+            environment.insert(QLatin1String(name), QStringLiteral("http://127.0.0.1:%1").arg(m_through));
     }
     process->setProcessEnvironment(environment);
 #ifndef Q_OS_WIN
@@ -512,7 +522,7 @@ void HelperParts::installCuda()
         finish(false, why);
         return;
     }
-    cuda.setProxy(m_network->proxy());
+    cuda.setWay(way());
     auto *mine = new QObject(this);
     connect(&cuda, &CudaSetup::progress, mine, [this](qint64 received, qint64) {
         const qint64 all = std::max<qint64>(1, CudaSetup::downloadBytes());

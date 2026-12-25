@@ -1,13 +1,13 @@
 #ifndef CUDASETUP_H
 #define CUDASETUP_H
 
+#include "modeldownload.h"
+
 #include <QObject>
 #include <QString>
 #include <QVector>
 
-class ModelDownload;
 class QNetworkAccessManager;
-class QNetworkProxy;
 
 // Fetches what an NVIDIA card needs for CUDA: ONNX Runtime's part for it and NVIDIA's own
 // libraries, about 1 GB. They are too large for the installers and good for nothing on
@@ -36,8 +36,8 @@ public:
     static double nvidiaDriver(const QString &version);
     static double leastDriver();          // the oldest that this CUDA works with
 
-    // How start() gets to the internet.
-    void setProxy(const QNetworkProxy &proxy);
+    // How start() gets to the internet; empty is this computer's usual way.
+    void setWay(const ModelDownload::Way &way);
 
     void start();
     void cancel();
@@ -57,6 +57,7 @@ private:
     void done(bool ok, const QString &error);
 
     QNetworkAccessManager *m_network;
+    ModelDownload::Way m_way;
     ModelDownload *m_download = nullptr;
     bool m_running = false;
 };
