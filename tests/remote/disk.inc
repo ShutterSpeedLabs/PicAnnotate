@@ -83,6 +83,8 @@ static void testDisk(const QString &root)
     CHECK(samePixels(FileIO::readImage(folder.filePath("i3.jpg")), FileIO::readImage(native + "/images/i3.jpg")));
     CHECK(RemoteDisk::thumbnail(folder.filePath("i4.jpg"), QSize(80, 60)).size() == QSize(80, 60));
     CHECK(Thumbnails::load(folder.filePath("i4.jpg"), {}, QSize(80, 60), QRectF(10, 10, 100, 100)).size() == QSize(60, 60) && !RemoteDisk::isKept(folder.filePath("i4.jpg")));
+    // Whether it asks to be turned is asked for every image of an export: only its beginning travels.
+    CHECK(RemoteDisk::beginning(folder.filePath("i4.jpg"), 3) == QByteArray("\xff\xd8\xff") && !FrameExporter::asksForTurn(folder.filePath("i4.jpg")) && !RemoteDisk::isKept(folder.filePath("i4.jpg")));
 
     // Writing.
     QFile out(there + "/new.txt");

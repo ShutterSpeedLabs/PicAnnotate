@@ -5,6 +5,7 @@
 #include "../remote/remotedisk.h"
 #include "../core/project.h"
 
+#include <QBuffer>
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
@@ -12,6 +13,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QImageReader>
+#include <QImageWriter>
 #include <QMutex>
 
 #include <algorithm>
@@ -160,6 +163,21 @@ QString imageFileName(const Project &project, int index)
     return QStringLiteral("frame_%1.png").arg(index, 6, 10, QChar('0'));
 }
 
+bool asksForTurn(const QString &path)
+{
+    if (RemoteDisk::isRemote(path)) {
+        // Only what comes before the pixels has to travel. Where that is not enough to tell,
+        // the file does.
+        QByteArray start = RemoteDisk::beginning(path, 256 * 1024);
+        QBuffer buffer(&start);
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader(&buffer);
+        if (reader.size().isValid())
+            return reader.transformation() != QImageIOHandler::TransformationNone;
+    }
+    return QImageReader(path).transformation() != QImageIOHandler::TransformationNone;
+}
+
 bool makeRoom(const Project &project, const QString &destPath, QString *error)
 {
     if (!QFile::exists(destPath))
@@ -178,17 +196,29 @@ bool writeFrameImage(const Project &project, int index, const QString &destPath,
 {
     const QString sourceFile = project.framePath(index);
 
-
     if (!sourceFile.isEmpty() && QFile::exists(destPath)) {
         const Way from = wayTo(sourceFile), to = wayTo(destPath);
         if ((from.name == to.name && placeOf(from.folder) == placeOf(to.folder))
-            || QFileInfo(sourceFile).canonicalFilePath() == QFileInfo(destPath).canonicalFilePath())
+            || (QFileInfo(sourceFile).canonicalFilePath() == QFileInfo(destPath).canonicalFilePath() && !asksForTurn(sourceFile)))
             return true;
     }
     if (!makeRoom(project, destPath, error))
         return false;
 
     if (!sourceFile.isEmpty()) {
+        if (!project.imagesAreTemporary() && asksForTurn(sourceFile)) {
+            QImageReader reader(sourceFile);
+            reader.setAutoTransform(true);
+            const QByteArray format = reader.format();
+            const QImage upright = reader.read();
+            if (!upright.isNull() && QImageWriter::supportedImageFormats().contains(format)) {
+                if (upright.save(destPath, format.constData(), format.startsWith("jp") ? 95 : -1))
+                    return true;
+                if (error)
+                    *error = QStringLiteral("Could not write %1").arg(destPath);
+                return false;
+            }
+        }
         const bool together = RemoteDisk::computerOf(sourceFile) == RemoteDisk::computerOf(destPath);
         if (project.imagesAreTemporary() && together && QFile::rename(sourceFile, destPath))
             return true;

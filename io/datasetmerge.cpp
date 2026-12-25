@@ -294,7 +294,7 @@ DatasetMerge::Result DatasetMerge::merge(const QVector<Source> &sources, const Q
                 name = names.claim(QString(), QString(source.name).replace(QLatin1Char(' '), QLatin1Char('_')) + QLatin1Char('_') + wanted);
             const QString target = images.filePath(name);
             bool there = false;
-            if (options.link && !file.isEmpty()) {
+            if (options.link && !file.isEmpty() && !FrameExporter::asksForTurn(file)) {
                 std::error_code failed;
                 std::filesystem::create_hard_link(std::filesystem::path(file.toStdWString()), std::filesystem::path(target.toStdWString()), failed);
                 there = !failed;

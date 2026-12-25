@@ -22,9 +22,15 @@ namespace FrameExporter {
 // keep their original name; video frames get a zero-padded PNG name.
 QString imageFileName(const Project &project, int index);
 
-// Copies (folder source) or encodes (video source) the frame image to destPath. Never
-// replaces another image of the project: that fails, with ownImagesText() as the error.
+// Copies (folder source) or encodes (video source) the frame image to destPath, upright (see
+// asksForTurn). Never replaces another image of the project: that fails, with
+// ownImagesText() as the error.
 bool writeFrameImage(const Project &project, int index, const QString &destPath, QString *error);
+
+// Whether the pixels of the file lie on their side and a mark in it asks for a turn, as phones
+// write photos. The labels are those of the upright picture, but not every program for
+// training follows the mark, so such a file is never handed on as it is.
+bool asksForTurn(const QString &path);
 
 // Takes a file of an earlier export away, for an image that is written there. False, with
 // ownImagesText() as the error, where it is an image of the project.

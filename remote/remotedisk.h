@@ -68,6 +68,8 @@ void forget(const QString &path);    // what is remembered of it, and of the fol
 // The file as one of this computer; empty when it could not be fetched.
 QString fetch(const QString &path, QString *error);
 bool isKept(const QString &path);    // whether it is here already
+// The first `most` bytes of it, without fetching the rest.
+QByteArray beginning(const QString &path, qint64 most);
 // A local file to the path there, in place of the one that is there.
 bool upload(const QString &local, const QString &path, QString *error);
 bool setModified(const QString &path, qint64 when);

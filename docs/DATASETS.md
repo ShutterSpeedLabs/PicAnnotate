@@ -82,6 +82,10 @@ it off for tags such as weather and time of day.
 - *WIDER Face* knows only faces, so all boxes are written as such. *KITTI*, *Open Images*,
   *CreateML*, *TFRecord* and *WIDER Face* hold upright boxes only.
 
+- Photos of phones often lie on their side in the file, with a mark to turn them. Exports write
+  such a photo upright, as you see it here, because not every program for training follows the
+  mark. All other images are copied as they are.
+
 **File > Import Dataset** adds labels to the images that are open, and lets you
 choose the type yourself.
 

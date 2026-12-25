@@ -223,6 +223,7 @@ static void testOthersFiles(const QString &r)
 static void testRecipes(const QString &r)
 {
     testOwnImages(r + "/own");
+    testTurnedPhotos(r + "/turned");
     testCarried(r + "/carried");
     std::printf("-- images and labels changed together\n");
     using namespace DatasetTransform;

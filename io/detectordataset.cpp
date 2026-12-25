@@ -153,7 +153,7 @@ bool isUsable(const Project &project, int frame, bool onlyChecked)
 bool putImage(const Project &project, int frame, const QString &path, bool link, QString *error)
 {
     const QString source = project.framePath(frame);
-    if (link && !source.isEmpty()) {
+    if (link && !source.isEmpty() && !FrameExporter::asksForTurn(source)) {
         std::error_code failed;
         if (!FrameExporter::makeRoom(project, path, error))
             return false;

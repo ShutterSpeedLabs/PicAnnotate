@@ -7,6 +7,7 @@
 #include "ai/predictionstore.h"
 #include "ai/rfdetrdetector.h"
 #include "io/detectordataset.h"
+#include "../turnedphoto.h"
 
 #include <QStandardPaths>
 
@@ -70,6 +71,31 @@ static void testDetectorDataset(const QString &root)
     CHECK(write(p, root + "/det boxes", options).ok && QDir(root + "/det boxes/train").entryList({"*.jpg", "*.png"}).size() == r.images[0]);
     QDir().mkpath(root + "/strange/train");
     CHECK(!write(p, root + "/strange", options).ok && QDir(root + "/strange/train").exists());
+
+    // A photo that asks to be turned is written upright, also where the others are linked.
+    {
+        const QString photos = root + "/det photos";
+        QDir().mkpath(photos);
+        for (int i = 0; i < 4; ++i)
+            CHECK(writeTurnedPhoto(photos + QString("/p%1.jpg").arg(i)));
+        Project phone;
+        CHECK(phone.openFolder(photos, &error));
+        const int one = phone.labelSchema().addClass("car", Qt::red);
+        for (int f = 0; f < phone.frameCount(); ++f) {
+            FrameAnnotations a;
+            a.addShape(box(5, 5, 20, 30, one));
+            phone.setAnnotations(f, a);
+        }
+        Options linked = options;
+        linked.link = true;
+        CHECK(write(phone, root + "/det upright", linked).ok);
+        int upright = 0;
+        for (const char *part : {"train", "valid", "test"}) {
+            for (const QFileInfo &file : QDir(root + "/det upright/" + part).entryInfoList({"*.jpg"}, QDir::Files))
+                upright += isUprightPhoto(file.absoluteFilePath()) ? 1 : 0;
+        }
+        CHECK(upright == 4 && !isUprightPhoto(photos + "/p0.jpg"));
+    }
 
     // A dataset that was opened to add to it: its images are those of the project, and stay.
     {

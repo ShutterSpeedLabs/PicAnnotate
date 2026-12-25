@@ -28,6 +28,7 @@
 #include "io/datasetdetector.h"
 #include "io/datasetrecipe.h"
 #include "io/formatregistry.h"
+#include "io/frameexporter.h"
 #include "io/qualitycheck.h"
 #include "mcp/mcpaccess.h"
 #include "mcp/mcphost.h"
