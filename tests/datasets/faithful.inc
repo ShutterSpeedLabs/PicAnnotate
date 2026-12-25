@@ -481,6 +481,53 @@ static void testPhotosOfPhones(const QString &r)
     CHECK(l->p.frameSize(0) == QSize(48, 64) && near(l->p.resolvedShapes(0).value(0).rect(), QRectF(36, 16, 12, 16), 0.1));
 }
 
+// Pictures that number the objects, as Cityscapes and KITTI write them.
+static void testInstancePictures(const QString &r)
+{
+    std::printf("-- masks that number the objects: Cityscapes and KITTI\n");
+    const auto picture = [](const QString &path, const QVector<QPair<QRect, int>> &areas) {
+        QImage image(64, 48, QImage::Format_Grayscale16);
+        image.fill(0);
+        for (const auto &[area, value] : areas)
+            for (int y = area.top(); y <= area.bottom(); ++y)
+                for (int x = area.left(); x <= area.right(); ++x)
+                    reinterpret_cast<quint16 *>(image.scanLine(y))[x] = quint16(value);
+        QDir().mkpath(QFileInfo(path).path());
+        CHECK(image.save(path));
+    };
+    const QRect road(0, 30, 64, 18), first(5, 5, 12, 10), second(25, 5, 12, 10), many(45, 5, 12, 10), edge(0, 0, 64, 2);
+    const auto found = [](const Loaded &l) {
+        QMap<QString, int> count;
+        for (const AnnoShape &s : l.p.resolvedShapes(0))
+            ++count[cls(l.p, s) + (s.attributes().value(ShapeAttribute::kCrowd).toInt() == 1 ? " (crowd)" : "")];
+        return count;
+    };
+    const QMap<QString, int> wanted{{"road", 1}, {"car", 2}, {"person (crowd)", 1}};
+
+    colourImage(r + "/city/leftImg8bit/train/aachen/aachen_0_1_leftImg8bit.png", 1);
+    picture(r + "/city/gtFine/train/aachen/aachen_0_1_gtFine_instanceIds.png", {{road, 7}, {first, 26000}, {second, 26001}, {many, 24}, {edge, 3}});
+    // The same without the objects, which stays what is opened first.
+    QImage classes(64, 48, QImage::Format_Grayscale8);
+    classes.fill(7);
+    CHECK(classes.save(r + "/city/gtFine/train/aachen/aachen_0_1_gtFine_labelIds.png"));
+    auto l = load(r + "/city");
+    int instances = -1;
+    for (int i = 0; i < l->found.sources.size(); ++i)
+        instances = l->found.sources[i].formatId == "instancemasks" ? i : instances;
+    CHECK(l->format == "masks" && instances > 0);
+    if (instances > 0) {
+        l = load(r + "/city", instances);
+        CHECK(l->read.ok && l->p.frameCount() == 1 && l->p.frameLabel(0).endsWith("_leftImg8bit.png") && found(*l) == wanted);
+    }
+
+    for (const char *folder : {"image_2", "semantic_rgb"})
+        colourImage(r + QString("/kitti/training/%1/000000_10.png").arg(folder), 2);
+    CHECK(QDir().mkpath(r + "/kitti/training/semantic") && classes.save(r + "/kitti/training/semantic/000000_10.png"));
+    picture(r + "/kitti/training/instance/000000_10.png", {{road, 7 * 256}, {first, 26 * 256 + 1}, {second, 26 * 256 + 2}, {many, 24 * 256}, {edge, 3 * 256}});
+    l = load(r + "/kitti");
+    CHECK(l->format == "instancemasks" && l->p.framePath(0).contains("image_2") && found(*l) == wanted);
+}
+
 static void testFaithful(const QString &r)
 {
     testSequencesKeepOriginals(r + "/seq");
@@ -493,4 +540,5 @@ static void testFaithful(const QString &r)
     testLabelStudioRegions(r + "/ls");
     testImagesWithClassesAlone(r + "/classes");
     testPhotosOfPhones(r + "/turned");
+    testInstancePictures(r + "/instances");
 }

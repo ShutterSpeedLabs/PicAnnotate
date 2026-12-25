@@ -7,6 +7,7 @@
 #include "frameexporter.h"
 #include "imageobjects.h"
 #include "iogeometry.h"
+#include "maskformat.h"
 #include "maskpolygons.h"
 #include "motformat.h"
 #include "splitplanner.h"
@@ -1356,36 +1357,58 @@ IoReport readIcdar(const ImportOptions &options, ImportedDataset *out, const IDa
 
 // ---- masks that number the objects, and MOTS ------------------------------------------------------------------------------------------------
 
+// The pictures of a folder that number the objects. Cityscapes has them among others, by the
+// end of their names.
+QStringList instancePictures(const FolderScan &scan, const QString &folder)
+{
+    const QStringList all = scan.images().value(folder);
+    const QStringList named = all.filter(QStringLiteral("_instanceIds."));
+    return named.isEmpty() ? all : named;
+}
+
+// KITTI's folder "instance" lies beside "semantic", or its images are numbered as 000000_10.
+// It counts class × 256 + object, others class × 1000 + object.
+bool isKittiInstance(const FolderScan &scan, const QString &folder)
+{
+    static const QRegularExpression numbered(QStringLiteral("^\\d{6}_1\\d$"));
+    return folder.section(QLatin1Char('/'), -1).compare(QLatin1String("instance"), Qt::CaseInsensitive) == 0
+           && (scan.images().contains(DatasetPath::join(DatasetPath::folderOf(folder), QStringLiteral("semantic")))
+               || numbered.match(DatasetPath::stemOf(scan.images().value(folder).value(0))).hasMatch());
+}
+
 Parts instanceMasks()
 {
     Parts f;
     f.id = QStringLiteral("instancemasks");
     f.name = QStringLiteral("Masks that number the objects");
-    f.description = QStringLiteral("One 16-bit PNG per image: class × 1000 + number of the object, as Cityscapes and MOTS have it. classes.txt names the classes from 1.");
+    f.description = QStringLiteral("One 16-bit PNG per image: class × 1000 + number of the object, as Cityscapes and MOTS have it. classes.txt names the classes from 1. KITTI, which counts class × 256, can be opened, too.");
     f.tasks = {DatasetTask::Segmentation};
     f.detect = [](const FolderScan &scan) {
-        // The pictures of labels lie in a folder that is called so, with classes.txt above.
+        // The pictures of labels lie in a folder that is called so, or are called so themselves.
         QVector<DatasetSource> found;
         QSet<QString> roots;
-        const QMap<QString, QStringList> texts = scan.files(QStringLiteral("txt"));
+        int cityscapes = 0;
         for (auto it = scan.images().constBegin(); it != scan.images().constEnd(); ++it) {
             const QString last = it.key().section(QLatin1Char('/'), -1), above = it.key().section(QLatin1Char('/'), -2, -2);
-            if (!last.contains(QLatin1String("instance"), Qt::CaseInsensitive) && !above.contains(QLatin1String("instance"), Qt::CaseInsensitive))
+            const QString first = instancePictures(scan, it.key()).value(0);
+            const bool named = first.contains(QLatin1String("_instanceIds."));
+            if (!named && !last.contains(QLatin1String("instance"), Qt::CaseInsensitive) && !above.contains(QLatin1String("instance"), Qt::CaseInsensitive))
                 continue;
-            const QImageReader reader(scan.absolute(DatasetPath::join(it.key(), it->first())));
+            const QImageReader reader(scan.absolute(DatasetPath::join(it.key(), first)));
             if (reader.imageFormat() != QImage::Format_Grayscale16)
                 continue;
             roots.insert(it.key());
+            cityscapes += named ? 1 : 0;
         }
-        Q_UNUSED(texts);
         if (!roots.isEmpty()) {
             DatasetSource source;
             source.formatId = QStringLiteral("instancemasks");
             source.files = QStringList(roots.begin(), roots.end());
             source.files.sort();
             for (const QString &folder : std::as_const(source.files))
-                source.labelFileCount += int(scan.images().value(folder).size());
-            source.confidence = 91;
+                source.labelFileCount += int(instancePictures(scan, folder).size());
+            // Cityscapes has the same as pictures of classes, which are what it is mostly used for.
+            source.confidence = cityscapes == roots.size() ? 58 : 91;
             found.append(source);
         }
         return found;
@@ -1414,9 +1437,10 @@ Parts instanceMasks()
         }
         int done = 0, total = 0, unread = 0;
         for (const QString &folder : given.source.files)
-            total += int(scan.images().value(folder).size());
+            total += int(instancePictures(scan, folder).size());
         for (const QString &folder : given.source.files) {
-            for (const QString &file : scan.images().value(folder)) {
+            const bool kitti = names.isEmpty() && isKittiInstance(scan, folder);
+            for (const QString &file : instancePictures(scan, folder)) {
                 if (!given.keepGoing(done++, total)) {
                     report.fail(QStringLiteral("Cancelled."));
                     return report;
@@ -1432,7 +1456,9 @@ Parts instanceMasks()
                 DatasetAssembler::Image *image = nullptr;
                 for (const QString &name : {stem, stem + QStringLiteral("_leftImg8bit")}) {
                     for (const FolderScan::Match &match : scan.findImages(name, DatasetPath::join(folder, file))) {
-                        if (!image && !given.source.files.contains(DatasetPath::folderOf(match.path)))
+                        // KITTI's "semantic" and "semantic_rgb" hold pictures of labels with the same names.
+                        const QString place = DatasetPath::folderOf(match.path);
+                        if (!image && !given.source.files.contains(place) && !place.section(QLatin1Char('/'), -1).startsWith(QLatin1String("semantic"), Qt::CaseInsensitive))
                             image = &assembler.add(match.path, DatasetPath::join(folder, QString()));
                     }
                 }
@@ -1452,7 +1478,21 @@ Parts instanceMasks()
                         mask[qsizetype(y) * picture.width() + x] = 1;
                     }
                 }
+                const bool cityscapes = names.isEmpty() && (kitti || file.contains(QLatin1String("_instanceIds.")));
                 for (auto it = objects.constBegin(); it != objects.constEnd(); ++it) {
+                    if (cityscapes) {
+                        const bool single = kitti ? it.key() % 256 > 0 : it.key() >= 1000;
+                        const int id = kitti ? it.key() / 256 : single ? it.key() / 1000 : it.key();
+                        const QString called = id > 33 ? QStringLiteral("class %1").arg(id) : MaskFormat::cityscapesName(id);
+                        if (called.isEmpty())
+                            continue;
+                        // From "person" on they are counted; without a number, many are together.
+                        QVariantMap group;
+                        if (!single && id >= 24)
+                            group.insert(QLatin1String(ShapeAttribute::kCrowd), 1);
+                        addMask(&image->content, it.value(), picture.width(), picture.height(), out->schema.ensureClass(called), QString::number(it.key()), group);
+                        continue;
+                    }
                     // Below 1000 the number is a class without single objects, or, without a
                     // list of classes, simply the object.
                     const int number = it.key() >= 1000 ? it.key() / 1000 : names.isEmpty() ? 0 : it.key();
