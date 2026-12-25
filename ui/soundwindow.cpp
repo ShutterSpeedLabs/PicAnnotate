@@ -634,27 +634,41 @@ void SoundWindow::showMark()
         m_text->setPlainText(one ? one->text : QString());
     m_checked->setChecked(one && !one->origin.isDraft());
     m_checked->setVisible(one && one->origin.writer == TextOrigin::Writer::Model);
-    for (QWidget *widget : std::as_const(m_fieldWidgets))
-        m_form->removeRow(widget);
-    m_fieldWidgets.clear();
+    QVector<ClassField> fields;
     if (const LabelClass *label = one ? std::as_const(m_project).classes().findClass(one->labelId) : nullptr) {
         for (const ClassField &field : label->fields) {
-            if (!field.applies(one->fields))
-                continue;
+            if (field.applies(one->fields))
+                fields.append(field);
+        }
+    }
+    if (fields != m_fields) {
+        // Not deleted at once, as removeRow() does it: the editor whose value was just
+        // changed is still telling so, and the change brings us here.
+        for (QWidget *widget : std::as_const(m_fieldWidgets)) {
+            const QFormLayout::TakeRowResult row = m_form->takeRow(widget);
+            for (QLayoutItem *item : {row.labelItem, row.fieldItem}) {
+                if (item && item->widget()) {
+                    item->widget()->hide();
+                    item->widget()->deleteLater();
+                }
+                delete item;
+            }
+        }
+        m_fieldWidgets.clear();
+        m_fields = fields;
+        for (const ClassField &field : std::as_const(m_fields)) {
             QWidget *widget = nullptr;
-            const QVariant value = one->fields.value(field.name);
             if (field.kind == ClassField::Kind::Choice || field.kind == ClassField::Kind::YesNo) {
                 auto *box = new QComboBox(m_editor);
                 box->addItem(QString());
                 box->addItems(field.kind == ClassField::Kind::YesNo ? QStringList{tr("yes"), tr("no")} : field.choices);
-                box->setCurrentText(!value.isValid() ? QString() : field.kind == ClassField::Kind::YesNo ? value.toBool() ? tr("yes") : tr("no") : value.toString());
                 connect(box, &QComboBox::activated, this, [this] {
                     takeMark();
                     showMark();
                 });
                 widget = box;
             } else {
-                auto *line = new QLineEdit(value.toString(), m_editor);
+                auto *line = new QLineEdit(m_editor);
                 connect(line, &QLineEdit::editingFinished, this, &SoundWindow::takeMark);
                 widget = line;
             }
@@ -662,6 +676,15 @@ void SoundWindow::showMark()
             m_form->addRow(field.name + QLatin1Char(':'), widget);
             m_fieldWidgets.append(widget);
         }
+    }
+    for (int i = 0; i < m_fields.size(); ++i) {
+        const QVariant value = one->fields.value(m_fields.at(i).name);
+        const bool yesNo = m_fields.at(i).kind == ClassField::Kind::YesNo;
+        const QString text = !value.isValid() ? QString() : yesNo ? value.toBool() ? tr("yes") : tr("no") : value.toString();
+        if (auto *box = qobject_cast<QComboBox *>(m_fieldWidgets.at(i)))
+            box->setCurrentIndex(std::max(0, box->findText(text)));
+        else if (auto *line = static_cast<QLineEdit *>(m_fieldWidgets.at(i)); line->text() != text)
+            line->setText(text);
     }
     m_filling = false;
 }

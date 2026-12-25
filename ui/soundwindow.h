@@ -101,7 +101,8 @@ private:
     QComboBox *m_speaker;
     QPlainTextEdit *m_text;
     QCheckBox *m_checked;
-    QVector<QWidget *> m_fieldWidgets;
+    QVector<QWidget *> m_fieldWidgets;       // for m_fields, in the same order
+    QVector<ClassField> m_fields;
     QListWidget *m_recordingClasses;
     QCheckBox *m_done;
     QLabel *m_state;

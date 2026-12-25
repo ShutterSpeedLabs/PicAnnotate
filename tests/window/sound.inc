@@ -9,6 +9,7 @@
 #include "ui/soundwindow.h"
 #undef private
 
+#include <QPointer>
 #include <QProcess>
 
 
@@ -146,6 +147,60 @@ static void testSoundFiles(const QString &tmp)
     CHECK(empty.openFolder(folder, &error) && read(&empty, tmp + "/soundout/cvat/annotations.tsv", &error) == 9);
     CHECK(empty.file(0).marks.size() == 3 && empty.file(0).marks[1].fields.value("far").toString() == "true" && empty.classes().findClassByName("horn") && empty.file(3).marks.size() == 3 && empty.file(0).marks[0].text == "Hello, \"you\" 0.");
     CHECK(empty.openFolder(folder, &error) && read(&empty, tmp + "/soundout/srt/a.srt", &error) == 1 && read(&empty, tmp + "/soundout/rttm/speakers.rttm", &error) == 6 && read(&empty, tmp + "/pairs.csv", &error) == -1);
+}
+
+// Recordings without a sound in them that is worth reading: for what the window does with marks.
+static QString quietFolder(const QString &tmp, const QString &name, int count)
+{
+    const QString folder = tmp + '/' + name;
+    QDir().mkpath(folder);
+    for (int i = 0; i < count; ++i) {
+        QFile file(folder + QString("/r%1.wav").arg(i));
+        CHECK(file.open(QIODevice::WriteOnly) && file.write(tones(1.0).wav()) > 0);
+    }
+    return folder;
+}
+
+static void testMarkFields(const QString &tmp)
+{
+    std::printf("-- recordings: fields of a class\n");
+    SoundWindow window;
+    CHECK(window.openFolder(quietFolder(tmp, "quiet-fields", 1)) && window.current() == 0);
+    const int horn = window.project().classes().addClass("horn", Qt::red);
+    window.project().classes().setClassFields(horn, {ClassField{"count", ClassField::Kind::Number, {}, false, {}}, ClassField{"far", ClassField::Kind::YesNo, {}, false, {}},
+                                                     ClassField{"where", ClassField::Kind::Text, {}, false, "far = yes"}});
+    const auto now = [&window] { return std::as_const(window).project().file(window.current()).marks; };
+    const auto editor = [&window](const QString &name) {
+        for (QWidget *one : std::as_const(window.m_fieldWidgets)) {
+            if (one->property("field").toString() == name) return one;
+        }
+        return static_cast<QWidget *>(nullptr);
+    };
+    window.addMark(0.1, 0.4, 0);
+    window.m_class->setCurrentIndex(window.m_class->findData(horn));
+    emit window.m_class->activated(window.m_class->currentIndex());
+    CHECK(now().size() == 1 && now()[0].labelId == horn && window.m_fieldWidgets.size() == 2);
+    // An editor is still in use while it says that it has a new value: it has to outlive that.
+    const QPointer<QLineEdit> count = qobject_cast<QLineEdit *>(editor("count"));
+    CHECK(!count.isNull());
+    if (count) {
+        count->setText("5");
+        emit count->editingFinished();
+    }
+    CHECK(!count.isNull() && now()[0].fields.value("count").toDouble() == 5.0 && editor("count") == count && count->text() == "5");
+    const QPointer<QComboBox> far = qobject_cast<QComboBox *>(editor("far"));
+    CHECK(!far.isNull());
+    if (far) {
+        far->setCurrentIndex(1);
+        emit far->activated(1);
+    }
+    CHECK(!far.isNull() && now()[0].fields.value("far").toBool() && editor("where") && window.m_fieldWidgets.size() == 3);
+    // Another mark without a class has no fields; back at the first they are as before.
+    const QString first = now()[0].id;
+    window.addMark(0.6, 0.9, 1);
+    CHECK(window.m_fieldWidgets.isEmpty() && now().size() == 2);
+    window.selectMark(first);
+    CHECK(window.m_fieldWidgets.size() == 3 && static_cast<QLineEdit *>(editor("count"))->text() == "5" && static_cast<QComboBox *>(editor("far"))->currentIndex() == 1);
 }
 
 static void testSpeech(const QString &tmp)
