@@ -11,7 +11,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
-
+#include <QSet>
 #include <QUuid>
 
 #include <opencv2/core.hpp>
@@ -43,19 +43,28 @@ ImagePairs::ImagePairs(const Project &project, const PairRule &rule)
     : m_project(project)
     , m_rule(rule)
 {
-    for (int frame = 0; frame < project.frameCount(); ++frame)
-        m_frames.insert(stemOf(project.frameLabel(frame)), frame);
     if (!rule.folder.isEmpty()) {
+        const QDir root(rule.folder);
         QDirIterator files(rule.folder, QDir::Files, QDirIterator::Subdirectories);
+        QStringList names;
         while (files.hasNext()) {
             const QString path = files.next();
-            if (isImage(path))
-                m_files.insert(stemOf(path), path);
+            if (isImage(path)) {
+                m_files << path;
+                names << root.relativeFilePath(path);
+            }
         }
+        m_names = FrameNames(names);
         if (m_files.isEmpty())
             m_problem = tr("There are no images in %1.").arg(QDir::toNativeSeparators(rule.folder));
     } else if (rule.from == PairRule::From::Name && rule.replace.isEmpty() && rule.with.isEmpty()) {
         m_problem = tr("Say in which folder the second images are, or how their names differ.");
+    }
+    if (rule.folder.isEmpty()) {
+        QStringList names;
+        for (int frame = 0; frame < project.frameCount(); ++frame)
+            names << project.frameLabel(frame);
+        m_names = FrameNames(names);
     }
     if (rule.from == PairRule::From::Table) {
         QFile file(rule.table);
@@ -63,24 +72,34 @@ ImagePairs::ImagePairs(const Project &project, const PairRule &rule)
             m_problem = tr("The table %1 cannot be read.").arg(QDir::toNativeSeparators(rule.table));
             return;
         }
+        QStringList first;
+        QSet<QString> lines;
         while (!file.atEnd()) {
             const QString line = QString::fromUtf8(file.readLine()).trimmed();
             const QStringList cells = line.split(line.contains(QLatin1Char(';')) ? QLatin1Char(';') : line.contains(QLatin1Char('\t')) ? QLatin1Char('\t') : QLatin1Char(','));
-            if (cells.size() >= 2)
-                m_table.insert(stemOf(cells.at(0).trimmed().remove(QLatin1Char('"'))), stemOf(cells.at(1).trimmed().remove(QLatin1Char('"'))));
+            if (cells.size() < 2 || lines.contains(line))
+                continue;
+            lines << line;
+            first << cells.at(0).trimmed().remove(QLatin1Char('"'));
+            m_partners << cells.at(1).trimmed().remove(QLatin1Char('"'));
         }
+        m_table = FrameNames(first);
         if (m_table.isEmpty())
             m_problem = tr("The table %1 has no lines with two names.").arg(QDir::toNativeSeparators(rule.table));
     }
 }
 
-ImagePairs::Partner ImagePairs::of(int frame) const
+// Every sequence may have an I00000.jpg, so the folders say which one is meant.
+QString ImagePairs::wantedFor(int frame) const
 {
-    Partner partner;
-    const QString own = stemOf(m_project.frameLabel(frame));
+    const QString label = m_project.frameLabel(frame);
+    const QString folder = label.contains(QLatin1Char('/')) ? label.section(QLatin1Char('/'), 0, -2) + QLatin1Char('/') : QString();
+    const QString own = stemOf(label);
     QString wanted = own;
     if (m_rule.from == PairRule::From::Table) {
-        wanted = m_table.value(own);
+        const int row = m_table.find(label, true);
+        const QString partner = row >= 0 ? m_partners.at(row) : QString();
+        return partner.isEmpty() || partner.contains(QLatin1Char('/')) || partner.contains(QLatin1Char('\\')) ? partner : folder + partner;
     } else if (!m_rule.replace.isEmpty()) {
         const QString from = m_rule.replace.toLower(), to = m_rule.with.toLower();
         const int at = int(own.lastIndexOf(from));
@@ -95,13 +114,38 @@ ImagePairs::Partner ImagePairs::of(int frame) const
     } else if (!m_rule.with.isEmpty()) {
         wanted = own.endsWith(m_rule.with.toLower()) ? own.chopped(m_rule.with.size()) : own + m_rule.with.toLower();
     }
-    if (wanted.isEmpty())
+    return wanted.isEmpty() ? QString() : folder + wanted;
+}
+
+int ImagePairs::find(int frame) const
+{
+    if (m_rule.from == PairRule::From::Table) {
+        if (const int row = m_table.find(m_project.frameLabel(frame), true); row < 0)
+            return row;
+    }
+    const QString wanted = wantedFor(frame);
+    return wanted.isEmpty() ? FrameNames::kNone : m_names.find(wanted, true);
+}
+
+ImagePairs::Partner ImagePairs::of(int frame) const
+{
+    Partner partner;
+    const int found = find(frame);
+    if (found < 0)
         return partner;
     if (!m_rule.folder.isEmpty())
-        partner.path = m_files.value(wanted);
-    else if (const int other = m_frames.value(wanted, -1); other != frame)
-        partner.frame = other;
+        partner.path = m_files.at(found);
+    else if (found != frame)
+        partner.frame = found;
     return partner;
+}
+
+int ImagePairs::unclear() const
+{
+    int count = 0;
+    for (int frame = 0; frame < m_project.frameCount(); ++frame)
+        count += find(frame) == FrameNames::kSeveral ? 1 : 0;
+    return count;
 }
 
 QImage ImagePairs::imageOf(const Partner &partner) const

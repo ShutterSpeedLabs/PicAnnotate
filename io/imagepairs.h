@@ -1,13 +1,15 @@
 #ifndef IMAGEPAIRS_H
 #define IMAGEPAIRS_H
 
+#include "framenames.h"
+
 #include "../core/annoshape.h"
 #include "../core/screens.h"
 
-#include <QHash>
 #include <QImage>
 #include <QPointF>
 #include <QString>
+#include <QStringList>
 #include <QTransform>
 #include <QVector>
 
@@ -35,6 +37,8 @@ public:
     int count() const;
     // Why none is found, for the user; empty when all is well.
     QString problem() const { return m_problem; }
+    // Images that have no second one because several fit equally well by name and folder.
+    int unclear() const;
 
     // From places on an image of size `from` to those on its partner of size `to`.
     static QTransform transformFor(const PairRule &rule, const QSize &from, const QSize &to);
@@ -50,9 +54,13 @@ public:
 private:
     const Project &m_project;
     PairRule m_rule;
-    QHash<QString, int> m_frames;         // by the end of the name, small letters
-    QHash<QString, QString> m_files;
-    QHash<QString, QString> m_table;
+    QString wantedFor(int frame) const;   // its path without the type; empty when there is none
+    int find(int frame) const;            // in m_names
+
+    FrameNames m_names;                   // of the frames, or of the files in the folder
+    QStringList m_files;
+    FrameNames m_table;                   // the first column, and the second
+    QStringList m_partners;
     QString m_problem;
 };
 

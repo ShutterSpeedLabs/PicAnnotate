@@ -133,6 +133,7 @@ SOURCES += \
     $$PWD/io/folderscan.cpp \
     $$PWD/io/formatregistry.cpp \
     $$PWD/io/frameexporter.cpp \
+    $$PWD/io/framenames.cpp \
     $$PWD/io/imagelikeness.cpp \
     $$PWD/io/imagepairs.cpp \
     $$PWD/io/imageparts.cpp \
@@ -409,6 +410,7 @@ HEADERS += \
     $$PWD/io/folderscan.h \
     $$PWD/io/formatregistry.h \
     $$PWD/io/frameexporter.h \
+    $$PWD/io/framenames.h \
     $$PWD/io/imagelikeness.h \
     $$PWD/io/imagepairs.h \
     $$PWD/io/imageparts.h \

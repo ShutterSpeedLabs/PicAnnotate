@@ -1,5 +1,7 @@
 #include "datasetimporter.h"
 
+#include "framenames.h"
+
 #include "../core/project.h"
 
 #include <QFileInfo>
@@ -11,44 +13,16 @@
 
 namespace {
 
-// Where the images of a dataset are among the frames of the open source. A whole
-// relative path identifies an image; a bare file name does when only one frame
-// has it, which is how labels find images that were moved into other folders.
-class FrameNames
+// How many images of a dataset are among the frames of the open source. A whole relative path
+// identifies an image; a bare file name does when only one frame has it, which is how labels
+// find images that were moved into other folders.
+int countMatches(const FrameNames &names, const ImportedDataset &dataset)
 {
-public:
-    explicit FrameNames(const Project &project)
-    {
-        const QStringList names = project.fileNames();
-        m_byPath.reserve(names.size());
-        for (int i = 0; i < names.size(); ++i) {
-            const QString path = names.at(i).toLower();
-            m_byPath.insert(path, i);
-            const QString base = path.section(QLatin1Char('/'), -1);
-            m_byName.insert(base, m_byName.contains(base) ? -1 : i);
-        }
-    }
-
-    int find(const QString &name) const   // -1 when there is no such frame
-    {
-        const QString path = name.toLower();
-        const auto it = m_byPath.constFind(path);
-        return it != m_byPath.constEnd() ? it.value()
-                                         : m_byName.value(path.section(QLatin1Char('/'), -1), -1);
-    }
-
-    int countMatches(const ImportedDataset &dataset) const
-    {
-        int matches = 0;
-        for (auto it = dataset.byFileName.constBegin(); it != dataset.byFileName.constEnd(); ++it)
-            matches += find(it.key()) >= 0 ? 1 : 0;
-        return matches;
-    }
-
-private:
-    QHash<QString, int> m_byPath;
-    QHash<QString, int> m_byName;
-};
+    int matches = 0;
+    for (auto it = dataset.byFileName.constBegin(); it != dataset.byFileName.constEnd(); ++it)
+        matches += names.find(it.key()) >= 0 ? 1 : 0;
+    return matches;
+}
 
 // Maps the dataset's label ids onto the project's, creating classes by name so
 // re-importing into an existing project does not duplicate the label list.
@@ -86,7 +60,7 @@ bool opensNewSource(const Project &project, const ImportedDataset &dataset)
 {
     if (!project.hasSource())
         return true;
-    return FrameNames(project).countMatches(dataset) == 0;
+    return countMatches(FrameNames(project.fileNames()), dataset) == 0;
 }
 
 IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExisting,
@@ -103,9 +77,9 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
     // folder the dataset describes, and reopening would discard their navigation.
     std::unique_ptr<FrameNames> frameNames;
     if (project.hasSource() && !openOwnImages)
-        frameNames = std::make_unique<FrameNames>(project);
+        frameNames = std::make_unique<FrameNames>(project.fileNames());
 
-    const int matchesAgainstCurrent = frameNames ? frameNames->countMatches(dataset) : 0;
+    const int matchesAgainstCurrent = frameNames ? countMatches(*frameNames, dataset) : 0;
 
     if (matchesAgainstCurrent == 0) {
         if (dataset.imageDirectory.isEmpty()) {
@@ -120,7 +94,7 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
             report.fail(openError);
             return report;
         }
-        frameNames = std::make_unique<FrameNames>(project);
+        frameNames = std::make_unique<FrameNames>(project.fileNames());
     } else if (matchesAgainstCurrent < dataset.byFileName.size()) {
         report.warn(QStringLiteral("%1 of %2 annotated images matched the open source; the rest "
                                    "were ignored.")

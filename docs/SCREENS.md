@@ -42,6 +42,7 @@ Answers are saved with the project. *Save Answers* writes them as JSON lines or 
 
 *Second Images* says which belongs to which: by the name (`_visible` becomes `_infrared`), or by a
 table with two columns. The second images are in the same project or in another folder.
+Where every sequence has the same names, the folders say which one belongs to it.
 
 Both are zoomed and moved together. **Copy Labels Across** gives the second image the labels of
 the first one. When two cameras do not see quite the same, press **Match Points** and click three
