@@ -343,6 +343,7 @@ void ScreensDialog::labelsForOthers()
     QString error;
     int images = 0;
     bool ok = false;
+    const std::shared_ptr<void> still = m_host.holdStill();
     ProgressRunner::run(this, windowTitle(), tr("Image %1 of %2"), [&](const ProgressRunner::Progress &progress) { ok = ImagePairs::saveOther(*m_host.project, rule, path, &images, &error, progress); });
     if (ok)
         m_pairState->setText(tr("%n image(s) have their labels in %1. Open it to look them through.", nullptr, images).arg(QDir::toNativeSeparators(path)));
@@ -507,6 +508,7 @@ void ScreensDialog::saveForTraining()
         return;
     ScreenExport::TrlOptions options;
     options.folder = QDir(chosenFolder).isEmpty() ? chosenFolder : chosenFolder + QStringLiteral("/better-answers");
+    const std::shared_ptr<void> still = m_host.holdStill();
     IoReport report;
     ProgressRunner::run(this, windowTitle(), tr("Question %1 of %2"), [&](const ProgressRunner::Progress &progress) {
         options.progress = progress;

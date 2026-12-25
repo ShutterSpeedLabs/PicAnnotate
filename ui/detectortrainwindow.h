@@ -9,6 +9,7 @@
 #include <QJsonObject>
 
 #include <functional>
+#include <memory>
 
 class CurveChart;
 class LossChart;
@@ -41,7 +42,8 @@ public:
         std::function<void(const std::function<void()> &then)> makeRoom;   // on the graphics card
         std::function<void(const DatasetSplit &)> keepSplit;
         std::function<void(const ProjectNotes &)> setNotes;
-        std::function<void()> beforeWriting;                                // what is typed is taken over
+        // What is typed is taken over; nothing changes the project while the result lives.
+        std::function<std::shared_ptr<void>()> beforeWriting;
     };
     DetectorTrainWindow(const Project &project, const Host &host, QWidget *parent = nullptr);
 

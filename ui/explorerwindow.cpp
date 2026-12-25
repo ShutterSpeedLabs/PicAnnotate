@@ -137,6 +137,7 @@ ExplorerWindow::ExplorerWindow(const Project &project, const Host &host, QWidget
     scores.searched = [this] { return m_these ? QList<int>(m_these->first.begin(), m_these->first.end()) : m_frames; };
     scores.run = m_host.scoreRun;
     scores.predictions = m_host.allPredictions;
+    scores.holdStill = m_host.holdStill;
     scores.index = m_host.index;
     m_scores = new ScoresPage(m_project, scores, this);
     m_scores->setObjectName(QStringLiteral("explorerScores"));
@@ -794,6 +795,7 @@ void ExplorerWindow::compute()
         m_summary->setText(tr("The search found nothing to count."));
         return;
     }
+    const std::shared_ptr<void> still = m_host.holdStill();
     ProgressRunner::run(this, tr("Statistics"), tr("Counting: image %1 of %2"), [&](const ProgressRunner::Progress &progress) {
         m_statistics = DatasetStatistics::compute(m_project, frames, false, progress);
     });
@@ -929,6 +931,7 @@ void ExplorerWindow::checkQuality()
     options.strictness = m_strict->currentData().toDouble();
     if (!options.images && !options.labels)
         return;
+    const std::shared_ptr<void> still = m_host.holdStill();
     QualityCheck::Result result;
     ProgressRunner::run(this, tr("Quality Check"), tr("Measuring image %1 of %2"), [&](const ProgressRunner::Progress &progress) {
         options.progress = progress;
@@ -972,6 +975,7 @@ void ExplorerWindow::saveReport()
     if (m_ai)
         findings += m_ai->findings()->findings();
     const bool table = path.endsWith(QLatin1String(".csv"), Qt::CaseInsensitive);
+    const std::shared_ptr<void> still = m_host.holdStill();
     QByteArray content;
     ProgressRunner::run(this, tr("Save a Report"), tr("Picture %1 of %2"), [&](const ProgressRunner::Progress &progress) {
         content = table ? QualityReport::toCsv(m_project, findings) : QualityReport::toHtml(m_project, findings, progress);

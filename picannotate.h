@@ -604,6 +604,10 @@ private:
     void setSourceActionsEnabled(bool enabled);
     // `predictions`: those that were saved with the project, if that is what was opened.
     void onSourceOpened(const ProjectPredictions &predictions = {});
+    // Nothing may write to the project while a thread reads it, and the window's timers and
+    // answers go on behind a progress window: playback and tracking stop, a CLIP result still on
+    // its way is dropped, and drafts wait for as long as what is returned lives.
+    std::shared_ptr<void> holdProjectStill();
     // The project as a file at `filePath` is to hold it, with the predictions.
     ProjectSnapshot snapshotFor(const QString &filePath) const;
 

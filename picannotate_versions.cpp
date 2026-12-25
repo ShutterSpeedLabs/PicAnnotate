@@ -90,6 +90,7 @@ bool PicAnnotate::restoreFrame(int frame, const FrameAnnotations &state)
 
 bool PicAnnotate::saveVersion(const QString &name, const QString &note, QString *error)
 {
+    const std::shared_ptr<void> still = holdProjectStill();
     bool ok = false;
     ProgressRunner::run(this, tr("Save a Version"), tr("Looking at image %1 of %2"), [&](const ProgressRunner::Progress &progress) {
         ok = ProjectVersions::save(project, currentProjectPath, name, note, nullptr, error, progress);
@@ -164,6 +165,7 @@ void PicAnnotate::openVersions()
             versionsDialog->setNote(ok ? tr("The labels are as they were in \"%1\". Undo takes that back.").arg(version.name) : error);
         });
         connect(versionsDialog, &VersionsDialog::imagesRequested, this, [this](const ProjectVersion &version) {
+            const std::shared_ptr<void> still = holdProjectStill();
             ProjectVersions::Changes changes;
             ProgressRunner::run(versionsDialog, tr("Check Images"), tr("Image %1 of %2"), [&](const ProgressRunner::Progress &progress) {
                 changes = ProjectVersions::compareImages(project, currentProjectPath, version.id, progress);

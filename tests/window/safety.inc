@@ -1,4 +1,8 @@
 // Work that another command could throw away, or write into the wrong project.
+#include "trackers/objecttracker.h"
+#define private public
+#include "trackers/trackcontroller.h"
+#undef private
 
 // Presses a button of the next message box, and keeps what it said.
 static void answerNext(QMessageBox::StandardButton button, QString *said = nullptr)
@@ -170,9 +174,62 @@ static void testCopiesAreObjects(PicAnnotate &w, const QString &tmp)
     w.annotations->clearHistory();
 }
 
+// As if the tracker went through the images, without its model and without a step.
+static void pretendToTrack(PicAnnotate &w)
+{
+    w.trackController->m_timer->start(1000 * 1000);
+    emit w.trackController->trackingStarted(0);
+}
+
+static void testWhileTracking(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- while the tracker runs: the image is its own, and nothing reads what it writes\n");
+    const QString folder = tmp + "/tracked", file = tmp + "/tracked.json";
+    makeFolder(folder, 4);
+    CHECK(openFolder(w, folder));
+    const int car = newClasses(w, {"car"});
+    w.annotations->addShape(0, AnnoShape::makeRect(QRectF(10, 10, 50, 40), car));
+    CHECK(w.saveProjectTo(file));
+    w.onFrameRequested(0);
+
+    pretendToTrack(w);
+    w.onFrameRequested(2);
+    emit w.trackPanel->frameRequested(3);
+    action(w, "actionNext_Unannotated")->trigger();
+    CHECK(w.project.currentIndex() == 0 && w.trackController->isTracking());
+    w.trackController->stop();
+    w.onFrameRequested(2);
+    CHECK(w.project.currentIndex() == 2);
+
+    // Everything that reads the project on a thread stops it first.
+    const auto stops = [&](const std::function<void()> &work) {
+        pretendToTrack(w);
+        work();
+        const bool stopped = !w.trackController->isTracking();
+        w.trackController->stop();
+        return stopped && !w.runInProgress;
+    };
+    QString error;
+    LabelComparison::Result result;
+    CHECK(stops([&] { CHECK(w.holdProjectStill() != nullptr); }));
+    CHECK(stops([&] { CHECK(w.saveVersion("one", QString(), &error)); }));
+    CHECK(stops([&] { CHECK(w.compareLabelsWith(file, &result, &error)); }));
+    CHECK(stops([&] { w.runDatasetCheck(DatasetCheck::Options()); }));
+    delete w.explorer;   // that of an earlier test may still be waiting for it
+    CHECK(stops([&] { CHECK(w.openExplorer(ExplorerWindow::Statistics)); }));
+    w.explorer->showPage(ExplorerWindow::Quality);
+    CHECK(stops([&] { w.explorer->checkQuality(); }));
+    w.explorer->close();
+
+    // The question about unsaved work covers what was tracked, and a new source has no tracker.
+    CHECK(stops([&] { CHECK(w.confirmDiscardChanges()); }));
+    CHECK(stops([&] { CHECK(openFolder(w, folder)); }));
+}
+
 static void testSafety(PicAnnotate &w, const QString &tmp)
 {
     testNewSourceKeepsWork(w, tmp);
     testSaveBesideImages(w, tmp);
     testCopiesAreObjects(w, tmp);
+    testWhileTracking(w, tmp);
 }

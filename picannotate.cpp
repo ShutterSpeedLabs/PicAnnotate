@@ -1107,6 +1107,9 @@ bool PicAnnotate::confirmDiscardChanges()
     // this is still the one that is open.
     if (screenWindow)
         screenWindow->close();
+    // And what the tracker has found, which is one step that ends when it does.
+    if (trackController->isTracking())
+        trackController->stop();
     if (!hasUnsavedChanges())
         return true;
 
@@ -1623,6 +1626,8 @@ void PicAnnotate::onSourceOpened(const ProjectPredictions &predictions)
 {
     // Work still running against the previous source would land on this one:
     // frame N of a new folder is a different image.
+    if (trackController->isTracking())
+        trackController->stop();
     autoAnnotator->abort();
     outlineRun->abort();
     autoTrackRun->abort();
@@ -2683,13 +2688,7 @@ void PicAnnotate::exportProject(Project &project, const QString &title)
         options.replacePreviousExport = true;
     }
 
-    // Nothing may change the project while the export reads it on its thread:
-    // playback stops, and a CLIP result still on its way is dropped.
-    if (frameNavigator->isPlaying())
-        frameNavigator->togglePlayback();
-    clipController->cancel();
-
-    const DraftWriter::Hold hold(draftWriter);
+    const std::shared_ptr<void> still = holdProjectStill();
     IoReport report;
     const DatasetRecipe recipe = dialog.recipe();
     ProgressRunner::run(this, tr("Export %1").arg(format->displayName()),
@@ -2706,16 +2705,24 @@ void PicAnnotate::exportProject(Project &project, const QString &title)
         trainWindow->setFolder(options.outputDir);
 }
 
-DatasetCheck::Result PicAnnotate::runDatasetCheck(DatasetCheck::Options options)
+std::shared_ptr<void> PicAnnotate::holdProjectStill()
 {
-    // As for an export: the check reads the project on a thread.
-    textPanel->commitPending();
     if (frameNavigator->isPlaying())
         frameNavigator->togglePlayback();
+    if (trackController->isTracking()) {
+        trackController->stop();
+        statusBar()->showMessage(tr("Tracking has stopped here, because the labels are being read. It can go on from this image."), 8000);
+    }
     clipController->cancel();
+    return std::make_shared<DraftWriter::Hold>(draftWriter);
+}
+
+DatasetCheck::Result PicAnnotate::runDatasetCheck(DatasetCheck::Options options)
+{
+    textPanel->commitPending();
     if (const auto encoder = loadMaskEncoder())
         options.exporting.vlm.maskTokenizer = [encoder](const QImage &mask) { return encoder->encode(mask); };
-    const DraftWriter::Hold hold(draftWriter);
+    const std::shared_ptr<void> still = holdProjectStill();
     DatasetCheck::Result result;
     // In front of the window that asked, which must stay until the check is done.
     QWidget *parent = QApplication::activeModalWidget();
@@ -2841,6 +2848,12 @@ void PicAnnotate::on_actionPrevious_Frame_triggered()
 
 void PicAnnotate::onFrameRequested(int index)
 {
+    // The tracker goes on from the image that is shown: from another one it would put its box on
+    // images that it has never looked at.
+    if (trackController->isTracking() && index != project.currentIndex()) {
+        statusBar()->showMessage(tr("The tracker is going through the images. Stop it first to go to another one."), 5000);
+        return;
+    }
     if (project.goToFrame(index))
         displayCurrentFrame();
 }

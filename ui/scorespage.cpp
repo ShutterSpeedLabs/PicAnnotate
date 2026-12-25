@@ -388,6 +388,7 @@ void ScoresPage::compute()
     options.classes = m_run.known;
     if (!m_otherRun.isEmpty() && !m_otherRun.known.isEmpty())
         options.classes = options.classes.isEmpty() ? m_otherRun.known : options.classes & m_otherRun.known;
+    const std::shared_ptr<void> still = m_host.holdStill();
     DetectionScores::Result first, second;
     ProgressRunner::run(this, tr("Scores"), tr("Comparing: %1 of %2"), [&](const ProgressRunner::Progress &progress) {
         options.progress = progress;

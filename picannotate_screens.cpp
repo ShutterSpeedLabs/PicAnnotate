@@ -44,6 +44,7 @@ void PicAnnotate::openScreens(int page)
             unsavedOutsideUndo = true;
             updateWindowModifiedState();
         };
+        host.holdStill = [this] { return holdProjectStill(); };
         host.open = [this](const Screen &screen, bool tryOut) { openScreen(screen, tryOut); };
         screensDialog = new ScreensDialog(host, this);
         screensDialog->setAttribute(Qt::WA_DeleteOnClose);

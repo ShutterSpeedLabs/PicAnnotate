@@ -15,6 +15,7 @@
 #include <QDialog>
 
 #include <functional>
+#include <memory>
 #include <optional>
 
 class BarChart;
@@ -49,6 +50,8 @@ public:
     struct Host
     {
         std::function<int(int frame)> predictions;
+        // Nothing changes the project while the result lives: for work that reads it on a thread.
+        std::function<std::shared_ptr<void>()> holdStill;
         // Images that fit a phrase best.
         std::function<void(const QString &phrase, const std::function<void(const QSet<int> &, const QString &error)> &)> like;
         // What CLIP makes of the images, or of these objects.

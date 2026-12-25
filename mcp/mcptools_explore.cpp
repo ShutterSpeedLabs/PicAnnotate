@@ -290,6 +290,7 @@ void McpTools::addExploreTools()
             answerWhenDone(job, waitSeconds(args), done);
             job->cancel = [job] { job->cancelled = true; };
             QTimer::singleShot(0, this, [this, job, options, most] {
+                const std::shared_ptr<void> still = w->holdProjectStill();
                 QualityCheck::Result result;
                 ProgressRunner::run(w, tr("Quality Check"), tr("Measuring image %1 of %2"), [&](const ProgressRunner::Progress &progress) {
                     options->progress = [job, progress](int n, int total) {

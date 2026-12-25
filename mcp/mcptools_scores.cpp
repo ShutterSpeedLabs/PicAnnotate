@@ -122,6 +122,7 @@ void McpTools::addScoreTools()
             if (!other.known.isEmpty())
                 options.classes = options.classes.isEmpty() ? other.known : options.classes & other.known;
         }
+        const std::shared_ptr<void> still = w->holdProjectStill();
         DetectionScores::Result mine, theirs;
         ProgressRunner::run(w, tr("Scores"), tr("Comparing: %1 of %2"), [&](const ProgressRunner::Progress &progress) {
             options.progress = progress;

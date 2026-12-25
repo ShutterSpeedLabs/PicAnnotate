@@ -60,6 +60,7 @@ bool PicAnnotate::openExplorer(int page)
     }
     if (!explorer) {
         ExplorerWindow::Host host;
+        host.holdStill = [this] { return holdProjectStill(); };
         host.predictions = [this](int frame) { return predictionStore->visibleCount(frame); };
         host.like = [this](const QString &phrase, const std::function<void(const QSet<int> &, const QString &)> &done) {
             SimilarImages::Question question;

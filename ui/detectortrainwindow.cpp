@@ -569,7 +569,7 @@ void DetectorTrainWindow::begin(bool goOn)
 {
     const QStringList list = arguments(goOn);
     if (!goOn) {
-        m_host.beforeWriting();
+        const std::shared_ptr<void> still = m_host.beforeWriting();
         // The one that is begun with lies in the folder that is written anew.
         DetectorDataset::Options options;
         options.task = task();

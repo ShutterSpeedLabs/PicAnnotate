@@ -6,6 +6,7 @@
 #include <QDialog>
 
 #include <functional>
+#include <memory>
 
 class Project;
 class QLabel;
@@ -25,6 +26,8 @@ public:
     {
         Project *project = nullptr;
         std::function<void()> changed;
+        // Nothing changes the project while the result lives: for work that reads it on a thread.
+        std::function<std::shared_ptr<void>()> holdStill;
         std::function<void(const Screen &screen, bool tryOut)> open;
     };
     enum Page { Screens, Pairs, Comparisons };

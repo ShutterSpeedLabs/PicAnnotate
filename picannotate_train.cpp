@@ -95,7 +95,10 @@ void PicAnnotate::openDetectorTraining()
     if (!detectorTrainWindow) {
         DetectorTrainWindow::Host host;
         host.makeRoom = [this](const std::function<void()> &then) { makeRoomForTraining(then); };
-        host.beforeWriting = [this] { textPanel->commitPending(); };
+        host.beforeWriting = [this] {
+            textPanel->commitPending();
+            return holdProjectStill();
+        };
         host.keepSplit = [this](const DatasetSplit &split) {
             if (split == project.datasetSplit())
                 return;

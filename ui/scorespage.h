@@ -10,6 +10,7 @@
 #include <QWidget>
 
 #include <functional>
+#include <memory>
 #include <optional>
 
 class BarChart;
@@ -37,6 +38,7 @@ public:
         // Has a model look at these images; empty for all that are labelled.
         std::function<void(ModelTask task, const QList<int> &frames, const std::function<void(const ModelRun &, const QString &error)> &)> run;
         std::function<ProjectPredictions()> predictions;
+        std::function<std::shared_ptr<void>()> holdStill;   // see ExplorerWindow::Host
         std::function<const ImageIndex *()> index;   // of all images, or nothing
     };
     ScoresPage(const Project &project, const Host &host, QWidget *parent = nullptr);
