@@ -2,6 +2,7 @@
 #include "trackers/objecttracker.h"
 #define private public
 #include "trackers/trackcontroller.h"
+#include "ui/datasetwizard.h"
 #undef private
 
 // Presses a button of the next message box, and keeps what it said.
@@ -296,6 +297,41 @@ static void testPasteIntoOtherProject(PicAnnotate &w, const QString &tmp)
     w.annotations->clearHistory();
 }
 
+static void testWizardAgain(const QString &tmp)
+{
+    std::printf("-- Create Dataset: back and again after a try that failed\n");
+    const QString empty = tmp + "/wizard_empty", images = tmp + "/wizard_images";
+    QDir().mkpath(empty);
+    makeFolder(images, 3, QSize(64, 48));
+    DatasetWizard wizard;
+    wizard.addSource({IngestSource::Kind::ImageFolder, empty});
+    wizard.m_outputEdit->setText(tmp + "/wizard_out");
+    wizard.show();
+    const auto back = [&] { return wizard.button(QWizard::BackButton)->isVisibleTo(&wizard) && wizard.button(QWizard::BackButton)->isEnabled(); };
+    const auto about = [&] { return wizard.page(DatasetWizard::RunPage)->subTitle(); };
+    for (int page = 0; page < 3; ++page)
+        wizard.next();
+    CHECK(wizard.currentId() == DatasetWizard::RunPage);
+    CHECK(QTest::qWaitFor([&] { return !wizard.m_running; }, 20000));
+    CHECK(!wizard.report().ok && back() && !wizard.button(QWizard::FinishButton)->isEnabled() && about().startsWith("Nothing was written"));
+
+    // As it ends after Stop: what is there already is said.
+    BuildReport stopped;
+    stopped.cancelled = true;
+    stopped.framesWritten = 7;
+    stopped.imageDirectory = tmp + "/wizard_out/images";
+    wizard.onBuildFinished(stopped);
+    CHECK(about().startsWith("7 image(s) were written") && about().contains("wizard_out") && back());
+
+    wizard.back();
+    CHECK(wizard.currentId() == DatasetWizard::OutputPage);
+    wizard.m_sources = {{IngestSource::Kind::ImageFolder, images}};
+    wizard.next();
+    CHECK(QTest::qWaitFor([&] { return !wizard.m_running; }, 20000));
+    CHECK(wizard.report().ok && wizard.report().framesWritten > 0 && about() == "The dataset is ready.");
+    CHECK(!back() && wizard.button(QWizard::FinishButton)->isEnabled());
+}
+
 static void testSafety(PicAnnotate &w, const QString &tmp)
 {
     testNewSourceKeepsWork(w, tmp);
@@ -304,4 +340,5 @@ static void testSafety(PicAnnotate &w, const QString &tmp)
     testWhileTracking(w, tmp);
     testImportOtherImages(w, tmp);
     testPasteIntoOtherProject(w, tmp);
+    testWizardAgain(tmp);
 }

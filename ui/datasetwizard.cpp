@@ -89,6 +89,7 @@ DatasetWizard::DatasetWizard(QWidget *parent)
 {
     setWindowTitle(QStringLiteral("Create Dataset"));
     setWizardStyle(QWizard::ModernStyle);
+    // Except after a try that failed, see onBuildFinished().
     setOption(QWizard::NoBackButtonOnLastPage, true);
     resize(720, 560);
 
@@ -355,7 +356,7 @@ QWizardPage *DatasetWizard::createRunPage()
     });
 
     // Finishing is only allowed once the run is over; isComplete() is driven by
-    // m_finished through completeChanged().
+    // m_buildSucceeded through completeChanged().
     page->setFinalPage(true);
     return page;
 }
@@ -510,23 +511,24 @@ void DatasetWizard::onPageChanged(int id)
         refreshEstimate();
         return;
     }
-    if (id == RunPage && !m_running && !m_finished)
+    // Again after going back from a try that failed.
+    if (id == RunPage && !m_running)
         startBuild();
 }
 
 void DatasetWizard::startBuild()
 {
     m_running = true;
-    m_finished = false;
+    m_buildSucceeded = false;
+    page(RunPage)->setSubTitle(QStringLiteral("Decoding and writing frames."));
     m_summary->setVisible(false);
     m_cancelBuildButton->setEnabled(true);
     m_progressBar->setRange(0, 0);
     m_progressLabel->setText(QStringLiteral("Starting..."));
 
-    // Back and Finish stay disabled until the run ends, so the wizard cannot be
+    // Back is hidden and Finish disabled until the run ends, so the wizard cannot be
     // dismissed out from under a thread that is still writing files.
-    button(QWizard::BackButton)->setEnabled(false);
-    button(QWizard::FinishButton)->setEnabled(false);
+    setOption(QWizard::NoBackButtonOnLastPage, true);
 
     m_thread = new QThread(this);
     m_builder = new DatasetBuilder;
@@ -557,7 +559,6 @@ void DatasetWizard::onBuildFinished(const BuildReport &report)
 {
     m_report = report;
     m_running = false;
-    m_finished = true;
     m_buildSucceeded = report.ok;
     if (auto *runPage = static_cast<GatedPage *>(this->page(RunPage)))
         runPage->refreshComplete();
@@ -571,14 +572,19 @@ void DatasetWizard::onBuildFinished(const BuildReport &report)
     m_summary->setPlainText(report.toText());
     m_summary->setVisible(true);
 
-    if (QWizardPage *page = this->page(RunPage))
+    if (QWizardPage *page = this->page(RunPage)) {
         page->setSubTitle(report.ok ? QStringLiteral("The dataset is ready.")
-                                    : QStringLiteral("Nothing was written."));
+                          : report.framesWritten == 0
+                              ? QStringLiteral("Nothing was written. Go back to change the settings and try again.")
+                              : QStringLiteral("%1 image(s) were written before it stopped, and stay in %2. Go back to try again; with "
+                                               "other settings, choose another folder, or the new images are mixed with these.")
+                                    .arg(report.framesWritten)
+                                    .arg(QDir::toNativeSeparators(report.imageDirectory)));
+    }
 
     // Only offer Finish when there is a dataset to hand back; otherwise Back is
     // the useful button, so the settings can be corrected.
-    button(QWizard::FinishButton)->setEnabled(report.ok);
-    button(QWizard::BackButton)->setEnabled(!report.ok);
+    setOption(QWizard::NoBackButtonOnLastPage, report.ok);
 
     if (m_thread) {
         m_thread->quit();

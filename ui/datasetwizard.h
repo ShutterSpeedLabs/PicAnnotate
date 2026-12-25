@@ -75,7 +75,6 @@ private:
     QThread *m_thread = nullptr;
     DatasetBuilder *m_builder = nullptr;
     bool m_running = false;
-    bool m_finished = false;
 
     // Read by the gated pages to decide whether Next/Finish is available.
     bool m_hasSources = false;
