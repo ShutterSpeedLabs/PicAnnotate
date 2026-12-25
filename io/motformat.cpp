@@ -85,34 +85,20 @@ QString SequenceImages::nameOf(const Project &project, int frame, int number)
 
 bool SequenceImages::plan(const Project &project, const QHash<int, QString> &targets, IoReport *report)
 {
-    // One folder can be written in several ways, so they are compared as the disk knows
-    // them. Those that are not there yet hold no image either.
-    QHash<QString, QString> real;
-    const auto place = [&real](const QString &folder) {
-        auto it = real.find(folder);
-        if (it == real.end())
-            it = real.insert(folder, QFileInfo(folder).canonicalFilePath().toLower());
-        return it.value();
-    };
-    QSet<QString> filled;
+    QSet<QString> folders;
     for (const QString &target : targets)
-        filled.insert(place(QFileInfo(target).path()));
-    filled.remove(QString());
-    for (int frame = 0; !filled.isEmpty() && frame < project.frameCount(); ++frame) {
-        const QString path = project.framePath(frame);
-        const QFileInfo original(path.isEmpty() ? QString() : QFileInfo(path).canonicalFilePath());
-        if (original.filePath().isEmpty() || !filled.contains(place(original.path())))
-            continue;
-        const QString target = targets.value(frame);
-        const QFileInfo wanted(target);
-        if (target.isEmpty() || place(wanted.path()) != place(original.path())
+        folders.insert(QFileInfo(target).path());
+    const QMap<int, QString> originals = originalsIn(project, QStringList(folders.cbegin(), folders.cend()));
+    for (auto it = originals.constBegin(); it != originals.constEnd(); ++it) {
+        const QFileInfo original(it.value()), wanted(targets.value(it.key()));
+        if (!targets.contains(it.key()) || QFileInfo(wanted.path()).canonicalFilePath().compare(original.path(), Qt::CaseInsensitive) != 0
             || wanted.fileName().compare(original.fileName(), Qt::CaseInsensitive) != 0) {
             report->fail(QStringLiteral("The images of this project are in %1. This format gives every image a new number there, "
                                         "which would rename or replace them. Choose another folder.")
                              .arg(QDir::toNativeSeparators(original.path())));
             return false;
         }
-        m_originals.insert(target, frame);
+        m_originals.insert(targets.value(it.key()), it.key());
     }
     return true;
 }

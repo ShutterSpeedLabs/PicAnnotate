@@ -1511,6 +1511,9 @@ Parts instanceMasks()
         return report;
     };
     f.made = {{QStringLiteral("instances"), {QStringLiteral("*.png")}}, {QStringLiteral("images"), {}}, {QString(), {QStringLiteral("classes.txt")}}};
+    f.allowed = [](const Project &project, const ExportOptions &options, IoReport *report) {
+        return mayHoldLabels(project, options, {QStringLiteral("instances"), QStringLiteral("train/instances"), QStringLiteral("val/instances"), QStringLiteral("test/instances")}, report);
+    };
     f.write = [](const Project &project, const ExportOptions &options) {
         const QDir root(options.outputDir);
         int boxes = 0, many = 0;
@@ -1840,6 +1843,9 @@ Parts panoptic()
     f.made = {{QStringLiteral("annotations"), {QStringLiteral("panoptic_*.json")}}, {QStringLiteral("annotations/panoptic_train"), {QStringLiteral("*.png")}},
               {QStringLiteral("annotations/panoptic_val"), {QStringLiteral("*.png")}}, {QStringLiteral("annotations/panoptic_test"), {QStringLiteral("*.png")}},
               {QStringLiteral("images"), {}}};
+    f.allowed = [](const Project &project, const ExportOptions &options, IoReport *report) {
+        return mayHoldLabels(project, options, {QStringLiteral("annotations/panoptic_train"), QStringLiteral("annotations/panoptic_val"), QStringLiteral("annotations/panoptic_test")}, report);
+    };
     f.write = [](const Project &project, const ExportOptions &options) {
         const QDir root(options.outputDir);
         const LabelSchema &schema = project.labelSchema();

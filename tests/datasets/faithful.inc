@@ -640,6 +640,29 @@ static void testNothingLostOnTheWay(const QString &r)
     CHECK(l->p.resolvedShapes(0).size() == 3 && named == 2 && ignored == 1);
 }
 
+// Pictures of labels are called like the images. Opened as images, these folders are taken.
+static void testLabelPicturesBesideOriginals(const QString &r)
+{
+    std::printf("-- pictures of labels never replace the images of the project\n");
+    const struct { const char *id, *folder; } all[] = {{"masks", "masks/train"}, {"instancemasks", "instances"}, {"cocopanoptic", "annotations/panoptic_train"}};
+    for (const auto &one : all) {
+        const QString out = r + "/" + one.id, folder = out + "/" + one.folder;
+        for (int i = 0; i < 3; ++i)
+            colourImage(folder + QString("/%1.png").arg(i), i);
+        const auto before = filesOf(folder);
+        Project p;
+        followed(&p, folder);
+        ExportOptions o;
+        o.outputDir = out;
+        o.task = DatasetTask::Segmentation;
+        o.replacePreviousExport = true;
+        const IoReport refused = FormatRegistry::formatById(one.id)->exportDataset(p, o);
+        CHECK(!refused.ok && refused.error.contains("another folder") && filesOf(folder) == before);
+        o.outputDir = out + "/new";
+        CHECK(FormatRegistry::formatById(one.id)->exportDataset(p, o).ok && filesOf(folder) == before);
+    }
+}
+
 static void testFaithful(const QString &r)
 {
     testSequencesKeepOriginals(r + "/seq");
@@ -655,4 +678,5 @@ static void testFaithful(const QString &r)
     testInstancePictures(r + "/instances");
     testTurnedBoxes(r + "/obb");
     testNothingLostOnTheWay(r + "/kept");
+    testLabelPicturesBesideOriginals(r + "/beside");
 }

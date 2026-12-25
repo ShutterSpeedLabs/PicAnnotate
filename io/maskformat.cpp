@@ -573,6 +573,8 @@ IoReport MaskFormat::exportDataset(const Project &project, const ExportOptions &
                         .arg(schema.exportClassCount()));
         return report;
     }
+    if (!mayHoldLabels(project, options, {QStringLiteral("masks/train"), QStringLiteral("masks/val"), QStringLiteral("masks/test")}, &report))
+        return report;
     if (options.replacePreviousExport) {
         for (const QString &path : filesReplacedByExport(project, options))
             QFile::remove(path);

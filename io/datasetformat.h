@@ -121,6 +121,14 @@ struct ExportOptions
 QList<int> framesToExportAnd(const Project &project, const ExportOptions &options, const std::function<bool(const FrameAnnotations &)> &also);
 bool hasImageClasses(const FrameAnnotations &frame);
 
+// The project's own images that lie in these folders, by frame, as the disk knows them. No
+// export may rename or replace one of them.
+QMap<int, QString> originalsIn(const Project &project, const QStringList &folders);
+struct IoReport;
+// For exports whose labels are pictures, called like the images: false, after failing the
+// report, when one of these folders, relative to the output folder, holds images of the project.
+bool mayHoldLabels(const Project &project, const ExportOptions &options, const QStringList &folders, IoReport *report);
+
 // One set of labels found in a folder, and the format that reads it. A folder
 // can hold several: thermal and visible images each with their own labels, or
 // the same objects both as polygons and as masks.
