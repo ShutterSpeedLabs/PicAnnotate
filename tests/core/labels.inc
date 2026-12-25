@@ -226,7 +226,7 @@ static void testTrackedBoxKeepsValues()
     start.setSource(ShapeSource::Predicted);
     const AnnoShape next = TrackController::followed(start, QRect(14, 12, 20, 20));
     CHECK(next.rect() == QRectF(14, 12, 20, 20) && next.labelId() == 3 && next.rotation() == 15.0 && next.text() == phrase);
-    CHECK(next.attributes() == QVariantMap({{"colour", "red"}}) && next.source() == ShapeSource::Tracked && next.id() != start.id());
+    CHECK(next.attributes().size() == 1 && next.attributes().value("colour").toString() == "red" && next.source() == ShapeSource::Tracked && next.id() != start.id());
 }
 
 static void testLinksFollowTracks(const QString &root)
