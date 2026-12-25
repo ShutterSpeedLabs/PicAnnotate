@@ -2949,6 +2949,14 @@ void PicAnnotate::on_actionSave_Directory_triggered()
     }
 
     const QString filePath = QDir(project.sourceDirectory()).filePath("annotations.json");
+    // Saved here earlier, for another image or another time, or written by another program: what
+    // is in it is not in what is open now.
+    if (QFileInfo::exists(filePath) && QDir::cleanPath(filePath) != QDir::cleanPath(currentProjectPath)
+        && QMessageBox::question(this, tr("Save"),
+                                 tr("This folder has saved annotations already (annotations.json). Saving would replace them "
+                                    "with the ones that are open now.\n\nReplace them? To keep both, choose No and use Save As."),
+                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
     if (saveProjectTo(filePath))
         QMessageBox::information(this, "Save", "Saved to " + filePath);
 }

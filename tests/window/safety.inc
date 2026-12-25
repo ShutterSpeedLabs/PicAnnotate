@@ -91,7 +91,43 @@ static void testNewSourceKeepsWork(PicAnnotate &w, const QString &tmp)
     CHECK(w.ui->graphicsView->window() == &w);
 }
 
+static void testSaveBesideImages(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- Save Directory: labels that are there already are not replaced without a question\n");
+    const QString folder = tmp + "/beside", file = folder + "/annotations.json";
+    makeFolder(folder, 2);
+    CHECK(openFolder(w, folder));
+    w.currentProjectPath.clear();
+    const int car = newClasses(w, {"car"});
+    const auto kept = [&] {
+        Project saved;
+        return saved.loadProject(file).ok ? int(saved.resolvedShapes(0).size()) : -1;
+    };
+    QString said;
+    for (int times = 1; times <= 2; ++times) {   // the second time it is the project's own file
+        w.annotations->addShape(0, AnnoShape::makeRect(QRectF(10 * times, 10, 50, 40), car));
+        answerNext(QMessageBox::Ok, &said);
+        w.on_actionSave_Directory_triggered();
+        CHECK(said.startsWith("Saved to") && kept() == times && w.currentProjectPath == file);
+    }
+    // The folder again, without them.
+    CHECK(openFolder(w, folder));
+    w.currentProjectPath.clear();
+    w.annotations->addShape(1, AnnoShape::makeRect(QRectF(10, 10, 50, 40), car));
+    answerNext(QMessageBox::No, &said);
+    w.on_actionSave_Directory_triggered();
+    CHECK(said.contains("annotations.json") && said.contains("Save As") && kept() == 2);
+    CHECK(w.currentProjectPath.isEmpty() && w.hasUnsavedChanges());
+    whenAsked([](QMessageBox *box) {
+        answerNext(QMessageBox::Ok);
+        box->button(QMessageBox::Yes)->click();
+    });
+    w.on_actionSave_Directory_triggered();
+    CHECK(kept() == 0 && w.currentProjectPath == file && !w.hasUnsavedChanges());
+}
+
 static void testSafety(PicAnnotate &w, const QString &tmp)
 {
     testNewSourceKeepsWork(w, tmp);
+    testSaveBesideImages(w, tmp);
 }
