@@ -233,6 +233,54 @@ static void testOneMarkWritten(const QString &tmp)
     CHECK(marks(0).size() == 1 && marks(0)[0].text == "by hand");
 }
 
+// What is typed for a mark is kept, wherever one goes next.
+static void testTypedWords(const QString &tmp)
+{
+    std::printf("-- recordings: typing\n");
+    SoundWindow window;
+    CHECK(window.openFolder(quietFolder(tmp, "quiet-typed", 1)) && window.current() == 0);
+    const auto now = [&window] { return std::as_const(window).project().file(0).marks; };
+    window.addMark(0.1, 0.4, 0);
+    window.addMark(0.5, 0.9, 0);
+    const QString first = now()[0].id, second = now()[1].id;
+    // A click on the other mark, or on its line in the table, right after the last key.
+    window.selectMark(first);
+    window.m_text->setPlainText("hello world");
+    window.selectMark(second);
+    CHECK(now()[0].text == "hello world" && now()[1].text.isEmpty() && window.m_view->selected() == second && window.m_text->toPlainText().isEmpty());
+    window.m_text->setPlainText("in the table");
+    window.m_marks->selectRow(0);
+    CHECK(now()[1].text == "in the table" && window.m_view->selected() == first && window.m_text->toPlainText() == "hello world" && window.m_marks->currentRow() == 0);
+    window.m_text->setPlainText("before a double click");
+    emit window.m_view->markActivated(window.m_view->m_marks.at(1).id);
+    CHECK(now()[0].text == "before a double click" && window.m_view->selected() == second);
+    window.m_text->setPlainText("before a move");
+    emit window.m_view->markMoved(second, 0.55, 0.9, 0);
+    CHECK(now()[1].text == "before a move" && now()[1].from == 0.55);
+    // A short stop after a space: the space and the cursor stay for the next word.
+    window.m_text->setPlainText("hello ");
+    window.m_text->moveCursor(QTextCursor::End);
+    window.takeMark();
+    CHECK(now()[1].text == "hello" && window.m_text->toPlainText() == "hello " && window.m_text->textCursor().position() == 6);
+    window.m_text->insertPlainText("world");
+    window.takeMark();
+    CHECK(now()[1].text == "hello world");
+    // Marks from a file that would be written otherwise here: looking at them changes nothing.
+    const int horn = window.project().classes().addClass("horn", Qt::red);
+    window.project().classes().setClassFields(horn, {ClassField{"far", ClassField::Kind::YesNo, {}, false, {}}});
+    SoundFile file = std::as_const(window).project().file(0);
+    file.marks[0].text = " with spaces ";
+    file.marks[0].speaker = "Bo  B";
+    file.marks[0].labelId = horn;
+    file.marks[0].fields = {{"far", "true"}};
+    file.marks[0].origin = TextOrigin::fromModel("whisper");
+    window.setRecording(0, file, "from a file");
+    const int steps = window.m_undo->count();
+    window.selectMark(first);
+    window.selectMark(second);
+    CHECK(window.m_undo->count() == steps && now()[0] == file.marks[0] && now()[0].origin.isDraft());
+}
+
 static void testSpeech(const QString &tmp)
 {
     std::printf("-- writing down\n");

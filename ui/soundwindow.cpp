@@ -175,6 +175,7 @@ SoundWindow::SoundWindow(QWidget *parent)
             play(one->from, one->to);
     });
     connect(m_view, &SoundView::markMoved, this, [this](const QString &id, double from, double to, int lane) {
+        takeMark();        // as before every change: showing the marks anew would throw away what is being typed
         SoundFile file = m_project.file(m_at);
         const int index = file.indexOf(id);
         if (index < 0)
@@ -217,12 +218,14 @@ SoundWindow::SoundWindow(QWidget *parent)
     connect(m_recordingClasses, &QListWidget::itemChanged, this, [this] {
         if (m_filling || m_at < 0)
             return;
-        SoundFile file = m_project.file(m_at);
-        file.classes.clear();
+        QStringList ticked;
         for (int i = 0; i < m_recordingClasses->count(); ++i) {
             if (m_recordingClasses->item(i)->checkState() == Qt::Checked)
-                file.classes << m_recordingClasses->item(i)->text();
+                ticked << m_recordingClasses->item(i)->text();
         }
+        takeMark();
+        SoundFile file = m_project.file(m_at);
+        file.classes = ticked;
         change(file, tr("Classes of the recording"));
     });
     connect(addWhole, &QPushButton::clicked, this, [this] {
@@ -236,6 +239,7 @@ SoundWindow::SoundWindow(QWidget *parent)
     connect(m_done, &QCheckBox::clicked, this, [this](bool on) {
         if (m_at < 0)
             return;
+        takeMark();
         SoundFile file = m_project.file(m_at);
         file.done = on;
         change(file, on ? tr("Done") : tr("Not done"));
@@ -251,6 +255,7 @@ SoundWindow::SoundWindow(QWidget *parent)
             say(error.isEmpty() ? tr("Nothing was understood.") : error);
             return;
         }
+        takeMark();
         // For the mark that it was asked for: another one may be selected by now, or this one gone.
         SoundFile file = m_partAt < 0 ? SoundFile() : m_project.file(m_partAt);
         const int index = file.indexOf(m_partMark);
@@ -600,12 +605,11 @@ void SoundWindow::refresh()
     setWindowModified(unsaved());
 }
 
-void SoundWindow::selectMark(const QString &id)
+void SoundWindow::selectMark(const QString &wanted)
 {
-    if (id != m_view->selected() || !mark()) {
-        // What was typed belongs to the one before.
-        m_view->setSelected(id);
-    }
+    const QString id = wanted;      // it can lie in the marks that takeMark() replaces
+    m_view->setSelected(id);
+    takeMark();                     // what was typed belongs to the one before
     m_filling = true;
     for (int row = 0; row < m_marks->rowCount(); ++row) {
         if (m_marks->item(row, 0)->data(Qt::UserRole).toString() == id)
@@ -631,11 +635,13 @@ void SoundWindow::showMark()
         m_class->addItem(colour, label.name, label.id);
     }
     m_class->setCurrentIndex(std::max(0, m_class->findData(one ? one->labelId : -1)));
+    // Somebody may be typing: a space at the end is where the next word begins, and stays.
+    const QString speaker = one ? one->speaker : QString(), typed = m_speaker->currentText();
     m_speaker->clear();
     m_speaker->addItem(QString());
     m_speaker->addItems(m_project.speakers());
-    m_speaker->setEditText(one ? one->speaker : QString());
-    if (m_text->toPlainText() != (one ? one->text : QString()))
+    m_speaker->setEditText(m_speaker->lineEdit()->hasFocus() && typed.simplified() == speaker.simplified() ? typed : speaker);
+    if (m_text->toPlainText().trimmed() != (one ? one->text.trimmed() : QString()))
         m_text->setPlainText(one ? one->text : QString());
     m_checked->setChecked(one && !one->origin.isDraft());
     m_checked->setVisible(one && one->origin.writer == TextOrigin::Writer::Model);
@@ -688,8 +694,10 @@ void SoundWindow::showMark()
         const QString text = !value.isValid() ? QString() : yesNo ? value.toBool() ? tr("yes") : tr("no") : value.toString();
         if (auto *box = qobject_cast<QComboBox *>(m_fieldWidgets.at(i)))
             box->setCurrentIndex(std::max(0, box->findText(text)));
-        else if (auto *line = static_cast<QLineEdit *>(m_fieldWidgets.at(i)); line->text() != text)
-            line->setText(text);
+        else if (auto *line = static_cast<QLineEdit *>(m_fieldWidgets.at(i)); line->text() != text && !(line->hasFocus() && m_fields.at(i).accepted(line->text()) == value))
+            line->setText(text);        // but not over "1." on the way to 1.5
+        auto *box = qobject_cast<QComboBox *>(m_fieldWidgets.at(i));
+        m_fieldWidgets.at(i)->setProperty("shown", box ? box->currentText() : static_cast<QLineEdit *>(m_fieldWidgets.at(i))->text().trimmed());
     }
     m_filling = false;
 }
@@ -704,9 +712,11 @@ void SoundWindow::takeMark()
         return;
     SoundMark &one = file.marks[index];
     one.labelId = m_class->currentData().toInt();
-    one.speaker = m_speaker->currentText().simplified();
+    // Only what was changed here: looking at a mark that came from a file leaves it as it is.
+    if (const QString speaker = m_speaker->currentText().simplified(); speaker != one.speaker.simplified())
+        one.speaker = speaker;
     const QString text = m_text->toPlainText().trimmed();
-    if (text != one.text) {
+    if (text != one.text.trimmed()) {
         one.text = text;
         one.origin.reviewed = true;      // who corrects it has read it
     } else if (one.origin.writer == TextOrigin::Writer::Model) {
@@ -716,11 +726,14 @@ void SoundWindow::takeMark()
         QVariantMap fields;
         for (const ClassField &field : label->fields) {
             QVariant value = one.fields.value(field.name);
-            for (QWidget *widget : std::as_const(m_fieldWidgets)) {
-                if (widget->property("field").toString() != field.name)
+            for (int i = 0; i < m_fields.size(); ++i) {
+                if (m_fields.at(i).name != field.name)
                     continue;
-                const auto *box = qobject_cast<QComboBox *>(widget);
-                const QString said = box ? box->currentText() : static_cast<QLineEdit *>(widget)->text().trimmed();
+                const QWidget *widget = m_fieldWidgets.at(i);
+                const auto *box = qobject_cast<const QComboBox *>(widget);
+                const QString said = box ? box->currentText() : static_cast<const QLineEdit *>(widget)->text().trimmed();
+                if (field == m_fields.at(i) && said == widget->property("shown").toString())
+                    continue;
                 value = said.isEmpty() ? QVariant() : field.kind == ClassField::Kind::YesNo ? QVariant(said == tr("yes")) : field.accepted(said);
             }
             if (value.isValid())
@@ -764,6 +777,7 @@ void SoundWindow::addMark(double from, double to, int lane)
 {
     if (m_at < 0)
         return;
+    takeMark();
     SoundFile file = m_project.file(m_at);
     SoundMark one;
     one.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -800,6 +814,7 @@ void SoundWindow::split()
 {
     if (m_at < 0)
         return;
+    takeMark();
     SoundFile file = m_project.file(m_at);
     const int index = file.indexOf(m_view->selected());
     const double at = m_view->playhead();
@@ -836,6 +851,7 @@ void SoundWindow::cutLoudParts()
 {
     if (m_at < 0 || m_samples.isEmpty())
         return;
+    takeMark();
     SoundFile file = m_project.file(m_at);
     const QVector<QPair<double, double>> parts = m_samples.loudParts();
     int added = 0;
@@ -905,6 +921,7 @@ void SoundWindow::takeWritten(const QVector<SoundMark> &marks, const QString &er
     if (m_writing < 0)
         return;
     if (!marks.isEmpty()) {
+        takeMark();
         SoundFile file = m_project.file(m_writing);
         // Drafts of an earlier time give way; what a person wrote or checked stays.
         file.marks.removeIf([](const SoundMark &one) { return !one.text.isEmpty() && one.origin.isDraft(); });
@@ -1019,6 +1036,7 @@ void SoundWindow::stopPlaying()
 
 void SoundWindow::editClasses()
 {
+    takeMark();
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("soundClassesDialog"));
     dialog.setWindowTitle(tr("Classes and Lanes"));
@@ -1167,6 +1185,7 @@ void SoundWindow::importLabels()
     const QStringList paths = FileChooser::getOpenFileNames(this, tr("Import Labels"), RecentPaths::dir(RecentPaths::Datasets), tr("Labels of recordings (*.tsv *.txt *.srt *.vtt *.rttm)"));
     if (paths.isEmpty())
         return;
+    takeMark();
     SoundProject after = m_project;
     int count = 0;
     QStringList errors;

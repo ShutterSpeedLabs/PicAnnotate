@@ -66,7 +66,7 @@ private:
     void changeAt(int index, const SoundFile &after, const QString &what);
     void addMark(double from, double to, int lane);
     void removeMark();
-    void selectMark(const QString &id);
+    void selectMark(const QString &wanted);
     void stepMark(int by);
     void split();
     void editClasses();
