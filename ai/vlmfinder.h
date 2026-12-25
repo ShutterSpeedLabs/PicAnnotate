@@ -96,6 +96,7 @@ private:
     int m_total = 0;
     int m_working = 0;
     int m_inARow = 0;            // failures without a success between
+    int m_unreadInARow = 0;      // answers that could not be read
     quint64 m_run = 0;
     bool m_running = false;
 };

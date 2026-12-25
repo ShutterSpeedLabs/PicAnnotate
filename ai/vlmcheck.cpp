@@ -525,7 +525,7 @@ bool VlmCheckRun::start(const QList<int> &frames, const Setup &setup, QString *e
     m_queue.clear();
     for (int i = 0; i < m_judged.size(); ++i)
         m_queue.append(i);
-    m_next = m_done = m_failuresInARow = 0;
+    m_next = m_done = m_failuresInARow = m_unreadInARow = 0;
     m_second = false;
     m_running = true;
     m_imageOf = -1;
@@ -659,7 +659,7 @@ void VlmCheckRun::ask(const std::shared_ptr<Work> &work)
         }
         m_working.removeOne(work);
         if (opinion) {
-            m_failuresInARow = 0;
+            m_failuresInARow = m_unreadInARow = 0;
             remember(work->key, *opinion);
         } else {
             ++m_summary.failed;
@@ -667,6 +667,12 @@ void VlmCheckRun::ask(const std::shared_ptr<Work> &work)
                 m_summary.problem = answer.ok() ? tr("the model's answer was not in the form asked for") : answer.error;
             if (!answer.ok() && ++m_failuresInARow >= 5) {
                 m_summary.error = answer.error;
+                end();
+                return;
+            }
+            // A model that does not understand what is wanted does not learn it on the way, and it may cost money.
+            if (answer.ok() && ++m_unreadInARow >= 5 && m_next < m_queue.size()) {
+                m_summary.error = tr("%1 answers in a row could not be read. Choose another model.").arg(m_unreadInARow);
                 end();
                 return;
             }
@@ -694,7 +700,7 @@ void VlmCheckRun::secondRound()
     }
     m_summary.doubted = int(m_queue.size());
     m_second = true;
-    m_next = m_done = m_failuresInARow = 0;
+    m_next = m_done = m_failuresInARow = m_unreadInARow = 0;
     m_imageOf = -1;
     if (!m_queue.isEmpty())
         emit progress(0, int(m_queue.size()), true);

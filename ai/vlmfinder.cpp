@@ -259,7 +259,7 @@ bool VlmFindRun::start(const QList<int> &frames, const Setup &setup, QString *er
     m_classes.clear();
     m_queue = frames;
     m_total = int(frames.size());
-    m_working = m_inARow = 0;
+    m_working = m_inARow = m_unreadInARow = 0;
     m_running = true;
     ++m_run;
     emit started(m_total);
@@ -319,6 +319,7 @@ void VlmFindRun::next()
                 m_summary.found += names.isEmpty() ? 0 : 1;
             }
             m_inARow = answer.ok() ? 0 : m_inARow + 1;
+            m_unreadInARow = unread ? m_unreadInARow + 1 : answer.ok() ? 0 : m_unreadInARow;
             if (!answer.ok() || unread)
                 ++m_summary.failed;
             if (!problem.isEmpty() && m_summary.problems.size() < 50)
@@ -328,6 +329,13 @@ void VlmFindRun::next()
             // A server that is gone, or a key without credit: the rest would fail as well.
             if (m_inARow >= 3 || (m_inARow > 0 && m_summary.images == m_inARow && m_total > 1 && m_inARow >= 2)) {
                 m_summary.error = answer.error;
+                m_queue.clear();
+                end();
+                return;
+            }
+            // Nor does a model that does not understand what is wanted learn it on the way, and it may cost money.
+            if (m_unreadInARow >= 5 && !m_queue.isEmpty()) {
+                m_summary.error = tr("%1 answers in a row could not be read. Choose another model.").arg(m_unreadInARow);
                 m_queue.clear();
                 end();
                 return;

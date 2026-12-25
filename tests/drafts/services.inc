@@ -148,6 +148,16 @@ static void testServices()
     CHECK(!sent.contains("temperature") && !sent.contains("chat_template_kwargs") && sent["max_tokens"].toInt() > 1024);
     const QJsonObject schema = sent["response_format"]["json_schema"]["schema"].toObject();
     CHECK(schema["required"].toArray().size() == 2 && schema["additionalProperties"] == false && !schema["properties"]["a"].toObject().contains("minimum") && !schema["properties"]["b"].toObject().contains("maxItems"));
+    // The wanted form is said in words as well where nobody promises to hold to a schema.
+    const auto promptOf = [](const QJsonObject &body) { return body["messages"].toArray().last()["content"].toArray().last()["text"].toString(); };
+    CHECK(promptOf(sent).contains("fits this schema"));
+    for (const auto &[id, inWords] : {std::pair("anthropic", true), std::pair("openrouter", true), std::pair("openai", false), std::pair("gemini", false), std::pair("ollama", false)}) {
+        ChatServer::Settings with;
+        with.setService(AiServices::byId(id));
+        with.model = "m";
+        const QJsonObject body = QJsonDocument::fromJson(ChatServer::body(with, request)).object();
+        CHECK(body.contains("response_format") && promptOf(body).contains("fits this schema") == inWords);
+    }
     ChatServer::Settings plain = settings;
     plain.model = "plain";
     CHECK(ask(plain).ok() && asked.last().body["messages"].toArray().last()["content"].toArray().last()["text"].toString().contains("fits this schema"));
@@ -288,6 +298,11 @@ static void testFindRun()
     setup.classes = QStringList{"day", "night"};
     instead = saying("At night.");
     CHECK(run.start({0, 1}, setup, &error) && done.wait(10000) && run.imageClasses().isEmpty() && run.summary().failed == 2);
+    // Many in a row: the rest is not asked, and not paid for.
+    setup.server.atOnce = 1;
+    asked.clear();
+    CHECK(run.start({0, 1, 2, 3, 4, 5}, setup, &error) && done.wait(10000) && run.summary().images == 5 && run.summary().error.contains("could not be read") && asked.size() == 5);
+    setup.server.atOnce = 2;
     instead.clear();
     CHECK(run.start({0, 1}, setup, &error) && done.wait(10000) && run.imageClasses().value(1) == QStringList{"night"} && store.allPredictions(0).size() == 1);
     broken = true;
@@ -337,6 +352,12 @@ static void testCheckRun()
     CHECK((!done.isEmpty() || done.wait(10000)) && !run.isRunning() && run.summary().error.contains("locked") && run.summary().failed == 5);
     CHECK(asked.size() <= setup.first.atOnce);
     AiServices::setLocked(false);
+    // One that never answers in the form asked for is not asked about everything.
+    locks = false;
+    asked.clear();
+    done.clear();
+    CHECK(run.start({0, 1, 2, 3, 4, 5, 6, 7, 8}, setup, &error));
+    CHECK((!done.isEmpty() || done.wait(10000)) && run.summary().error.contains("could not be read") && run.summary().failed == 5 && asked.size() <= 12);
     AiServices::remove(own.id);
     ChatServer::s_pretendInternet.clear();
 }

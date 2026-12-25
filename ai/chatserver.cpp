@@ -206,7 +206,10 @@ QByteArray ChatServer::body(const Settings &settings, const Request &request)
     const AiService target = settings.target();
     const bool local = target.kind == AiService::Kind::Local || target.isLocal();
     const QSet<QString> refused = refusedParts().value(modelKey(settings));
-    const bool tellSchema = !request.schema.isEmpty() && refused.contains(QStringLiteral("response_format"));
+    const bool withoutSchema = refused.contains(QStringLiteral("response_format"));
+    // Not every service promises to hold to a schema, and some leave it unread without a word: those are told in the prompt too.
+    const bool promised = local || target.kind == AiService::Kind::OpenAi || target.kind == AiService::Kind::Gemini;
+    const bool tellSchema = !request.schema.isEmpty() && (withoutSchema || !promised);
     QJsonArray messages;
     if (!request.system.isEmpty())
         messages.append(QJsonObject{{"role", "system"}, {"content", request.system}});
@@ -250,7 +253,7 @@ QByteArray ChatServer::body(const Settings &settings, const Request &request)
         if (target.kind == AiService::Kind::OpenRouter)
             body["usage"] = QJsonObject{{"include", true}};
     }
-    if (!request.schema.isEmpty() && !tellSchema) {
+    if (!request.schema.isEmpty() && !withoutSchema) {
         body["response_format"] = QJsonObject{
             {"type", "json_schema"},
             {"json_schema", QJsonObject{{"name", "answer"}, {"strict", true}, {"schema", local ? request.schema : strictSchema(request.schema)}}}};
