@@ -1,5 +1,5 @@
 // What an export must never touch, and what must come back as it was.
-#include "io/iogeometry.h"
+#include "io/imageobjects.h"
 
 static void colourImage(const QString &path, int number, int w = 64, int h = 48)
 {
@@ -118,8 +118,72 @@ static void testObjectsInPieces(const QString &r)
     CHECK(bytesOf(r + "/yolo/labels/train/a.txt").trimmed() == "0 0.4 0.25 0.6 0.25");
 }
 
+// COCO's person_keypoints: people whose points nobody marked, and boxes larger than the points.
+static void testPeopleOfPoseDatasets(const QString &r)
+{
+    std::printf("-- pose datasets: everybody stays, with the box the dataset gave\n");
+    colourImage(r + "/in/a.png", 1, 100, 80);
+    const auto person = [](int id, const QJsonArray &points, const QJsonArray &box, const QJsonArray &outline = {}) {
+        QJsonObject one{{"id", id}, {"image_id", 1}, {"category_id", 1}, {"iscrowd", 0}, {"num_keypoints", points.at(2).toInt()}, {"keypoints", points}, {"bbox", box}};
+        if (!outline.isEmpty()) one["segmentation"] = QJsonArray{QJsonValue(outline)};
+        return one;
+    };
+    const QJsonArray nothing{0, 0, 0, 0, 0, 0, 0, 0, 0};
+    put(r + "/in/person_keypoints_default.json", QJsonDocument(QJsonObject{{"images", QJsonArray{QJsonObject{{"id", 1}, {"file_name", "a.png"}, {"width", 100}, {"height", 80}}}},
+        {"annotations", QJsonArray{person(1, {20, 10, 2, 30, 20, 1, 0, 0, 0}, {10, 5, 40, 60}), person(2, nothing, {60, 10, 30, 50}), person(3, nothing, {5, 66, 20, 12}, {5, 66, 25, 66, 20, 78, 8, 78})}},
+        {"categories", QJsonArray{QJsonObject{{"id", 1}, {"name", "person"}, {"keypoints", QJsonArray{"nose", "left_hand", "right_hand"}}, {"skeleton", QJsonArray()}}}}}).toJson());
+    auto l = load(r + "/in");
+    const auto people = l->p.resolvedShapes(0);
+    CHECK(people.size() == 3);
+    if (people.size() != 3)
+        return;
+    CHECK(people[0].type() == ShapeType::Skeleton && people[1].type() == ShapeType::Rect && people[2].type() == ShapeType::Polygon);
+    CHECK(near(people[1].rect(), QRectF(60, 10, 30, 50)) && near(people[2].boundingRect(), QRectF(5, 66, 20, 12)));
+
+    const auto boxOf = [](const QJsonValue &annotation) { const QJsonArray b = annotation.toObject()["bbox"].toArray(); return QRectF(b.at(0).toDouble(), b.at(1).toDouble(), b.at(2).toDouble(), b.at(3).toDouble()); };
+
+    // Out again: the same boxes, with and without the points.
+    ExportOptions o;
+    o.outputDir = r + "/coco";
+    o.task = DatasetTask::Keypoints;
+    CHECK(FormatRegistry::formatById("coco")->exportDataset(l->p, o).ok);
+    const auto annotations = [](const QString &file) { return QJsonDocument::fromJson(bytesOf(file)).object()["annotations"].toArray(); };
+    QJsonArray back = annotations(o.outputDir + "/annotations/person_keypoints.json");
+    CHECK(back.size() == 3 && back[0].toObject()["bbox"].toArray() == QJsonArray({10, 5, 40, 60}) && back[1].toObject()["bbox"].toArray() == QJsonArray({60, 10, 30, 50}));
+    CHECK(back[0].toObject()["num_keypoints"].toInt() == 2 && back[1].toObject()["num_keypoints"].toInt(-1) == 0 && back[2].toObject()["segmentation"].toArray().size() == 1);
+    CHECK(!back[0].toObject()["attributes"].toObject().contains("skeleton_box"));
+    o.outputDir = r + "/boxes";
+    o.task = DatasetTask::Detection;
+    CHECK(FormatRegistry::formatById("coco")->exportDataset(l->p, o).ok);
+    back = annotations(o.outputDir + "/annotations/instances.json");
+    CHECK(back.size() == 3 && near(boxOf(back[0]), QRectF(10, 5, 40, 60), 0.01));
+
+    // Through YOLO, twice.
+    o.task = DatasetTask::Keypoints;
+    o.outputDir = r + "/yolo";
+    CHECK(FormatRegistry::formatById("yolo")->exportDataset(l->p, o).ok);
+    const QByteArray rows = bytesOf(o.outputDir + "/labels/train/a.txt");
+    CHECK(rows.startsWith("0 0.3 0.4375 0.4 0.75 0.2 0.125 2 0.3 0.25 1 0 0 0") && rows.trimmed().split('\n').size() == 3);
+    auto again = load(o.outputDir);
+    CHECK(again->p.resolvedShapes(0).size() == 3 && again->p.resolvedShapes(0)[1].type() == ShapeType::Rect && near(again->p.resolvedShapes(0)[1].rect(), QRectF(60, 10, 30, 50)));
+    o.outputDir = r + "/yolo2";
+    CHECK(FormatRegistry::formatById("yolo")->exportDataset(again->p, o).ok && bytesOf(o.outputDir + "/labels/train/a.txt") == rows);
+
+    // The box follows the points where they are moved.
+    const QSize size(100, 80);
+    AnnoShape moved = people[0];
+    const auto pointsAt = [&](double x1, double x2, double scale = 1.0) { moved.setPoints({QPointF(x1, 10) * scale, QPointF(x2, 20) * scale, QPointF()}); moved.setVisibilityFlags({2, 1, 0}); return moved; };
+    CHECK(near(SkeletonBox::of(people[0], size), QRectF(10, 5, 40, 60), 0.01));
+    CHECK(near(SkeletonBox::of(pointsAt(20, 70), size), QRectF(10, 5, 60, 60), 0.01));            // one point beyond it
+    CHECK(near(SkeletonBox::of(pointsAt(20, 30, 2), size * 2), QRectF(20, 10, 80, 120), 0.01));    // a larger image
+    CHECK(near(SkeletonBox::of(pointsAt(60, 70), size), QRectF(50, 5, 40, 60), 0.01));             // all of them
+    const QRectF mirrored = SkeletonBox::of(pointsAt(80, 70), size);
+    CHECK(mirrored.contains(QRectF(70, 10, 10, 10)) && std::abs(mirrored.width() - 40) < 0.01);
+}
+
 static void testFaithful(const QString &r)
 {
     testSequencesKeepOriginals(r + "/seq");
     testObjectsInPieces(r + "/pieces");
+    testPeopleOfPoseDatasets(r + "/pose");
 }

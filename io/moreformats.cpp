@@ -127,7 +127,7 @@ QVector<Region> regionsOf(const Project &project, const Frame &frame, IoReport *
             ++*crowds;
             continue;
         }
-        one.box = IoGeometry::clampRectToImage(object.box(), frame.size);
+        one.box = IoGeometry::clampRectToImage(object.box(frame.size), frame.size);
         if (!IoGeometry::isExportableRect(one.box))
             continue;
         if (one.pieces == 1 && shape.type() == ShapeType::Polygon)

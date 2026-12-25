@@ -3,6 +3,9 @@
 
 #include "../core/annoshape.h"
 
+#include <QRectF>
+#include <QSize>
+#include <QString>
 #include <QVector>
 
 // An object of an image. It can be in several pieces, such as a car behind a pole: these are
@@ -16,7 +19,7 @@ struct ImageObject
     // A place with many objects of a class that nobody drew one by one.
     bool isCrowd() const;
     // Upright, around all pieces; it can reach beyond the image.
-    QRectF box() const;
+    QRectF box(const QSize &imageSize) const;
     // The corners of the smallest turned box around all pieces, clockwise. A single box
     // gives its own corners. Empty for what has no extent.
     QVector<QPointF> turnedBox() const;
@@ -28,5 +31,29 @@ struct ImageObject
     // For the report of a format that has no word for crowds.
     static QString crowdNote(int crowds);
 };
+
+// People with marked points. Their dataset gives each a box as well, which is larger than what
+// the points span and is what a pose model learns. A skeleton has no place for it, so it is
+// kept as an attribute, in fractions of the image, together with where the points were.
+namespace SkeletonBox {
+
+// Kept only where it differs from the box around the points. The points and `box` are in the
+// units of `imageSize`, which is 1 x 1 for fractions.
+void keep(AnnoShape *skeleton, const QRectF &box, const QSize &imageSize);
+
+// The kept box, larger where points were moved out of it since. When all of the points are
+// elsewhere, as in a mirrored or cut copy, it goes along with them. The box around the shape
+// for one without it, whatever kind it is.
+QRectF of(const AnnoShape &shape, const QSize &imageSize);
+
+// A person whose points nobody marked is a box or an outline here. This says so, for pose
+// datasets to have it again: such a person is there, only without points.
+void markWithoutPoints(AnnoShape *shape);
+bool isWithoutPoints(const AnnoShape &shape);
+
+// Whether an attribute is one of these two, which no format needs to write out.
+bool isOwnAttribute(const QString &name);
+
+} // namespace SkeletonBox
 
 #endif // IMAGEOBJECTS_H

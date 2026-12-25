@@ -3,6 +3,7 @@
 #include "datasetassembler.h"
 #include "exportloop.h"
 #include "frameexporter.h"
+#include "imageobjects.h"
 #include "iogeometry.h"
 
 #include "../core/imagefoldersource.h"
@@ -286,7 +287,7 @@ IoReport VocFormat::exportDataset(const Project &project, const ExportOptions &o
                 continue;
             }
             // Parts of one object are one box around them all.
-            QRectF box = shape.boundingRect();
+            QRectF box = SkeletonBox::of(shape, frame.size);
             const QString group = shape.attributes().value(QLatin1String(ShapeAttribute::kObjectGroup)).toString();
             if (!group.isEmpty()) {
                 const QString key = QStringLiteral("%1/%2").arg(shape.labelId()).arg(group);

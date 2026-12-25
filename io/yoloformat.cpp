@@ -672,8 +672,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
         // The resolved view, so interpolated track frames get labels too.
         const QVector<AnnoShape> shapes = project.plainShapes(frameIndex);
         // An object has one box, in however many pieces it is; outlines are written one by one.
-        const bool boxes = options.task == DatasetTask::Detection || options.task == DatasetTask::OrientedDetection;
-        for (const ImageObject &object : ImageObject::of(shapes, boxes)) {
+        for (const ImageObject &object : ImageObject::of(shapes, options.task != DatasetTask::Segmentation)) {
             const AnnoShape &shape = object.first();
             if (object.isCrowd()) {
                 ++crowds;
@@ -696,7 +695,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                     continue;
                 }
 
-                const QRectF box = IoGeometry::clampRectToImage(object.box(), imageSize);
+                const QRectF box = IoGeometry::clampRectToImage(object.box(imageSize), imageSize);
                 if (!IoGeometry::isExportableRect(box)) {
                     ++report.skipped;
                     continue;
@@ -780,14 +779,16 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
             } else if (options.task == DatasetTask::Keypoints) {
                 // A Keypoint is a one-point skeleton; the slot loop below pads to
                 // the dataset-wide kpt_shape and already handles short shapes.
-                if (shape.type() != ShapeType::Skeleton && shape.type() != ShapeType::Keypoint) {
+                // A person of a pose dataset without marked points has a box alone.
+                const bool withoutPoints = SkeletonBox::isWithoutPoints(shape);
+                if (shape.type() != ShapeType::Skeleton && shape.type() != ShapeType::Keypoint && !withoutPoints) {
                     report.warn(QStringLiteral("%1 shapes were skipped for pose export.")
                                     .arg(shapeTypeToString(shape.type())));
                     ++report.skipped;
                     continue;
                 }
 
-                const QRectF box = IoGeometry::clampRectToImage(shape.boundingRect(), imageSize);
+                const QRectF box = IoGeometry::clampRectToImage(object.box(imageSize), imageSize);
                 if (!IoGeometry::isExportableRect(box)) {
                     // A pose row is an instance box plus its points, so a shape
                     // with no extent has nothing to anchor. COCO keypoints can
@@ -810,7 +811,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                 parts.append(IoGeometry::formatNormalized(IoGeometry::clamp01(box.width() / width)));
                 parts.append(IoGeometry::formatNormalized(IoGeometry::clamp01(box.height() / height)));
 
-                const QVector<QPointF> points = shape.points();
+                const QVector<QPointF> points = withoutPoints ? QVector<QPointF>() : shape.points();
                 for (int i = 0; i < keypointCount; ++i) {
                     const PointVisibility visibility =
                         i < points.size() ? shape.visibilityAt(i) : PointVisibility::NotLabeled;
@@ -1279,7 +1280,16 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
                                      ? static_cast<int>(values.at(base + 2))
                                      : static_cast<int>(PointVisibility::Visible));
                 }
-                image.content.addShape(AnnoShape::makeSkeleton(points, labelId, flags));
+                const QRectF box(values.at(0) - values.at(2) / 2.0, values.at(1) - values.at(3) / 2.0, values.at(2), values.at(3));
+                AnnoShape shape = AnnoShape::makeSkeleton(points, labelId, flags);
+                if (shape.labeledPointCount() > 0) {
+                    SkeletonBox::keep(&shape, box, QSize(1, 1));
+                } else {
+                    // Somebody whose points nobody marked is there all the same.
+                    shape = AnnoShape::makeRect(box.intersected(QRectF(0, 0, 1, 1)), labelId);
+                    SkeletonBox::markWithoutPoints(&shape);
+                }
+                image.content.addShape(shape);
                 continue;
             }
             if (count == 5) {

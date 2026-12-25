@@ -326,7 +326,7 @@ IoReport MotFormat::exportDataset(const Project &project, const ExportOptions &g
                 ++loose;
                 continue;
             }
-            const QRectF box = IoGeometry::clampRectToImage(object.box(), frame.size);
+            const QRectF box = IoGeometry::clampRectToImage(object.box(frame.size), frame.size);
             if (!IoGeometry::isExportableRect(box)) {
                 ++report.skipped;
                 continue;
