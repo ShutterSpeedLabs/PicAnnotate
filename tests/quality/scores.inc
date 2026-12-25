@@ -1,7 +1,9 @@
 // Scores of detectors, kept runs, least sure images, and two sets of labels.
 #include "ai/exampledetector.h"
 #include "ai/labelcomparison.h"
+#include "io/cocorle.h"
 #include "io/detectionscores.h"
+#include "io/framenames.h"
 #include "io/leastsure.h"
 #include "io/modelruns.h"
 
@@ -130,6 +132,25 @@ static void testScores(const QString &tmp)
     }
     project.setAnnotations(2, parts);
     CHECK(nearly(compute(project, {foundAt(2, car, 100, 100, 100, 100, 0.9)}, {2}).ap, 1.0));
+    // By outline each part counts for itself, and nothing between them: the pole is not the car.
+    Found halves = foundAt(2, car, 100, 100, 100, 100, 0.9);
+    halves.outline = joined({{{100, 100}, {140, 100}, {140, 200}, {100, 200}}, {{160, 100}, {200, 100}, {200, 200}, {160, 200}}});
+    CHECK(nearly(compute(project, {halves}, {2}, options).ap, 1.0));
+    CHECK(nearly(compute(project, {foundAt(2, car, 100, 100, 100, 100, 0.9)}, {2}, options).ap, 0.7));   // 0.8 of the box
+    // Three parts, and the size of them all together: 27 x 27 is small, the box around them is not.
+    FrameAnnotations three;
+    QVector<QVector<QPointF>> rings;
+    for (const QPointF &at : {QPointF(300, 100), QPointF(360, 100), QPointF(330, 160)}) {
+        rings.append({at, at + QPointF(9, 0), at + QPointF(9, 27), at + QPointF(0, 27)});
+        AnnoShape part = AnnoShape::makePolygon(rings.last(), car);
+        part.setAttribute(QLatin1String(ShapeAttribute::kObjectGroup), "b");
+        three.addShape(part);
+    }
+    project.setAnnotations(2, three);
+    Found those = foundAt(2, car, 300, 100, 69, 87, 0.9);
+    those.outline = joined(rings);
+    r = compute(project, {those}, {2}, options);
+    CHECK(nearly(r.ap, 1.0) && nearly(r.small, 1.0) && r.medium < 0);
 
     // ---- files of other programs ----------------------------------------------------------
     std::printf("-- results of other programs, kept runs, least sure images\n");
@@ -154,6 +175,91 @@ static void testScores(const QString &tmp)
     CHECK(read(project, tmp + "/plain", &frames, &error).isEmpty() && error.contains("scores"));
     error.clear();
     CHECK(read(project, tmp + "/nowhere.json", &frames, &error).isEmpty() && !error.isEmpty());
+
+    // ---- which images a file is about -------------------------------------------------------
+    {
+        const QString folder = tmp + "/coco names";
+        QDir().mkpath(folder);
+        QStringList names;
+        for (int number : {139, 285, 632, 724, 776, 785})
+            names << QString("%1.png").arg(number, 12, 10, QChar('0'));
+        for (const QString &name : std::as_const(names)) {
+            QImage image(64, 48, QImage::Format_RGB32);
+            image.fill(Qt::gray);
+            CHECK(image.save(folder + '/' + name));
+        }
+        Project set;
+        CHECK(set.openFolder(folder, &error) && set.frameCount() == 6);
+        const int thing = set.labelSchema().addClass("thing", Qt::red);
+        DatasetSplit split;
+        split.val = 0.5;
+        for (int f = 0; f < 6; ++f) {
+            FrameAnnotations a;
+            a.addShape(AnnoShape::makeRect(QRectF(5, 5, 20, 20), thing));
+            a.setBoxesComplete(f != 5);
+            set.setAnnotations(f, a);
+            split.frames.insert(f, f < 2 ? DatasetPart::Train : DatasetPart::Val);
+        }
+        set.setDatasetSplit(split);
+        // Numbers are those in the names. On 724 and 776 nothing was found, which counts, but not
+        // what trains, and not 785, where nobody has said that all is labelled.
+        write(tmp + "/numbers.json", R"([{"image_id": 632, "category_id": 1, "bbox": [5, 5, 20, 20], "score": 0.9}, {"image_id": 4000, "category_id": 1, "bbox": [5, 5, 20, 20], "score": 0.9}])");
+        QStringList notes;
+        error.clear();
+        QVector<Found> read1 = read(set, tmp + "/numbers.json", &frames, &error, &notes);
+        CHECK(error.isEmpty() && read1.size() == 1 && read1[0].frame == 2 && frames == QList<int>({2, 3, 4}));
+        CHECK(notes.size() == 3 && notes.join(' ').contains("1 result(s)") && notes.join(' ').contains("632"));
+        // The same for a folder of text files, of which one is a stranger.
+        write(tmp + "/val/000000000724.txt", "0 0.25 0.25 0.5 0.5 0.75\n");
+        write(tmp + "/val/other.txt", "0 0.25 0.25 0.5 0.5 0.75\n");
+        notes.clear();
+        CHECK(read(set, tmp + "/val", &frames, &error, &notes).size() == 1 && frames == QList<int>({2, 3, 4}) && notes.join(' ').contains("1 file(s)"));
+        // A mask in runs, as pycocotools writes it: two blocks with a gap between them.
+        QByteArray mask(64 * 48, 0);
+        for (int y = 10; y < 20; ++y) {
+            for (int x : {5, 6, 7, 8, 15, 16, 17, 18})
+                mask[y * 64 + x] = 1;
+        }
+        const QVector<quint32> runs = CocoRle::fromMask(mask, 64, 48);
+        QJsonArray plain;
+        for (quint32 run : runs)
+            plain.append(int(run));
+        const auto result = [](const QJsonValue &counts) {
+            return QJsonDocument(QJsonArray{QJsonObject{{"image_id", 139}, {"category_id", 1}, {"score", 0.9}, {"bbox", QJsonArray{5, 10, 14, 10}},
+                                                        {"segmentation", QJsonObject{{"size", QJsonArray{48, 64}}, {"counts", counts}}}}}).toJson();
+        };
+        for (const QJsonValue &counts : {QJsonValue(CocoRle::encodeCompressed(runs)), QJsonValue(plain)}) {
+            write(tmp + "/masks.json", result(counts));
+            read1 = read(set, tmp + "/masks.json", &frames, &error);
+            CHECK(read1.size() == 1 && read1[0].frame == 0);
+            QImage painted(64, 48, QImage::Format_Grayscale8);
+            painted.fill(0);
+            {
+                QPainter p(&painted);
+                p.setPen(Qt::NoPen);
+                p.setBrush(Qt::white);
+                p.drawPolygon(QPolygonF(read1.value(0).outline), Qt::OddEvenFill);
+            }
+            int off = 0;
+            for (int y = 0; y < 48; ++y) {
+                for (int x = 0; x < 64; ++x)
+                    off += (qGray(painted.pixel(x, y)) > 127) != (mask.at(y * 64 + x) == 1) ? 1 : 0;
+            }
+            CHECK(off == 0);
+        }
+        write(tmp + "/masks.json", result("!broken"));
+        notes.clear();
+        CHECK(read(set, tmp + "/masks.json", &frames, &error, &notes).size() == 1 && notes.join(' ').contains("1 mask(s)"));
+    }
+
+    // Names that every sequence has: the folders say which one is meant.
+    {
+        const FrameNames names({"set00/V000/I00000.jpg", "set00/V001/I00000.jpg", "set01/V000/I00000.jpg", "set01/V000/view.2.jpg"});
+        CHECK(names.find("set00/V001/I00000.jpg") == 1 && names.find("D:/other/set01/V000/I00000.JPG") == 2);
+        CHECK(names.find("I00000.jpg") == FrameNames::kSeveral && names.find("V000/I00000.jpg") == FrameNames::kSeveral);
+        CHECK(names.find("set00/V001/I00000.txt") == FrameNames::kNone && names.find("set00/V001/I00000.txt", true) == 1);
+        CHECK(names.find("somewhere/view.2", true) == 3 && names.find("view.3", true) == FrameNames::kNone);
+    }
 
     // ---- kept runs ------------------------------------------------------------------------
     ModelRun run;
