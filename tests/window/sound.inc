@@ -238,6 +238,8 @@ static void testTypedWords(const QString &tmp)
 {
     std::printf("-- recordings: typing\n");
     SoundWindow window;
+    window.show();          // the lines of its table have no places before that
+    CHECK(QTest::qWaitForWindowExposed(&window));
     CHECK(window.openFolder(quietFolder(tmp, "quiet-typed", 1)) && window.current() == 0);
     const auto now = [&window] { return std::as_const(window).project().file(0).marks; };
     window.addMark(0.1, 0.4, 0);
