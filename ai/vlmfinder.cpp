@@ -51,6 +51,19 @@ double overlap(const QRectF &a, const QRectF &b)
     return shared / (a.width() * a.height() + b.width() * b.height() - shared);
 }
 
+// The objects that are whole in an answer that is not, because it was cut off or has a mistake somewhere.
+QJsonArray wholeObjects(const QString &answer)
+{
+    static const QRegularExpression entry(QStringLiteral("\\{[^{}]*\\}"));
+    QJsonArray found;
+    for (auto it = entry.globalMatch(answer); it.hasNext();) {
+        const QJsonObject one = QJsonDocument::fromJson(it.next().captured().toUtf8()).object();
+        if (one.contains(QStringLiteral("box_2d")) || one.contains(QStringLiteral("bbox_2d")))
+            found.append(one);
+    }
+    return found;
+}
+
 } // namespace
 
 VlmFinder::Form VlmFinder::formOf(const QString &model)
@@ -92,18 +105,28 @@ ChatServer::Request VlmFinder::boxesRequest(const QImage &image, const QStringLi
     return request;
 }
 
-QVector<Prediction> VlmFinder::readBoxes(const QString &answer, const QSize &image, const QStringList &classes, const QString &modelId, QString *problem)
+QVector<Prediction> VlmFinder::readBoxes(const QString &answer, const QSize &image, const QStringList &classes, const QString &modelId, QString *problem, bool *unread)
 {
     QVector<Prediction> found;
     QJsonArray objects;
     QJsonObject object;
+    bool whole = false;
     // Some answer with the bare list, as they were taught.
     const qsizetype list = answer.indexOf(QLatin1Char('[')), brace = answer.indexOf(QLatin1Char('{'));
-    if (list >= 0 && (brace < 0 || list < brace))
-        objects = QJsonDocument::fromJson(answer.mid(list, answer.lastIndexOf(QLatin1Char(']')) - list + 1).toUtf8()).array();
-    else if (DraftPrompts::readObject(answer, &object))
+    if (list >= 0 && (brace < 0 || list < brace)) {
+        const QJsonDocument bare = QJsonDocument::fromJson(answer.mid(list, answer.lastIndexOf(QLatin1Char(']')) - list + 1).toUtf8());
+        whole = bare.isArray();
+        objects = bare.array();
+    }
+    if (!whole && DraftPrompts::readObject(answer, &object) && object.value(QStringLiteral("objects")).isArray()) {
+        whole = true;
         objects = object.value(QStringLiteral("objects")).toArray();
-    if (objects.isEmpty() && object.isEmpty() && list < 0) {
+    }
+    if (!whole)
+        objects = wholeObjects(answer);
+    if (unread)
+        *unread = !whole && objects.isEmpty();
+    if (!whole && objects.isEmpty()) {
         *problem = tr("the model's answer was not in the form asked for");
         return found;
     }
@@ -147,6 +170,8 @@ QVector<Prediction> VlmFinder::readBoxes(const QString &answer, const QSize &ima
         said << tr("%1 box(es) that cannot be").arg(strange);
     if (unknown > 0)
         said << tr("%1 object(s) of other kinds").arg(unknown);
+    if (!whole)
+        said << tr("the part of the answer that could not be read");
     *problem = said.isEmpty() ? QString() : tr("left out: %1").arg(said.join(QStringLiteral(", ")));
     return found;
 }
@@ -168,10 +193,13 @@ ChatServer::Request VlmFinder::classesRequest(const QImage &image, const QString
     return request;
 }
 
-QStringList VlmFinder::readClasses(const QString &answer, const QStringList &classes, bool onlyOne, QString *problem)
+QStringList VlmFinder::readClasses(const QString &answer, const QStringList &classes, bool onlyOne, QString *problem, bool *unread)
 {
     QJsonObject object;
-    if (!DraftPrompts::readObject(answer, &object) || !object.contains(QStringLiteral("classes"))) {
+    const bool readable = DraftPrompts::readObject(answer, &object) && object.contains(QStringLiteral("classes"));
+    if (unread)
+        *unread = !readable;
+    if (!readable) {
         *problem = tr("the model's answer was not in the form asked for");
         return {};
     }
@@ -272,22 +300,26 @@ void VlmFindRun::next()
             --m_working;
             m_calls.removeIf([](const QPointer<ChatCall> &call) { return call.isNull(); });
             QString problem = answer.error;
+            bool unread = false;
             m_summary.tokensRead += answer.tokensRead;
             m_summary.tokensWritten += answer.tokensWritten;
             m_summary.cost += std::max(0.0, answer.cost);
             if (answer.ok() && m_setup.boxes) {
-                const QVector<Prediction> found = VlmFinder::readBoxes(answer.text, size, m_setup.classes, m_setup.server.model, &problem);
-                if (answer.cutOff && problem.isEmpty())
+                const QVector<Prediction> found = VlmFinder::readBoxes(answer.text, size, m_setup.classes, m_setup.server.model, &problem, &unread);
+                if (answer.cutOff && !unread)
                     problem = tr("there are more objects than the model had room for");
-                m_store->setFramePredictions(frame, found);
+                // Nothing was learned about the image, so what waits there stays.
+                if (!unread)
+                    m_store->setFramePredictions(frame, found);
                 m_summary.found += int(found.size());
             } else if (answer.ok()) {
-                const QStringList names = VlmFinder::readClasses(answer.text, m_setup.classes, m_setup.onlyOne, &problem);
-                m_classes.insert(frame, names);
+                const QStringList names = VlmFinder::readClasses(answer.text, m_setup.classes, m_setup.onlyOne, &problem, &unread);
+                if (!unread)
+                    m_classes.insert(frame, names);
                 m_summary.found += names.isEmpty() ? 0 : 1;
             }
             m_inARow = answer.ok() ? 0 : m_inARow + 1;
-            if (!answer.ok())
+            if (!answer.ok() || unread)
                 ++m_summary.failed;
             if (!problem.isEmpty() && m_summary.problems.size() < 50)
                 m_summary.problems << QStringLiteral("%1: %2").arg(m_project->frameLabel(frame), problem);

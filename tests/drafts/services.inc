@@ -231,9 +231,23 @@ static void testFindRun()
     found = readBoxes("```json\n[{\"bbox_2d\": [100, 200, 300, 400], \"label\": \"a car\"}]\n```", size, classes, "m", &problem);
     CHECK(found.size() == 1 && found[0].box == QRectF(200, 200, 400, 200) && problem.isEmpty());
     CHECK(readBoxes("There are two cars.", size, classes, "m", &problem).isEmpty() && !problem.isEmpty());
-    CHECK(readBoxes("{\"objects\": []}", size, classes, "m", &problem).isEmpty() && problem.isEmpty());
+    bool unread = true;
+    CHECK(readBoxes("{\"objects\": []}", size, classes, "m", &problem, &unread).isEmpty() && problem.isEmpty() && !unread);
+    CHECK(readBoxes("[]", size, classes, "m", &problem, &unread).isEmpty() && problem.isEmpty() && !unread);
+    // Cut off for want of room, or with a mistake in the middle: the objects that are whole count.
+    for (const char *broken : {R"({"objects": [{"box_2d": [100, 200, 300, 400], "label": "car"}, {"box_2d": [500, 0, 600, 50], "label": "traffic light"}, {"box_2d": [700, 1)",
+                               R"({"objects": [{"box_2d": [100, 200, 300, 400], "label": "car"}, {"box_2d": [1, 2, "label": "car"}, {"box_2d": [500, 0, 600, 50], "label": "traffic light"}]})",
+                               R"([{"box_2d": [100, 200, 300, 400], "label": "car"}, {"box_2d": [500, 0, 600, 50], "label": "traffic light"}, {"box_2d": [70)"}) {
+        found = readBoxes(broken, size, classes, "m", &problem, &unread);
+        CHECK(found.size() == 2 && found[0].box == QRectF(400, 100, 400, 200) && found[1].modelClassName == "traffic light" && !problem.isEmpty() && !unread);
+    }
+    found = readBoxes(R"([{"bbox_2d": [100, 200, 300, 400], "label": "car"}, {"bbox_2d": [1)", size, classes, "m", &problem, &unread);
+    CHECK(found.size() == 1 && !problem.isEmpty() && !unread);
+    for (const char *nothing : {R"({"objects": [{"box_2d": [1, 2)", "A car [on the left].", R"({"error": "no"})", ""})
+        CHECK(readBoxes(nothing, size, classes, "m", &problem, &unread).isEmpty() && !problem.isEmpty() && unread);
     CHECK(boxesRequest(QImage(10, 10, QImage::Format_RGB32), classes, "at night", Form::Google).prompt.contains("ymin") && boxesRequest(QImage(10, 10, QImage::Format_RGB32), classes, "", Form::Qwen).prompt.contains("x1"));
     CHECK(readClasses(R"({"classes": ["Traffic Light"]})", classes, true, &problem) == QStringList{"traffic light"} && readClasses(R"({"classes": ["car", "traffic light"]})", classes, true, &problem).isEmpty() && !problem.isEmpty());
+    CHECK(readClasses(R"({"classes": []})", classes, true, &problem, &unread).isEmpty() && !unread && readClasses("A car.", classes, true, &problem, &unread).isEmpty() && unread);
 
     QTemporaryDir folder;
     for (int i = 0; i < 6; ++i)
@@ -245,9 +259,12 @@ static void testFindRun()
     QObject parent;
     QList<Asked> asked;
     bool broken = false;
+    QByteArray instead;
     QTcpServer *server = playedService(&parent, &asked, [&](const Asked &one) -> QPair<QByteArray, QByteArray> {
         if (broken)
             return {"500 No", R"({"error": {"message": "out of memory"}})"};
+        if (!instead.isEmpty())
+            return {"200 OK", instead};
         const QString prompt = one.body["messages"].toArray().last()["content"].toArray().last()["text"].toString();
         return {"200 OK", saying(prompt.contains("whole image") ? R"({"classes": ["night"]})" : R"({"objects": [{"bbox_2d": [100, 100, 500, 500], "label": "car"}]})")};
     });
@@ -259,8 +276,19 @@ static void testFindRun()
     QSignalSpy done(&run, &VlmFindRun::finished);
     CHECK(run.start({0, 1, 2, 3, 4, 5}, setup, &error) && !run.start({0}, setup, &error));
     CHECK(done.wait(10000) && run.summary().images == 6 && run.summary().found == 6 && run.summary().error.isEmpty() && store.allPredictions(5).size() == 1 && store.allPredictions(5)[0].box == QRectF(20, 10, 80, 40));
+    // An answer that cannot be read says nothing about the image: what waits there stays.
+    instead = saying("One car [on the left].");
+    CHECK(run.start({0, 1}, setup, &error) && done.wait(10000) && run.summary().failed == 2 && run.summary().problems.size() == 2 && store.allPredictions(0).size() == 1);
+    // One that was cut off gives what it had until then.
+    instead = saying(R"({"objects": [{"bbox_2d": [0, 0, 500, 500], "label": "car"}, {"bbox_2d": [500, 500, 1000, 1000], "label": "car"}, {"bbox_2d": [5)").replace("\"stop\"", "\"length\"");
+    CHECK(run.start({0}, setup, &error) && done.wait(10000) && run.summary().failed == 0 && run.summary().problems.value(0).contains("room") && store.allPredictions(0).size() == 2);
+    instead.clear();
+    CHECK(run.start({0}, setup, &error) && done.wait(10000) && store.allPredictions(0).size() == 1);
     setup.boxes = false;
     setup.classes = QStringList{"day", "night"};
+    instead = saying("At night.");
+    CHECK(run.start({0, 1}, setup, &error) && done.wait(10000) && run.imageClasses().isEmpty() && run.summary().failed == 2);
+    instead.clear();
     CHECK(run.start({0, 1}, setup, &error) && done.wait(10000) && run.imageClasses().value(1) == QStringList{"night"} && store.allPredictions(0).size() == 1);
     broken = true;
     CHECK(run.start({0, 1, 2, 3, 4, 5}, setup, &error) && done.wait(20000) && run.summary().error.contains("out of memory") && run.summary().images < 6);
