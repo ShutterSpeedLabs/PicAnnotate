@@ -95,13 +95,19 @@ void RectShapeItem::applyShape(const QRectF &rect, double rotation, const QColor
 QPointF RectShapeItem::rotationHandlePos() const
 {
     const QRectF r = rect();
-    return QPointF(r.center().x(), r.top() - kRotateHandleOffset);
+    return QPointF(r.center().x(), r.top() - kRotateHandleOffset * m_scale);
+}
+
+void RectShapeItem::viewScaleChanged()
+{
+    prepareGeometryChange();
+    m_scale = CanvasUtil::scenePerPixel(this);
 }
 
 QRectF RectShapeItem::boundingRect() const
 {
     // Room for the rotation handle and its stem, which sit outside the box.
-    const qreal margin = kRotateHandleOffset + kRotateHandleRadius + 2.0;
+    const qreal margin = (kRotateHandleOffset + kRotateHandleRadius + 4.0) * m_scale;
     return QGraphicsRectItem::boundingRect().adjusted(-margin, -margin, margin, margin);
 }
 
@@ -119,7 +125,8 @@ QPainterPath RectShapeItem::shape() const
     // not selected is meant for the image, or for the box below.
     if (isSelected()) {
         const QPointF handle = rotationHandlePos();
-        path.addEllipse(handle, kRotateHandleRadius + 3.0, kRotateHandleRadius + 3.0);
+        const qreal radius = (kRotateHandleRadius + 3.0) * m_scale;
+        path.addEllipse(handle, radius, radius);
     }
     return path;
 }
@@ -149,11 +156,14 @@ void RectShapeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
     const QPointF handle = rotationHandlePos();
 
     painter->save();
-    painter->setPen(QPen(handleColor, 1, Qt::DotLine));
+    QPen line(handleColor, 1, Qt::DotLine);
+    line.setCosmetic(true);
+    painter->setPen(line);
     painter->drawLine(QPointF(rect().center().x(), rect().top()), handle);
-    painter->setPen(QPen(handleColor, 1));
+    line.setStyle(Qt::SolidLine);
+    painter->setPen(line);
     painter->setBrush(Qt::white);
-    painter->drawEllipse(handle, kRotateHandleRadius, kRotateHandleRadius);
+    painter->drawEllipse(handle, kRotateHandleRadius * m_scale, kRotateHandleRadius * m_scale);
     painter->restore();
 }
 
@@ -162,15 +172,18 @@ RectShapeItem::DragMode RectShapeItem::hitTest(const QPointF &pos) const
     // The rotation handle wins over everything, including the corner nearest it.
     if (isSelected()) {
         const QPointF toHandle = pos - rotationHandlePos();
-        if (std::hypot(toHandle.x(), toHandle.y()) <= kRotateHandleRadius + 4.0)
+        if (std::hypot(toHandle.x(), toHandle.y()) <= (kRotateHandleRadius + 4.0) * m_scale)
             return DragMode::Rotate;
     }
 
     const QRectF r = rect();
-    const bool nearLeft = qAbs(pos.x() - r.left()) <= kHandleMargin;
-    const bool nearRight = qAbs(pos.x() - r.right()) <= kHandleMargin;
-    const bool nearTop = qAbs(pos.y() - r.top()) <= kHandleMargin;
-    const bool nearBottom = qAbs(pos.y() - r.bottom()) <= kHandleMargin;
+    // At most a third of a side, so that a small box can be taken in the middle and moved.
+    const qreal gripX = std::min(kHandleMargin * m_scale, r.width() / 3.0);
+    const qreal gripY = std::min(kHandleMargin * m_scale, r.height() / 3.0);
+    const bool nearLeft = qAbs(pos.x() - r.left()) <= gripX;
+    const bool nearRight = qAbs(pos.x() - r.right()) <= gripX;
+    const bool nearTop = qAbs(pos.y() - r.top()) <= gripY;
+    const bool nearBottom = qAbs(pos.y() - r.bottom()) <= gripY;
 
     if (nearLeft && nearTop)
         return DragMode::ResizeTopLeft;

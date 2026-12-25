@@ -2,6 +2,7 @@
 #include "canvasutil.h"
 #include "vertexhandle.h"
 
+#include <QFontMetricsF>
 #include <QGraphicsScene>
 #include <QGraphicsSceneMouseEvent>
 #include <QGraphicsSimpleTextItem>
@@ -15,6 +16,8 @@
 #include <limits>
 
 namespace {
+
+constexpr qreal kNamePoints = 7.0;   // size of the names of points, on the screen
 
 // Handles are plain QGraphicsItems, so they cannot deleteLater(). One may be
 // the item whose mouse handler led here, so it is taken out of the scene now
@@ -68,6 +71,24 @@ MultiPointShapeItem::MultiPointShapeItem(const QVector<QPointF> &points, const Q
 
     rebuildHandles();
     applyLabel();
+    measureNames();
+}
+
+void MultiPointShapeItem::measureNames()
+{
+    qreal reach = 0.0;
+    if (showsPointNames()) {
+        QFont font;
+        font.setPointSizeF(kNamePoints);
+        const QFontMetricsF metrics(font);
+        for (const QString &name : std::as_const(m_config.pointNames))
+            reach = std::max(reach, metrics.horizontalAdvance(name));
+        reach = 1.25 * reach + 10.0;   // the font of the view may be a little wider
+    }
+    if (reach == m_namesReach)
+        return;
+    prepareGeometryChange();
+    m_namesReach = reach;
 }
 
 bool MultiPointShapeItem::canEditPoints() const
@@ -154,6 +175,7 @@ void MultiPointShapeItem::applyShape(const QVector<QPointF> &points, const QVect
 
     applyHandleStyles();
     applyLabel();
+    measureNames();
     update();
 }
 
@@ -231,14 +253,15 @@ QRectF MultiPointShapeItem::boundingRect() const
         minY = qMin(minY, p.y());
         maxY = qMax(maxY, p.y());
     }
-    // Room for the hit tolerance, which is in screen pixels.
-    const qreal margin = 10.0 + kHitTolerancePx * CanvasUtil::scenePerPixel(this);
+    // Room for the hit tolerance and the names, which are in screen pixels.
+    const qreal margin = 10.0 + std::max(kHitTolerancePx, m_namesReach) * m_scale;
     return QRectF(minX, minY, maxX - minX, maxY - minY).adjusted(-margin, -margin, margin, margin);
 }
 
 void MultiPointShapeItem::viewScaleChanged()
 {
     prepareGeometryChange();
+    m_scale = CanvasUtil::scenePerPixel(this);
 }
 
 QPainterPath MultiPointShapeItem::outlinePath() const
@@ -362,16 +385,21 @@ void MultiPointShapeItem::paint(QPainter *painter, const QStyleOptionGraphicsIte
         }
     }
 
-    if (m_config.showPointNames && !m_config.pointNames.isEmpty()) {
+    if (showsPointNames()) {
+        // On the screen, not on the image: there they cannot be read on a large photo.
+        const QTransform toScreen = painter->worldTransform();
+        painter->save();
+        painter->resetTransform();
         QFont font = painter->font();
-        font.setPointSizeF(7.0);
+        font.setPointSizeF(kNamePoints);
         painter->setFont(font);
         painter->setPen(m_color.darker(140));
         for (int i = 0; i < m_points.size() && i < m_config.pointNames.size(); ++i) {
             if (!isDrawable(i))
                 continue;
-            painter->drawText(m_points.at(i) + QPointF(6, -4), m_config.pointNames.at(i));
+            painter->drawText(toScreen.map(m_points.at(i)) + QPointF(6, -4), m_config.pointNames.at(i));
         }
+        painter->restore();
     }
 }
 
@@ -650,6 +678,7 @@ void MultiPointShapeItem::setShowPointNames(bool show)
     if (m_config.showPointNames == show)
         return;
     m_config.showPointNames = show;
+    measureNames();
     update();
 }
 

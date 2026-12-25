@@ -65,8 +65,10 @@ AnnotationGraphicsView::AnnotationGraphicsView(QWidget *parent)
     connect(m_scene, &QGraphicsScene::selectionChanged, this,
             [this] { emit selectionChanged(selectedShapeIndices()); });
 
-    // Polygon hit areas are a few screen pixels wide, so they change with zoom.
+    // Grips and hit areas are a few screen pixels wide, so they change with zoom.
     connect(this, &AnnotationGraphicsView::zoomChanged, this, [this] {
+        for (RectShapeItem *item : std::as_const(m_rectShapeItems))
+            item->viewScaleChanged();
         for (MultiPointShapeItem *item : std::as_const(m_multiPointShapeItems))
             item->viewScaleChanged();
     });
@@ -103,6 +105,14 @@ QPointF AnnotationGraphicsView::clampToImage(const QPointF &scenePos) const
 }
 
 namespace {
+
+// A line of one pixel on the screen at any zoom.
+QPen screenPen(const QColor &color, Qt::PenStyle style)
+{
+    QPen pen(color, 1, style);
+    pen.setCosmetic(true);
+    return pen;
+}
 
 // Brightness, contrast and gamma as one 256-entry table applied per channel.
 QImage adjustedImage(const QImage &source, double brightness, double contrast, double gamma)
@@ -474,6 +484,7 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
                 connect(item, &RectShapeItem::geometryChanged, this, &AnnotationGraphicsView::shapeGeometryChanged);
                 connect(item, &RectShapeItem::rotationChanged, this, &AnnotationGraphicsView::shapeRotationChanged);
                 m_scene->addItem(item);
+                item->viewScaleChanged();
             }
             item->setShapeIndex(i);
             item->setEllipse(shape.type() == ShapeType::Ellipse);
@@ -521,6 +532,7 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
             connect(item, &MultiPointShapeItem::visibilityChanged,
                     this, &AnnotationGraphicsView::shapeVisibilityChanged);
             m_scene->addItem(item);
+            item->viewScaleChanged();
         }
         item->setShapeIndex(i);
         item->setZValue(height);
@@ -809,6 +821,14 @@ void AnnotationGraphicsView::setDrawMode(DrawMode mode)
         restoreModeCursor();
 }
 
+bool AnnotationGraphicsView::isDrag(const QRectF &imageRect, double screenPixels) const
+{
+    // On the screen, where the hand is: in pixels of the image a click on a large photo that is
+    // zoomed out would be one, and a small object that is zoomed in would not.
+    const double least = std::max(1.0, screenPixels / std::max(zoomFactor(), 1e-6));
+    return imageRect.width() > least && imageRect.height() > least;
+}
+
 QRectF AnnotationGraphicsView::rubberBandRect(const QPointF &start, const QPointF &current) const
 {
     QRectF rect(start, clampToImage(current));
@@ -1008,7 +1028,7 @@ bool AnnotationGraphicsView::handleSamPress(QMouseEvent *event)
     if (event->button() == Qt::LeftButton && !m_samPressWasNegative) {
         m_rubberBandStart = m_samPressPos;
         m_rubberBand = new QGraphicsRectItem(QRectF(m_rubberBandStart, QSizeF(0, 0)));
-        m_rubberBand->setPen(QPen(QColor(0x4f, 0xc3, 0xf7), 1, Qt::DashLine));
+        m_rubberBand->setPen(screenPen(QColor(0x4f, 0xc3, 0xf7), Qt::DashLine));
         m_scene->addItem(m_rubberBand);
     }
     return true;
@@ -1025,7 +1045,7 @@ bool AnnotationGraphicsView::handleSamRelease(QMouseEvent *event)
     const QPointF releasePos = mapToScene(event->pos());
 
     // A few pixels of travel is a click with a shaky hand, not a box.
-    const bool isBox = dragged.width() > 6.0 && dragged.height() > 6.0;
+    const bool isBox = isDrag(dragged, 6.0);
 
     if (isBox) {
         m_samBox = dragged;
@@ -1158,7 +1178,7 @@ void AnnotationGraphicsView::mousePressEvent(QMouseEvent *event)
             dropRubberBand();
             m_rubberBandStart = clampToImage(mapToScene(event->pos()));
             m_rubberBand = new QGraphicsRectItem(QRectF(m_rubberBandStart, QSizeF(0, 0)));
-            m_rubberBand->setPen(QPen(Qt::yellow, 1, Qt::DashLine));
+            m_rubberBand->setPen(screenPen(Qt::yellow, Qt::DashLine));
             m_scene->addItem(m_rubberBand);
             return;
         case DrawMode::Polygon:
@@ -1313,7 +1333,7 @@ void AnnotationGraphicsView::mouseReleaseEvent(QMouseEvent *event)
         dropRubberBand();
         cancelPaint();   // the ellipse in it
 
-        if (finalRect.width() > 3 && finalRect.height() > 3) {
+        if (isDrag(finalRect, 3.0)) {
             if (m_drawMode == DrawMode::Ellipse)
                 emit ellipseDrawn(finalRect);
             else
@@ -1358,7 +1378,7 @@ void AnnotationGraphicsView::updatePendingPathItem(const QPointF &cursorPos)
 
     if (!m_pendingPathItem) {
         m_pendingPathItem = new QGraphicsPathItem();
-        m_pendingPathItem->setPen(QPen(Qt::yellow, 1, Qt::DashLine));
+        m_pendingPathItem->setPen(screenPen(Qt::yellow, Qt::DashLine));
         m_scene->addItem(m_pendingPathItem);
     }
 

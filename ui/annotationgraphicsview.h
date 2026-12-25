@@ -270,6 +270,9 @@ private:
 
 
 
+    // Whether the mouse was pulled over more than this much in both directions, and over a
+    // pixel of the image at least.
+    bool isDrag(const QRectF &imageRect, double screenPixels) const;
     QRectF rubberBandRect(const QPointF &start, const QPointF &current) const;
     void updatePendingPathItem(const QPointF &cursorPos);
     // Adds a point to the shape being drawn, with the way that leads to it.

@@ -57,6 +57,10 @@ public:
     void setLabelText(const QString &text);
     void setLabelVisible(bool visible);
 
+    // The view's zoom changed, or the item has just come into it: grips and the handle are as
+    // large as before on the screen, so in the image they are not.
+    void viewScaleChanged();
+
     QRectF boundingRect() const override;
     QPainterPath shape() const override;
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *widget) override;
@@ -100,6 +104,9 @@ private:
     void applyStyle(const QColor &color, bool interpolated);
 
     int m_shapeIndex;
+    // Pixels of the image for one of the screen. Kept rather than asked for, because
+    // boundingRect() depends on it and must not change without viewScaleChanged().
+    qreal m_scale = 1.0;
     QString m_shapeId;
     QRectF m_bounds;
     bool m_locked = false;
@@ -115,6 +122,7 @@ private:
     QPointF m_dragStartScene;
     double m_dragStartRotation = 0.0;
 
+    // In pixels of the screen.
     static constexpr qreal kHandleMargin = 6.0;
     static constexpr qreal kRotateHandleOffset = 22.0;
     static constexpr qreal kRotateHandleRadius = 5.0;

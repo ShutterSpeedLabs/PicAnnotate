@@ -159,6 +159,7 @@ static void testZoomAndPan()
 #include "ui/multipointshapeitem.h"
 #include "ui/rectshapeitem.h"
 
+#include <QAbstractGraphicsShapeItem>
 #include <QGraphicsScene>
 
 template <typename T>
@@ -659,6 +660,102 @@ static void testDoubleClicks()
     delete view;
 }
 
+static void testScreenSizes()
+{
+    std::printf("-- grips, lines and names have their size on the screen, not in the image\n");
+    LabelSchema schema;
+    const int cls = schema.addClass(QStringLiteral("car"), Qt::red);
+    using Mode = AnnotationGraphicsView::DrawMode;
+    {
+        // A small box, taken in the middle, is moved. Its corner still makes it larger.
+        AnnotationGraphicsView *view = makeView(1000, 800);
+        view->zoomToActualSize();
+        view->centerOn(500, 400);
+        QSignalSpy moved(view, &AnnotationGraphicsView::shapeGeometryChanged);
+        const QRectF small(400, 300, 10, 10);
+        view->setShapes({withId(AnnoShape::makeRect(small, cls), "a")}, schema);
+        dragAt(view, QPointF(405, 305), QPointF(425, 325));
+        CHECK(moved.size() == 1 && moved.value(0).value(1).toRectF() == small.translated(20, 20));
+        view->setShapes({withId(AnnoShape::makeRect(small, cls), "a")}, schema);
+        dragAt(view, QPointF(409, 309), QPointF(429, 319));
+        CHECK(moved.size() == 2 && moved.value(1).value(1).toRectF() == QRectF(400, 300, 30, 20));
+        // Zoomed in, the grips do not cover more of it.
+        view->zoomBy(8.0);
+        view->setShapes({withId(AnnoShape::makeRect(QRectF(400, 300, 40, 40), cls), "a")}, schema);
+        view->centerOn(420, 320);
+        moved.clear();
+        dragAt(view, QPointF(403, 303), QPointF(408, 303));
+        CHECK(moved.size() == 1 && moved.value(0).value(1).toRectF() == QRectF(405, 300, 40, 40));
+        // An object of two pixels can be drawn there.
+        QSignalSpy drawn(view, &AnnotationGraphicsView::rectDrawn);
+        view->setDrawMode(Mode::Rect);
+        dragAt(view, QPointF(410, 350), QPointF(412, 352));
+        CHECK(drawn.size() == 1 && drawn.value(0).value(0).toRectF() == QRectF(410, 350, 2, 2));
+        delete view;
+    }
+    // A large photo that fits into the window.
+    AnnotationGraphicsView *view = makeView(5000, 4000);
+    const double zoom = view->zoomFactor();
+    CHECK(zoom < 0.2);
+    QSignalSpy moved(view, &AnnotationGraphicsView::shapeGeometryChanged);
+    const QRectF box(1000, 1000, 1500, 1200);
+    view->setShapes({withId(AnnoShape::makeRect(box, cls), "a")}, schema);
+    const QPointF grip = box.bottomRight() - QPointF(4, 4) / zoom;   // four pixels of the screen
+    dragAt(view, grip, grip + QPointF(600, 300));
+    const QRectF now = moved.value(0).value(1).toRectF();
+    CHECK(moved.size() == 1 && now.topLeft() == box.topLeft() && now.width() > box.width() + 500 && now.height() > box.height() + 200);
+    // A click with a shaky hand is no box, nor a box for SAM.
+    QSignalSpy drawn(view, &AnnotationGraphicsView::rectDrawn);
+    QSignalSpy prompt(view, &AnnotationGraphicsView::samPromptChanged);
+    const QPointF shaky = QPointF(2, 2) / zoom;
+    view->setDrawMode(Mode::Rect);
+    dragAt(view, QPointF(3000, 3000), QPointF(3000, 3000) + shaky);
+    CHECK(drawn.isEmpty());
+    dragAt(view, QPointF(3000, 3000), QPointF(3200, 3200));
+    CHECK(drawn.size() == 1);
+    view->setDrawMode(Mode::Sam);
+    dragAt(view, QPointF(3000, 3000), QPointF(3000, 3000) + shaky);
+    CHECK(prompt.size() == 1 && prompt.value(0).value(0).value<QVector<QPointF>>().size() == 1 && !prompt.value(0).value(2).toRectF().isValid());
+    // Whatever is being drawn has lines of one pixel.
+    for (Mode mode : {Mode::Rect, Mode::Sam, Mode::Polygon}) {
+        view->setDrawMode(mode);
+        const QList<QGraphicsItem *> before = view->scene()->items();
+        mouseAt(view, QEvent::MouseButtonPress, QPointF(3000, 500), Qt::LeftButton, Qt::LeftButton);
+        mouseAt(view, QEvent::MouseMove, QPointF(3500, 900), Qt::NoButton, Qt::LeftButton);
+        int lines = 0;
+        for (QGraphicsItem *item : view->scene()->items()) {
+            auto *shape = dynamic_cast<QAbstractGraphicsShapeItem *>(item);
+            if (!shape || before.contains(item) || item->flags().testFlag(QGraphicsItem::ItemIgnoresTransformations))
+                continue;
+            ++lines;
+            CHECK(shape->pen().isCosmetic());
+        }
+        CHECK(lines == 1);
+        view->cancelDrawing();
+        mouseAt(view, QEvent::MouseButtonRelease, QPointF(3500, 900), Qt::LeftButton, Qt::NoButton);
+    }
+    view->setDrawMode(Mode::None);
+
+    // The names of points can be read: 17 of them take up more than a few dots.
+    QVector<QPointF> points;
+    for (int i = 0; i < 17; ++i)
+        points.append(QPointF(300 + 1150 * (i % 4), 400 + 750 * (i / 4)));
+    view->setShapes({withId(AnnoShape::makeSkeleton(points, cls, QVector<int>(17, 2)), "s")}, schema);
+    QApplication::processEvents();
+    const QImage without = view->viewport()->grab().toImage();
+    view->setShowPointNames(true);
+    QApplication::processEvents();
+    const QImage with = view->viewport()->grab().toImage();
+    int changed = 0;
+    for (int y = 0; y < with.height(); ++y) {
+        for (int x = 0; x < with.width(); ++x)
+            changed += with.pixel(x, y) != without.pixel(x, y) ? 1 : 0;
+    }
+    std::printf("   the names change %d pixels\n", changed);
+    CHECK(changed > 1000);
+    delete view;
+}
+
 static void testRubberBand()
 {
     std::printf("-- U8: rubber-band selection in the Select tool\n");
@@ -786,6 +883,7 @@ int main(int argc, char **argv)
     testTurnedBoxes();
     testCancelDrawing();
     testDoubleClicks();
+    testScreenSizes();
     testRubberBand();
     testViewAdjustments();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
