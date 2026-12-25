@@ -7,6 +7,7 @@
 #include "ai/predictionstore.h"
 #include "ai/rfdetrdetector.h"
 #include "io/detectordataset.h"
+#include "io/imageobjects.h"
 #include "../turnedphoto.h"
 
 #include <QStandardPaths>
@@ -175,6 +176,18 @@ static void testDetectorDataset(const QString &root)
     r = write(p, root + "/det points less", options);
     CHECK(r.ok && r.images[0] + r.images[1] + r.images[2] == usable - 2 && r.notes.filter("no points").size() == 1);
     CHECK(supplyFor(p, Task::Keypoints).images == supplied - 2);
+
+    // The box that a dataset gave somebody is learnt, not only what the marked points span.
+    for (int f = 0; f < 20; ++f) {
+        FrameAnnotations a;
+        AnnoShape known = AnnoShape::makeSkeleton({{500, 300}, {540, 300}, {520, 200}}, person, {2, 2, 2});
+        SkeletonBox::keep(&known, QRectF(450, 150, 160, 250), std::as_const(p).frameSize(f));
+        a.addShape(known);
+        p.setAnnotations(f, a);
+    }
+    r = write(p, root + "/det points with boxes", options);
+    const QJsonArray whole = jsonOf(root + "/det points with boxes/train/_annotations.coco.json")["annotations"].toArray()[0].toObject()["bbox"].toArray();
+    CHECK(r.ok && std::fabs(whole[0].toDouble() - 450) < 1 && std::fabs(whole[2].toDouble() - 160) < 1 && std::fabs(whole[3].toDouble() - 250) < 1);
 
     QFile again(p.framePath(0));
     CHECK(again.open(QIODevice::ReadOnly) && again.readAll() == before);   // the user's image is as it was

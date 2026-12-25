@@ -12,6 +12,7 @@
 #include "vlmformat.h"
 
 #include "../core/project.h"
+#include "../core/shapeedits.h"
 #include "../trackers/cvimageconvert.h"
 #include "../core/fileio.h"
 
@@ -671,10 +672,14 @@ QVector<DatasetTransform::Sample> DatasetTransform::samplesOf(const Project &pro
                     corner.copyTo(canvas(corners[i]));
                     Sample part4;
                     place(i == 0 ? shapes : wanted(other), (i == 0 ? cut : QTransform()) * change * into, QSizeF(corner.cols, corner.rows), &part4);
+                    QVector<AnnoShape> placed;
                     for (AnnoShape &shape : part4.shapes) {
                         if (const auto there = moved(shape, QTransform::fromTranslate(corners[i].x, corners[i].y), QSizeF(whole.width, whole.height), 0.0))
-                            one.shapes.append(*there);
+                            placed.append(*there);
                     }
+                    // Each image counts its objects of several pieces from 1.
+                    ShapeEdits::tieAnew(&placed, one.shapes);
+                    one.shapes += placed;
                     one.dropped += part4.dropped;
                 }
                 look(&canvas, recipe);

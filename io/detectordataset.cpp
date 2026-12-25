@@ -2,6 +2,7 @@
 
 #include "datasetformat.h"
 #include "frameexporter.h"
+#include "imageobjects.h"
 #include "splitplanner.h"
 
 #include "../core/project.h"
@@ -152,8 +153,12 @@ QVector<Object> objectsOn(const Project &project, int frame, Task task, const QS
                 ++*misfits;
                 continue;
             }
-            // A little room: the points lie inside of the object.
-            one.box.adjust(-0.05 * one.box.width() - 2, -0.05 * one.box.height() - 2, 0.05 * one.box.width() + 2, 0.05 * one.box.height() + 2);
+            // The box that the dataset gave this person, else a little room: the points lie
+            // inside of the object.
+            if (const QRectF whole = SkeletonBox::of(shape, project.frameSize(frame)); whole != one.box)
+                one.box = whole;
+            else
+                one.box.adjust(-0.05 * one.box.width() - 2, -0.05 * one.box.height() - 2, 0.05 * one.box.width() + 2, 0.05 * one.box.height() + 2);
             break;
         case Task::Classes:
             continue;

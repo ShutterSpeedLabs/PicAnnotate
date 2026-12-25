@@ -113,6 +113,10 @@ bool SequenceImages::write(const Project &project, int frame, const QString &tar
     QString error;
     if (FrameExporter::writeFrameImage(project, frame, target, &error))
         return true;
+    if (error == FrameExporter::ownImagesText()) {
+        report->fail(error);
+        return false;
+    }
     report->warn(error);
     ++report->skipped;
     return false;

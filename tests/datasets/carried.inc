@@ -175,6 +175,28 @@ static void testTextsOfCopies(const QString &r)
         for (const AnnoShape &shape : four.shapes())
             CHECK(shape.text().isEmpty());
     }
+
+    // Every image counts its objects of several pieces from 1: four cars, not one.
+    for (int f = 0; f < 6; ++f) {
+        FrameAnnotations a;
+        for (double x : {30.0, 80.0}) {
+            AnnoShape piece = AnnoShape::makeRect(QRectF(x, 40, 30, 40), man);
+            piece.setAttribute(QLatin1String(ShapeAttribute::kObjectGroup), QStringLiteral("1"));
+            a.addShape(piece);
+        }
+        p.setAnnotations(f, a);
+    }
+    recipe.copies = 4;
+    int pieces = 0;
+    QMap<QString, int> perObject;
+    for (const DatasetTransform::Sample &sample : DatasetTransform::samplesOf(p, 0, DatasetPart::Train, recipe, {0, 1, 2, 3, 4, 5})) {
+        perObject.clear();
+        for (const AnnoShape &shape : sample.shapes)
+            ++perObject[shape.attributes().value(QLatin1String(ShapeAttribute::kObjectGroup)).toString()];
+        pieces += int(sample.shapes.size());
+        CHECK(std::all_of(perObject.cbegin(), perObject.cend(), [](int count) { return count <= 2; }));
+    }
+    CHECK(pieces > 10);
 }
 
 static void testImagesWithoutShapes(const QString &r)
