@@ -68,6 +68,10 @@
 #include <QTabWidget>
 #include <QPainter>
 #include <QPointer>
+#include <QProgressDialog>
+#include <QPushButton>
+#include <QThread>
+#include <atomic>
 #include "ui/branding.h"
 #include <QDockWidget>
 #include <QElapsedTimer>
@@ -569,6 +573,31 @@ static void testFileWindow(const QString &tmp)
     QTest::keyClick(folder.m_path, Qt::Key_Return);
     CHECK(folder.isVisible() && !folder.m_ok->isEnabled());
     CHECK(QTest::qWaitFor([&] { return !folder.m_loading; }, 10000) && folder.folder() == one && folder.m_ok->isEnabled() && !folder.m_state->text().isEmpty());
+
+    // Cancel: its window stays as long as something is still being done, and nothing comes of it.
+    std::atomic_bool stays{false};
+    QTimer look;
+    QObject::connect(&look, &QTimer::timeout, &look, [&stays] {
+        for (QWidget *window : QApplication::topLevelWidgets()) {
+            auto *dialog = qobject_cast<QProgressDialog *>(window);
+            if (!dialog || !dialog->isVisible())
+                continue;
+            if (dialog->labelText().startsWith("Stopping"))
+                stays = true;
+            else if (auto *cancel = dialog->labelText() == "Busy" ? dialog->findChild<QPushButton *>() : nullptr)
+                cancel->click();
+        }
+    });
+    look.start(20);
+    QString error = "not touched";
+    const bool done = FileChooser::runLong(nullptr, "Busy", [&stays](const RemoteDisk::Progress &progress, QString *) {
+        while (progress("Busy", -1))
+            QThread::msleep(5);
+        for (int i = 0; i < 1000 && !stays; ++i)
+            QThread::msleep(5);
+        return true;   // it was finished all the same
+    }, &error);
+    CHECK(!done && error.isEmpty() && stays);
 }
 
 static void testNavigation(PicAnnotate &w)
