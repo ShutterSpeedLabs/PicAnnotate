@@ -65,21 +65,27 @@ bool isSet(const AnnoShape &shape, const char *name)
 }
 
 // The usual way of an export: `perFrame` for each image, then `finish` for the files that
-// hold everything. With `ownImages` it is `perFrame` that writes the image, too.
+// hold everything.
+enum ExportWay
+{
+    Usual = 0,
+    OwnImages = 1,     // `perFrame` writes the image, too
+    WithClasses = 2    // images with only a class of their own belong to it
+};
 IoReport exportAll(const Project &project, const ExportOptions &options, const std::function<QString(DatasetPart)> &imageFolder,
                    const std::function<bool(const Frame &, IoReport *)> &perFrame, const std::function<bool(IoReport *)> &finish = {},
-                   bool ownImages = false)
+                   int way = Usual)
 {
     IoReport report;
     if (!ExportLoop::ready(project, options, &report))
         return report;
-    const QList<int> frames = FrameExporter::framesToExport(project, options);
+    const QList<int> frames = way & WithClasses ? framesToExportAnd(project, options, hasImageClasses) : FrameExporter::framesToExport(project, options);
     if (frames.isEmpty()) {
         report.fail(QStringLiteral("Nothing to export: no annotated frames."));
         return report;
     }
     ExportOptions loop = options;
-    loop.copyImages = options.copyImages && !ownImages;
+    loop.copyImages = options.copyImages && !(way & OwnImages);
     if (!ExportLoop::run(project, loop, frames, &report, [&](const Frame &frame) { return imageFolder(frame.part); },
                          [&](const Frame &frame) { return perFrame(frame, &report); }))
         return report;
@@ -939,7 +945,7 @@ Parts supervisely()
                 tags.append(QJsonObject{{"name", label.name}, {"value_type", "none"}, {"color", label.color.name().toUpper()}});
             report->outputs << QStringLiteral("meta.json") << QStringLiteral("*/ann/*.json");
             return ExportLoop::writeFile(root.filePath(QStringLiteral("meta.json")), QJsonDocument(QJsonObject{{"classes", classes}, {"tags", tags}, {"projectType", "images"}}).toJson(), report);
-        });
+        }, WithClasses);
     };
     return f;
 }
@@ -1152,7 +1158,7 @@ Parts labelbox()
             }
             report->note(QStringLiteral("Upload the images with their file names as global keys first, then the labels."));
             return true;
-        });
+        }, WithClasses);
     };
     return f;
 }
@@ -1690,7 +1696,7 @@ Parts mots()
             if (boxes > 0)
                 report->warn(QStringLiteral("%1 object(s) have only a box, no outline, and are left out.").arg(boxes));
             return true;
-        }, true);
+        }, OwnImages);
     };
     return f;
 }

@@ -1,5 +1,9 @@
 #include "datasetformat.h"
 
+#include "frameexporter.h"
+
+#include "../core/project.h"
+
 QString datasetTaskToString(DatasetTask task)
 {
     switch (task) {
@@ -22,6 +26,22 @@ IoReport IDatasetFormat::exportDataset(const Project &, const ExportOptions &) c
     IoReport report;
     report.fail(QStringLiteral("%1 can only be imported.").arg(displayName()));
     return report;
+}
+
+QList<int> framesToExportAnd(const Project &project, const ExportOptions &options, const std::function<bool(const FrameAnnotations &)> &also)
+{
+    const QList<int> usual = FrameExporter::framesToExport(project, options);
+    const QSet<int> known(usual.begin(), usual.end());
+    ExportOptions wider = options;
+    wider.includeTextFrames = true;
+    QList<int> frames = FrameExporter::framesToExport(project, wider);
+    frames.removeIf([&](int frame) { return !known.contains(frame) && !also(project.annotationsAt(frame)); });
+    return frames;
+}
+
+bool hasImageClasses(const FrameAnnotations &frame)
+{
+    return !frame.imageClasses().isEmpty();
 }
 
 QString datasetTaskDisplayName(DatasetTask task)

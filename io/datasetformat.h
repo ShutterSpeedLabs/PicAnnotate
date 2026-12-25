@@ -115,6 +115,12 @@ struct ExportOptions
     Vlm vlm;
 };
 
+// FrameExporter::framesToExport() and those frames without shapes for which `also` holds: for
+// formats that write more than shapes, such as classes of whole images. What the review
+// leaves out and "one in so many" count for these frames as well.
+QList<int> framesToExportAnd(const Project &project, const ExportOptions &options, const std::function<bool(const FrameAnnotations &)> &also);
+bool hasImageClasses(const FrameAnnotations &frame);
+
 // One set of labels found in a folder, and the format that reads it. A folder
 // can hold several: thermal and visible images each with their own labels, or
 // the same objects both as polygons and as masks.

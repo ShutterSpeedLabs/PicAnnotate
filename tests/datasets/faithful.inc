@@ -380,6 +380,59 @@ static void testLabelStudioRegions(const QString &r)
     CHECK(l->format == "labelstudio" && l->p.resolvedShapes(0).size() == 1 && cls(l->p, l->p.resolvedShapes(0).value(0)) == "Sign" && l->p.labelSchema().classes().size() == 1);
 }
 
+// Which images go out: with a class alone where the format has classes of images, and
+// without what the review keeps back.
+static void testImagesWithClassesAlone(const QString &r)
+{
+    std::printf("-- images that have only a class, and what the review leaves out\n");
+    for (int i = 0; i < 8; ++i)
+        colourImage(r + QString("/src/%1.png").arg(i), i);
+    Project p;
+    QString error;
+    CHECK(p.openFolder(r + "/src", &error));
+    ImageClassSet classes;
+    classes.onlyOne = true;
+    const int day = classes.schema.ensureClass("day"), night = classes.schema.ensureClass("night");
+    p.setImageClasses(classes);
+    for (int f = 0; f < 6; ++f) {
+        FrameAnnotations a;
+        a.setImageClasses({f % 2 ? night : day});
+        if (f == 1) a.setStatus(ReviewStatus::NeedsFix);
+        if (f == 2 || f == 3) a.setStatus(ReviewStatus::Checked);
+        if (f == 5) a.setLeftOut(true, "blurred");
+        p.setAnnotations(f, a);
+    }
+    FrameAnnotations told;   // a caption is no class: only Label Studio takes it
+    ImageText caption;
+    caption.text = "A street.";
+    told.setTexts({caption});
+    p.setAnnotations(6, told);
+    for (const char *id : {"classification", "cvat", "labelstudio", "bdd100k", "supervisely", "labelbox"}) {
+        const IDatasetFormat *format = FormatRegistry::formatById(id);
+        const auto images = [&](const char *folder, const std::function<void(ExportOptions *)> &change) {
+            ExportOptions o;
+            o.outputDir = r + "/" + id + "_" + folder;
+            change(&o);
+            const IoReport report = format->exportDataset(p, o);
+            if (!report.ok) std::printf("   %s: %s\n", id, qPrintable(report.error));
+            return report.frames;
+        };
+        const int captions = QLatin1String(id) == QLatin1String("labelstudio") ? 1 : 0;
+        CHECK(images("usual", [](ExportOptions *) {}) == 4 + captions);                                          // 0, 2, 3, 4
+        CHECK(images("fix", [](ExportOptions *o) { o->leaveOutNeedsFix = false; }) == 5 + captions);
+        CHECK(images("checked", [](ExportOptions *o) { o->onlyChecked = true; }) == 2);
+        CHECK(images("second", [](ExportOptions *o) { o->everyNth = 2; }) == 3 + captions);                       // 0, 2, 4 and 6
+        if (QLatin1String(id) != QLatin1String("classification")) {
+            auto l = load(r + "/" + id + "_usual");
+            CHECK(l->format == id && tags(l->p, frame(l->p, "2.png")) == QStringList{"day"} && tags(l->p, frame(l->p, "3.png")) == QStringList{"night"});
+        }
+    }
+    // Formats without classes of images still leave these images out.
+    ExportOptions o;
+    o.outputDir = r + "/kitti";
+    CHECK(!FormatRegistry::formatById("kitti")->exportDataset(p, o).ok);
+}
+
 static void testFaithful(const QString &r)
 {
     testSequencesKeepOriginals(r + "/seq");
@@ -390,4 +443,5 @@ static void testFaithful(const QString &r)
     testObjectsThatReturn(r + "/away");
     testStoppedAndStartedAgain(r + "/again");
     testLabelStudioRegions(r + "/ls");
+    testImagesWithClassesAlone(r + "/classes");
 }

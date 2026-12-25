@@ -177,14 +177,13 @@ IoReport ClassificationFormat::exportDataset(const Project &project, const Expor
     if (!ExportLoop::ready(project, options, &report))
         return report;
     const LabelSchema &schema = project.imageClasses().schema;
-    QList<int> frames;
-    bool several = false;
+    QList<int> frames = framesToExportAnd(project, options, hasImageClasses);
+    frames.removeIf([&project](int frame) { return !hasImageClasses(project.annotationsAt(frame)); });
+    const bool several = std::any_of(frames.cbegin(), frames.cend(), [&project](int frame) { return project.annotationsAt(frame).imageClasses().size() > 1; });
     const QMap<int, FrameAnnotations> &stored = project.storedFrames();
-    for (auto it = stored.constBegin(); it != stored.constEnd(); ++it) {
-        if (it->imageClasses().isEmpty() || it->isLeftOut())
-            continue;
-        frames.append(it.key());
-        several = several || it->imageClasses().size() > 1;
+    if (frames.isEmpty() && std::any_of(stored.cbegin(), stored.cend(), hasImageClasses)) {
+        report.fail(QStringLiteral("Of the images with a class, none is left: see which images this export leaves out."));
+        return report;
     }
     if (frames.isEmpty()) {
         report.fail(QStringLiteral("No image has a class of its own yet. Give images classes in the "

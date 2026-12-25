@@ -460,7 +460,11 @@ IoReport LabelStudioFormat::exportDataset(const Project &project, const ExportOp
     IoReport report;
     if (!ExportLoop::ready(project, options, &report))
         return report;
-    const QList<int> frames = FrameExporter::framesToExport(project, options);
+    const auto isCaption = [](const ImageText &text) { return text.kind == ImageText::Kind::Caption && !text.isEmpty() && !text.origin.isDraft(); };
+    const QList<int> frames = framesToExportAnd(project, options, [&](const FrameAnnotations &frame) {
+        const QVector<ImageText> texts = frame.texts();
+        return hasImageClasses(frame) || std::any_of(texts.cbegin(), texts.cend(), isCaption);
+    });
     if (frames.isEmpty()) {
         report.fail(QStringLiteral("Nothing to export: no annotated frames."));
         return report;
@@ -528,7 +532,7 @@ IoReport LabelStudioFormat::exportDataset(const Project &project, const ExportOp
             results.append(QJsonObject{{"id", QStringLiteral("r%1").arg(++number)}, {"from_name", "class"}, {"to_name", "image"}, {"type", "choices"}, {"value", QJsonObject{{"choices", classes}}}});
         QJsonArray lines;
         for (const ImageText &text : frame.stored->texts()) {
-            if (text.kind == ImageText::Kind::Caption && !text.isEmpty() && !text.origin.isDraft())
+            if (isCaption(text))
                 lines.append(text.text);
         }
         if (!lines.isEmpty()) {
