@@ -3,6 +3,7 @@
 
 #include "../core/annoshape.h"
 #include "../core/datasetsplit.h"
+#include "../core/frameannotations.h"
 
 #include <QImage>
 #include <QList>
@@ -86,6 +87,8 @@ struct Sample
     QString what;            // "part 2", "copy 1: mirrored, turned by 7 degrees"
     bool isCopy = false;
     bool sameView = true;    // shows what the original shows, so its texts still fit
+    QList<int> others;       // put together with these: nothing said of the one image holds
+    QVector<ShapeLink> links;
     int dropped = 0;         // labels that were hardly visible any more
 };
 

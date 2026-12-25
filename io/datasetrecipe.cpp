@@ -9,6 +9,7 @@
 #include "exportloop.h"
 #include "frameexporter.h"
 #include "splitplanner.h"
+#include "vlmformat.h"
 
 #include "../core/project.h"
 #include "../trackers/cvimageconvert.h"
@@ -231,6 +232,9 @@ cv::Mat varied(const cv::Mat &image, const DatasetRecipe &recipe, Random &random
         t *= about;
         if (std::abs(turn) >= 0.5)
             *said << tr("turned by %1 degrees").arg(turn, 0, 'f', 0);
+        // By a little, what was on the left is there still.
+        if (std::abs(turn) > 20.0)
+            *sameView = false;
     }
     if (recipe.crop > 0.0) {
         const double keep = 1.0 - random.share() * std::min(0.9, recipe.crop);
@@ -531,6 +535,30 @@ std::optional<AnnoShape> DatasetTransform::moved(const AnnoShape &shape, const Q
 
 // ---- one image ------------------------------------------------------------------------------------
 
+namespace {
+
+// Whether so much is cut off to fill the size that what was said of the image may not be on it.
+bool cutsToFill(const QSize &image, const DatasetRecipe &recipe)
+{
+    if (recipe.fit != DatasetRecipe::Fit::Crop || recipe.size.isEmpty() || image.isEmpty())
+        return false;
+    const double sx = double(recipe.size.width()) / image.width(), sy = double(recipe.size.height()) / image.height();
+    return std::min(sx, sy) < 0.95 * std::max(sx, sy);
+}
+
+// Links name two objects, so they follow when these get other names. One of which an object
+// is not on the image any more goes.
+void follow(QVector<ShapeLink> *links, const QHash<QString, QString> &names)
+{
+    links->removeIf([&names](const ShapeLink &link) { return !names.contains(link.from) || !names.contains(link.to); });
+    for (ShapeLink &link : *links) {
+        link.from = names.value(link.from);
+        link.to = names.value(link.to);
+    }
+}
+
+} // namespace
+
 QVector<DatasetTransform::Sample> DatasetTransform::samplesOf(const Project &project, int frame, DatasetPart part, const DatasetRecipe &recipe,
                                                               const QList<int> &trainingFrames)
 {
@@ -563,6 +591,7 @@ QVector<DatasetTransform::Sample> DatasetTransform::samplesOf(const Project &pro
         }
     };
     const QVector<AnnoShape> shapes = wanted(frame);
+    const FrameAnnotations &stored = project.annotationsAt(frame);
 
     // Parts share their edge with the next one, so an object there is whole on one of them.
     QVector<QRect> areas;
@@ -599,9 +628,13 @@ QVector<DatasetTransform::Sample> DatasetTransform::samplesOf(const Project &pro
         if (recipe.cuts()) {
             plain.what = tr("part %1").arg(number + 1);
             plain.sameView = false;
-            if (plain.shapes.isEmpty() && !recipe.emptyParts)
+            // Of an image that only has classes, every part has them as well.
+            if (plain.shapes.isEmpty() && !recipe.emptyParts && !(shapes.isEmpty() && !stored.imageClasses().isEmpty()))
                 continue;
         }
+        if (cutsToFill(area.size(), recipe))
+            plain.sameView = false;
+        plain.links = stored.links();
         plain.image = asRgb(image);
         samples.append(plain);
 
@@ -624,6 +657,8 @@ QVector<DatasetTransform::Sample> DatasetTransform::samplesOf(const Project &pro
                     const cv::Mat from = i == 0 ? piece : qImageToBgrMat(project.frameAt(other));
                     if (from.empty())
                         continue;
+                    if (i > 0)
+                        one.others.append(other);
                     QTransform change;
                     bool same = true;
                     QStringList ignored;
@@ -657,15 +692,28 @@ QVector<DatasetTransform::Sample> DatasetTransform::samplesOf(const Project &pro
                 light(&ready, recipe, random, grey, &said);
                 place(shapes, cut * change * into, QSizeF(ready.cols, ready.rows), &one);
                 one.image = asRgb(ready);
-                one.sameView = one.sameView && !recipe.cuts();
+                one.sameView = one.sameView && !recipe.cuts() && !cutsToFill(QSize(changed.cols, changed.rows), recipe);
+                one.links = stored.links();
             }
             one.what = tr("copy %1").arg(copy + 1) + (said.isEmpty() ? QString() : QStringLiteral(": ") + said.join(QStringLiteral(", ")));
+            QHash<QString, QString> names;
             for (AnnoShape &shape : one.shapes) {
+                const QString was = shape.ref();
                 shape.setId(QUuid::createUuid().toString(QUuid::WithoutBraces));
                 shape.setTrackId(-1);
+                names.insert(was, shape.ref());
             }
+            follow(&one.links, names);
             samples.append(one);
         }
+    }
+    // "The man on the left" is on the right of a mirrored image, and mirrored writing cannot
+    // be read.
+    for (Sample &sample : samples) {
+        if (sample.sameView)
+            continue;
+        for (AnnoShape &shape : sample.shapes)
+            shape.setText({});
     }
     return samples;
 }
@@ -754,21 +802,30 @@ DatasetTransform::Result DatasetTransform::prepare(const Project &project, const
                 return result;
             }
             FrameAnnotations labels;
+            labels.setImageSize(image.size());
+            QHash<QString, QString> refs;
             for (AnnoShape shape : sample.shapes) {
+                const QString was = shape.ref();
                 shape.setLabelId(become.value(shape.labelId(), -1));
                 if (!tracks)
                     shape.setTrackId(-1);
+                refs.insert(was, shape.ref());
                 labels.addShape(shape);
             }
+            QVector<ShapeLink> links = sample.links;
+            follow(&links, refs);
+            labels.setLinks(links);
             labels.setStatus(stored.status());
-            labels.setImageClasses(stored.imageClasses());
-            labels.setFields(stored.fields());
+            // By day, and a street: that says nothing about the other three.
+            if (sample.others.isEmpty()) {
+                labels.setImageClasses(stored.imageClasses());
+                labels.setFields(stored.fields());
+            }
             labels.setTags(stored.tags());
             if (sample.sameView)
                 labels.setTexts(stored.texts());
             // An object that was hardly visible is one that has no label now.
-            if (stored.boxesComplete())
-                labels.setBoxesComplete(true);
+            labels.setBoxesComplete(stored.boxesComplete() && std::all_of(sample.others.cbegin(), sample.others.cend(), [&project](int other) { return project.annotationsAt(other).boxesComplete(); }));
             dataset.imageFileNames << name;
             dataset.byFileName.insert(name, labels);
             dataset.parts.insert(name, plan.parts.at(i));
@@ -785,6 +842,7 @@ DatasetTransform::Result DatasetTransform::prepare(const Project &project, const
         result.error = applied.error;
         return result;
     }
+    out->setQuestionWordings(project.questionWordings());
     // As the plan divided them, so that the export does not divide them anew.
     DatasetSplit split;
     split.seed = plan.record.seed;
@@ -830,6 +888,15 @@ IoReport DatasetTransform::exportWith(const IDatasetFormat &format, const Projec
         report.fail(FrameExporter::ownImagesText());
         return report;
     }
+    // Many formats also write images without a shape: those with a class, a caption or a
+    // question, and for vision-language models those on which nothing is. All of them are made,
+    // and the format leaves out what it does not want.
+    const auto *talking = dynamic_cast<const VlmFormat *>(&format);
+    ExportOptions chosen = options;
+    if (format.writesEveryTask() || format.supportsTask(DatasetTask::Classification))
+        chosen.includeTextFrames = true;
+    if (talking && chosen.emptyFrames == ExportOptions::EmptyFrames::Skip)
+        chosen.emptyFrames = ExportOptions::EmptyFrames::ReviewedOnly;
     QTemporaryDir made(there || thither ? QDir::tempPath() + QStringLiteral("/being-made-XXXXXX") : QDir(options.outputDir).filePath(QStringLiteral(".being-made-XXXXXX")));
     if (!made.isValid()) {
         report.fail(made.errorString());
@@ -842,8 +909,8 @@ IoReport DatasetTransform::exportWith(const IDatasetFormat &format, const Projec
             RemoteDisk::remove(folderThere, false, true, nullptr);
     });
     Project changed;
-    const Result prepared = there ? RemoteWork::prepareExport(project, options, recipe, &folderThere, &changed)
-                                  : prepare(project, options, recipe, made.filePath(QStringLiteral("images")), &changed);
+    const Result prepared = there ? RemoteWork::prepareExport(project, chosen, recipe, &folderThere, &changed)
+                                  : prepare(project, chosen, recipe, made.filePath(QStringLiteral("images")), &changed);
     if (!prepared.ok) {
         report.fail(prepared.error.isEmpty() ? QStringLiteral("Export cancelled.") : prepared.error);
         return report;
@@ -867,6 +934,9 @@ IoReport DatasetTransform::exportWith(const IDatasetFormat &format, const Projec
         report.split.reset();
     for (const QString &note : prepared.notes)
         report.note(note);
+    const int talks = int(project.mediaTexts().conversations.size() + project.mediaTexts().events.size());
+    if (talking && talks > 0)
+        report.note(tr("%n chat(s) and event(s) about several images or a stretch of video are left out: they do not fit changed images.", talks));
     if (report.ok)
         report.note(prepared.copies > 0 ? tr("%1 images and %2 changed copies of training images were made.").arg(prepared.images).arg(prepared.copies)
                                         : tr("%1 images were made.").arg(prepared.images));

@@ -107,6 +107,10 @@ images stay as they are:
   together from four. Only training images are copied, never those for validation or test. For
   infrared, leave *colour* at 0.
 
+Texts go along where they are still true: what is mirrored, turned, cut or put together keeps
+neither its captions and questions nor the phrases and read words of its objects. Chats about
+several images, clips and events are left out.
+
 A preview shows the result with its labels. Objects of which less than a third is left on an
 image are not labelled there; the number can be changed. Our own training changes images by
 itself while it runs, so copies are for other programs.

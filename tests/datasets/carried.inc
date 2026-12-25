@@ -98,9 +98,148 @@ static void testJoinedInSize(const QString &r)
     CHECK(near(shapes.value(0).rect(), QRectF(20, 20, 80, 60)) && near(shapes.value(1).rect(), QRectF(200, 100, 60, 80)));
 }
 
+static ShapeText wordsOf(const QString &text, ShapeText::Kind kind)
+{
+    ShapeText out;
+    out.kind = kind;
+    out.text = text;
+    return out;
+}
+
+static void testTextsOfCopies(const QString &r)
+{
+    QString e;
+    Project p;
+    for (int i = 0; i < 6; ++i)
+        speckle(r + QString("/src/im%1.png").arg(i), i);
+    CHECK(p.openFolder(r + "/src", &e));
+    const int man = p.labelSchema().addClass("man", Qt::red), sign = p.labelSchema().addClass("sign", Qt::blue);
+    ImageClassSet classes;
+    const int night = classes.schema.addClass("night", Qt::black);
+    p.setImageClasses(classes);
+    QuestionWordings wordings;
+    wordings.set(BoxQuestion::Count, "en", {"Say how many {classes} there are."});
+    p.setQuestionWordings(wordings);
+    for (int f = 0; f < 6; ++f) {
+        FrameAnnotations a;
+        AnnoShape left = AnnoShape::makeRect(QRectF(50, 40, 30, 40), man), board = AnnoShape::makeRect(QRectF(85, 45, 30, 20), sign);
+        left.setText(wordsOf("the man on the left", ShapeText::Kind::Description));
+        board.setText(wordsOf("STOP", ShapeText::Kind::Words));
+        a.addShape(left);
+        a.addShape(board);
+        a.setLinks({{left.ref(), board.ref(), "holds"}});
+        ImageText caption;
+        caption.text = "A man on the left of a sign.";
+        a.setTexts({caption});
+        a.setImageClasses({night});
+        a.setFields({{"place", "Pune"}});
+        a.setBoxesComplete(f != 3);
+        p.setAnnotations(f, a);
+    }
+
+    // Mirrored, the man is on the right and the sign cannot be read; darker, all stays true.
+    DatasetRecipe recipe;
+    recipe.copies = 12;
+    recipe.brightness = 0.2;
+    int mirrored = 0, same = 0;
+    for (const DatasetTransform::Sample &sample : DatasetTransform::samplesOf(p, 0, DatasetPart::Train, recipe)) {
+        CHECK(sample.shapes.size() == 2 && sample.links.size() == 1);
+        if (sample.shapes.size() != 2 || sample.links.size() != 1)
+            continue;
+        CHECK(sample.links[0].from == sample.shapes[0].ref() && sample.links[0].to == sample.shapes[1].ref());
+        const bool changed = !sample.sameView;
+        CHECK(sample.shapes[0].text().isEmpty() == changed && sample.shapes[1].text().isEmpty() == changed);
+        ++(changed ? mirrored : same);
+    }
+    CHECK(mirrored > 0 && same > 0 && mirrored + same == 13);
+    recipe = DatasetRecipe();
+    recipe.columns = 2;
+    for (const DatasetTransform::Sample &sample : DatasetTransform::samplesOf(p, 0, DatasetPart::Train, recipe)) {
+        for (const AnnoShape &shape : sample.shapes)
+            CHECK(shape.text().isEmpty());
+    }
+
+    // Four in one picture: the class, the fields and "complete" of the first say nothing of it.
+    recipe = DatasetRecipe();
+    recipe.copies = 1;
+    recipe.mosaic = 1.0;
+    Project out;
+    const DatasetTransform::Result made = DatasetTransform::prepare(p, {}, recipe, r + "/four", &out);
+    CHECK(made.ok && made.images == 6 && made.copies == 6 && out.questionWordings() == wordings);
+    for (int f = 0; f < 6; ++f) {
+        const FrameAnnotations &whole = std::as_const(out).annotationsAt(imageNamed(out, QString("im%1_1.png").arg(f)));
+        const FrameAnnotations &four = std::as_const(out).annotationsAt(imageNamed(out, QString("im%1_2.png").arg(f)));
+        CHECK(whole.imageClasses().size() == 1 && whole.fields().value("place") == "Pune" && whole.texts().size() == 1 && whole.links().size() == 1 && whole.boxesComplete() == (f != 3));
+        CHECK(four.imageClasses().isEmpty() && four.fields().isEmpty() && four.texts().isEmpty());
+        CHECK(f != 3 || !four.boxesComplete());
+        for (const AnnoShape &shape : four.shapes())
+            CHECK(shape.text().isEmpty());
+    }
+}
+
+static void testImagesWithoutShapes(const QString &r)
+{
+    // Only classes: that is a dataset too, also with changed images.
+    QString e;
+    Project p;
+    for (int i = 0; i < 4; ++i)
+        speckle(r + QString("/src/im%1.png").arg(i), i);
+    CHECK(p.openFolder(r + "/src", &e));
+    ImageClassSet classes;
+    classes.onlyOne = true;
+    const int day = classes.schema.addClass("day", Qt::white), night = classes.schema.addClass("night", Qt::black);
+    p.setImageClasses(classes);
+    for (int f = 0; f < 4; ++f) {
+        FrameAnnotations a;
+        a.setImageClasses({f < 2 ? day : night});
+        p.setAnnotations(f, a);
+    }
+    DatasetRecipe recipe;
+    recipe.fit = DatasetRecipe::Fit::Stretch;
+    recipe.size = QSize(64, 64);
+    ExportOptions options;
+    options.outputDir = r + "/classes";
+    IoReport out = DatasetTransform::exportWith(*FormatRegistry::formatById("classification"), p, options, recipe);
+    CHECK(out.ok && out.frames == 4 && QImage(r + "/classes/train/night/im3.png").size() == QSize(64, 64));
+    recipe.columns = 2;
+    options.outputDir = r + "/parts";
+    out = DatasetTransform::exportWith(*FormatRegistry::formatById("classification"), p, options, recipe);
+    CHECK(out.ok && out.frames == 8);
+
+    // Captions, and an image on which nothing is, for a model that reads images; the chat about
+    // two of them stays behind, and that is said.
+    p.labelSchema().addClass("car", Qt::red);
+    for (int f = 0; f < 4; ++f) {
+        FrameAnnotations a;
+        ImageText caption;
+        caption.text = QString("Picture %1.").arg(f);
+        if (f < 3)
+            a.setTexts({caption});
+        a.setBoxesComplete(f == 3);
+        p.setAnnotations(f, a);
+    }
+    MediaTexts media;
+    Conversation chat = Conversation::aboutImages({0, 1});
+    chat.turns = {{"What changed?", "The light."}};
+    media.conversations << chat;
+    p.setMediaTexts(media);
+    recipe = DatasetRecipe();
+    recipe.grey = true;
+    options.outputDir = r + "/captions";
+    out = DatasetTransform::exportWith(*FormatRegistry::formatById("paligemma"), p, options, recipe);
+    if (!out.ok)
+        std::printf("     %s\n", qPrintable(out.error));
+    CHECK(out.ok && out.frames >= 3 && QFile::exists(r + "/captions/images/im2.png") && out.notes.join(' ').contains("chat"));
+    options.outputDir = r + "/labelme";
+    out = DatasetTransform::exportWith(*FormatRegistry::formatById("labelme"), p, options, recipe);
+    CHECK(out.ok && out.frames == 3 && !out.notes.join(' ').contains("chat"));
+}
+
 static void testCarried(const QString &r)
 {
     std::printf("-- what a merge and an export with changes take along\n");
     testCompleteStays(r + "/complete");
     testJoinedInSize(r + "/joined");
+    testTextsOfCopies(r + "/texts");
+    testImagesWithoutShapes(r + "/bare");
 }
