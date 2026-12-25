@@ -266,6 +266,36 @@ static void testImportOtherImages(PicAnnotate &w, const QString &tmp)
     w.annotations->clearHistory();
 }
 
+static void testPasteIntoOtherProject(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- shapes pasted into another project keep their class by its name\n");
+    const QString here = tmp + "/paste_a", there = tmp + "/paste_b";
+    makeFolder(here, 2);
+    makeFolder(there, 2);
+    CHECK(openFolder(w, here));
+    const int car = newClasses(w, {"car", "bus"});
+    const int bus = std::as_const(w.project).labelSchema().findClassByName("bus")->id;
+    w.annotations->addShape(0, AnnoShape::makeRect(QRectF(10, 10, 50, 40), car));
+    w.annotations->addShape(0, AnnoShape::makeRect(QRectF(90, 10, 50, 40), bus));
+    w.displayCurrentFrame();
+    w.ui->graphicsView->selectShapes({0, 1});
+    w.copySelection();
+
+    CHECK(openFolder(w, there));
+    newClasses(w, {"person", "Bus"});
+    const int theirBus = std::as_const(w.project).labelSchema().findClassByName("Bus")->id;
+    w.pasteClipboard();
+    const QVector<AnnoShape> pasted = w.project.resolvedShapes(0);
+    CHECK(pasted.size() == 2 && pasted[0].labelId() == -1 && pasted[1].labelId() == theirBus);
+    CHECK(pasted.size() == 2 && pasted[0].rect() == QRectF(10, 10, 50, 40));      // not beside anything of its own
+    CHECK(w.statusBar()->currentMessage().contains("car") && !w.statusBar()->currentMessage().contains("bus"));
+    // With nothing selected there is nothing to duplicate, whatever was copied before.
+    w.ui->graphicsView->selectShapes({});
+    w.duplicateSelection();
+    CHECK(shapesOn(w, 0) == 2);
+    w.annotations->clearHistory();
+}
+
 static void testSafety(PicAnnotate &w, const QString &tmp)
 {
     testNewSourceKeepsWork(w, tmp);
@@ -273,4 +303,5 @@ static void testSafety(PicAnnotate &w, const QString &tmp)
     testCopiesAreObjects(w, tmp);
     testWhileTracking(w, tmp);
     testImportOtherImages(w, tmp);
+    testPasteIntoOtherProject(w, tmp);
 }

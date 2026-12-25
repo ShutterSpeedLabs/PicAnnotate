@@ -1,6 +1,7 @@
 #ifndef PICANNOTATE_H
 #define PICANNOTATE_H
 
+#include <QHash>
 #include <QMainWindow>
 #include <QPointer>
 #include <QPointF>
@@ -279,7 +280,10 @@ private:
     void updateModelStatus();
 
     // ---- selection, clipboard and classes (U6, U8) --------------------------
+    // The selected shapes as plain ones, without track or lock.
+    QVector<AnnoShape> copiesOfSelection() const;
     void copySelection();
+    void pasteClipboard();
     void pasteShapes(const QVector<AnnoShape> &shapes, bool offsetIfOverlapping,
                      const QString &commandText);
     void duplicateSelection();
@@ -664,6 +668,9 @@ private:
     // Shapes copied with Ctrl+C, and the frame they came from.
     QVector<AnnoShape> shapeClipboard;
     int clipboardFrame = -1;
+    // The names their classes had, for when another source has been opened since.
+    QHash<int, QString> clipboardClasses;
+    bool clipboardFromBefore = false;
 
     bool timelineMarkersPending = false;
 

@@ -321,9 +321,7 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     repeatAction->setToolTip(tr("Copy the previous frame's own shapes (not tracks) onto this frame"));
     connect(selectAllAction, &QAction::triggered, ui->graphicsView, &AnnotationGraphicsView::selectAllShapes);
     connect(copyAction, &QAction::triggered, this, &PicAnnotate::copySelection);
-    connect(pasteAction, &QAction::triggered, this, [this] {
-        pasteShapes(shapeClipboard, clipboardFrame == project.currentIndex(), tr("Paste shapes"));
-    });
+    connect(pasteAction, &QAction::triggered, this, &PicAnnotate::pasteClipboard);
     connect(duplicateAction, &QAction::triggered, this, &PicAnnotate::duplicateSelection);
     connect(repeatAction, &QAction::triggered, this, &PicAnnotate::repeatPreviousFrame);
     connect(deleteAction, &QAction::triggered, ui->graphicsView, &AnnotationGraphicsView::deleteSelection);
@@ -1676,6 +1674,8 @@ void PicAnnotate::onSourceOpened(const ProjectPredictions &predictions)
     suggestionFrame = -1;
 
     hiddenShapeKeys.clear();
+    clipboardFrame = -1;
+    clipboardFromBefore = true;
     // What these panels show belongs to the previous source.
     textPanel->clear();
     refreshMediaPanel();
@@ -3644,14 +3644,11 @@ void PicAnnotate::updateTimelineMarkers()
                                FrameSearch::allKeyframes(project));
 }
 
-void PicAnnotate::copySelection()
+QVector<AnnoShape> PicAnnotate::copiesOfSelection() const
 {
-    const QVector<int> selected = ui->graphicsView->selectedShapeIndices();
-    if (selected.isEmpty() || !project.hasSource())
-        return;
+    QVector<AnnoShape> copies;
     const QVector<AnnoShape> shapes = project.resolvedShapes(project.currentIndex());
-    shapeClipboard.clear();
-    for (int index : selected) {
+    for (int index : ui->graphicsView->selectedShapeIndices()) {
         if (index < 0 || index >= shapes.size())
             continue;
         // A copy is a plain shape on whatever frame it lands on: no track, and
@@ -3663,10 +3660,44 @@ void PicAnnotate::copySelection()
         QVariantMap attributes = shape.attributes();
         attributes.remove(QLatin1String(kOccludedAttribute));
         shape.setAttributes(attributes);
-        shapeClipboard.append(shape);
+        copies.append(shape);
     }
+    return copies;
+}
+
+void PicAnnotate::copySelection()
+{
+    const QVector<AnnoShape> copies = copiesOfSelection();
+    if (copies.isEmpty())
+        return;
+    shapeClipboard = copies;
     clipboardFrame = project.currentIndex();
+    clipboardClasses.clear();
+    for (const LabelClass &label : std::as_const(project).labelSchema().classes())
+        clipboardClasses.insert(label.id, label.name);
+    clipboardFromBefore = false;
     statusBar()->showMessage(tr("Copied %1 shape(s).").arg(shapeClipboard.size()), 2000);
+}
+
+void PicAnnotate::pasteClipboard()
+{
+    QVector<AnnoShape> shapes = shapeClipboard;
+    QStringList unknown;
+    if (clipboardFromBefore) {
+        // The number of a class is that of another class in another project, or of none.
+        for (AnnoShape &shape : shapes) {
+            const QString name = clipboardClasses.value(shape.labelId());
+            const LabelClass *label = std::as_const(project).labelSchema().findClassByName(name);
+            shape.setLabelId(label && label->allows(shape.type()) ? label->id : -1);
+            if (shape.labelId() < 0 && !name.isEmpty() && !unknown.contains(name))
+                unknown << name;
+        }
+    }
+    pasteShapes(shapes, clipboardFrame == project.currentIndex(), tr("Paste shapes"));
+    if (!unknown.isEmpty()) {
+        statusBar()->showMessage(tr("This project has no such class: %1. The pasted shapes have no class yet; give them one with Edit Label.")
+                                     .arg(unknown.join(QStringLiteral(", "))), 10000);
+    }
 }
 
 void PicAnnotate::pasteShapes(const QVector<AnnoShape> &shapes, bool offsetIfOverlapping,
@@ -3720,13 +3751,8 @@ void PicAnnotate::pasteShapes(const QVector<AnnoShape> &shapes, bool offsetIfOve
 
 void PicAnnotate::duplicateSelection()
 {
-    const QVector<AnnoShape> savedClipboard = shapeClipboard;
-    const int savedFrame = clipboardFrame;
-    copySelection();
-    pasteShapes(shapeClipboard, true, tr("Duplicate shapes"));
-    // Duplicating does not replace what Ctrl+V would paste.
-    shapeClipboard = savedClipboard;
-    clipboardFrame = savedFrame;
+    // Not through the clipboard: duplicating does not replace what Ctrl+V would paste.
+    pasteShapes(copiesOfSelection(), true, tr("Duplicate shapes"));
 }
 
 void PicAnnotate::convertBoxPolygons()
