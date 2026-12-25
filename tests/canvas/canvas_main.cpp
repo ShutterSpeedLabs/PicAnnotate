@@ -798,6 +798,34 @@ static void testRubberBand()
     delete view;
 }
 
+static void testPointVisibility()
+{
+    std::printf("-- a right-click says whether a joint is seen; not on outlines, nor on what is locked\n");
+    AnnotationGraphicsView *view = makeView(1000, 800);
+    view->zoomToActualSize();
+    view->centerOn(400, 400);
+    LabelSchema schema;
+    const int cls = schema.addClass(QStringLiteral("person"), Qt::red);
+    QSignalSpy changed(view, &AnnotationGraphicsView::shapeVisibilityChanged);
+    const auto rightClick = [view](const QPointF &at) {
+        mouseAt(view, QEvent::MouseButtonPress, at, Qt::RightButton, Qt::RightButton);
+        mouseAt(view, QEvent::MouseButtonRelease, at, Qt::RightButton, Qt::NoButton);
+        QApplication::processEvents();
+    };
+    AnnoShape joint = withId(AnnoShape::makeKeypoint({300, 300}, cls), "k");
+    AnnoShape locked = withId(AnnoShape::makeKeypoint({400, 300}, cls), "l");
+    locked.setLocked(true);
+    const AnnoShape outline = withId(AnnoShape::makePolygon({{300, 400}, {500, 400}, {400, 500}}, cls), "p");
+    view->setShapes({joint, locked, outline}, schema);
+    QApplication::processEvents();
+    rightClick(QPointF(400, 300));
+    rightClick(QPointF(500, 400));
+    CHECK(changed.isEmpty());
+    rightClick(QPointF(300, 300));
+    CHECK(changed.size() == 1 && changed.value(0).value(0).toInt() == 0);
+    delete view;
+}
+
 static void testViewAdjustments()
 {
     std::printf("-- U12: brightness/contrast/gamma, fill opacity, instance colours, crosshair\n");
@@ -885,6 +913,7 @@ int main(int argc, char **argv)
     testDoubleClicks();
     testScreenSizes();
     testRubberBand();
+    testPointVisibility();
     testViewAdjustments();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

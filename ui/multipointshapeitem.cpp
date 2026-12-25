@@ -222,6 +222,8 @@ void MultiPointShapeItem::applyHandleStyles()
 {
     for (int i = 0; i < m_handles.size(); ++i) {
         m_handles.at(i)->setVisibilityState(visibilityAt(i), m_color, i == m_activeVertex);
+        if (canEditPoints())
+            m_handles.at(i)->setToolTip(QString());   // it speaks of the right-click, which does nothing here
         if (i < m_config.pointNames.size()) {
             m_handles.at(i)->setToolTip(QStringLiteral("%1 — %2")
                                             .arg(m_config.pointNames.at(i),
@@ -684,7 +686,8 @@ void MultiPointShapeItem::setShowPointNames(bool show)
 
 void MultiPointShapeItem::cycleVisibility(int index)
 {
-    if (index < 0 || index >= m_visibility.size())
+    // The points of an outline are neither hidden nor missing, and a locked shape stays as it is.
+    if (m_locked || canEditPoints() || index < 0 || index >= m_visibility.size())
         return;
 
     switch (visibilityAt(index)) {
