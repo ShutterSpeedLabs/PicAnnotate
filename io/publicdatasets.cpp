@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <random>
+#include <utility>
 
 std::function<QString(const QString &)> PublicDatasetFetch::s_redirect;
 
@@ -274,6 +275,20 @@ void PublicDatasetFetch::start(const Request &request)
         return;
     m_request = request;
     m_running = true;
+    m_done = 0;
+    if (m_thread) {
+        // The last one was stopped, but its thread goes on to the end of its work. Two of them
+        // would write the same files.
+        m_beginLater = true;
+        emit progress(tr("Waiting for the last one to end"), 0, 0);
+        return;
+    }
+    begin();
+}
+
+void PublicDatasetFetch::begin()
+{
+    const Request request = m_request;
     m_images.clear();
     m_next = m_done = m_failed = m_archive = 0;
     QString error = folderProblem(request.folder);
@@ -342,8 +357,13 @@ void PublicDatasetFetch::aside(const std::function<QString()> &work, const std::
     connect(m_thread, &QThread::finished, this, [this, error, then] {
         m_thread->deleteLater();
         m_thread = nullptr;
+        const bool another = std::exchange(m_beginLater, false);
         if (!m_running)
             return;
+        if (another) {
+            begin();
+            return;
+        }
         if (error->isEmpty())
             then();
         else

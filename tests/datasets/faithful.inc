@@ -2,6 +2,8 @@
 #include "io/folderscan.h"
 #include "io/imageobjects.h"
 
+#include <QSemaphore>
+
 static void colourImage(const QString &path, int number, int w = 64, int h = 48)
 {
     QDir().mkpath(QFileInfo(path).path());
@@ -315,6 +317,42 @@ static void testObjectsThatReturn(const QString &r)
     }
 }
 
+// Stopped while a thread was at work, and started again before that one is done.
+static void testStoppedAndStartedAgain(const QString &r)
+{
+    std::printf("-- public datasets: stopped and started again at once\n");
+    put(r + "/x.txt", "of somebody");
+    PublicDatasetFetch job;
+    QStringList said;
+    QObject::connect(&job, &PublicDatasetFetch::finished, &job, [&said](bool ok, const QString &error, int) { said << (ok ? "ok" : error.isEmpty() ? "stopped" : "refused"); });
+    QSemaphore gate;
+    bool wentOn = false;
+    job.m_running = true;
+    job.aside([&gate] { gate.acquire(); return QString(); }, [&wentOn] { wentOn = true; });
+    job.cancel();
+    PublicDatasetFetch::Request request;
+    request.folder = r;   // not empty, so that it ends as soon as it begins
+    job.start(request);
+    CHECK(said == QStringList{"stopped"} && job.m_running);
+    gate.release();
+    QElapsedTimer clock;
+    clock.start();
+    while (job.m_running && clock.elapsed() < 10000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    CHECK(said == QStringList({"stopped", "refused"}) && !wentOn && !job.m_thread);
+
+    // Stopped once more while it waits: nothing begins.
+    job.m_running = true;
+    job.aside([&gate] { gate.acquire(); return QString(); }, [&wentOn] { wentOn = true; });
+    job.cancel();
+    job.start(request);
+    job.cancel();
+    gate.release();
+    while (job.m_thread && clock.elapsed() < 10000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    CHECK(said.mid(2) == QStringList({"stopped", "stopped"}) && !wentOn && !job.m_thread);
+}
+
 static void testFaithful(const QString &r)
 {
     testSequencesKeepOriginals(r + "/seq");
@@ -323,4 +361,5 @@ static void testFaithful(const QString &r)
     testDataYaml(r + "/yaml");
     testIdsAndHostileFiles(r + "/ids");
     testObjectsThatReturn(r + "/away");
+    testStoppedAndStartedAgain(r + "/again");
 }
