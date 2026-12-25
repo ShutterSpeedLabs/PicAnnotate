@@ -659,7 +659,7 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
     }
 
     // --- categories -> schema classes (+ keypoint templates) ------------------
-    QHash<int, CocoCategory> categories;
+    QHash<QString, CocoCategory> categories;
     const QJsonArray categoriesArray = root["categories"].toArray();
     for (const QJsonValue &value : categoriesArray) {
         const QJsonObject obj = value.toObject();
@@ -667,7 +667,7 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
         CocoCategory category;
         category.name = obj["name"].toString();
         if (category.name.isEmpty())
-            category.name = QStringLiteral("category_%1").arg(obj["id"].toInt());
+            category.name = QStringLiteral("category_%1").arg(DatasetPath::idOf(obj["id"]));
 
         const QJsonArray keypointsArray = obj["keypoints"].toArray();
         for (const QJsonValue &kp : keypointsArray)
@@ -691,17 +691,17 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
         }
 
         category.labelId = out->schema.ensureClass(category.name, allowed, category.templateId);
-        categories.insert(obj["id"].toInt(), category);
+        categories.insert(DatasetPath::idOf(obj["id"]), category);
     }
 
     // --- images --------------------------------------------------------------
-    QHash<int, DatasetAssembler::Image *> images;
+    QHash<QString, DatasetAssembler::Image *> images;
     const QJsonArray imagesArray = root["images"].toArray();
     for (const QJsonValue &value : imagesArray) {
         const QJsonObject obj = value.toObject();
-        const int imageId = obj["id"].toInt(-1);
+        const QString imageId = DatasetPath::idOf(obj["id"]);
         const QString name = obj["file_name"].toString();
-        if (imageId < 0 || name.isEmpty()) {
+        if (imageId.isEmpty() || name.isEmpty()) {
             report.warn(QStringLiteral("Image entry without id/file_name skipped."));
             continue;
         }
@@ -718,7 +718,7 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
     const QJsonArray annotationsArray = root["annotations"].toArray();
     for (const QJsonValue &value : annotationsArray) {
         const QJsonObject obj = value.toObject();
-        const int imageId = obj["image_id"].toInt(-1);
+        const QString imageId = DatasetPath::idOf(obj["image_id"]);
         DatasetAssembler::Image *image = images.value(imageId);
         if (!image) {
             report.warn(QStringLiteral("Annotation referencing unknown image_id %1 skipped.").arg(imageId));
@@ -726,7 +726,7 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
             continue;
         }
 
-        const CocoCategory category = categories.value(obj["category_id"].toInt(-1));
+        const CocoCategory category = categories.value(DatasetPath::idOf(obj["category_id"]));
         if (category.labelId < 0) {
             report.warn(QStringLiteral("Annotation with unknown category_id skipped."));
             ++report.skipped;
@@ -848,8 +848,7 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
             extra.insert(QLatin1String(kCrowdAttribute), 1);
         if (parts.size() > 1) {
             // Ties the parts together so export writes them back as one object.
-            extra.insert(QLatin1String(kGroupAttribute),
-                         QString::number(obj["id"].toVariant().toLongLong()));
+            extra.insert(QLatin1String(kGroupAttribute), DatasetPath::idOf(obj["id"]));
             ++tally->multiPart;
         }
 

@@ -1,4 +1,5 @@
 // What an export must never touch, and what must come back as it was.
+#include "io/folderscan.h"
 #include "io/imageobjects.h"
 
 static void colourImage(const QString &path, int number, int w = 64, int h = 48)
@@ -220,10 +221,61 @@ static void testDataYaml(const QString &r)
     }
 }
 
+// Ids that are words or long numbers, and files that claim what cannot be.
+static void testIdsAndHostileFiles(const QString &r)
+{
+    std::printf("-- ids that are words, and files that ask for too much\n");
+    for (const char *name : {"a", "b"})
+        colourImage(r + "/coco/" + name + ".png", 1);
+    const auto image = [](const QJsonValue &id, const char *file) { return QJsonObject{{"id", id}, {"file_name", file}, {"width", 64}, {"height", 48}}; };
+    const auto outline = [](const QJsonValue &id, const QJsonValue &image, const QJsonArray &rings) { return QJsonObject{{"id", id}, {"image_id", image}, {"category_id", "c-7"}, {"iscrowd", 0}, {"segmentation", rings}, {"bbox", QJsonArray{5, 5, 20, 20}}}; };
+    const QJsonArray two{QJsonArray{5, 5, 15, 5, 10, 15}, QJsonArray{20, 5, 30, 5, 25, 15}};
+    const double longNumber = 20260101123456.0;
+    put(r + "/coco/instances.json", QJsonDocument(QJsonObject{{"images", QJsonArray{image("frankfurt_01", "a.png"), image(longNumber, "b.png")}},
+        {"annotations", QJsonArray{outline("x", "frankfurt_01", two), outline("y", "frankfurt_01", two), outline(1, longNumber, {two[0]})}},
+        {"categories", QJsonArray{QJsonObject{{"id", "c-7"}, {"name", "car"}}}}}).toJson());
+    auto l = load(r + "/coco");
+    const auto shapes = l->p.resolvedShapes(frame(l->p, "a.png"));
+    CHECK(l->read.ok && shapes.size() == 4 && l->p.resolvedShapes(frame(l->p, "b.png")).size() == 1 && cls(l->p, shapes.value(0)) == "car");
+    CHECK(ImageObject::of(shapes).size() == 2);   // two objects of two pieces each
+
+    // Cityscapes' panoptic files; the third picture is on the server of a stranger.
+    for (const char *name : {"a", "b", "c"})
+        colourImage(r + QString("/panoptic/images/%1.png").arg(name), 1);
+    QJsonArray images, annotations;
+    int x = 0;
+    for (const char *name : {"a", "b", "c"}) {
+        QImage picture(64, 48, QImage::Format_RGB888);
+        picture.fill(Qt::black);
+        { QPainter paint(&picture); paint.fillRect(QRect(4 + x, 6, 12, 10), QColor(9, 0, 0)); }
+        QDir().mkpath(r + "/panoptic/panoptic_val");
+        CHECK(picture.save(r + QString("/panoptic/panoptic_val/%1_panoptic.png").arg(name)));
+        images << image(QString("city_%1").arg(name), qPrintable(QString("%1.png").arg(name)));
+        annotations << QJsonObject{{"image_id", QString("city_%1").arg(name)}, {"file_name", QString(name[0] == 'c' ? "//server.invalid/share/c_panoptic.png" : "%1_panoptic.png").replace("%1", name)},
+                                   {"segments_info", QJsonArray{QJsonObject{{"id", 9}, {"category_id", 26}, {"iscrowd", 0}}}}};
+        x += 20;
+    }
+    put(r + "/panoptic/panoptic_val.json", QJsonDocument(QJsonObject{{"images", images}, {"annotations", annotations}, {"categories", QJsonArray{QJsonObject{{"id", 26}, {"name", "car"}, {"isthing", 1}}}}}).toJson());
+    l = load(r + "/panoptic");
+    CHECK(l->format == "cocopanoptic" && l->p.resolvedShapes(frame(l->p, "a.png")).size() == 1 && l->p.resolvedShapes(frame(l->p, "b.png")).size() == 1);
+    CHECK(near(l->p.resolvedShapes(frame(l->p, "b.png")).value(0).boundingRect(), QRectF(24, 6, 12, 10), 1.1) && l->read.toText().contains("1 picture(s)"));
+
+    CHECK(DatasetPath::inside("a/b.png") == "a/b.png" && DatasetPath::inside("./b.png") == "b.png" && DatasetPath::inside("a/../b.png") == "b.png");
+    for (const char *name : {"//server/share/x.png", "\\\\server\\share\\x.png", "C:/x.png", "c:x.png", "/etc/x.png", "../x.png", "a/../../x.png", ":/x.png", "", "."})
+        CHECK(DatasetPath::inside(name).isEmpty());
+
+    // Runs are added up before memory is asked for.
+    bool ok = true;
+    CHECK(CocoRle::toMask({5}, 2000000000, 2000000000, &ok).isEmpty() && !ok);
+    CHECK(CocoRle::toMask({2147483648u, 2147483648u}, 65536, 65536, &ok).isEmpty() && !ok);
+    CHECK(CocoRle::toMask({2, 3, 1}, 3, 2, &ok).size() == 6 && ok);
+}
+
 static void testFaithful(const QString &r)
 {
     testSequencesKeepOriginals(r + "/seq");
     testObjectsInPieces(r + "/pieces");
     testPeopleOfPoseDatasets(r + "/pose");
     testDataYaml(r + "/yaml");
+    testIdsAndHostileFiles(r + "/ids");
 }

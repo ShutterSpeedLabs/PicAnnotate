@@ -1700,14 +1700,11 @@ Parts panoptic()
     f.read = [](const ImportOptions &options, ImportedDataset *out) {
         return readFiles(options, out, [out, &options](QFile *file, const QString &relative, DatasetAssembler *assembler, IoReport *report) {
             const QJsonObject root = QJsonDocument::fromJson(file->readAll()).object();
-            QHash<int, QString> names, images;
-            QHash<int, bool> things;
-            for (const QJsonValue &one : root["categories"].toArray()) {
-                names.insert(one[QLatin1String("id")].toInt(), one[QLatin1String("name")].toString());
-                things.insert(one[QLatin1String("id")].toInt(), one[QLatin1String("isthing")].toInt(1) == 1);
-            }
+            QHash<QString, QString> names, images;
+            for (const QJsonValue &one : root["categories"].toArray())
+                names.insert(DatasetPath::idOf(one[QLatin1String("id")]), one[QLatin1String("name")].toString());
             for (const QJsonValue &one : root["images"].toArray())
-                images.insert(one[QLatin1String("id")].toInt(), one[QLatin1String("file_name")].toString());
+                images.insert(DatasetPath::idOf(one[QLatin1String("id")]), one[QLatin1String("file_name")].toString());
             // The pictures lie in a folder that is called like the file, or near it.
             const QDir beside = QFileInfo(*file).absoluteDir();
             QStringList places{beside.filePath(QFileInfo(*file).completeBaseName()), beside.absolutePath()};
@@ -1720,11 +1717,18 @@ Parts panoptic()
                     report->fail(QStringLiteral("Cancelled."));
                     return false;
                 }
-                DatasetAssembler::Image &image = assembler->add(images.value(one[QLatin1String("image_id")].toInt()), relative);
+                const QString pictureName = DatasetPath::inside(one[QLatin1String("file_name")].toString());
+                // Picture and image are called alike, for a list that leaves the image out.
+                const QString imageName = images.value(DatasetPath::idOf(one[QLatin1String("image_id")]), DatasetPath::stemOf(pictureName));
+                if (pictureName.isEmpty() || imageName.isEmpty()) {
+                    ++missing;
+                    continue;
+                }
+                DatasetAssembler::Image &image = assembler->add(imageName, relative);
                 QImage picture;
                 for (const QString &place : std::as_const(places)) {
                     if (picture.isNull())
-                        picture = QImage(QDir(place).filePath(one[QLatin1String("file_name")].toString()));
+                        picture = QImage(QDir(place).filePath(pictureName));
                 }
                 if (picture.isNull()) {
                     ++missing;
@@ -1750,7 +1754,7 @@ Parts panoptic()
                 }
                 for (auto it = masks.constBegin(); it != masks.constEnd(); ++it) {
                     const QJsonObject segment = segments.value(it.key());
-                    const int category = segment["category_id"].toInt();
+                    const QString category = DatasetPath::idOf(segment["category_id"]);
                     QVariantMap attributes;
                     if (segment["iscrowd"].toInt() == 1)
                         attributes.insert(QLatin1String(ShapeAttribute::kCrowd), 1);

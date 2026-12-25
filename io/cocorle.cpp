@@ -2,6 +2,14 @@
 
 #include <QJsonArray>
 
+namespace {
+
+// Larger than any image that has masks (about 22000 x 22000). A file can claim a size of
+// billions in a few characters, and the memory for it would be asked for at once.
+constexpr qint64 kMostPixels = 500000000;
+
+} // namespace
+
 namespace CocoRle {
 
 QVector<quint32> decodeCounts(const QJsonValue &counts, bool *ok)
@@ -14,7 +22,7 @@ QVector<quint32> decodeCounts(const QJsonValue &counts, bool *ok)
         runs.reserve(array.size());
         for (const QJsonValue &value : array) {
             const double run = value.toDouble(-1.0);
-            if (run < 0.0)
+            if (run < 0.0 || run > kMostPixels)
                 return {};
             runs.append(static_cast<quint32>(run));
         }
@@ -35,7 +43,7 @@ QVector<quint32> decodeCounts(const QJsonValue &counts, bool *ok)
         int k = 0;
         bool more = true;
         while (more) {
-            if (p >= text.size() || k > 12)
+            if (p >= text.size() || k > 11)
                 return {};
             const int c = static_cast<unsigned char>(text.at(p)) - 48;
             if (c < 0 || c > 63)
@@ -49,7 +57,7 @@ QVector<quint32> decodeCounts(const QJsonValue &counts, bool *ok)
         }
         if (runs.size() > 2)
             x += runs.at(runs.size() - 2);
-        if (x < 0)
+        if (x < 0 || x > kMostPixels)
             return {};
         runs.append(static_cast<quint32>(x));
     }
@@ -84,6 +92,11 @@ QByteArray toMask(const QVector<quint32> &runs, int width, int height, bool *ok)
         return {};
 
     const qint64 total = qint64(width) * height;
+    qint64 covered = 0;
+    for (quint32 run : runs)
+        covered += run;
+    if (total > kMostPixels || covered != total)
+        return {};
     QByteArray mask(total, '\0');
     qint64 position = 0;
     bool foreground = false;
