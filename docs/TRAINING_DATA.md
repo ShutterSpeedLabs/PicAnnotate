@@ -168,6 +168,9 @@ Then the model is also asked for everything that happens, and for things that do
 For a folder with the frames of a video, say how many images make a second. The export
 gives the model 2 frames a second and at most 32 of a clip; both can be changed.
 
+Clips that show the same frames are all in training or all held out. Where one event follows
+the other all the time, one stretch of the video is held out, and the export says so.
+
 ## Train
 
 *AI > Train a Vision-Language Model* runs the script that lies beside an export, with the Python

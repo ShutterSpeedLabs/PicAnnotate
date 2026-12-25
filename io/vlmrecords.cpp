@@ -1,5 +1,7 @@
 #include "vlmrecords.h"
 
+#include "steadychance.h"
+
 #include "../core/labelschema.h"
 
 #include <QHash>
@@ -270,7 +272,7 @@ QVector<Record> recordsForFrame(const Frame &frame, const LabelSchema &schema,
                 sortObjects(&record.objects);
                 records.append(record);
             }
-            std::shuffle(absent.begin(), absent.end(), rng);
+            SteadyChance::shuffle(&absent, rng);
             for (int i = 0; i < absent.size() && i < options.absentClassesPerImage; ++i) {
                 Record record;
                 record.task = Task::DetectClass;
@@ -316,7 +318,7 @@ QVector<Record> recordsForFrame(const Frame &frame, const LabelSchema &schema,
                 if (!byClass.contains(name))
                     absent.append(name);
             }
-            std::shuffle(absent.begin(), absent.end(), rng);
+            SteadyChance::shuffle(&absent, rng);
             for (int i = 0; i < absent.size() && i < options.absentClassesPerImage; ++i) {
                 Record record;
                 record.task = Task::Segment;

@@ -434,6 +434,7 @@ HEADERS += \
     $$PWD/io/soundexport.h \
     $$PWD/io/soundsamples.h \
     $$PWD/io/splitplanner.h \
+    $$PWD/io/steadychance.h \
     $$PWD/io/vlmdataset.h \
     $$PWD/io/vlmformat.h \
     $$PWD/io/vlmmodels.h \

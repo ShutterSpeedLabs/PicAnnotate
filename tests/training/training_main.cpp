@@ -435,6 +435,32 @@ static void testTalks(const QString &root)
         val += talk.part == DatasetPart::Val ? 1 : 0;
     std::printf("   %d of %d chats held out\n", val, int(first.talks.size()));
     CHECK(first.talks.size() >= 195 && val >= 20 && val <= 60);
+    // Clips that show the same frames are in one part: four pairs, far from each other. Where one
+    // follows the other all the time, a stretch is held out, which touches the rest at its ends.
+    options.vlm.talks.longestSeconds = 4.0;
+    for (const bool dense : {false, true}) {
+        MediaTexts close;
+        for (int i = 0; i < (dense ? 30 : 8); ++i) {
+            const int from = dense ? 3 + i * 12 : 3 + i / 2 * 100 + i % 2 * 6;
+            close.events << TimedEvent::between(from, from + 4, QString("event %1").arg(i));
+            close.events.last().id = QString("e%1").arg(i);      // or the parts were others each time
+        }
+        p.setMediaTexts(close);
+        for (quint32 seed : {1u, 2u, 3u}) {
+            Vlm::TalkReport told;
+            const QVector<Vlm::Talk> talks = Vlm::talksOf(p, options.vlm.talks, VlmModel::Qwen, {}, 0.3, 0.0, seed, &told);
+            int leaks = 0, training = 0;
+            for (const Vlm::Talk &a : talks) {
+                training += a.part == DatasetPart::Train ? 1 : 0;
+                for (const Vlm::Talk &b : talks)
+                    leaks += a.part == DatasetPart::Val && b.part == DatasetPart::Train && a.frames.first() <= b.frames.last() && b.frames.first() <= a.frames.last() ? 1 : 0;
+            }
+            CHECK(!talks.isEmpty() && training > 0 && training < talks.size());
+            CHECK(dense ? told.sharedClips > 0 && told.sharedClips <= 15 : told.sharedClips == 0 && leaks == 0);
+        }
+    }
+    options.vlm.talks.longestSeconds = 40.0;
+    p.setMediaTexts(many);
     // Models that take one image say so.
     VlmDataset none;
     CHECK(!buildVlmDataset(p, options, VlmModel::PaliGemma, &none, &error) && error.contains("one image and one question"));

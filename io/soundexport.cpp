@@ -1,6 +1,7 @@
 #include "soundexport.h"
 
 #include "exportloop.h"
+#include "steadychance.h"
 #include "soundsamples.h"
 #include "../core/fileio.h"
 
@@ -234,7 +235,7 @@ IoReport SoundExport::save(const SoundProject &project, Format format, const Opt
         // Whole recordings are held out, never parts of one that also trains.
         QVector<int> order = files;
         std::mt19937 random(7);
-        std::shuffle(order.begin(), order.end(), random);
+        SteadyChance::shuffle(&order, random);
         const int held = files.size() < 3 ? 0 : std::max(1, int(std::lround(files.size() * options.validation)));
         const QSet<int> valid(order.cbegin(), order.cbegin() + held);
         QByteArray tables[2] = {"file_name,transcription\n", "file_name,transcription\n"}, manifests[2];
