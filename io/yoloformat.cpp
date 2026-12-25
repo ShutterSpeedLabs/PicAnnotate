@@ -100,39 +100,45 @@ QString quoteYaml(const QString &value)
     return QLatin1Char('\'') + escaped + QLatin1Char('\'');
 }
 
-QStringList parseInlineList(const QString &raw)
+// The items of "[a, 'b, c']" or "{0: a, 1: b}", as they are written. False while the closing
+// bracket is missing: such a list goes on in the next line.
+bool splitInline(const QString &text, QStringList *items)
 {
-    QString text = raw.trimmed();
-    if (text.startsWith('[') && text.endsWith(']'))
-        text = text.mid(1, text.size() - 2);
-
-    // Split on commas outside quotes.
-    QStringList parts;
+    const QChar close = text.startsWith(QLatin1Char('{')) ? QLatin1Char('}') : QLatin1Char(']');
+    items->clear();
     QString current;
     QChar quote;
-    for (const QChar c : text) {
+    for (int i = 1; i < text.size(); ++i) {
+        const QChar c = text.at(i);
         if (!quote.isNull()) {
-            if (c == quote)
+            const bool pair = i + 1 < text.size()
+                              && ((quote == QLatin1Char('"') && c == QLatin1Char('\\')) || (quote == QLatin1Char('\'') && c == quote && text.at(i + 1) == quote));
+            if (pair)
+                current.append(text.at(i++));
+            else if (c == quote)
                 quote = QChar();
         } else if (c == QLatin1Char('\'') || c == QLatin1Char('"')) {
-            quote = c;
-        } else if (c == QLatin1Char(',')) {
-            parts.append(current);
+            // Only at the beginning of an item, not in "driver's".
+            const QString before = current.trimmed();
+            if (before.isEmpty() || before.endsWith(QLatin1Char(':')))
+                quote = c;
+        } else if (c == QLatin1Char(',') || c == close) {
+            items->append(current);
             current.clear();
+            if (c == close)
+                return true;
             continue;
         }
-        current.append(c);
+        current.append(text.at(i));
     }
-    parts.append(current);
-
-    QStringList items;
-    for (const QString &part : std::as_const(parts)) {
-        const QString item = unquoteYaml(part);
-        if (!item.isEmpty())
-            items.append(item);
-    }
-    return items;
+    items->append(current);
+    return false;
 }
+
+// More than any dataset has. What a file claims beyond it is not believed, or a single line
+// could fill the memory.
+constexpr int kMostClasses = 100000;
+constexpr int kMostKeypoints = 1000;
 
 int indentOf(const QString &line)
 {
@@ -140,6 +146,81 @@ int indentOf(const QString &line)
     while (indent < line.size() && line.at(indent) == QLatin1Char(' '))
         ++indent;
     return indent;
+}
+
+// What a key holds: one value, a list or a table by number, each on one line or several.
+struct YamlValue
+{
+    QStringList list;
+    QMap<int, QString> table;
+};
+
+// With `commas` a plain "a, b" is a list as well.
+YamlValue yamlValue(const QStringList &lines, int at, bool commas = false)
+{
+    const auto lineAt = [&lines](int i) { return stripInlineComment(lines.at(i)); };
+    const auto addPair = [](const QString &pair, QMap<int, QString> *table) {
+        const int colon = pair.indexOf(QLatin1Char(':'));
+        bool ok = false;
+        const int number = colon < 0 ? -1 : unquoteYaml(pair.left(colon)).toInt(&ok);
+        if (ok && number >= 0 && number < kMostClasses)
+            table->insert(number, unquoteYaml(pair.mid(colon + 1)));
+    };
+    YamlValue out;
+    QString value = lineAt(at);
+    value = value.mid(value.indexOf(QLatin1Char(':')) + 1).trimmed();
+    int next = at + 1;
+    if (value.isEmpty()) {
+        while (next < lines.size() && lineAt(next).trimmed().isEmpty())
+            ++next;
+        const QString first = next < lines.size() ? lineAt(next).trimmed() : QString();
+        if (first.startsWith(QLatin1Char('[')) || first.startsWith(QLatin1Char('{'))) {
+            value = first;
+            ++next;
+        }
+    }
+    if (value.startsWith(QLatin1Char('[')) || value.startsWith(QLatin1Char('{'))) {
+        // Long lists are broken into lines, also between the words of a name.
+        QStringList items;
+        QString text = value;
+        const QChar close = value.startsWith(QLatin1Char('{')) ? QLatin1Char('}') : QLatin1Char(']');
+        for (QString line = value; !(line.contains(close) && splitInline(text, &items)); text += QLatin1Char(' ') + line) {
+            if (next == lines.size()) {
+                splitInline(text, &items);
+                break;
+            }
+            line = lineAt(next++).trimmed();
+        }
+        for (const QString &item : std::as_const(items)) {
+            if (value.startsWith(QLatin1Char('{')))
+                addPair(item, &out.table);
+            else if (const QString one = unquoteYaml(item); !one.isEmpty())
+                out.list.append(one);
+        }
+        return out;
+    }
+    if (!value.isEmpty()) {
+        QStringList items{value};
+        if (commas)
+            splitInline(QLatin1Char('[') + value + QLatin1Char(']'), &items);
+        for (const QString &item : std::as_const(items))
+            out.list.append(unquoteYaml(item));
+        return out;
+    }
+    for (; next < lines.size(); ++next) {
+        const QString line = lineAt(next), child = line.trimmed();
+        if (child.isEmpty())
+            continue;
+        // The dashes of a list may stand right below the key, without being indented.
+        const bool dash = child == QLatin1String("-") || child.startsWith(QLatin1String("- "));
+        if (indentOf(line) == 0 && !dash)
+            break;
+        if (child.startsWith(QLatin1Char('-')))
+            out.list.append(unquoteYaml(child.mid(1)));
+        else
+            addPair(child, &out.table);
+    }
+    return out;
 }
 
 bool parseDataYaml(const QString &path, DataYaml *out, QString *error)
@@ -156,8 +237,7 @@ bool parseDataYaml(const QString &path, DataYaml *out, QString *error)
     while (!stream.atEnd())
         rawLines.append(stream.readLine());
 
-    QMap<int, QString> indexedNames;
-    QStringList listedNames;
+    YamlValue names;
 
     for (int i = 0; i < rawLines.size(); ++i) {
         const QString line = stripInlineComment(rawLines.at(i));
@@ -171,80 +251,36 @@ bool parseDataYaml(const QString &path, DataYaml *out, QString *error)
             continue;
 
         const QString key = line.left(colon).trimmed();
-        const QString value = line.mid(colon + 1).trimmed();
-
-        // One folder, or several: "[a, b]", or a line with a dash for each.
-        const auto places = [&]() -> QStringList {
-            if (value.startsWith(QLatin1Char('[')))
-                return parseInlineList(value);
-            if (!value.isEmpty())
-                return {unquoteYaml(value)};
-            QStringList several;
-            for (int j = i + 1; j < rawLines.size(); ++j) {
-                const QString child = stripInlineComment(rawLines.at(j)).trimmed();
-                if (child.isEmpty())
-                    continue;
-                if (!child.startsWith(QLatin1Char('-')))
-                    break;
-                several.append(unquoteYaml(child.mid(1)));
-            }
-            return several;
-        };
-
         if (key == QStringLiteral("path")) {
-            out->rootPath = unquoteYaml(value);
+            out->rootPath = yamlValue(rawLines, i).list.value(0);
         } else if (key == QStringLiteral("train")) {
-            out->train = places();
+            out->train = yamlValue(rawLines, i).list;   // one folder, or several
         } else if (key == QStringLiteral("val")) {
-            out->val = places();
+            out->val = yamlValue(rawLines, i).list;
         } else if (key == QStringLiteral("test")) {
-            out->test = places();
+            out->test = yamlValue(rawLines, i).list;
         } else if (key == QStringLiteral("kpt_shape")) {
-            const QStringList dims = parseInlineList(value);
-            if (dims.size() >= 1)
-                out->keypointCount = dims.at(0).toInt();
+            const QStringList dims = yamlValue(rawLines, i, true).list;
+            out->keypointCount = dims.value(0).toInt();
             if (dims.size() >= 2)
                 out->keypointDims = dims.at(1).toInt();
+            if (out->keypointCount < 0 || out->keypointCount > kMostKeypoints || out->keypointDims < 2 || out->keypointDims > 3) {
+                if (error)
+                    *error = QStringLiteral("data.yaml has a kpt_shape that cannot be right: [%1]. It is the number of points, then 2 or 3.").arg(dims.join(QStringLiteral(", ")));
+                return false;
+            }
         } else if (key == QStringLiteral("names")) {
-            if (!value.isEmpty()) {
-                listedNames = parseInlineList(value);
-                continue;
-            }
-
-            // Block form: consume the indented lines that follow.
-            for (int j = i + 1; j < rawLines.size(); ++j) {
-                const QString child = stripInlineComment(rawLines.at(j));
-                if (child.trimmed().isEmpty())
-                    continue;
-                if (indentOf(child) == 0)
-                    break;
-
-                const QString trimmed = child.trimmed();
-                if (trimmed.startsWith('-')) {
-                    listedNames.append(unquoteYaml(trimmed.mid(1)));
-                    continue;
-                }
-
-                const int childColon = trimmed.indexOf(':');
-                if (childColon < 0)
-                    continue;
-
-                bool ok = false;
-                const int index = unquoteYaml(trimmed.left(childColon)).toInt(&ok);
-                const QString item = unquoteYaml(trimmed.mid(childColon + 1));
-                if (ok)
-                    indexedNames.insert(index, item);
-            }
+            names = yamlValue(rawLines, i, true);
         }
     }
 
-    if (!indexedNames.isEmpty()) {
+    if (!names.table.isEmpty()) {
         // Fill gaps so class indices keep lining up with positions.
-        const int highest = indexedNames.lastKey();
+        const int highest = names.table.lastKey();
         for (int i = 0; i <= highest; ++i)
-            out->names.append(indexedNames.value(i, QStringLiteral("class_%1").arg(i)));
+            out->names.append(names.table.value(i, QStringLiteral("class_%1").arg(i)));
     } else {
-        out->names = listedNames;
+        out->names = names.list.mid(0, kMostClasses);
     }
 
     if (out->names.isEmpty()) {

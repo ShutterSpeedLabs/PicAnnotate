@@ -181,9 +181,49 @@ static void testPeopleOfPoseDatasets(const QString &r)
     CHECK(mirrored.contains(QRectF(70, 10, 10, 10)) && std::abs(mirrored.width() - 40) < 0.01);
 }
 
+// The ways in which data.yaml is written: by hand, by YOLOv5 and v7, by PyYAML.
+static void testDataYaml(const QString &r)
+{
+    std::printf("-- YOLO: data.yaml as others write it\n");
+    int number = 0;
+    const auto names = [&](const QByteArray &yaml, const QByteArray &rows = "2 0.5 0.5 0.25 0.5\n") {
+        const QString dir = r + QString("/%1").arg(number++);
+        colourImage(dir + "/images/train/a.png", 1);
+        put(dir + "/labels/train/a.txt", rows);
+        put(dir + "/data.yaml", yaml);
+        auto l = load(dir);
+        QStringList out;
+        for (const LabelClass &one : l->p.labelSchema().classes())
+            out << one.name;
+        CHECK(l->p.resolvedShapes(0).size() == 1);
+        return out;
+    };
+    const QStringList three{"person", "traffic light", "driver's cab"};
+    CHECK(names("train: images/train\nnc: 3\nnames: [ 'person', 'traffic light',\n         'driver''s cab' ]  # all\n") == three);
+    CHECK(names("names: [person, traffic\n    light, driver's cab]\ntrain: images/train\n") == three);        // broken inside of a name
+    CHECK(names("names:\n- person\n- traffic light\n- driver's cab\nnc: 3\ntrain: images/train\n") == three);
+    CHECK(names("names:\n  - person\n  - \"traffic light\"\n\n  - driver's cab\ntrain: images/train\n") == three);
+    CHECK(names("names: {0: person, 1: 'traffic light',\n  2: driver's cab}\ntrain: images/train\n") == three);
+    CHECK(names("names:\n  0: person\n  2: driver's cab\n  1: traffic light\ntrain: images/train\n") == three);
+    CHECK(names("names: person, traffic light, driver's cab\ntrain: images/train\n") == three);
+    // Numbers that no dataset has take no memory, and spoil nothing else.
+    CHECK(names("names:\n  2000000000: x\n  0: person\n  1: traffic light\n  2: driver's cab\n") == three);
+
+    // Points on several lines, and a place that is a list below its key.
+    CHECK(names("names: [body]\nkpt_shape:\n- 2\n- 3\nflip_idx:\n- 1\n- 0\ntrain:\n- images/train\n", "0 0.5 0.5 0.5 0.5 0.3 0.3 2 0.7 0.7 2\n") == QStringList{"body"});
+    auto l = load(r + "/8");
+    CHECK(l->p.resolvedShapes(0).value(0).type() == ShapeType::Skeleton && l->p.resolvedShapes(0).value(0).points().size() == 2);
+    for (const char *shape : {"[2000000000, 3]", "[2, 1]", "[-1, 3]"}) {
+        put(r + "/8/data.yaml", QByteArray("names: [body]\nkpt_shape: ") + shape + "\n");
+        l = load(r + "/8");
+        CHECK(!l->read.ok && l->read.error.contains("kpt_shape"));
+    }
+}
+
 static void testFaithful(const QString &r)
 {
     testSequencesKeepOriginals(r + "/seq");
     testObjectsInPieces(r + "/pieces");
     testPeopleOfPoseDatasets(r + "/pose");
+    testDataYaml(r + "/yaml");
 }
