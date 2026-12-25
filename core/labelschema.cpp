@@ -450,14 +450,17 @@ QJsonObject LabelSchema::toJsonObject() const
     obj["classes"] = toJson();
     obj["keypointTemplates"] = templatesArray;
     obj["nextExportIndex"] = m_nextExportIndex;
+    obj["nextId"] = m_nextId;
     return obj;
 }
 
 LabelSchema LabelSchema::fromJsonObject(const QJsonObject &obj)
 {
     LabelSchema schema = fromJson(obj["classes"].toArray());
-    // Remembers indices of classes removed since, so they are not handed out again.
+    // Remembers numbers of classes removed since, so they are not handed out again: the
+    // history of an image keeps its objects by them. (Older files have no nextId.)
     schema.m_nextExportIndex = qMax(schema.m_nextExportIndex, obj["nextExportIndex"].toInt(0));
+    schema.m_nextId = qMax(schema.m_nextId, obj["nextId"].toInt(0));
 
     const QJsonArray templatesArray = obj["keypointTemplates"].toArray();
     for (const QJsonValue &v : templatesArray)

@@ -79,8 +79,20 @@ static void testHistoryAndVersions(PicAnnotate &w, const QString &tmp)
     CHECK(std::as_const(w.project).annotationsAt(0).isEmpty() && std::as_const(w.project).annotationsAt(1).shapes().size() == 1);
     CHECK(!w.goBackToVersion("../../x", &error) && !error.isEmpty() && !ProjectVersions::remove(file, "../versions"));
     CHECK(ProjectVersions::remove(file, first.id) && ProjectVersions::list(file).isEmpty());
+
+    // That an image is left out is in its history as well, or bringing back an earlier state would undo it unseen.
+    DatasetChange out;
+    out.kind = DatasetChange::Kind::LeaveOut;
+    out.text = "blurred";
+    out.frames = {4};
+    const auto known = w.editHistory->of(4).size();
+    CHECK(out.apply(&w.project, w.annotations) == 1 && w.editHistory->of(4).size() == known + 1);
+    CHECK(w.editHistory->of(4).value(0).after.leftOutWhy() == "blurred" && !w.editHistory->of(4).value(0).before.isLeftOut());
+    w.annotations->undoStack()->undo();
+    CHECK(!std::as_const(w.project).annotationsAt(4).isLeftOut());
 }
 
+#include "core/datasetchange.h"
 #include "unevenvideo.h"
 
 static void testJumpInVideo(PicAnnotate &w, const QString &tmp)

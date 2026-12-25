@@ -351,3 +351,25 @@ static void testSizesOnTwoThreads(const QString &root)
     thread->wait();
     CHECK(here == 1200 && there == 1200);
 }
+
+static void testClassNumbersAreNotReused(const QString &root)
+{
+    std::printf("-- the number of a deleted class is not given to another one after opening again\n");
+    const QString images = root + "/numbers";
+    makeImages(images, {"n1.png"});
+    Project p;
+    QString error;
+    CHECK(p.openFolder(images, &error));
+    p.labelSchema().addClass("car", Qt::red);
+    const int bus = p.labelSchema().addClass("bus", Qt::green);
+    CHECK(p.labelSchema().removeClass(bus) && p.save(root + "/numbers.json", &error));
+    Project q;
+    CHECK(q.loadProject(root + "/numbers.json").ok);
+    CHECK(q.labelSchema().toJsonObject() == p.labelSchema().toJsonObject());
+    CHECK(q.labelSchema().addClass("van", Qt::blue) > bus);
+
+    // Files from before that was kept still open.
+    QJsonObject old = p.labelSchema().toJsonObject();
+    old.remove("nextId");
+    CHECK(LabelSchema::fromJsonObject(old).addClass("van", Qt::blue) == bus);
+}
