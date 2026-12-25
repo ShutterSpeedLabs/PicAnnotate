@@ -20,6 +20,8 @@ public:
         std::function<QVector<DatasetSource>(const FolderScan &)> detect;
         std::function<IoReport(const ImportOptions &, ImportedDataset *)> read;
         std::function<IoReport(const Project &, const ExportOptions &)> write;
+        // Asked before the files of an earlier export are deleted; false after failing the report.
+        std::function<bool(const Project &, const ExportOptions &, IoReport *)> allowed;
         // Folders and files of an earlier export: folder, filters.
         QVector<QPair<QString, QStringList>> made;
     };

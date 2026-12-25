@@ -7,6 +7,8 @@
 #include "frameexporter.h"
 #include "iogeometry.h"
 #include "maskpolygons.h"
+#include "motformat.h"
+#include "splitplanner.h"
 
 #include "../core/project.h"
 #include "../core/fileio.h"
@@ -62,9 +64,10 @@ bool isSet(const AnnoShape &shape, const char *name)
 }
 
 // The usual way of an export: `perFrame` for each image, then `finish` for the files that
-// hold everything.
+// hold everything. With `ownImages` it is `perFrame` that writes the image, too.
 IoReport exportAll(const Project &project, const ExportOptions &options, const std::function<QString(DatasetPart)> &imageFolder,
-                   const std::function<bool(const Frame &, IoReport *)> &perFrame, const std::function<bool(IoReport *)> &finish = {})
+                   const std::function<bool(const Frame &, IoReport *)> &perFrame, const std::function<bool(IoReport *)> &finish = {},
+                   bool ownImages = false)
 {
     IoReport report;
     if (!ExportLoop::ready(project, options, &report))
@@ -74,7 +77,9 @@ IoReport exportAll(const Project &project, const ExportOptions &options, const s
         report.fail(QStringLiteral("Nothing to export: no annotated frames."));
         return report;
     }
-    if (!ExportLoop::run(project, options, frames, &report, [&](const Frame &frame) { return imageFolder(frame.part); },
+    ExportOptions loop = options;
+    loop.copyImages = options.copyImages && !ownImages;
+    if (!ExportLoop::run(project, loop, frames, &report, [&](const Frame &frame) { return imageFolder(frame.part); },
                          [&](const Frame &frame) { return perFrame(frame, &report); }))
         return report;
     if (finish && !finish(&report))
@@ -1490,6 +1495,30 @@ Parts instanceMasks()
     return f;
 }
 
+QString motsImage(const Project &project, const ExportOptions &options, int frame, DatasetPart part, int number)
+{
+    return QDir(options.outputDir).filePath(inPart(options, part, QStringLiteral("img1/")) + SequenceImages::nameOf(project, frame, number));
+}
+
+// Where the images of a MOTS export go; nothing, when that would touch the project's own.
+std::optional<SequenceImages> motsImages(const Project &project, const ExportOptions &options, IoReport *report)
+{
+    const QList<int> frames = FrameExporter::framesToExport(project, options);
+    const SplitPlan plan = planSplit(project, frames, options);
+    QMap<int, int> numbers;
+    QHash<int, QString> targets;
+    for (int i = 0; i < frames.size(); ++i) {
+        if (!project.frameSize(frames.at(i)).isEmpty())
+            targets.insert(frames.at(i), motsImage(project, options, frames.at(i), plan.parts.at(i), ++numbers[int(plan.parts.at(i))]));
+    }
+    SequenceImages images;
+    if (!images.plan(project, targets, report))
+        return std::nullopt;
+    for (auto it = numbers.constBegin(); it != numbers.constEnd(); ++it)
+        FileIO::makePath(QDir(options.outputDir).filePath(inPart(options, DatasetPart(it.key()), QStringLiteral("img1"))));
+    return images;
+}
+
 Parts mots()
 {
     Parts f;
@@ -1565,8 +1594,19 @@ Parts mots()
         });
     };
     f.made = {{QStringLiteral("gt"), {QStringLiteral("gt.txt"), QStringLiteral("labels.txt")}}, {QStringLiteral("img1"), {}}};
+    f.allowed = [](const Project &project, const ExportOptions &options, IoReport *report) {
+        return !options.copyImages || motsImages(project, options, report).has_value();
+    };
     f.write = [](const Project &project, const ExportOptions &options) {
         const QDir root(options.outputDir);
+        SequenceImages images;
+        if (options.copyImages) {
+            IoReport report;
+            const std::optional<SequenceImages> planned = motsImages(project, options, &report);
+            if (!planned)
+                return report;
+            images = *planned;
+        }
         PerPart rows;
         QMap<int, int> numbers;
         int boxes = 0;
@@ -1574,16 +1614,12 @@ Parts mots()
         return exportAll(project, options, [&](DatasetPart part) { return inPart(options, part, QStringLiteral("img1")); }, [&](const Frame &frame, IoReport *report) {
             const Numbered all = numbered(frame, &boxes);
             // Its frames are numbered from 1, whatever the images are called.
-            const int number = ++numbers[int(frame.part)];
-            const QString wanted = QStringLiteral("%1.%2").arg(number, 6, 10, QLatin1Char('0')).arg(QFileInfo(frame.fileName).suffix());
-            const QString folder = inPart(options, frame.part, QStringLiteral("img1/"));
-            if (options.copyImages && wanted != frame.fileName) {
-                QFile::remove(root.filePath(folder + wanted));
-                if (!QFile::rename(root.filePath(folder + frame.fileName), root.filePath(folder + wanted))) {
-                    report->fail(QStringLiteral("Could not write ") + root.filePath(folder + wanted));
-                    return false;
-                }
+            const int number = numbers.value(int(frame.part)) + 1;
+            if (options.copyImages && !images.write(project, frame.index, motsImage(project, options, frame.index, frame.part, number), report)) {
+                --report->frames;   // the loop counts this one, but it is not there
+                return report->error.isEmpty();
             }
+            numbers[int(frame.part)] = number;
             int loose = 0;
             for (int object = 0; object < all.of.size(); ++object) {
                 QByteArray mask(all.pixels.size(), 0);
@@ -1618,7 +1654,7 @@ Parts mots()
             if (boxes > 0)
                 report->warn(QStringLiteral("%1 object(s) have only a box, no outline, and are left out.").arg(boxes));
             return true;
-        });
+        }, true);
     };
     return f;
 }
@@ -2191,6 +2227,9 @@ IoReport SimpleFormat::importDataset(const ImportOptions &options, ImportedDatas
 
 IoReport SimpleFormat::exportDataset(const Project &project, const ExportOptions &options) const
 {
+    IoReport refused;
+    if (m_parts.allowed && ExportLoop::ready(project, options, &refused) && !m_parts.allowed(project, options, &refused))
+        return refused;
     if (options.replacePreviousExport) {
         for (const QString &path : filesReplacedByExport(project, options))
             QFile::remove(path);

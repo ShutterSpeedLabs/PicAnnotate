@@ -3,6 +3,28 @@
 
 #include "datasetformat.h"
 
+#include <QHash>
+
+// The images of a sequence, written under the names that trackers read: 000001.jpg,
+// 000002.jpg ... whatever the frames are called. The project's own images are never
+// renamed or replaced, also when the dataset is written to where it came from.
+class SequenceImages
+{
+public:
+    static QString nameOf(const Project &project, int frame, int number);
+
+    // To be asked before anything is deleted or written. `targets` gives each frame its
+    // file. Fails the report when images of the project lie in these folders under
+    // other names.
+    bool plan(const Project &project, const QHash<int, QString> &targets, IoReport *report);
+
+    // Writes one image. False when it was not written; a report without an error can go on.
+    bool write(const Project &project, int frame, const QString &target, IoReport *report) const;
+
+private:
+    QHash<QString, int> m_originals;   // files that are to stay, and their frames
+};
+
 // The tracks of a video as MOTChallenge has them, which trackers are trained and scored
 // on, and which CVAT and others write too:
 //
