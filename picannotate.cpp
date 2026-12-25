@@ -991,9 +991,6 @@ void PicAnnotate::restoreLayout()
 
 void PicAnnotate::closeEvent(QCloseEvent *event)
 {
-    // Its answers go into the project, and the canvas comes back.
-    if (screenWindow)
-        screenWindow->close();
     if (soundWindow && !soundWindow->close()) {
         event->ignore();
         return;
@@ -1105,6 +1102,10 @@ bool PicAnnotate::saveProjectOrPromptForPath()
 bool PicAnnotate::confirmDiscardChanges()
 {
     textPanel->commitPending();   // text still being typed is unsaved work too
+    // So is what is answered on a labelling screen: closing it puts that into this project, while
+    // this is still the one that is open.
+    if (screenWindow)
+        screenWindow->close();
     if (!hasUnsavedChanges())
         return true;
 
@@ -1653,8 +1654,10 @@ void PicAnnotate::onSourceOpened(const ProjectPredictions &predictions)
         aiFindDialog->close();
     if (screensDialog)
         screensDialog->close();
-    if (screenWindow)
+    if (screenWindow) {
+        screenWindow->forget();   // an agent opens a source without the question that closes it
         screenWindow->close();
+    }
     findRun->stop();
     takeProjectLock();
     if (detectorTrainWindow)
@@ -3255,17 +3258,8 @@ void PicAnnotate::on_actionCreate_Dataset_triggered()
     if (imageDirectory.isEmpty())
         return;
 
-    QString error;
-    if (!project.openFolder(imageDirectory, &error)) {
-        QMessageBox::warning(this, "Create Dataset",
-                             QString("The frames were extracted to\n%1\n\nbut the folder could "
-                                     "not be opened: %2")
-                                 .arg(imageDirectory, error));
+    if (!openCreatedDataset(imageDirectory))
         return;
-    }
-
-    currentProjectPath.clear();
-    onSourceOpened();
     statusBar()->showMessage(QString("Dataset ready — %1 frame(s) from %2 source(s).")
                                  .arg(wizard.report().framesWritten)
                                  .arg(wizard.report().sourcesProcessed),
@@ -3277,6 +3271,26 @@ void PicAnnotate::on_actionCreate_Dataset_triggered()
         predictionDock->raise();
         onRunModelOnAllFramesRequested();
     }
+}
+
+bool PicAnnotate::openCreatedDataset(const QString &imageDirectory)
+{
+    if (!confirmDiscardChanges()) {
+        statusBar()->showMessage(tr("The new images are in %1. Open them with File > Open Folder.").arg(QDir::toNativeSeparators(imageDirectory)), 15000);
+        return false;
+    }
+    QString error;
+    if (!project.openFolder(imageDirectory, &error)) {
+        QMessageBox::warning(this, "Create Dataset",
+                             QString("The frames were extracted to\n%1\n\nbut the folder could "
+                                     "not be opened: %2")
+                                 .arg(imageDirectory, error));
+        return false;
+    }
+
+    currentProjectPath.clear();
+    onSourceOpened();
+    return true;
 }
 
 void PicAnnotate::onFrameListContextMenu(int frameIndex, const QPoint &globalPos)

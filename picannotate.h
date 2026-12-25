@@ -604,6 +604,9 @@ private:
     // The project as a file at `filePath` is to hold it, with the predictions.
     ProjectSnapshot snapshotFor(const QString &filePath) const;
 
+    // The images the Create Dataset wizard wrote, in place of what is open.
+    bool openCreatedDataset(const QString &imageDirectory);
+
     // Offered separately from onSourceOpened(): a dataset import or a wizard run
     // has just written the annotations itself and must not be second-guessed by
     // a stale recovery file.

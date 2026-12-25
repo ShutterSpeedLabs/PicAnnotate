@@ -1028,6 +1028,7 @@ static void testClickThroughFindings(PicAnnotate &w, const QString &tempDir)
 #include "versions.inc"
 #include "screens.inc"
 #include "sound.inc"
+#include "safety.inc"
 #include "../crashtrace.h"
 
 int main(int argc, char **argv)
@@ -1125,6 +1126,11 @@ int main(int argc, char **argv)
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
     }
+    if (app.arguments().contains(QStringLiteral("safety"))) {
+        testSafety(w, data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
     if (app.arguments().contains(QStringLiteral("arrange"))) {
         testArranging(w, data.path());
         testTrackEdits(w, data.path());
@@ -1195,6 +1201,7 @@ int main(int argc, char **argv)
     testAlikeWindow(w, data.path());
     testDetectorWindow(w, data.path());
     testAgentScores(w, data.path());
+    testSafety(w, data.path());
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

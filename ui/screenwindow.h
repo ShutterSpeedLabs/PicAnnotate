@@ -49,6 +49,8 @@ public:
     bool next();
     void previous();
     void nextOpen();
+    // The project holds another source now: what is ticked here has no place in it.
+    void forget() { m_at = -1; }
     // The project's labels have changed: draw them anew.
     void refreshShapes();
     const Screen &screen() const { return m_screen; }
