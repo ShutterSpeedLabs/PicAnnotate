@@ -446,6 +446,84 @@ static void testDrawingAndRects()
     delete view;
 }
 
+// The corner of a turned box in the image: 0 top left, 1 top right, 2 bottom right, 3 bottom left.
+static QPointF cornerOf(const QRectF &box, double degrees, int corner)
+{
+    const QPointF at = QVector<QPointF>{box.topLeft(), box.topRight(), box.bottomRight(), box.bottomLeft()}.at(corner);
+    return box.center() + QTransform().rotate(degrees).map(at - box.center());
+}
+
+static bool isAt(const QPointF &a, const QPointF &b, double by = 0.01)
+{
+    return std::hypot(a.x() - b.x(), a.y() - b.y()) <= by;
+}
+
+static void testTurnedBoxes()
+{
+    std::printf("-- turned boxes: dragged in small steps they follow the mouse, and the opposite corner stays\n");
+    AnnotationGraphicsView *view = makeView(1000, 800);
+    view->zoomToActualSize();
+    view->centerOn(500, 400);
+    LabelSchema schema;
+    const int cls = schema.addClass(QStringLiteral("ship"), Qt::red);
+    const QRectF box(400, 340, 200, 120);
+    QSignalSpy moved(view, &AnnotationGraphicsView::shapeGeometryChanged);
+    // As a hand does it: many events, each of which moves the box. Returns the way in the image.
+    const auto drag = [&](const QPointF &from, const QPointF &by) {
+        const QPointF start = view->mapToScene(view->mapFromScene(from));
+        mouseAt(view, QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+        for (int i = 1; i <= 12; ++i)
+            mouseAt(view, QEvent::MouseMove, start + by * i / 12.0, Qt::NoButton, Qt::LeftButton);
+        mouseAt(view, QEvent::MouseButtonRelease, start + by, Qt::LeftButton, Qt::NoButton);
+        QApplication::processEvents();
+        return view->mapToScene(view->mapFromScene(start + by)) - start;
+    };
+    for (const double degrees : {0.0, 30.0, 45.0, 90.0, 180.0, 250.0}) {
+        AnnoShape shape = withId(AnnoShape::makeRect(box, cls), QStringLiteral("t"));
+        shape.setRotation(degrees);
+        const auto fresh = [&] {
+            view->setShapes({shape}, schema);
+            QApplication::processEvents();
+            moved.clear();
+        };
+        fresh();
+        QPointF way = drag(QPointF(500, 400), QPointF(60, -36));
+        CHECK(moved.size() == 1 && isAt(moved.value(0).value(1).toRectF().center(), box.center() + way)
+              && moved.value(0).value(1).toRectF().size() == box.size());
+        for (int corner = 0; corner < 4; ++corner) {
+            fresh();
+            const QPointF from = cornerOf(box, degrees, corner);
+            const QPointF inward = (box.center() - from) * 0.02;
+            // Outward, and so that no side gets shorter than nothing.
+            way = drag(from + inward, (from - box.center()) * 0.4);
+            const QRectF now = moved.value(0).value(1).toRectF();
+            CHECK(moved.size() == 1 && isAt(cornerOf(now, degrees, corner), from + way));
+            CHECK(isAt(cornerOf(now, degrees, (corner + 2) % 4), cornerOf(box, degrees, (corner + 2) % 4)));
+        }
+    }
+    // Inside the image it stays, turned or not, moved or made larger.
+    AnnoShape shape = withId(AnnoShape::makeRect(QRectF(150, 340, 200, 120), cls), QStringLiteral("t"));
+    shape.setRotation(45);
+    view->setShapes({shape}, schema);
+    view->centerOn(300, 400);
+    QApplication::processEvents();
+    moved.clear();
+    drag(QPointF(250, 400), QPointF(-240, 0));
+    const auto leftOf = [](const QRectF &one) {
+        double left = 1e9;
+        for (int corner = 0; corner < 4; ++corner)
+            left = std::min(left, cornerOf(one, 45, corner).x());
+        return left;
+    };
+    CHECK(moved.size() == 1 && std::abs(leftOf(moved.value(0).value(1).toRectF())) < 0.01);
+    view->setShapes({shape}, schema);
+    moved.clear();
+    drag(cornerOf(shape.rect(), 45, 3) + QPointF(2, 0), QPointF(-160, 0));   // the leftmost corner
+    CHECK(moved.size() == 1 && std::abs(leftOf(moved.value(0).value(1).toRectF())) < 0.01);
+    CHECK(moved.size() == 1 && isAt(cornerOf(moved.value(0).value(1).toRectF(), 45, 1), cornerOf(shape.rect(), 45, 1)));
+    delete view;
+}
+
 static void testRubberBand()
 {
     std::printf("-- U8: rubber-band selection in the Select tool\n");
@@ -554,6 +632,7 @@ int main(int argc, char **argv)
     testIncrementalUpdate();
     testPolygonEditing();
     testDrawingAndRects();
+    testTurnedBoxes();
     testRubberBand();
     testViewAdjustments();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

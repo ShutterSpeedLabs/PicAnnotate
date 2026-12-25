@@ -211,7 +211,7 @@ void RectShapeItem::mousePressEvent(QGraphicsSceneMouseEvent *event)
     CanvasUtil::selectOnPress(this, event->modifiers());
     m_dragMode = isSelected() && !m_locked ? hitTest(event->pos()) : DragMode::None;
     m_dragStartRect = rect();
-    m_dragStartPos = event->pos();
+    m_dragStartScene = event->scenePos();
     m_dragStartRotation = rotation();
     event->accept();
 }
@@ -244,31 +244,14 @@ void RectShapeItem::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
         return;
     }
 
-    const QPointF delta = event->pos() - m_dragStartPos;
-    QRectF newRect = m_dragStartRect;
-
-    switch (m_dragMode) {
-    case DragMode::Move:
-        newRect.translate(delta);
-        break;
-    case DragMode::ResizeTopLeft:
-        newRect.setTopLeft(m_dragStartRect.topLeft() + delta);
-        break;
-    case DragMode::ResizeTopRight:
-        newRect.setTopRight(m_dragStartRect.topRight() + delta);
-        break;
-    case DragMode::ResizeBottomLeft:
-        newRect.setBottomLeft(m_dragStartRect.bottomLeft() + delta);
-        break;
-    case DragMode::ResizeBottomRight:
-        newRect.setBottomRight(m_dragStartRect.bottomRight() + delta);
-        break;
-    default:
-        break;
-    }
-
-    newRect = newRect.normalized();
-    if (!m_bounds.isEmpty() && qFuzzyIsNull(rotation())) {
+    // In the scene as well: each step moves the middle that the box is turned about, and
+    // the item's own coordinates with it.
+    QPointF delta = event->scenePos() - m_dragStartScene;
+    const bool turned = !qFuzzyIsNull(rotation());
+    if (turned && !m_bounds.isEmpty())
+        delta = keptInside(delta);
+    QRectF newRect = draggedRect(delta);
+    if (!m_bounds.isEmpty() && !turned) {
         if (m_dragMode == DragMode::Move) {
             // Slide back inside rather than shrinking.
             const double maxLeft = std::max(m_bounds.left(), m_bounds.right() - newRect.width());
@@ -285,6 +268,73 @@ void RectShapeItem::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
     // Keep rotating about the box's own middle as it is resized.
     setTransformOriginPoint(rect().center());
     updateLabelPos();
+}
+
+QRectF RectShapeItem::draggedRect(const QPointF &delta) const
+{
+    if (m_dragMode == DragMode::Move)
+        return m_dragStartRect.translated(delta);
+
+    // The sides of a turned box lie across the way of the mouse, which is turned back for them.
+    const bool turned = !qFuzzyIsNull(rotation());
+    const QPointF way = turned ? QTransform().rotate(-rotation()).map(delta) : delta;
+    QRectF rect = m_dragStartRect;
+    switch (m_dragMode) {
+    case DragMode::ResizeTopLeft:
+        rect.setTopLeft(rect.topLeft() + way);
+        break;
+    case DragMode::ResizeTopRight:
+        rect.setTopRight(rect.topRight() + way);
+        break;
+    case DragMode::ResizeBottomLeft:
+        rect.setBottomLeft(rect.bottomLeft() + way);
+        break;
+    case DragMode::ResizeBottomRight:
+        rect.setBottomRight(rect.bottomRight() + way);
+        break;
+    default:
+        break;
+    }
+    rect = rect.normalized();
+    if (turned) {
+        // So far it is turned about its old middle. It will be about its own, and there the
+        // opposite corner stays where it is only when the new middle is put in its place.
+        const QPointF before = m_dragStartRect.center();
+        rect.moveCenter(before + QTransform().rotate(rotation()).map(rect.center() - before));
+    }
+    return rect;
+}
+
+QRectF RectShapeItem::turnedExtent(const QRectF &rect) const
+{
+    const double angle = rotation() * M_PI / 180.0;
+    const double c = std::abs(std::cos(angle)), s = std::abs(std::sin(angle));
+    const double w = rect.width() / 2.0, h = rect.height() / 2.0;
+    const QPointF reach = m_ellipse ? QPointF(std::hypot(w * c, h * s), std::hypot(w * s, h * c))
+                                    : QPointF(w * c + h * s, w * s + h * c);
+    return QRectF(rect.center() - reach, rect.center() + reach);
+}
+
+QPointF RectShapeItem::keptInside(const QPointF &delta) const
+{
+    const QRectF start = turnedExtent(m_dragStartRect);
+    if (m_dragMode == DragMode::Move) {
+        // A turned box cannot be cut off at the edge, so one may reach over it, as its object
+        // does. It is not pulled in then, but goes no further out.
+        return QPointF(std::clamp(delta.x(), std::min(0.0, m_bounds.left() - start.left()), std::max(0.0, m_bounds.right() - start.right())),
+                       std::clamp(delta.y(), std::min(0.0, m_bounds.top() - start.top()), std::max(0.0, m_bounds.bottom() - start.bottom())));
+    }
+    // A hair more, for what rounding does to a box that lies at the edge.
+    const QRectF room = m_bounds.adjusted(-1e-3, -1e-3, 1e-3, 1e-3);
+    if (!room.contains(start) || room.contains(turnedExtent(draggedRect(delta))))
+        return delta;
+    // As far on this way as all of it stays inside.
+    double inside = 0.0, outside = 1.0;
+    for (int i = 0; i < 24; ++i) {
+        const double half = (inside + outside) / 2.0;
+        (room.contains(turnedExtent(draggedRect(delta * half))) ? inside : outside) = half;
+    }
+    return delta * inside;
 }
 
 void RectShapeItem::setLabelText(const QString &text)

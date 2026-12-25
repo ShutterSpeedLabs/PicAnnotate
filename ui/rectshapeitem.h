@@ -32,8 +32,7 @@ public:
     void applyShape(const QRectF &rect, double rotation, const QColor &color, bool interpolated);
     bool isInteracting() const { return m_dragMode != DragMode::None; }
 
-    // Moves and resizes keep the box inside this rectangle (unrotated boxes
-    // only); empty means anywhere.
+    // Moves and resizes keep the box inside this rectangle; empty means anywhere.
     void setBounds(const QRectF &bounds) { m_bounds = bounds; }
 
     // A locked box can be selected but not moved, resized or rotated.
@@ -90,6 +89,13 @@ private:
     // carries the rotation, so all hit-testing stays in the upright frame.
     QPointF rotationHandlePos() const;
 
+    // The box after a drag by `delta`, a way in the scene; turned about its own middle again.
+    QRectF draggedRect(const QPointF &delta) const;
+    // What `rect` takes up in the scene when it is turned as this box is.
+    QRectF turnedExtent(const QRectF &rect) const;
+    // As much of the way `delta` as a turned box can go inside the bounds.
+    QPointF keptInside(const QPointF &delta) const;
+
     void updateLabelPos();
     void applyStyle(const QColor &color, bool interpolated);
 
@@ -106,7 +112,7 @@ private:
     bool m_labelVisible = true;
     DragMode m_dragMode = DragMode::None;
     QRectF m_dragStartRect;
-    QPointF m_dragStartPos;
+    QPointF m_dragStartScene;
     double m_dragStartRotation = 0.0;
 
     static constexpr qreal kHandleMargin = 6.0;
