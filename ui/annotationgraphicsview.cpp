@@ -1320,21 +1320,29 @@ void AnnotationGraphicsView::mouseReleaseEvent(QMouseEvent *event)
 
 void AnnotationGraphicsView::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    // Two dabs one after another are two dabs.
-    if (isPainting() && handlePaintPress(event))
-        return;
-    if (drawsOutline() && !m_pendingPoints.isEmpty()) {
-        finishPendingShape();
+    if (m_drawMode == DrawMode::None) {
+        QGraphicsView::mouseDoubleClickEvent(event);
         return;
     }
-    if (m_drawMode == DrawMode::Sam && m_samPreview.size() >= 3) {
+    // With a drawing tool it never goes to the shapes, which would take it as one for them:
+    // the one that the first half of it has just closed would get a curve or another point.
+    const bool pans = event->button() == Qt::MiddleButton || m_spaceHeld;
+    if (!pans && drawsOutline()) {
+        if (!m_pendingPoints.isEmpty())
+            finishPendingShape();
+        return;
+    }
+    if (!pans && m_drawMode == DrawMode::Sam && m_samPreview.size() >= 3) {
         // The press half of this double-click already added a point and asked
         // for a fresh mask; committing the preview we have is what the user
         // means by double-clicking an object.
         emit samCommitRequested();
         return;
     }
-    QGraphicsView::mouseDoubleClickEvent(event);
+    if (event->button() == Qt::LeftButton && (m_drawMode == DrawMode::Keypoint || m_drawMode == DrawMode::Skeleton))
+        return;   // one, not two in the same place
+    // Two dabs one after another are two dabs, and a box can begin right after a click.
+    mousePressEvent(event);
 }
 
 void AnnotationGraphicsView::updatePendingPathItem(const QPointF &cursorPos)

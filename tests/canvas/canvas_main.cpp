@@ -585,6 +585,72 @@ static void testCancelDrawing()
     delete view;
 }
 
+static void doubleClickAt(AnnotationGraphicsView *view, const QPointF &scenePos)
+{
+    clickAt(view, scenePos);
+    mouseAt(view, QEvent::MouseButtonDblClick, scenePos, Qt::LeftButton, Qt::LeftButton);
+    mouseAt(view, QEvent::MouseButtonRelease, scenePos, Qt::LeftButton, Qt::NoButton);
+    QApplication::processEvents();
+}
+
+static void testDoubleClicks()
+{
+    std::printf("-- double-clicks with a drawing tool\n");
+    AnnotationGraphicsView *view = makeView(1000, 800);
+    view->zoomToActualSize();
+    view->centerOn(500, 400);
+    LabelSchema schema;
+    const int cls = schema.addClass(QStringLiteral("roof"), Qt::red);
+    using Mode = AnnotationGraphicsView::DrawMode;
+    QSignalSpy geometry(view, &AnnotationGraphicsView::multiPointShapeGeometryChanged);
+    QSignalSpy curve(view, &AnnotationGraphicsView::curveChanged);
+    QSignalSpy drawn(view, &AnnotationGraphicsView::multiPointShapeDrawn);
+    // As the window does it: what was drawn is a shape at once.
+    QObject::connect(view, &AnnotationGraphicsView::multiPointShapeDrawn, view, [&](ShapeType, const QVector<QPointF> &points) {
+        if (points.size() >= 3)
+            view->setShapes({withId(AnnoShape::makePolygon(points, cls), "new")}, schema);
+    });
+    // Closed by a double-click on the first point, it stays as it was drawn.
+    view->setDrawMode(Mode::Polygon);
+    for (const QPointF &point : {QPointF(300, 300), QPointF(500, 300), QPointF(500, 500)})
+        clickAt(view, point);
+    doubleClickAt(view, QPointF(300, 300));
+    CHECK(drawn.size() == 1 && lastPoints(drawn).size() == 3 && !view->cancelDrawing());
+    CHECK(geometry.isEmpty() && curve.isEmpty());
+    // The one that ends an outline puts its point once, as before.
+    clickAt(view, QPointF(600, 300));
+    clickAt(view, QPointF(700, 300));
+    doubleClickAt(view, QPointF(700, 400));
+    CHECK(drawn.size() == 2 && lastPoints(drawn).size() == 3);
+    // A box begun by the second of two quick presses, over a point of the outline.
+    QSignalSpy rect(view, &AnnotationGraphicsView::rectDrawn);
+    view->setDrawMode(Mode::Rect);
+    clickAt(view, QPointF(600, 300));
+    mouseAt(view, QEvent::MouseButtonDblClick, QPointF(600, 300), Qt::LeftButton, Qt::LeftButton);
+    mouseAt(view, QEvent::MouseMove, QPointF(660, 350), Qt::NoButton, Qt::LeftButton);
+    mouseAt(view, QEvent::MouseButtonRelease, QPointF(660, 350), Qt::LeftButton, Qt::NoButton);
+    QApplication::processEvents();
+    CHECK(rect.size() == 1 && rect.value(0).value(0).toRectF() == QRectF(600, 300, 60, 50) && curve.isEmpty());
+    view->setDrawMode(Mode::Keypoint);
+    doubleClickAt(view, QPointF(200, 200));
+    CHECK(drawn.size() == 3);
+
+    // SAM: the double-click takes the mask over, and the prompt is empty afterwards.
+    view->setShapes({}, schema);
+    view->setDrawMode(Mode::Sam);
+    QSignalSpy prompt(view, &AnnotationGraphicsView::samPromptChanged);
+    QSignalSpy commit(view, &AnnotationGraphicsView::samCommitRequested);
+    QObject::connect(view, &AnnotationGraphicsView::samCommitRequested, view, &AnnotationGraphicsView::clearSamPrompt);
+    clickAt(view, QPointF(400, 400));
+    view->setSamPreview({{350, 350}, {450, 350}, {450, 450}});
+    doubleClickAt(view, QPointF(400, 400));
+    CHECK(commit.size() == 1 && !view->hasSamPrompt() && prompt.size() == 2);
+    // Without a mask yet, two quick clicks are two points.
+    doubleClickAt(view, QPointF(600, 400));
+    CHECK(commit.size() == 1 && prompt.size() == 4 && prompt.last().at(0).value<QVector<QPointF>>().size() == 2);
+    delete view;
+}
+
 static void testRubberBand()
 {
     std::printf("-- U8: rubber-band selection in the Select tool\n");
@@ -695,6 +761,7 @@ int main(int argc, char **argv)
     testDrawingAndRects();
     testTurnedBoxes();
     testCancelDrawing();
+    testDoubleClicks();
     testRubberBand();
     testViewAdjustments();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
