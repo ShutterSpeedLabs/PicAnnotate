@@ -292,7 +292,8 @@ private:
                                   ProjectPredictions *predictions = nullptr);
 
     // Pre-v3 projects stored a tracked object as a separate shape on every frame.
-    // Folds those into real tracks, one keyframe per frame, which is lossless.
+    // Folds those into real tracks, one keyframe per frame and none in between where it
+    // was away, which is lossless.
     void migrateFrameShapesToTracks();
 
     // Shared with the frame cache's prefetch thread, which may still be

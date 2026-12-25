@@ -5,6 +5,10 @@
 #include "core/shapeedits.h"
 #include "trackers/trackcontroller.h"
 
+#include <QThread>
+
+#include <memory>
+
 namespace {
 
 // Tracks in a state of their own, and where a track's box is on a frame: -1 when it is not there.
@@ -291,4 +295,59 @@ static void testLinksFollowTracks(const QString &root)
     other.setKeyframe(9, bike);
     state.tracks.insertTrack(other);
     CHECK(ShapeEdits::swapTracks(&state, track, 40, 5, &why) && state.frames[0].links().value(0).to == ref && state.frames[8].links().value(0).to == "track:40");
+}
+
+static void testOldTracksWithGaps(const QString &root)
+{
+    std::printf("-- a track of an old file that was away for a while\n");
+    const QString images = root + "/old";
+    QStringList names;
+    for (int i = 0; i < 9; ++i)
+        names << QString("o%1.png").arg(i);
+    makeImages(images, names);
+    QJsonObject frames;
+    for (int i : {0, 1, 2, 6, 7}) {
+        AnnoShape shape = AnnoShape::makeRect(QRectF(10 * i, 1, 5, 5), 0);
+        shape.setTrackId(4);
+        frames[QString::number(i)] = QJsonObject{{"status", "in_progress"}, {"shapes", QJsonArray{shape.toJson()}}};
+    }
+    const QJsonObject old{{"version", 2}, {"source", QJsonObject{{"type", "folder"}, {"path", images}}}, {"labels", QJsonObject()}, {"frames", frames}};
+    writeText(root + "/old.json", QJsonDocument(old).toJson());
+    Project p;
+    CHECK(p.loadProject(root + "/old.json").ok);
+    const AnnoTrack *track = p.tracks().track(4);
+    CHECK(track != nullptr);
+    if (!track)
+        return;
+    QString there;
+    for (int f = 0; f < 9; ++f)
+        there += track->isLiveAt(f) ? QChar('x') : QChar('.');
+    CHECK(there == "xxx...xx." && track->shapeAt(1)->rect().left() == 10.0 && track->shapeAt(6)->rect().left() == 60.0);
+}
+
+static void testSizesOnTwoThreads(const QString &root)
+{
+    std::printf("-- sizes of images asked for on two threads\n");
+    const QString images = root + "/sizes";
+    QStringList names;
+    for (int i = 0; i < 60; ++i)
+        names << QString("s%1.png").arg(i);
+    makeImages(images, names, QSize(24, 16));
+    ImageFolderSource source;
+    QString error;
+    CHECK(source.openFolder(images, &error));
+    const auto count = [&source] {
+        int right = 0;
+        for (int round = 0; round < 20; ++round) {
+            for (int i = 0; i < source.frameCount(); ++i)
+                right += source.frameSize(i) == QSize(24, 16) ? 1 : 0;
+        }
+        return right;
+    };
+    int there = 0;
+    std::unique_ptr<QThread> thread(QThread::create([&] { there = count(); }));
+    thread->start();
+    const int here = count();
+    thread->wait();
+    CHECK(here == 1200 && there == 1200);
 }

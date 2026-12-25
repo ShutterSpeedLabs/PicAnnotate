@@ -635,8 +635,14 @@ void Project::migrateFrameShapesToTracks()
 
         const AnnoShape &first = frames.first();
         AnnoTrack track(trackIt.key(), first.labelId(), first.type());
-        for (auto frameIt = frames.constBegin(); frameIt != frames.constEnd(); ++frameIt)
+        int before = -1;
+        for (auto frameIt = frames.constBegin(); frameIt != frames.constEnd(); ++frameIt) {
+            // Every frame it was on had its shape, so it was away in between.
+            if (before >= 0 && frameIt.key() > before + 1)
+                track.setKeyframe(before + 1, frames.value(before), true);
             track.setKeyframe(frameIt.key(), frameIt.value());
+            before = frameIt.key();
+        }
 
         m_tracks.insertTrack(track);
     }

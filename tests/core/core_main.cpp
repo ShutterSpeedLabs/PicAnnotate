@@ -1228,6 +1228,8 @@ int main(int argc, char **argv)
     testHiddenStaysHidden(tmp.path() + "/t16");
     testTrackedBoxKeepsValues();
     testLinksFollowTracks(tmp.path() + "/t17");
+    testOldTracksWithGaps(tmp.path() + "/t18");
+    testSizesOnTwoThreads(tmp.path() + "/t19");
 
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
