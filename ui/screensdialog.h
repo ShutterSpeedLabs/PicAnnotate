@@ -26,12 +26,17 @@ public:
         Project *project = nullptr;
         std::function<void()> changed;
         std::function<void(const Screen &screen, bool tryOut)> open;
+        // Closes the screen with this id when it is in use, which keeps what is just being
+        // answered. True when it was.
+        std::function<bool(const QString &id)> close;
     };
     enum Page { Screens, Pairs, Comparisons };
     explicit ScreensDialog(const Host &host, QWidget *parent = nullptr);
 
     void refresh();
     void showPage(int page);
+    // Gives answers the new names of their questions, all at once: two may swap theirs.
+    static void renameAnswers(ScreenBook *book, const QString &screen, const QMap<QString, QString> &renamed);
 
 private:
     QWidget *screensPage();
@@ -39,6 +44,7 @@ private:
     QWidget *comparisonsPage();
     QString chosen() const;
     void design(Screen screen, bool isNew);
+    void takeDesign(Screen screen, const QMap<QString, QString> &renamed);
     void saveAnswers();
     void takePairs();
     void countPairs();

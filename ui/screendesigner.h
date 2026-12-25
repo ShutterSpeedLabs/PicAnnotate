@@ -59,6 +59,8 @@ class ScreenDesigner : public QDialog
 public:
     explicit ScreenDesigner(const Screen &screen, QWidget *parent = nullptr);
     const Screen &screen() const { return m_screen; }
+    // Answers that are called otherwise now: from the name at the beginning to the new one.
+    QMap<QString, QString> renamed() const;
 
 signals:
     void tryRequested(const Screen &screen);
@@ -70,6 +72,7 @@ private:
     void updateProblems();
 
     Screen m_screen;
+    QStringList m_namesBefore;      // one for each part; empty for a new one
     DesignCanvas *m_canvas;
     QLineEdit *m_name;
     QComboBox *m_unit;
