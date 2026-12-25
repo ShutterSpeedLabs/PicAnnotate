@@ -134,8 +134,15 @@ public:
     int currentIndex() const;
     double frameRate() const;
 
+    // These wait, if need be, until it is certain which picture of a video the frame is.
+    // Right after opening one that can take a while for a frame far into it: a window asks
+    // isFrameReady() first and says so.
     QImage currentFrame() const;
     QImage frameAt(int index) const;
+    bool isFrameReady(int index) const;
+    int framesRead() const { return m_source ? m_source->readCount() : 0; }
+    // Corrects frameCount() once a video has been read through; false until then.
+    bool takeExactFrameCount();
 
     // Decodes the frames likely to be wanted next in the background: the next
     // two, and for an image folder the previous one too (stepping back in a

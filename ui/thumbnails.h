@@ -47,6 +47,7 @@ private:
     QSet<QString> m_waiting;
     QThreadPool m_pool;
     int m_order = 0;
+    bool m_askAgain = false;
     std::shared_ptr<std::atomic<int>> m_generation = std::make_shared<std::atomic<int>>(0);
 };
 

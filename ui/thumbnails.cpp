@@ -6,6 +6,7 @@
 #include <QImageReader>
 #include <QPointer>
 #include <QThread>
+#include <QTimer>
 
 #include <algorithm>
 
@@ -76,6 +77,18 @@ QImage Thumbnails::get(int frame, const QSize &size, const QRectF &part)
         return *made;
     if (m_waiting.contains(key) || frame < 0 || frame >= m_project.frameCount())
         return QImage();
+    if (!m_project.isFrameReady(frame)) {
+        // A video that was just opened has not been read up to there. A thread that waited for
+        // it would hold up the others, and closing the window: it is asked for again soon.
+        if (!m_askAgain) {
+            m_askAgain = true;
+            QTimer::singleShot(500, this, [this] {
+                m_askAgain = false;
+                emit ready();
+            });
+        }
+        return QImage();
+    }
     m_waiting.insert(key);
     const QString path = m_project.isVideoSource() ? QString() : m_project.framePath(frame);
     const Project *project = &m_project;

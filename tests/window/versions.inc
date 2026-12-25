@@ -81,6 +81,31 @@ static void testHistoryAndVersions(PicAnnotate &w, const QString &tmp)
     CHECK(ProjectVersions::remove(file, first.id) && ProjectVersions::list(file).isEmpty());
 }
 
+#include "unevenvideo.h"
+
+static void testJumpInVideo(PicAnnotate &w, const QString &tmp)
+{
+#ifdef Q_OS_MACOS
+    Q_UNUSED(w)
+    Q_UNUSED(tmp)
+#else
+    std::printf("-- a jump in a video that was just opened\n");
+    const QString path = tmp + "/uneven.mp4";
+    CHECK(UnevenVideo::write(path));
+    QString error;
+    CHECK(w.project.openVideo(path, &error));
+    w.onSourceOpened();
+    // It may have to wait, and then shows the image that was asked for.
+    w.onFrameRequested(250);
+    CHECK(w.project.currentIndex() == 250 && w.shownFrame == 250 && UnevenVideo::numberOn(w.project.currentFrame()) == 250);
+    // The file says it has more images than there are; the window finds out and leaves the empty one.
+    w.onFrameRequested(std::min(UnevenVideo::kFrames + 2, w.project.frameCount() - 1));
+    CHECK(QTest::qWaitFor([&w] { return w.project.frameCount() == UnevenVideo::kFrames && !w.exactFramesTimer->isActive(); }, 20000));
+    CHECK(w.project.currentIndex() == UnevenVideo::kFrames - 1 && w.shownFrame == UnevenVideo::kFrames - 1);
+    CHECK(w.frameNavigator->findChild<QSpinBox *>()->maximum() == UnevenVideo::kFrames);
+#endif
+}
+
 static void testAgentVersions(PicAnnotate &w, const QString &tmp)
 {
     std::printf("-- agent tools for versions, history and merging\n");

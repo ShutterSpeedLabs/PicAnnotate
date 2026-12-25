@@ -15,6 +15,7 @@
 #include <QMutex>
 #include <QRegularExpression>
 #include <QSet>
+#include <QThread>
 
 #include <algorithm>
 
@@ -310,9 +311,30 @@ QImage Project::currentFrame() const
 
 QImage Project::frameAt(int index) const
 {
-    if (!m_source || index < 0 || index >= m_source->frameCount())
+    const std::shared_ptr<FrameSource> source = m_source;
+    if (!source || index < 0 || index >= source->frameCount())
         return QImage();
-    return m_frames->frame(index);
+    for (;;) {
+        // Asked first: what has been read between the two would otherwise count as missing.
+        const bool ready = source->isReady(index);
+        const QImage image = m_frames->frame(index);
+        if (ready || !image.isNull())
+            return image;
+        QThread::msleep(5);
+    }
+}
+
+bool Project::isFrameReady(int index) const
+{
+    return !m_source || m_source->isReady(index) || m_frames->contains(index);
+}
+
+bool Project::takeExactFrameCount()
+{
+    if (!m_source || !m_source->takeExactCount())
+        return false;
+    m_currentIndex = std::min(m_currentIndex, m_source->frameCount() - 1);
+    return true;
 }
 
 void Project::prefetchAround(int index)
@@ -703,7 +725,8 @@ ProjectSnapshot Project::snapshot(const QString &filePath) const
             source["frameHeight"] = size.height();
         }
         source["frameRate"] = m_source->frameRate();
-        source["frameCount"] = m_source->frameCount();
+        // As the file says it, which is what opening it again compares with.
+        source["frameCount"] = m_source->statedFrameCount();
     } else if (m_source) {
         // The file behind every frame index used below. This is what lets a load
         // put annotations back on the right image after the folder has changed.

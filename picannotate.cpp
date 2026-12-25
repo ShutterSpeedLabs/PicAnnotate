@@ -101,6 +101,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QThread>
 #include <QThreadPool>
 #include <QTimer>
 #include <QToolBar>
@@ -752,6 +753,23 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     autoSaveTimer->setSingleShot(false);
     connect(autoSaveTimer, &QTimer::timeout, this, &PicAnnotate::onAutoSaveTimeout);
 
+    // How many images a video has is only certain once it has been read through.
+    exactFramesTimer = new QTimer(this);
+    exactFramesTimer->setInterval(500);
+    connect(exactFramesTimer, &QTimer::timeout, this, [this] {
+        const int before = project.frameCount();
+        if (!project.takeExactFrameCount())
+            return;
+        exactFramesTimer->stop();
+        if (project.frameCount() == before)
+            return;
+        framePanel->resetSource();
+        frameNavigator->setFrameCount(project.frameCount());
+        scheduleTimelineMarkers();
+        refreshMediaPanel();
+        displayCurrentFrame();
+    });
+
     // The action and the Preferences checkbox are two views of one setting, so
     // both go through applyAutoSaveSettings(). Set the initial check state with
     // signals blocked: connectSlotsByName() has already run, and letting the
@@ -1287,8 +1305,37 @@ void PicAnnotate::offerRecoveryAfterOpen()
 }
 
 
+bool PicAnnotate::waitForFrame()
+{
+    // Meanwhile the image that is shown stays the current one, so nothing lands on another.
+    const bool waiting = waitedFrame.exchange(project.currentIndex()) >= 0;
+    project.goToFrame(std::min(shownFrame, project.frameCount() - 1));
+    if (waiting)
+        return false;   // the slider has moved on since
+    bool ready = false;
+    ProgressRunner::run(this, tr("Video"), tr("Finding the exact images of this video: %1 of %2"), [&](const ProgressRunner::Progress &progress) {
+        for (int frame = waitedFrame; frame >= 0; frame = waitedFrame) {
+            ready = project.isFrameReady(frame);
+            if (ready || !progress(project.framesRead(), frame + 2))
+                break;
+            QThread::msleep(20);
+        }
+    });
+    const int wanted = waitedFrame.exchange(-1);
+    if (ready && wanted >= 0)
+        project.goToFrame(wanted);
+    return true;
+}
+
 void PicAnnotate::displayCurrentFrame()
 {
+    if (!project.isFrameReady(project.currentIndex())) {
+        if (!waitForFrame())
+            return;
+    } else if (project.currentIndex() != shownFrame) {
+        waitedFrame = -1;   // somebody went elsewhere meanwhile
+    }
+    shownFrame = std::max(0, project.currentIndex());
     const QImage frame = project.currentFrame();
     ui->graphicsView->setImage(frame);
     statusInfo->setImageSize(frame.size());
@@ -1672,6 +1719,8 @@ void PicAnnotate::onSourceOpened(const ProjectPredictions &predictions)
     predictionPanel->clearStatus();
     trackPanel->setStatusText(tr("Idle"));
     framePanel->resetSource();
+    shownFrame = 0;
+    exactFramesTimer->start();
     frameNavigator->setFrameCount(project.frameCount());
     scheduleTimelineMarkers();
     frameNavigator->setPlaybackFps(project.frameRate());

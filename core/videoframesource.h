@@ -6,6 +6,7 @@
 #include <opencv2/videoio.hpp>
 
 #include <atomic>
+#include <mutex>
 #include <vector>
 
 class QThread;
@@ -21,8 +22,9 @@ class QThread;
 // earlier point.
 //
 // The timestamps come from a scan of the whole file on a low-priority thread
-// started at open. Until it finishes, frame N is expected at N / fps, which is
-// exact for constant-frame-rate video.
+// started at open. Labels are kept by frame number, so a jump to where the scan
+// has not been yet gives no picture: N / fps would be another one in a video
+// with a variable frame rate. Stepping on from the start is exact without it.
 class VideoFrameSource : public FrameSource
 {
 public:
@@ -32,31 +34,39 @@ public:
     bool openVideo(const QString &path, QString *error);
 
     int frameCount() const override;
+    bool isReady(int index) const override;
+    int readCount() const override;
+    bool takeExactCount() override;
+    int statedFrameCount() const override { return m_statedCount; }
     QImage frameAt(int index) const override;
     QString frameLabel(int index) const override;
     QSize frameSize(int index) const override;
     double frameRate() const override;
 
     // True once every frame's timestamp is known.
-    bool isIndexed() const { return m_indexReady.load(std::memory_order_acquire); }
+    bool isIndexed() const { return m_exactCount.load(std::memory_order_acquire) > 0; }
 
 private:
     void stopIndexing();
-    static void buildIndex(const std::string &path, std::vector<double> *timestamps,
-                           const std::atomic<bool> *stop);
+    void buildIndex(const std::string &path);
 
-    // Timestamp (ms) frame `index` should have, and half the gap to its
-    // neighbours as the tolerance for calling a decoded frame a match.
-    bool expectedTimestamp(int index, double *timestamp, double *tolerance) const;
+    // Which frame has this timestamp (ms): -1 when none does, or when it cannot
+    // be told from another, as some files give two frames the same.
+    int frameWithTimestamp(double timestamp) const;
+    double timestampOf(int index) const;   // not a number for one that is not known
 
     // Leaves the capture positioned so that the next retrieve() returns frame
     // `index`. False when it cannot get there.
     bool seekTo(int index) const;
 
     mutable cv::VideoCapture m_capture;
-    int m_frameCount = 0;
+    std::atomic<int> m_frameCount{0};
+    int m_statedCount = 0;
     double m_fps = 0.0;
     QSize m_frameSize;
+    // -1 before the first frame. After a frame that could not be decoded nobody
+    // knows where the capture stands, and the next one has to seek.
+    static constexpr int kPositionUnknown = -2;
     mutable int m_lastDecodedIndex = -1;
 
     // Timestamp of the first frame, which is not always 0 (B-frame delay,
@@ -65,9 +75,11 @@ private:
     double m_firstTimestamp = 0.0;
     bool m_timestampsUsable = false;
 
-    // Filled by the scan thread, read only after m_indexReady is set.
+    // Grows while the scan thread reads.
     std::vector<double> m_timestamps;
-    std::atomic<bool> m_indexReady{false};
+    mutable std::mutex m_timestampsMutex;
+    std::atomic<bool> m_scanning{false};
+    std::atomic<int> m_exactCount{0};     // once it has read them all
     std::atomic<bool> m_stopIndex{false};
     QThread *m_indexThread = nullptr;
 };
