@@ -37,6 +37,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <utility>
 
 namespace {
 
@@ -521,7 +522,7 @@ Parts openImages()
                 if (!at) {
                     at = &assembler->add(id, relative);
                     const QVector<FolderScan::Match> match = assembler->scan().findImages(id, relative);
-                    sizes.insert(id, match.isEmpty() ? QSize() : QImageReader(assembler->scan().absolute(match.first().path)).size());
+                    sizes.insert(id, match.isEmpty() ? QSize() : FileIO::imageSize(assembler->scan().absolute(match.first().path)));
                 }
                 const QSize size = sizes.value(id);
                 if (size.isEmpty()) {
@@ -2134,7 +2135,23 @@ Parts tfRecord()
                 }
                 QBuffer buffer;
                 buffer.setData(encoded);
-                const QSize size = QImageReader(&buffer).size();
+                const QImageReader reader(&buffer);
+                const QSize stored = reader.size();
+                // A photo of a phone can lie on its side and say how it is to be turned. It is
+                // shown upright here. TensorFlow does not look at that, so that the boxes of
+                // others are often those of the image as it is stored; its size tells.
+                const QImageIOHandler::Transformations turn = reader.transformation();
+                const QSize size = turn & QImageIOHandler::TransformationRotate90 ? stored.transposed() : stored;
+                const auto side = [&example](const char *name) { return int(example.value(QLatin1String(name)).numbers.value(0)); };
+                const bool lying = size != stored && QSize(side("image/width"), side("image/height")) == stored;
+                const auto shown = [&](double x, double y) {
+                    if (lying) {
+                        x = turn & QImageIOHandler::TransformationMirror ? 1.0 - x : x;
+                        y = turn & QImageIOHandler::TransformationFlip ? 1.0 - y : y;
+                        x = 1.0 - std::exchange(y, x);   // a quarter turn, clockwise
+                    }
+                    return QPointF(x * size.width(), y * size.height());
+                };
                 FrameAnnotations content;
                 const auto numbers = [&example](const char *name) { return example.value(QLatin1String(name)).numbers; };
                 const QVector<double> x1 = numbers("image/object/bbox/xmin"), x2 = numbers("image/object/bbox/xmax"), y1 = numbers("image/object/bbox/ymin"), y2 = numbers("image/object/bbox/ymax"),
@@ -2143,7 +2160,7 @@ Parts tfRecord()
                 for (qsizetype i = 0; i < std::min({x1.size(), x2.size(), y1.size(), y2.size()}); ++i) {
                     const int number = int(labels.value(i));
                     const QString label = i < texts.size() && !texts.at(i).isEmpty() ? QString::fromUtf8(texts.at(i)) : names.value(number, QStringLiteral("class %1").arg(number));
-                    AnnoShape shape = AnnoShape::makeRect(QRectF(QPointF(x1.at(i) * size.width(), y1.at(i) * size.height()), QPointF(x2.at(i) * size.width(), y2.at(i) * size.height())).normalized(),
+                    AnnoShape shape = AnnoShape::makeRect(QRectF(shown(x1.at(i), y1.at(i)), shown(x2.at(i), y2.at(i))).normalized(),
                                                           out->schema.ensureClass(label));
                     if (crowd.value(i) > 0)
                         shape.setAttribute(QLatin1String(ShapeAttribute::kCrowd), 1);
@@ -2197,13 +2214,23 @@ Parts tfRecord()
             image.remove();
             QByteArray kind = QFileInfo(frame.fileName).suffix().toLower().toLatin1();
             kind = kind == "jpg" ? QByteArray("jpeg") : kind;
-            if (kind != "jpeg" && kind != "png") {
-                // TensorFlow reads these two.
+            // TensorFlow reads these two, and does not turn a photo that asks for it: the labels
+            // are those of the upright picture.
+            const bool known = kind == "jpeg" || kind == "png";
+            QImage picture;
+            {
                 QBuffer buffer(&encoded);
-                const QImage picture = QImage::fromData(encoded);
+                buffer.open(QIODevice::ReadOnly);
+                QImageReader reader(&buffer);
+                reader.setAutoTransform(true);
+                if (!known || reader.transformation() != QImageIOHandler::TransformationNone)
+                    picture = reader.read();
+            }
+            if (!picture.isNull()) {
+                QBuffer buffer(&encoded);
                 buffer.open(QIODevice::WriteOnly | QIODevice::Truncate);
-                picture.save(&buffer, "PNG");
-                kind = "png";
+                picture.save(&buffer, kind == "jpeg" ? "JPG" : "PNG", kind == "jpeg" ? 95 : -1);
+                kind = kind == "jpeg" ? kind : QByteArray("png");
             }
             QVector<float> x1, x2, y1, y2;
             QVector<qint64> labels, crowds;

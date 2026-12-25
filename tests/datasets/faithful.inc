@@ -2,6 +2,7 @@
 #include "io/folderscan.h"
 #include "io/imageobjects.h"
 
+#include <QImageReader>
 #include <QSemaphore>
 
 static void colourImage(const QString &path, int number, int w = 64, int h = 48)
@@ -433,6 +434,53 @@ static void testImagesWithClassesAlone(const QString &r)
     CHECK(!FormatRegistry::formatById("kitti")->exportDataset(p, o).ok);
 }
 
+// A photo that is stored on its side and says so: its labels are those of the upright picture.
+static void testPhotosOfPhones(const QString &r)
+{
+    std::printf("-- photos that say how they are to be turned\n");
+    QImage stored(64, 48, QImage::Format_RGB32);
+    stored.fill(Qt::darkGreen);
+    QByteArray jpeg;
+    { QBuffer buffer(&jpeg); buffer.open(QIODevice::WriteOnly); stored.save(&buffer, "JPG"); }
+    // Right after the first two bytes: "turn it by a quarter, clockwise".
+    jpeg.insert(2, QByteArray::fromHex("ffe1002245786966000049492a000800000001001201030001000000060000000000" "0000"));
+    put(r + "/src/a.jpg", jpeg);
+    Project p;
+    QString error;
+    CHECK(p.openFolder(r + "/src", &error) && p.frameSize(0) == QSize(48, 64));
+    const QRectF box(4, 30, 20, 30);
+    FrameAnnotations a;
+    a.addShape(AnnoShape::makeRect(box, p.labelSchema().addClass("car", Qt::red)));
+    p.setAnnotations(0, a);
+    for (const char *id : {"openimages", "tfrecord"}) {
+        ExportOptions o;
+        o.outputDir = r + "/" + id;
+        CHECK(FormatRegistry::formatById(id)->exportDataset(p, o).ok);
+        auto l = load(o.outputDir);
+        CHECK(l->format == id && l->p.frameSize(0) == QSize(48, 64) && near(l->p.resolvedShapes(0).value(0).rect(), box, 0.1));
+        if (QLatin1String(id) == QLatin1String("tfrecord")) {
+            const QImageReader taken(l->p.framePath(0));
+            CHECK(taken.transformation() == QImageIOHandler::TransformationNone && taken.size() == QSize(48, 64));
+        }
+    }
+
+    // As others write such a record: the box is on the image as it is stored.
+    const auto varint = [](quint64 value) { QByteArray out; do { out.append(char((value & 0x7f) | (value > 0x7f ? 0x80 : 0))); value >>= 7; } while (value); return out; };
+    const auto field = [&varint](int number, const QByteArray &content) { return varint(quint64(number) << 3 | 2) + varint(quint64(content.size())) + content; };
+    const auto feature = [&field](const char *name, int kind, const QByteArray &list) { return field(1, field(1, name) + field(2, field(kind, field(1, list)))); };
+    const auto one = [&feature](const char *name, float value) { QByteArray bytes(4, 0); qToLittleEndian(value, bytes.data()); return feature(name, 2, bytes); };
+    const QByteArray record = field(1, feature("image/encoded", 1, jpeg) + feature("image/filename", 1, "b.jpg") + feature("image/width", 3, varint(64)) + feature("image/height", 3, varint(48))
+                                           + one("image/object/bbox/xmin", 0.25f) + one("image/object/bbox/xmax", 0.5f) + one("image/object/bbox/ymin", 0.0f) + one("image/object/bbox/ymax", 0.25f)
+                                           + feature("image/object/class/text", 1, "car"));
+    QByteArray head(12, 0);
+    qToLittleEndian<quint64>(quint64(record.size()), head.data());
+    qToLittleEndian<quint32>(MoreFormats::maskedCrc32c(head.left(8)), head.data() + 8);
+    put(r + "/others/train.tfrecord", head + record + QByteArray(4, 0));
+    auto l = load(r + "/others");
+    // 16 to 32 from the left and 0 to 12 from the top come to the upper right, 16 to 32 down.
+    CHECK(l->p.frameSize(0) == QSize(48, 64) && near(l->p.resolvedShapes(0).value(0).rect(), QRectF(36, 16, 12, 16), 0.1));
+}
+
 static void testFaithful(const QString &r)
 {
     testSequencesKeepOriginals(r + "/seq");
@@ -444,4 +492,5 @@ static void testFaithful(const QString &r)
     testStoppedAndStartedAgain(r + "/again");
     testLabelStudioRegions(r + "/ls");
     testImagesWithClassesAlone(r + "/classes");
+    testPhotosOfPhones(r + "/turned");
 }
