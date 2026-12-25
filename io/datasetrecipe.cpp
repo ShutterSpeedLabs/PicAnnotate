@@ -546,8 +546,8 @@ bool cutsToFill(const QSize &image, const DatasetRecipe &recipe)
     return std::min(sx, sy) < 0.95 * std::max(sx, sy);
 }
 
-// Links name two objects, so they follow when these get other names. One of which an object
-// is not on the image any more goes.
+// Links name two objects, so they follow when these get other names. A link goes when one of
+// its objects is not on the image any more.
 void follow(QVector<ShapeLink> *links, const QHash<QString, QString> &names)
 {
     links->removeIf([&names](const ShapeLink &link) { return !names.contains(link.from) || !names.contains(link.to); });

@@ -134,7 +134,7 @@ OwnImages::OwnImages(const Project &project)
             continue;
         }
         m_files.append(std::make_shared<const Files>(*source));
-        known.append({source, m_files.last()});
+        known.emplaceBack(source, m_files.last());
     }
 }
 
