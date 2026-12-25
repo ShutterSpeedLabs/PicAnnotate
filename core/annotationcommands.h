@@ -135,6 +135,7 @@ private:
     AnnoShape m_after;
     TrackKeyframe m_before;
     bool m_hadKeyframe = false;
+    bool m_occluded = false;
     bool m_valid = false;
 };
 

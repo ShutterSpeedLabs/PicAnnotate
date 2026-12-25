@@ -153,3 +153,57 @@ static void testUndoKeepsClasses(const QString &root)
     controller.undoStack()->undo();
     CHECK(labelOn(1) == "van" && p.labelSchema().findClass(late));
 }
+
+static void testHiddenStaysHidden(const QString &root)
+{
+    std::printf("-- \"partly hidden\" is not lost by moving, cutting or tracking a box\n");
+    const QString images = root + "/hidden";
+    QStringList names;
+    for (int i = 0; i < 12; ++i)
+        names << QString("h%1.png").arg(i);
+    makeImages(images, names);
+    Project p;
+    QString error;
+    CHECK(p.openFolder(images, &error));
+    AnnotationController controller(&p);
+    const auto hidden = [&p](int frame) {
+        const QVector<AnnoShape> shapes = std::as_const(p).resolvedShapes(frame);
+        return !shapes.isEmpty() && shapes.first().attributes().value(QLatin1String(kOccludedAttribute)).toBool();
+    };
+    const int id = controller.startTrack(0, AnnoShape::makeRect(QRectF(80, 10, 10, 10), 0), ShapeType::Rect);
+    controller.setTrackKeyframe(id, 10, AnnoShape::makeRect(QRectF(95, 10, 10, 10), 0));   // beyond the edge at 100
+    controller.setTrackOccluded(id, 2, true);
+    CHECK(!hidden(1) && hidden(2) && hidden(9) && !hidden(10));
+
+    // Moved between keyframes, in the hidden part and before it.
+    controller.editShape(5, 0, AnnoShape::makeRect(QRectF(85, 20, 10, 10), 0));
+    CHECK(p.tracks().track(id)->hasKeyframeAt(5) && hidden(5) && hidden(9) && !hidden(10));
+    controller.editShape(1, 0, AnnoShape::makeRect(QRectF(80, 20, 10, 10), 0));
+    CHECK(!hidden(1) && hidden(2));
+    controller.undoStack()->undo();
+    controller.undoStack()->undo();
+    CHECK(!p.tracks().track(id)->hasKeyframeAt(5) && hidden(5));
+    controller.undoStack()->redo();
+    CHECK(p.tracks().track(id)->hasKeyframeAt(5) && hidden(5));
+
+    // Taken away on a hidden image and put back, it is as before.
+    controller.setTrackOutside(id, 7, true);
+    CHECK(std::as_const(p).resolvedShapes(7).isEmpty());
+    controller.setTrackOutside(id, 7, false);
+    CHECK(hidden(7));
+
+    // Cut at the edge of the image, on a hidden keyframe and on one that is not.
+    controller.setTrackKeyframe(id, 8, AnnoShape::makeRect(QRectF(95, 10, 10, 10), 0));
+    DatasetChange cut;
+    cut.kind = DatasetChange::Kind::CutAtEdge;
+    cut.objects = {{8, QString("track:%1").arg(id)}, {10, QString("track:%1").arg(id)}, {11, QString("track:%1").arg(id)}};
+    CHECK(cut.apply(&p, &controller) == 2);
+    CHECK(hidden(8) && !hidden(10) && std::as_const(p).resolvedShapes(8).first().rect().right() == 100.0 && !p.tracks().track(id)->hasKeyframeAt(11));
+
+    // A hidden box of one image that becomes a track.
+    AnnoShape box = AnnoShape::makeRect(QRectF(1, 1, 10, 10), 0);
+    box.setAttribute(QLatin1String(kOccludedAttribute), true);
+    controller.addShape(11, box);
+    const int made = controller.promoteToTrack(11, 0);
+    CHECK(made >= 0 && made != id && hidden(11) && std::as_const(p).annotationsAt(11).isEmpty());
+}

@@ -12,6 +12,12 @@ namespace {
 // per frame, so an unlimited stack grows without end over a session. Must be set
 // while the stack is empty.
 constexpr int kUndoLimit = 500;
+
+// What a shape of one image says itself, a track keeps with its keyframe.
+bool isHidden(const AnnoShape &shape)
+{
+    return shape.attributes().value(QLatin1String(kOccludedAttribute)).toBool();
+}
 } // namespace
 
 AnnotationController::AnnotationController(Project *project, QObject *parent)
@@ -253,7 +259,7 @@ int AnnotationController::startTrack(int frameIndex, const AnnoShape &shape, Sha
     // and allocating from the timeline alone would hand out an id already in use.
     const int trackId = m_project->nextTrackId();
     AnnoTrack track(trackId, shape.labelId(), type);
-    track.setKeyframe(frameIndex, shape);
+    track.setKeyframe(frameIndex, shape, false, isHidden(shape));
     pushTrackState(trackId, track, QStringLiteral("Start track %1").arg(trackId));
     return trackId;
 }
@@ -308,7 +314,7 @@ void AnnotationController::setTrackOutside(int trackId, int frameIndex, bool out
         const std::optional<AnnoShape> resolved = existing->shapeAt(frameIndex);
         if (!resolved)
             return;
-        updated.setKeyframe(frameIndex, *resolved);
+        updated.setKeyframe(frameIndex, *resolved, false, existing->isOccludedAt(frameIndex));
     }
     updated.setOutside(frameIndex, outside);
 
@@ -418,7 +424,7 @@ int AnnotationController::promoteToTrack(int frameIndex, int shapeIndex)
         delete removal;
 
     AnnoTrack track(trackId, shape.labelId(), shape.type());
-    track.setKeyframe(frameIndex, shape);
+    track.setKeyframe(frameIndex, shape, false, isHidden(shape));
     pushTrackState(trackId, track, QStringLiteral("Start track %1").arg(trackId));
 
     m_undoStack->endMacro();

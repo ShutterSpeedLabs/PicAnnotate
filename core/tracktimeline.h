@@ -88,7 +88,7 @@ public:
     bool isLiveAt(int frame) const;
 
     // Whether it is hidden there: that holds from a keyframe until the next, so a new
-    // keyframe in between has to say it as well.
+    // keyframe in between or after the last has to say it as well.
     bool isOccludedAt(int frame) const;
 
     // The frames the track is live on, as [first, end) runs in order. Computed

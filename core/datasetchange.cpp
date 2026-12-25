@@ -169,10 +169,13 @@ int DatasetChange::apply(Project *project, AnnotationController *annotations) co
             const int index = ofTrack || stored == after.frames.end() ? -1 : stored->indexOfShapeId(ref);
             if (!track && index < 0)
                 continue;
+            // Nothing there to change; a keyframe without a shape would be an empty one.
+            if (track && !track->isLiveAt(frame) && (kind == Kind::SetField || kind == Kind::CutAtEdge))
+                continue;
             AnnoShape shape = track ? track->shapeAt(frame).value_or(AnnoShape()) : stored->shapes().at(index);
             const auto put = [&] {
                 if (track)
-                    track->setKeyframe(frame, shape);
+                    track->setKeyframe(frame, shape, false, track->isOccludedAt(frame));
                 else
                     stored->replaceShapeAt(index, shape);
                 ++changed;

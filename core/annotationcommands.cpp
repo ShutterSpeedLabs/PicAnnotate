@@ -149,6 +149,9 @@ SetTrackKeyframeCommand::SetTrackKeyframeCommand(AnnotationController *controlle
     m_hadKeyframe = track->hasKeyframeAt(frameIndex);
     if (m_hadKeyframe)
         m_before = track->keyframes().value(frameIndex);
+    // Flags survive a geometry edit, so nudging a box does not silently mark a hidden
+    // object visible again. Hidden also between keyframes, where that holds from the one before.
+    m_occluded = m_hadKeyframe ? m_before.occluded : track->isOccludedAt(frameIndex);
     m_valid = true;
 }
 
@@ -158,11 +161,7 @@ void SetTrackKeyframeCommand::redo()
     if (!track)
         return;
 
-    // Flags already on this frame survive a geometry edit, so nudging a box does
-    // not silently mark an occluded object visible again.
-    track->setKeyframe(m_frameIndex, m_after,
-                       m_hadKeyframe && m_before.outside,
-                       m_hadKeyframe && m_before.occluded);
+    track->setKeyframe(m_frameIndex, m_after, m_hadKeyframe && m_before.outside, m_occluded);
     m_controller->notifyTracksChanged();
 }
 
