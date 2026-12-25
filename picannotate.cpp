@@ -1675,6 +1675,7 @@ void PicAnnotate::onSourceOpened(const ProjectPredictions &predictions)
     frameNavigator->setFrameCount(project.frameCount());
     scheduleTimelineMarkers();
     frameNavigator->setPlaybackFps(project.frameRate());
+    labelPanel->showAllClasses();
     labelPanel->refresh();
     // History from the previous source would undo into annotations that no
     // longer have a frame to sit on.
