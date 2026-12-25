@@ -408,6 +408,17 @@ static void testFramePanelAndShapeTable(PicAnnotate &w, const QString &tempDir)
     // The current frame's row is selected in the list.
     CHECK(list->currentIndex().data().toString() == w.project.frameLabel(4));
 
+    // The arrows go from image to image; Enter goes to the marked one, and only there.
+    QTest::keyClick(list, Qt::Key_Up);
+    CHECK(w.project.currentIndex() == 3 && list->currentIndex().data().toString() == w.project.frameLabel(3));
+    QTest::keyClick(list, Qt::Key_Down);
+    CHECK(w.project.currentIndex() == 4);
+    list->setCurrentIndex(list->model()->index(1, 0));
+    CHECK(w.project.currentIndex() == 4);
+    QTest::keyClick(list, Qt::Key_Return);
+    CHECK(w.project.currentIndex() == 1);
+    w.onFrameRequested(4);
+
     // Filters: by name, by status, by class.
     auto *name = w.framePanel->findChild<QLineEdit *>();
     QList<QComboBox *> combos = w.framePanel->findChildren<QComboBox *>();
@@ -507,6 +518,25 @@ static void testFramePanelAndShapeTable(PicAnnotate &w, const QString &tempDir)
     CHECK(lockedElsewhere);
     w.annotations->undoStack()->undo();
     CHECK(!w.project.tracks().track(trackId)->isLocked());
+}
+
+static void testFrameBox()
+{
+    std::printf("-- the box for the number of the frame goes there with Enter, not with every digit\n");
+    FrameNavigator navigator;
+    navigator.setFrameCount(2000);
+    navigator.setCurrentFrame(4);
+    navigator.show();
+    QSignalSpy asked(&navigator, &FrameNavigator::frameRequested);
+    auto *box = navigator.findChild<QSpinBox *>();
+    CHECK(box);
+    if (!box)
+        return;
+    box->selectAll();
+    QTest::keyClicks(box, QStringLiteral("1500"));
+    CHECK(asked.isEmpty());
+    QTest::keyClick(box, Qt::Key_Return);
+    CHECK(asked.size() == 1 && asked.value(0).value(0).toInt() == 1499);
 }
 
 static void testNavigation(PicAnnotate &w)
@@ -1178,6 +1208,7 @@ int main(int argc, char **argv)
     testClassKeysAndClipboard(w);
     testFramePanelAndShapeTable(w, data.path());
     testNavigation(w);
+    testFrameBox();
     testImageAdjustPanel(w);
     testSaveAndExport(w, data.path());
     testTextPanel(w);

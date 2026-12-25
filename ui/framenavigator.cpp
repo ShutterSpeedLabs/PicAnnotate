@@ -108,6 +108,8 @@ FrameNavigator::FrameNavigator(QWidget *parent)
     layout->addWidget(m_spinBox);
     layout->addWidget(m_countLabel);
 
+    // Typing 1500 goes there with Enter, not to 1, 15 and 150 on the way.
+    m_spinBox->setKeyboardTracking(false);
     m_slider->setEnabled(false);
     m_spinBox->setEnabled(false);
     m_playButton->setEnabled(false);
