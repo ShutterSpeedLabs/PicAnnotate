@@ -77,6 +77,12 @@ static void testPartWords()
           && all.indexOf("ollama list") > all.indexOf("install.sh") && all.indexOf("ollama list") < all.indexOf("ollama pull"));
     const QString through = RemoteParts::command({"ollama", "model"}, "qwen3.8:27b", 40123);
     CHECK(through.contains("HTTPS_PROXY=http://127.0.0.1:40123;") && !through.contains("ollama pull") && RemoteParts::command({}, "x", 0).isEmpty());
+    // The other computer says the name; here it stands in a file that this computer runs.
+    CHECK(HelperParts::isModelName("qwen3.8:27b") && HelperParts::isModelName("library/llava-1.6:7b-Q4"));
+    for (const char *bad : {"", "x & calc", "x\"&calc", "x;y", "$(id)", "`id`", "x|y", "%PATH%", "x\n", "x\ny", "../x", "-x", "x'", "X Y"}) {
+        CHECK(!HelperParts::isModelName(bad));
+        CHECK(!RemoteParts::command({"ollama", "model"}, bad, 0).contains("ollama pull"));
+    }
     RemoteComputer computer = RemoteComputers::byId("computer-1");
     computer.host = "ws";
     computer.user = "anna";

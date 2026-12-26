@@ -1,5 +1,7 @@
 #include "remoteparts.h"
 
+#include "helperparts.h"
+
 #include <QCoreApplication>
 #include <QJsonArray>
 #include <QSettings>
@@ -130,7 +132,8 @@ QString RemoteParts::command(const QStringList &ids, const QString &model, int p
         if (port > 0)
             one = QStringLiteral("export HTTPS_PROXY=http://127.0.0.1:%1; ").arg(port) + one;
         steps << one;
-        if (ids.contains(QLatin1String("model")) && port == 0) {
+        // The other computer has said the name, and this becomes a command on this one.
+        if (ids.contains(QLatin1String("model")) && port == 0 && HelperParts::isModelName(model)) {
             // Its server has just been started and needs a moment. After half a minute "pull" says what is wrong.
             steps << QStringLiteral("(for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do ollama list >/dev/null 2>&1 && break; sleep 2; done)")
                   << QStringLiteral("ollama pull %1").arg(model);

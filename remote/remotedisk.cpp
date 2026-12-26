@@ -1,6 +1,7 @@
 #include "remotedisk.h"
 
 #include "codec.h"
+#include "helperfiles.h"
 #include "workplace.h"
 
 #include "../core/fileio.h"
@@ -237,8 +238,12 @@ ListingPtr listing(const QString &folder, bool afresh, QString *error)
             return nullptr;
     } else {
         for (const QJsonValue &row : rowsIn(answer)) {
-            made->byName.insert(row[0].toString(), made->entries.size());
-            made->entries.append(entryFrom(row));
+            const RemoteDisk::Entry one = entryFrom(row);
+            // One with a separator in its name could not be reached anyway.
+            if (one.name.contains(QLatin1Char('/')) || !RemoteDisk::isInside(one.name, false))
+                continue;
+            made->byName.insert(one.name, made->entries.size());
+            made->entries.append(one);
         }
     }
     QMutexLocker lock(&s_mutex);
@@ -258,8 +263,9 @@ QString keyOf(const QString &path, const RemoteDisk::Entry &entry)
 QString keptPath(const QString &path, const RemoteDisk::Entry &entry)
 {
     const QString key = keyOf(path, entry);
-    // Whoever opens it may go by the ending.
-    const QString suffix = QFileInfo(nameOf(path)).suffix().left(12);
+    // Whoever opens it may go by the ending. The name is another computer's.
+    QString suffix = QFileInfo(nameOf(path)).suffix().left(12);
+    suffix.removeIf([](QChar c) { return !c.isLetterOrNumber(); });
     return QStringLiteral("%1/%2/%3%4").arg(RemoteDisk::keptFolder(), key.left(2), key, suffix.isEmpty() ? QString() : QLatin1Char('.') + suffix);
 }
 
@@ -538,6 +544,21 @@ std::optional<RemoteDisk::Entry> RemoteDisk::stat(const QString &path, QString *
         return std::nullopt;
     }
     return found->entries.at(*it);
+}
+
+bool RemoteDisk::isInside(const QString &name, bool here)
+{
+    QString plain = name;
+#ifdef Q_OS_WIN
+    // Here it would name a drive, or a part of a file that nobody sees.
+    const bool colon = !here;
+#else
+    Q_UNUSED(here);
+    const bool colon = true;
+#endif
+    if (colon)
+        plain.replace(QLatin1Char(':'), QLatin1Char('_'));
+    return HelperFiles::isBelow(plain);
 }
 
 QVector<RemoteDisk::Place> RemoteDisk::places(const QString &computerId, QString *error)
@@ -918,6 +939,11 @@ bool RemoteDisk::copyInto(const QStringList &from, const QString &folder, const 
             }
             for (const QJsonValue &row : rowsIn(answer)) {
                 const Entry one = entryFrom(row);
+                if (!isInside(one.name, !isRemote(target))) {
+                    *error = tr("\"%1\" on %2 has a name that cannot be used here. Rename it there, then copy again. Nothing was copied.")
+                                 .arg(one.name, RemoteComputers::byId(computerOf(plain)).name);
+                    return false;
+                }
                 if (one.folder)
                     folders << under(target, one.name);
                 else

@@ -36,6 +36,8 @@ public:
     // card that Ollama can use for sure.
     static QJsonObject modelFor(double cardGb);
     static double memoryGb();            // of the computer
+    // "qwen3.8:27b", and nothing that a shell would read otherwise.
+    static bool isModelName(const QString &name);
 
 private:
     struct Looking;

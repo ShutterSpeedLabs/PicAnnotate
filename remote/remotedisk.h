@@ -57,6 +57,9 @@ struct Place { QString kind, path, name; double freeGb = -1.0; };
 std::optional<QVector<Entry>> list(const QString &folder, QString *error, bool afresh = false);
 std::optional<Entry> stat(const QString &path, QString *error = nullptr);
 QVector<Place> places(const QString &computerId, QString *error);
+// Whether a name that another computer has sent stays inside of the folder it is put into, `here`
+// on this computer: somebody may have broken into that one.
+bool isInside(const QString &name, bool here);
 // Where it really leads, links there followed; empty when that cannot be told.
 QString real(const QString &path);
 bool makeFolder(const QString &path, bool parents, QString *error);

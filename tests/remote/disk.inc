@@ -57,6 +57,13 @@ static void testDisk(const QString &root)
     const QString prefix = there.left(there.indexOf(':'));
     CHECK(RemoteDisk::nativeOf(prefix + ":/C:/Users") == "C:/Users" && RemoteDisk::nativeOf(prefix + ":/C:") == "C:/" && RemoteDisk::nativeOf(prefix + ":") == "/"
           && RemoteDisk::nativeOf(prefix + ":/a/../b//c/") == "/b/c");
+    // Names that the other computer sends lead nowhere else, whatever it is.
+    for (const char *bad : {"", ".", "..", "../x", "a/../../x", "/etc/x", "a\\..\\..\\x", "..\\x", "a//b"})
+        CHECK(!RemoteDisk::isInside(bad, true) && !RemoteDisk::isInside(bad, false));
+    CHECK(RemoteDisk::isInside("a/b..c/d.jpg", true) && RemoteDisk::isInside("..a", true) && RemoteDisk::isInside("12:30.jpg", false));
+#ifdef Q_OS_WIN
+    CHECK(!RemoteDisk::isInside("C:/x", true) && !RemoteDisk::isInside("a.jpg:b", true));
+#endif
     CHECK(reachIt());
 
     // Looking.

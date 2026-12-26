@@ -164,6 +164,12 @@ double HelperParts::memoryGb()
 #endif
 }
 
+bool HelperParts::isModelName(const QString &name)
+{
+    static const QRegularExpression plain(QRegularExpression::anchoredPattern(QStringLiteral("[a-z0-9][a-z0-9._-]*(/[a-z0-9._-]+)?(:[A-Za-z0-9._-]+)?")));
+    return plain.match(name).hasMatch();
+}
+
 HelperParts::HelperParts(RemoteHelper *helper)
     : QObject(helper)
     , m_helper(helper)
@@ -354,9 +360,8 @@ void HelperParts::install(const HelperCallPtr &call)
         if (wanted.contains(one))
             m_queue << one;
     }
-    static const QRegularExpression plain(QStringLiteral("^[a-z0-9][a-z0-9._-]*(/[a-z0-9._-]+)?(:[A-Za-z0-9._-]+)?$"));
     m_model = call->text("model");
-    if (m_queue.isEmpty() || (m_queue.contains(QStringLiteral("model")) && !plain.match(m_model).hasMatch())) {
+    if (m_queue.isEmpty() || (m_queue.contains(QStringLiteral("model")) && !isModelName(m_model))) {
         m_queue.clear();
         call->refuse(QStringLiteral("what"), tr("There is nothing to install."));
         return;

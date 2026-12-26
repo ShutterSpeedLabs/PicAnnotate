@@ -153,5 +153,13 @@ DatasetTransform::Result RemoteWork::prepareExport(const Project &project, const
         result.error = loaded.error;
         return result;
     }
+    // What it leads to is exported now: only images of that computer, never files of this one.
+    bool ours = RemoteDisk::computerOf(out->sourcePath()) == computer;
+    for (int frame = 0; ours && frame < out->frameCount(); ++frame)
+        ours = RemoteDisk::computerOf(out->framePath(frame)) == computer;
+    if (!ours) {
+        result.error = QObject::tr("What %1 has prepared for the export is not about its own images.").arg(link->computer().name);
+        return result;
+    }
     return resultFrom(answer.data[QStringLiteral("result")].toObject());
 }
