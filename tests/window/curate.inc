@@ -65,7 +65,12 @@ static void testKeptPredictions(PicAnnotate &w, const QString &tmp)
     // An image that is gone takes its predictions along; the others stay with their images.
     CHECK(openFolder(w, tmp + "/frames"));
     CHECK(QFile::remove(folder + "/img0.png"));
-    CHECK(w.openProjectFile(file));
+    bool told = false;
+    whenAsked([&told](QMessageBox *box) {
+        told = box->text().contains("1 image(s) of this project are missing");
+        box->accept();
+    });
+    CHECK(w.openProjectFile(file) && told);
     CHECK(w.predictionStore->frames() == QList<int>({0, 3}) && w.predictionStore->lookedAt("a model") == QSet<int>({0, 1, 3}));
 
     // Accepted ones are labels from then on.
