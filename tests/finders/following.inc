@@ -1,6 +1,8 @@
 // Following with a SAM that remembers, and SAM 3: whichever of the models is here.
 #include "ai/followrun.h"
+#include "ai/imageblob.h"
 #include "ai/maskoutline.h"
+#include "io/maskpaint.h"
 #include "ai/sam3detector.h"
 #include "ai/samvideo.h"
 
@@ -65,6 +67,28 @@ static void testMaskOutline()
     grid(cv::Rect(0, 0, 10, 100)).setTo(4.0f);
     const auto edge = MaskOutline::of(grid, QSize(800, 400));
     CHECK(edge && edge->box.left() == 0 && edge->box.top() == 0 && edge->box.bottom() == 400 && std::fabs(edge->box.right() - 80) < 5);
+
+    // The outline of a mask that is as large as the image goes round its pixels, the last ones too.
+    cv::Mat mask(80, 100, CV_8U, cv::Scalar(0));
+    mask(cv::Rect(50, 30, 20, 20)).setTo(255);
+    mask(cv::Rect(56, 36, 5, 5)).setTo(0);      // a hole is filled
+    mask(cv::Rect(5, 5, 3, 3)).setTo(255);      // a speck is no object
+    QVector<QPointF> outline = ImageBlob::largestContourPolygon(mask);
+    CHECK(outline.size() == 4 && QPolygonF(outline).boundingRect() == QRectF(50, 30, 20, 20) && ImageBlob::maskBounds(mask).right() == 70);
+    mask.setTo(0);
+    mask(cv::Rect(90, 70, 10, 10)).setTo(255);
+    CHECK(QPolygonF(ImageBlob::largestContourPolygon(mask)).boundingRect() == QRectF(90, 70, 10, 10));
+    mask.setTo(0);
+    int pixels = 0;
+    for (int y = 0; y < mask.rows; ++y) {
+        for (int x = 0; x < mask.cols; ++x) {
+            const bool on = std::hypot(x + 0.5 - 40.2, y + 0.5 - 39.7) <= 10.0;
+            mask.at<uchar>(y, x) = on ? 255 : 0;
+            pixels += on ? 1 : 0;
+        }
+    }
+    outline = ImageBlob::largestContourPolygon(mask);
+    CHECK(outline.size() >= 6 && outline.size() <= 16 && std::fabs(MaskPaint::areaOf({outline}) / pixels - 1.0) < 0.06);
 }
 
 static void testSam3Reading()

@@ -1,5 +1,9 @@
 #include "imageblob.h"
 
+#include "../io/maskpolygons.h"
+
+#include <QByteArray>
+
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
@@ -127,9 +131,12 @@ namespace {
 
 // Contours of the mask's foreground, sorted largest-area first and filtered by
 // `minimumArea` so single-pixel speckle never becomes a polygon.
-std::vector<std::vector<cv::Point>> sortedContours(const cv::Mat &binaryMask, int minimumArea)
+// The outer outline of each region along the edges of its pixels, the largest first. Holes
+// inside an instance are not separate regions, and AnnoShape has no concept of a polygon with
+// a hole to put them in.
+std::vector<std::vector<cv::Point2f>> sortedContours(const cv::Mat &binaryMask, int minimumArea)
 {
-    std::vector<std::vector<cv::Point>> contours;
+    std::vector<std::vector<cv::Point2f>> contours;
     if (binaryMask.empty())
         return contours;
 
@@ -139,39 +146,43 @@ std::vector<std::vector<cv::Point>> sortedContours(const cv::Mat &binaryMask, in
     else
         mask8u = binaryMask;
 
-    // RETR_EXTERNAL: holes inside an instance are not separate regions, and
-    // AnnoShape has no concept of a polygon with a hole to put them in.
-    cv::findContours(mask8u, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-
-    contours.erase(std::remove_if(contours.begin(), contours.end(),
-                                  [minimumArea](const std::vector<cv::Point> &contour) {
-                                      return contour.size() < 3
-                                             || cv::contourArea(contour) < minimumArea;
-                                  }),
-                   contours.end());
+    // Only where something is: tracing makes the mask twice as large.
+    const cv::Rect part = cv::boundingRect(mask8u);
+    if (part.area() == 0)
+        return contours;
+    const cv::Mat there = mask8u(part).clone();   // without gaps between its rows
+    const QByteArray bits = QByteArray::fromRawData(reinterpret_cast<const char *>(there.data), qsizetype(there.total()));
+    for (const QVector<QPointF> &ring : MaskPolygons::outerRings(bits, part.width, part.height)) {
+        std::vector<cv::Point2f> contour;
+        contour.reserve(size_t(ring.size()));
+        for (const QPointF &point : ring)
+            contour.emplace_back(float(point.x() + part.x), float(point.y() + part.y));
+        if (cv::contourArea(contour) >= minimumArea)
+            contours.push_back(std::move(contour));
+    }
 
     std::sort(contours.begin(), contours.end(),
-              [](const std::vector<cv::Point> &a, const std::vector<cv::Point> &b) {
+              [](const std::vector<cv::Point2f> &a, const std::vector<cv::Point2f> &b) {
                   return cv::contourArea(a) > cv::contourArea(b);
               });
 
     return contours;
 }
 
-QVector<QPointF> simplify(const std::vector<cv::Point> &contour, double epsilonFactor, double leastEpsilon = 0.5)
+QVector<QPointF> simplify(const std::vector<cv::Point2f> &contour, double epsilonFactor, double leastEpsilon = kPixelSteps)
 {
-    std::vector<cv::Point> simplified;
+    std::vector<cv::Point2f> simplified;
     const double epsilon = std::max(leastEpsilon, epsilonFactor * cv::arcLength(contour, true));
     cv::approxPolyDP(contour, simplified, epsilon, true);
 
     // approxPolyDP can collapse a thin sliver below three points; the unsimplified
     // contour is still a usable polygon, so fall back to it rather than dropping
     // the instance entirely.
-    const std::vector<cv::Point> &source = simplified.size() >= 3 ? simplified : contour;
+    const std::vector<cv::Point2f> &source = simplified.size() >= 3 ? simplified : contour;
 
     QVector<QPointF> points;
     points.reserve(static_cast<int>(source.size()));
-    for (const cv::Point &point : source)
+    for (const cv::Point2f &point : source)
         points.append(QPointF(point.x, point.y));
     return points;
 }
@@ -181,7 +192,7 @@ QVector<QPointF> simplify(const std::vector<cv::Point> &contour, double epsilonF
 QVector<QPointF> largestContourPolygon(const cv::Mat &binaryMask, double epsilonFactor,
                                        int minimumArea, double leastEpsilon)
 {
-    const std::vector<std::vector<cv::Point>> contours = sortedContours(binaryMask, minimumArea);
+    const std::vector<std::vector<cv::Point2f>> contours = sortedContours(binaryMask, minimumArea);
     if (contours.empty())
         return {};
     return simplify(contours.front(), epsilonFactor, leastEpsilon);
@@ -191,7 +202,7 @@ QVector<QVector<QPointF>> contourPolygons(const cv::Mat &binaryMask, double epsi
                                           int minimumArea)
 {
     QVector<QVector<QPointF>> result;
-    for (const std::vector<cv::Point> &contour : sortedContours(binaryMask, minimumArea)) {
+    for (const std::vector<cv::Point2f> &contour : sortedContours(binaryMask, minimumArea)) {
         const QVector<QPointF> polygon = simplify(contour, epsilonFactor);
         if (polygon.size() >= 3)
             result.append(polygon);
