@@ -189,4 +189,11 @@ for kind, bf16, dtype, precision, where, memory, used in (
     card, fake = pretend(kind, bf16)
     check((card.dtype, card.precision(), card.device_map, card.memory, card.used()) == (dtype, precision, where, memory, used), f'training on {kind}, bf16 {bf16}')
     check(card.device == {'none': 'cpu'}.get(kind, kind), f'the place for {kind}')
+# Classes of images: float16 loses small gradients unless they are made larger, bfloat16 does not.
+tc = load('tc', PROJECT + '/resources/detector/train_classes.py')
+def card(supported): return types.SimpleNamespace(cuda=types.SimpleNamespace(is_bf16_supported=supported), bfloat16='bfloat16', float16='float16')
+check(tc.short_numbers(card(lambda including_emulation=True: True), 'cuda') == ('bfloat16', False) and tc.short_numbers(card(lambda: True), 'cuda') == ('bfloat16', False), 'classes on a card with bfloat16')
+check(tc.short_numbers(card(lambda including_emulation=True: including_emulation), 'cuda') == ('float16', True) and tc.short_numbers(card(lambda: False), 'cuda') == ('float16', True), 'classes on an older card')
+check(tc.short_numbers(card(lambda: True), 'cpu') == (None, False) and tc.short_numbers(card(lambda: True), 'mps') == (None, False), 'classes without an NVIDIA card')
+src = open(PROJECT + '/resources/detector/train_classes.py', encoding='utf-8').read(); check(0 < src.index('scaler.scale(loss).backward()') < src.index('scaler.unscale_(optimizer)') < src.index('clip_grad_norm_(') < src.index('scaler.step(optimizer)') < src.index('scaler.update()'), 'gradients are made larger, and small again before they are limited')
 print(f'{checks} checks, {fails} failures'); sys.exit(1 if fails else 0)

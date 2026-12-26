@@ -49,6 +49,18 @@ def arguments():
     return parser.parse_args()
 
 
+def short_numbers(torch, kind):
+    """The 16-bit numbers that this card counts with in training, or None, and whether the gradients
+    have to be made larger for them: float16 has none for small ones, which would become zero."""
+    if kind != "cuda":
+        return None, False
+    try:
+        able = torch.cuda.is_bf16_supported(including_emulation=False)
+    except TypeError:   # older versions of PyTorch
+        able = torch.cuda.is_bf16_supported()
+    return (torch.bfloat16, False) if able else (torch.float16, True)
+
+
 def main():
     import torch
     import torchvision
@@ -202,6 +214,8 @@ def main():
             schedule.load_state_dict(kept["schedule"])
             step, best = kept["step"], kept["best"]
             begin_epoch = step // each
+        numbers, enlarge = short_numbers(torch, device.type)
+        scaler = torch.amp.GradScaler("cuda", enabled=enlarge)   # does nothing when it is not enabled
         say("training", steps=steps, step=step)
         begun = told = time.time()
         without_gain = 0
@@ -215,12 +229,14 @@ def main():
             network.train()
             for images, wanted in loader("train", True):
                 images, wanted = images.to(device), wanted.to(device)
-                with torch.autocast(device.type, enabled=device.type == "cuda"):
+                with torch.autocast(device.type, dtype=numbers, enabled=numbers is not None):
                     loss = loss_of(network(images), wanted.argmax(1) if only_one else wanted)
                 optimizer.zero_grad(set_to_none=True)
-                loss.backward()
+                scaler.scale(loss).backward()
+                scaler.unscale_(optimizer)
                 nn.utils.clip_grad_norm_(network.parameters(), 1.0)
-                optimizer.step()
+                scaler.step(optimizer)
+                scaler.update()
                 schedule.step()
                 step += 1
                 if time.time() - told > 1 or step == steps:
