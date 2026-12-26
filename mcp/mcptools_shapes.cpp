@@ -260,13 +260,18 @@ void McpTools::addShapeTools()
             }
             w->annotations->beginCompound(tr("Agent: copy %1 shape(s)").arg(picked.size()));
             for (const QJsonValue &v : targets) {
-                for (AnnoShape copy : std::as_const(picked)) {
+                const int target = v.toInt() - 1;
+                QVector<AnnoShape> copies = picked;
+                for (AnnoShape &copy : copies) {
                     copy.setId(QUuid::createUuid().toString(QUuid::WithoutBraces));
                     copy.setTrackId(-1);
                     copy.setLocked(false);
                     copy.setSource(ShapeSource::Manual);
-                    w->annotations->addShape(v.toInt() - 1, copy);
                 }
+                // The parts of an object must not become parts of another one there.
+                ShapeEdits::tieAnew(&copies, w->project.resolvedShapes(target));
+                for (const AnnoShape &copy : std::as_const(copies))
+                    w->annotations->addShape(target, copy);
             }
             w->annotations->endCompound();
             showFrame(targets.last().toInt() - 1);
