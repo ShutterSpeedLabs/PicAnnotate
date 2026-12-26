@@ -1,5 +1,7 @@
 #include "datasetassembler.h"
 
+#include "../remote/remotedisk.h"
+
 #include "iogeometry.h"
 #include "parallelfor.h"
 
@@ -513,7 +515,42 @@ std::optional<QVector<LabelFile>> readAll(const ImportOptions &options, const QS
             files.append({folder, name, {}, false});
     }
     LabelFile *data = files.data();
+    // On another computer: a thousand with one question. Where that is not known there, or
+    // something went wrong, those that are not read yet are read one by one.
+    if (RemoteDisk::isRemote(scan.root())) {
+        constexpr int kTogether = 1000;
+        QVector<QPair<int, int>> runs;    // first, how many: all of one folder
+        for (int i = 0; i < files.size(); ++i) {
+            if (runs.isEmpty() || runs.last().second == kTogether || files.at(i).folder != files.at(runs.last().first).folder)
+                runs.append({i, 0});
+            ++runs.last().second;
+        }
+        const auto fetch = [&](int run) {
+            const auto [first, count] = runs.at(run);
+            QStringList wanted;
+            for (int i = first; i < first + count; ++i)
+                wanted.append(data[i].name);
+            QVector<std::optional<QByteArray>> texts;
+            if (!RemoteDisk::readTogether(scan.absolute(data[first].folder), wanted, &texts))
+                return false;
+            for (int i = 0; i < count; ++i) {
+                data[first + i].read = texts.at(i).has_value();
+                data[first + i].text = texts.at(i).value_or(QByteArray());
+            }
+            return true;
+        };
+        const int all = int(files.size());
+        if (!runs.isEmpty() && fetch(0)) {
+            const bool went = parallelFor(int(runs.size()) - 1, [&](int i) { fetch(i + 1); }, [&](int done, int) { return options.keepGoing(std::min(all, (done + 1) * all / int(runs.size())), all); });
+            if (!went) {
+                report->fail(QStringLiteral("Cancelled."));
+                return std::nullopt;
+            }
+        }
+    }
     const bool finished = parallelFor(int(files.size()), [&scan, data](int i) {
+        if (data[i].read)
+            return;
         QFile file(scan.absolute(DatasetPath::join(data[i].folder, data[i].name)));
         if (file.open(QIODevice::ReadOnly)) {
             data[i].text = file.readAll();

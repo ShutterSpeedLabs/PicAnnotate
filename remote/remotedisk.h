@@ -3,6 +3,7 @@
 
 #include "remotelink.h"
 
+#include <QByteArray>
 #include <QDateTime>
 #include <QImage>
 #include <QRectF>
@@ -99,6 +100,11 @@ bool setModified(const QString &path, qint64 when);
 // Small pictures and sizes are made there: nothing but these travels.
 QImage thumbnail(const QString &path, const QSize &size, const QRectF &part = {});
 QSize imageSize(const QString &path);
+
+// Many small files of one folder with one question, for label files. `texts` has one for each
+// name, nothing for those that have to be read by themselves. False when the helper there is too
+// old to know this, or did not answer: then all of them do.
+bool readTogether(const QString &folder, const QStringList &names, QVector<std::optional<QByteArray>> *texts);
 
 // Files and folders between any two places. `progress` gets a text and a share from 0 to 1;
 // false ends it. What is there already is asked about with `over`: true to replace it.

@@ -62,6 +62,7 @@ QHash<QString, ListingPtr> s_listings;                    // by path
 // for what is gone. A folder that thousands of files are written to is not listed after each.
 QHash<QString, QHash<QString, std::optional<RemoteDisk::Entry>>> s_changes;
 QHash<QString, QHash<QString, QSize>> s_sizes;            // folder -> name and time -> size of the image
+QHash<QString, std::shared_ptr<QMutex>> s_sizesAsked;     // folder -> whoever asks for them now
 QHash<QString, std::shared_ptr<QMutex>> s_fetching;       // so that nothing is fetched twice at once
 std::atomic<qint64> s_fetched{0};
 std::atomic_bool s_installed{false};
@@ -797,6 +798,18 @@ QSize RemoteDisk::imageSize(const QString &path)
         return QSize();
     const auto keyFor = [&found](qsizetype i) { return found->entries.at(i).name + QLatin1Char('\n') + QString::number(found->entries.at(i).modified); };
     const qsizetype at = found->byName.value(name);
+    // One question at a time for a folder: several threads would all ask for the same two thousand.
+    std::shared_ptr<QMutex> asking;
+    {
+        QMutexLocker lock(&s_mutex);
+        if (const QHash<QString, QSize> &known = s_sizes[folder]; known.contains(keyFor(at)))
+            return known.value(keyFor(at));
+        std::shared_ptr<QMutex> &one = s_sizesAsked[folder];
+        if (!one)
+            one = std::make_shared<QMutex>();
+        asking = one;
+    }
+    QMutexLocker turn(asking.get());
     QStringList names, keys;
     {
         QMutexLocker lock(&s_mutex);
@@ -828,6 +841,30 @@ QSize RemoteDisk::imageSize(const QString &path)
         known.insert(keys.at(i), QSize(sizes.at(2 * i).toInt(), sizes.at(2 * i + 1).toInt()));
     const QSize size = known.value(keys.first());
     return size.isEmpty() ? QSize() : size;
+}
+
+bool RemoteDisk::readTogether(const QString &folder, const QStringList &names, QVector<std::optional<QByteArray>> *texts)
+{
+    texts->clear();
+    texts->resize(names.size());
+    QJsonObject head = about("fs.together", tidy(folder));
+    head.insert(QStringLiteral("names"), QJsonArray::fromStringList(names));
+    const RemoteAnswer answer = request(computerOf(folder), head, {}, 120000);
+    if (!answer.ok)
+        return false;
+    const QJsonArray sizes = rowsIn(answer);
+    const QByteArray all = qUncompress(answer.parts.value(1));
+    qint64 at = 0;
+    for (qsizetype i = 0; i < names.size() && i < sizes.size(); ++i) {
+        const qint64 size = sizes.at(i).toInteger(-1);
+        if (size < 0)
+            continue;
+        if (at + size > all.size())
+            return false;
+        (*texts)[i] = all.mid(at, size);
+        at += size;
+    }
+    return true;
 }
 
 // ---- copying ----------------------------------------------------------------------------------

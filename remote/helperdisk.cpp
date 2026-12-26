@@ -18,6 +18,7 @@
 #include <QStandardPaths>
 #include <QStorageInfo>
 
+#include <atomic>
 #include <filesystem>
 
 namespace {
@@ -412,6 +413,41 @@ void sizes(const HelperCallPtr &call)
     call->answer({}, {packed(out)});
 }
 
+// Many small files of one folder with one question, as label files are: each alone would wait
+// for its own way there and back. One that is large, or cannot be read, has the size -1.
+void together(const HelperCallPtr &call)
+{
+    constexpr qint64 kSmall = 1 << 20;
+    constexpr qint64 kAtMost = 64 << 20;
+    const QString path = pathIn(call);
+    if (path.isEmpty())
+        return;
+    const QJsonArray names = call->head()[QStringLiteral("names")].toArray();
+    QVector<QByteArray> texts(names.size());
+    QVector<qint64> found(names.size(), -1);
+    QByteArray *text = texts.data();
+    qint64 *size = found.data();
+    std::atomic<qint64> all{0};
+    const QDir folder(path);
+    parallelFor(int(names.size()), [&](int i) {
+        const QString name = names.at(i).toString();
+        QFile file(folder.filePath(name));
+        if (name.contains(QLatin1Char('/')) || name == QLatin1String("..") || !file.open(QIODevice::ReadOnly) || file.size() > kSmall
+            || (all += file.size()) > kAtMost) {
+            return;
+        }
+        text[i] = file.readAll();
+        size[i] = text[i].size();
+    });
+    QJsonArray sizes;
+    QByteArray joined;
+    for (int i = 0; i < found.size(); ++i) {
+        sizes.append(found.at(i));
+        joined += texts.at(i);
+    }
+    call->answer({}, {packed(sizes), qCompress(joined, 1)});
+}
+
 } // namespace
 
 bool HelperDisk::isProtected(const QString &path, bool bin)
@@ -474,6 +510,7 @@ HelperDisk::HelperDisk(RemoteHelper *helper)
     handle("fs.time", setTime);
     handle("fs.thumb", thumbnail);
     handle("fs.sizes", sizes);
+    handle("fs.together", together);
 }
 
 HelperDisk::~HelperDisk()

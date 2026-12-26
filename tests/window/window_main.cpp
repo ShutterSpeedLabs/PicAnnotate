@@ -44,6 +44,8 @@
 #include "ui/reviewbar.h"
 #include "core/project.h"
 #include "ui/layoutsdialog.h"
+#include "remote/remotecomputer.h"
+#include "remote/remotedisk.h"
 #undef private
 #undef protected
 
@@ -1241,6 +1243,27 @@ int main(int argc, char **argv)
         testHistoryAndVersions(w, data.path());
         testAgentVersions(w, data.path());
         testJumpInVideo(w, data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
+    // test_window folder PATH [HOST USER KEYFILE PROGRAM]: opens a dataset of one's own as the
+    // user does and says how long it takes and what is in it. Also one on another computer, which
+    // is called "workstation" then: folder workstation:/data/set ...
+    if (const QStringList given = app.arguments(); given.value(1) == QLatin1String("folder")) {
+        if (given.size() >= 7) {
+            RemoteComputer computer;
+            computer.name = QStringLiteral("workstation");
+            computer.host = given.at(3);
+            computer.user = given.at(4);
+            computer.keyFile = given.at(5);
+            computer.program = given.at(6);
+            computer.system = QStringLiteral("linux");
+            computer.shell = QStringLiteral("sh");
+            RemoteComputers::add(computer);
+            RemoteDisk::install();
+        }
+        watch.stop();    // it may take its time
+        tryFolder(w, given.value(2));
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
     }

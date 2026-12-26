@@ -124,3 +124,60 @@ static void testLayoutsWindow(PicAnnotate &w, const QString &tmp)
     CHECK(data(call("dataset_configurations", {}))["configurations"].toArray().size() == 1); CHECK(data(call("dataset_configurations", {{"action", "delete"}, {"name", "By an agent"}}))["configurations"].toArray().isEmpty());
     w.annotations->undoStack()->setClean(); w.unsavedOutsideUndo = false;
 }
+
+static void tryFolder(PicAnnotate &w, const QString &folder)
+{
+    QElapsedTimer clock;
+    clock.start();
+    const auto open = [&](const std::function<void(DatasetSummaryDialog *)> &look) {
+        bool saw = false;
+        QTimer watch;
+        QObject::connect(&watch, &QTimer::timeout, &w, [&] {
+            auto *dlg = qobject_cast<DatasetSummaryDialog *>(QApplication::activeModalWidget());
+            if (!dlg || saw)
+                return;
+            saw = true;
+            std::printf("     the summary is there after %.1f s\n", clock.elapsed() / 1000.0);
+            for (int i = 0; i < 400 && dlg->m_examples.size() < dlg->m_table->rowCount(); ++i)
+                QTest::qWait(50);
+            QTest::qWait(1500);
+            std::printf("     %s; %s images, %s; versions %s, used \"%s\"; %d empty label files\n", qPrintable(dlg->m_sourceCombo->currentText()), qPrintable(dlg->m_images->text()),
+                        qPrintable(dlg->m_labels->text()), qPrintable(dlg->m_dataset.versions.join(" | ")), qPrintable(dlg->m_dataset.version), int(dlg->m_dataset.emptyLabels.size()));
+            for (int row = 0; row < dlg->m_table->rowCount(); ++row)
+                std::printf("     class %s \"%s\": %s\n", qPrintable(dlg->m_table->item(row, 0)->text()), qPrintable(dlg->m_table->item(row, 1)->text()), qPrintable(dlg->m_table->item(row, 2)->text()));
+            for (int i = 0; i < dlg->m_seriesCombo->count(); ++i)
+                std::printf("     %s %s\n", i == dlg->m_seriesCombo->currentIndex() ? "->" : "  ", qPrintable(dlg->m_seriesCombo->itemText(i)));
+            std::printf("     configuration: %s\n", qPrintable(dlg->m_layoutCombo->currentText()));
+            look(dlg);
+        });
+        watch.start(50);
+        clock.restart();
+        w.openFolderPath(folder);
+        CHECK(saw);
+        std::printf("     opened after %.1f s: %d images, %d shapes, %d classes\n", clock.elapsed() / 1000.0, w.project.frameCount(), w.project.totalShapeCount(), int(w.project.labelSchema().classes().size()));
+    };
+    const QString words = qEnvironmentVariable("PICANNOTATE_WORDS");
+    open([&](DatasetSummaryDialog *dlg) {
+        if (!words.isEmpty()) {
+            dlg->m_words->setText(words);
+            dlg->m_take->click();
+            std::printf("     %s\n", qPrintable(dlg->m_said->text()));
+        }
+        grab(dlg, "tried_folder.png");
+        dlg->accept();
+    });
+    int complete = 0;
+    for (int i = 0; i < w.project.frameCount(); ++i)
+        complete += std::as_const(w.project).annotationsAt(i).boxesComplete();
+    std::printf("     %d images are known to be complete\n", complete);
+    QTest::qWait(1500);
+    grab(&w, "tried_window.png");
+    w.annotations->undoStack()->setClean();
+    w.unsavedOutsideUndo = false;
+    if (!DatasetLayouts::all().isEmpty()) {
+        open([&](DatasetSummaryDialog *dlg) {
+            grab(dlg, "tried_again.png");
+            dlg->accept();
+        });
+    }
+}

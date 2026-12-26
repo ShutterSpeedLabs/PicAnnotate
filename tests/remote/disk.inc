@@ -77,6 +77,27 @@ static void testDisk(const QString &root)
     // Reading: images, texts, parts of a file.
     CHECK(samePixels(FileIO::readImage(folder.filePath("i3.jpg")), FileIO::readImage(native + "/images/i3.jpg")));
     CHECK(FileIO::imageSize(folder.filePath("i3.jpg")) == QSize(640, 480));
+    // Many small files with one question; what is not there, or lies elsewhere, is not among them.
+    {
+        for (int i = 0; i < 30; ++i)
+            write(native + QStringLiteral("/many/t%1.txt").arg(i), QByteArray::number(i) + (i % 7 ? " 0.5 0.5 0.2 0.2\n" : ""));
+        write(native + "/many/none.txt", "");
+        write(native + "/many/large.txt", QByteArray(1500000, 'x'));
+        QVector<std::optional<QByteArray>> texts;
+        CHECK(RemoteDisk::readTogether(RemoteDisk::pathFor("computer-1", native) + "/many", {"t3.txt", "gone.txt", "none.txt", "large.txt", "../i3.jpg", "t7.txt"}, &texts));
+        CHECK(texts.size() == 6 && texts[0] == QByteArray("3 0.5 0.5 0.2 0.2\n") && !texts[1] && texts[2] == QByteArray("") && !texts[3] && !texts[4] && texts[5] == QByteArray("7"));
+        CHECK(!RemoteDisk::readTogether(RemoteDisk::pathFor("computer-1", native) + "/nowhere", {"a.txt"}, &texts) || !texts.value(0));
+        // A whole dataset there, read as the window reads one.
+        for (int i = 0; i < 30; ++i) {
+            QDir().mkpath(native + "/set");
+            CHECK(picture(i).save(native + QStringLiteral("/set/f%1.jpg").arg(i)));
+            write(native + QStringLiteral("/set/f%1.txt").arg(i), i % 3 ? "1 0.5 0.5 0.2 0.2\n" : "\n");
+        }
+        const DatasetDetector::Result found = DatasetDetector::detect(RemoteDisk::pathFor("computer-1", native) + "/set");
+        ImportedDataset set;
+        const IoReport read = found.sources.isEmpty() ? IoReport() : FormatRegistry::formatById(found.sources.first().formatId)->importDataset(DatasetDetector::optionsFor(found, found.sources.first()), &set);
+        CHECK(read.ok && read.shapes == 20 && set.imageFileNames.size() == 30 && set.emptyLabels.size() == 10 && set.emptyLabels.value("f0.jpg") == QSize(640, 480));
+    }
     QFile text(folder.filePath(note));
     CHECK(text.open(QIODevice::ReadOnly) && text.readLine() == "first\n" && text.readLine() == "second\r\n" && text.readAll() == "third" && text.atEnd() && text.seek(2) && text.read(3) == "rst");
     text.close();
