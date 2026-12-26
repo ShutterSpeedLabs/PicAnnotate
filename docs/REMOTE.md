@@ -109,13 +109,15 @@ want and press **Install** once. Nothing is installed without a tick.
   ready. You type your password there; PicAnnotate never sees it. Then press **Look Again**. This way
   is made for Ubuntu and systems like it. On another Linux install these two parts as usual there.
 - **The other computer downloads by itself.** When it has no internet, everything comes through this
-  computer and the SSH connection, as long as the window is open. This computer then only leads to
-  pypi.org, pytorch.org, github.com and ollama.com. Two things cannot come that way: NVIDIA's driver
-  and Ollama's models.
+  computer and the SSH connection. This computer leads only to pypi.org, pytorch.org, github.com and
+  ollama.com, only for an installation that you have begun, and only until that is over. After a break
+  of the connection it goes on by itself, when that is back within some minutes. PicAnnotate has to
+  stay open for it, and for a terminal its window **What Is There** too. Two things cannot come that
+  way: NVIDIA's driver and Ollama's models.
 - A download that breaks off, or stands still for half a minute, goes on from where it was. So does
   a file on its way between the two computers, as long as the connection is back within a minute and
   a half.
-- You can close the window while it installs; it goes on there. **What Is There...** shows how far it is.
+- You can close the window while it installs; it goes on. **What Is There...** shows how far it is.
 
 When this PicAnnotate becomes newer, the window says **Update...**. A training that is at work
 there is never ended for that.

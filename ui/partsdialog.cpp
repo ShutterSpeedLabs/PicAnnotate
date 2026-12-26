@@ -112,7 +112,8 @@ PartsDialog::PartsDialog(const RemoteComputer &computer, const QJsonObject &know
 
 PartsDialog::~PartsDialog()
 {
-    // The other computer may use the internet of this one for the installing only.
+    // For a terminal the other computer may use the internet of this one as long as this window is
+    // open. What it installs by itself keeps it until that is over.
     if (RemoteLink *link = WorkPlace::linkTo(m_computer.id))
         RemoteWeb::allow(link, false);
 }
@@ -181,6 +182,7 @@ void PartsDialog::fill(const QJsonObject &answer)
         m_running = true;       // begun by this window before it was closed
         m_timer->start();
     }
+    leadAgain(answer);
     updateButtons();
 }
 
@@ -217,6 +219,14 @@ void PartsDialog::updateButtons()
     m_stop->setVisible(m_running);
 }
 
+void PartsDialog::leadAgain(const QJsonObject &answer)
+{
+    m_through = answer[QStringLiteral("through")].toBool();
+    // Begun through a program that was closed since, or that has lost its way.
+    if (RemoteLink *link = WorkPlace::linkTo(m_computer.id); link && m_through && !answer[QStringLiteral("led")].toBool())
+        RemoteWeb::whileInstalling(link);
+}
+
 void PartsDialog::install()
 {
     const QStringList ids = ticked();
@@ -239,7 +249,6 @@ void PartsDialog::install()
             openTerminal(terminal, 0);
         } else {
             RemoteWeb::allow(link, true);
-            m_terminal = true;
             link->ask({{"op", "parts.web"}}, {}, this, [this, terminal](const RemoteAnswer &answer) {
                 if (answer.ok)
                     openTerminal(terminal, answer.data[QStringLiteral("port")].toInt());
@@ -271,7 +280,8 @@ void PartsDialog::begin(const QStringList &here, bool again)
         return;
     const bool through = !m_answer[QStringLiteral("online")].toBool();
     if (through)
-        RemoteWeb::allow(link, true);
+        RemoteWeb::whileInstalling(link);
+    m_through = through;
     m_running = true;
     m_lost = 0;
     m_stop->setEnabled(true);
@@ -279,11 +289,13 @@ void PartsDialog::begin(const QStringList &here, bool again)
     say(tr("Beginning ..."));
     updateButtons();
     link->ask({{"op", "parts.install"}, {"what", QJsonArray::fromStringList(here)}, {"model", m_answer[QStringLiteral("parts")][QStringLiteral("model")][QStringLiteral("name")]},
-               {"through", through}, {"again", again}}, {}, this, [this](const RemoteAnswer &answer) {
+               {"through", through}, {"again", again}}, {}, this, [this, link, through](const RemoteAnswer &answer) {
         if (answer.ok) {
             m_timer->start();
             return;
         }
+        if (through)
+            RemoteWeb::whileInstalling(link, false);
         m_running = false;
         say(answer.error, false);
         updateButtons();
@@ -298,9 +310,9 @@ void PartsDialog::ask()
     m_timer->stop();
     link->ask({{"op", "parts.state"}}, {}, this, [this](const RemoteAnswer &answer) {
         if (!answer.ok) {
-            // It goes on there without a connection.
+            // It goes on there without a connection, or waits for it.
             if (++m_lost < 60) {
-                say(tr("No connection at the moment. The installing goes on there."), false);
+                say(m_through ? tr("No connection at the moment. The installing goes on as soon as it is back.") : tr("No connection at the moment. The installing goes on there."), false);
                 m_timer->start(3000);
                 return;
             }
@@ -310,6 +322,7 @@ void PartsDialog::ask()
             return;
         }
         m_lost = 0;
+        leadAgain(answer.data);
         if (!answer.data[QStringLiteral("running")].toBool()) {
             over(answer.data[QStringLiteral("results")].toObject());
             return;
@@ -343,8 +356,6 @@ void PartsDialog::over(const QJsonObject &results)
     }
     m_wrong = wrong.join(QLatin1Char('\n'));
     updateButtons();
-    if (RemoteLink *link = WorkPlace::linkTo(m_computer.id); link && !m_terminal)
-        RemoteWeb::allow(link, false);
     // Models run with CUDA from the next start of the program there on.
     if (cuda) {
         if (RemoteLink *link = WorkPlace::linkTo(m_computer.id)) {
