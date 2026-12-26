@@ -13,6 +13,8 @@ the window you have open, so you see each change, and Undo takes it back.
 2. Tick **Let agents use PicAnnotate**.
 3. Add the folders agents may use. They cannot open, save or export anywhere
    else, and a project of yours that lies outside them stays closed to them.
+   A folder in the network (`\\server\share`) is not even looked for unless one on the
+   same share is in this list.
 4. Pick your agent under **Connect an agent** and copy what it shows.
 
 Agents do not ask before each step. Work that Undo cannot bring back needs an

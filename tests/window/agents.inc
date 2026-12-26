@@ -89,7 +89,24 @@ static void testAgentKeepsWork(PicAnnotate &w, const QString &tmp)
     QApplication::processEvents();
 }
 
+// Only the names are looked at: nothing here may reach into a network.
+static void testAgentShares(const QString &tmp)
+{
+    std::printf("-- agents: servers in the network that nobody allowed\n");
+    McpAccess::setAllowedFolders({tmp, "\\\\Office-PC\\Pictures\\cars"});
+#ifdef Q_OS_WIN
+    for (const char *path : {"//some.server.invalid/x", "\\\\some.server.invalid\\x\\a.jpg", "//some.server.invalid", "//office-pc/other/cars", "//office-pc/pictures2/cars", "//office-pc/pictures/../other/a.jpg"}) {
+        QString error;
+        CHECK(McpAccess::isStrangeShare(path) && McpAccess::resolved(path).isEmpty() && !McpAccess::isAllowed(path, &error) && error.contains("outside the folders"));
+    }
+    CHECK(!McpAccess::isStrangeShare("//office-pc/PICTURES/cars/a.jpg") && !McpAccess::isStrangeShare("\\\\Office-PC\\Pictures"));
+#endif
+    CHECK(!McpAccess::isStrangeShare(tmp + "/a.jpg") && !McpAccess::isStrangeShare("a.jpg") && !McpAccess::isStrangeShare("") && McpAccess::isAllowed(tmp + "/not there yet.jpg"));
+    McpAccess::setAllowedFolders({});
+}
+
 static void testAgents(PicAnnotate &w, const QString &tmp)
 {
+    testAgentShares(tmp);
     testAgentKeepsWork(w, tmp);
 }
