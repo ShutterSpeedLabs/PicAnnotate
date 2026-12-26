@@ -279,6 +279,8 @@ private:
     // picture that is. Cancelled, the window stays where it was. False when it is waiting for
     // one already, which then is this one.
     bool waitForFrame();
+    // On the canvas: that this image of another computer is still on its way. Empty: no more.
+    void showImageIsComing(const QString &path);
     void refreshShapes();
 
     // The status bar's model field: the detector a model run would use.

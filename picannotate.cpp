@@ -1374,7 +1374,11 @@ void PicAnnotate::displayCurrentFrame()
         ui->graphicsView->cancelDrawing();   // and so does what is half drawn
         shownFrame = project.currentIndex();
     }
-    const QImage frame = project.currentFrame();
+    // One on another computer may be a while on its way: the window goes on, and shows it then.
+    bool coming = false;
+    const QString away = project.framePath(project.currentIndex());
+    const QImage frame = RemoteDisk::isRemote(away) ? project.frameCache().frameSoon(project.currentIndex(), 1500, &coming) : project.currentFrame();
+    showImageIsComing(coming ? away : QString());
     ui->graphicsView->setImage(frame);
     statusInfo->setImageSize(frame.size());
     framePanel->setCurrentFrame(project.currentIndex());
@@ -1389,7 +1393,8 @@ void PicAnnotate::displayCurrentFrame()
     // SAM's embedding belongs to one frame, so moving the playhead invalidates
     // it and starts encoding the new one.
     ui->graphicsView->clearSamPrompt();
-    samController->onCurrentFrameChanged();
+    if (!coming)
+        samController->onCurrentFrameChanged();
 }
 
 void PicAnnotate::refreshShapes()

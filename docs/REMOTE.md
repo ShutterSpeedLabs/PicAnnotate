@@ -142,7 +142,9 @@ stands what is being done, such as "D-FINE, image 12 of 400". A click offers you
   connection. For a speech server or an image server a small button in the field for the address
   offers the other computers.
 - **When the connection breaks,** a run over many images waits up to a minute and a half and goes
-  on where it was. Drawing never waits.
+  on where it was. Drawing never waits. If you open an image that lies on the other computer, the
+  canvas says that it is still on its way and shows it when the connection is back; meanwhile you can
+  go on with others.
 
 Agents that use PicAnnotate ([MCP](AGENTS_MCP.md)) can choose between computers that you have set
 up (tool `computers`). They cannot add or change one.

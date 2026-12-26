@@ -104,6 +104,22 @@ bool onWindowsThread()
     return qApp && QThread::currentThread() == qApp->thread();
 }
 
+constexpr int kHastyMs = 25000;     // for one answer, where nobody waits for the line to come back
+thread_local RemoteDisk::NoPatience *t_hasty = nullptr;
+
+bool isHasty()
+{
+    return t_hasty || onWindowsThread();
+}
+
+// Whatever does not come from the helper there is about the line.
+void noteFailure(const RemoteAnswer &answer)
+{
+    static const QStringList line{QStringLiteral("gone"), QStringLiteral("late"), QStringLiteral("refused"), QStringLiteral("closing")};
+    if (t_hasty && !answer.ok && line.contains(answer.code))
+        t_hasty->m_failed = true;
+}
+
 RemoteAnswer request(const QString &computerId, const QJsonObject &head, const QVector<QByteArray> &parts = {}, int timeoutMs = 60000)
 {
     RemoteAnswer none;
@@ -113,13 +129,18 @@ RemoteAnswer request(const QString &computerId, const QJsonObject &head, const Q
         none.error = tr("This computer is not in the list any more.");
         return none;
     }
-    if (onWindowsThread()) {
+    if (isHasty()) {
         if (link->state() != RemoteLink::State::Ready) {
-            link->connectNow();
+            // Tried again and again it would knock at a door that stays shut.
+            if (!t_hasty || link->mayComeBack())
+                link->connectNow();
             none.error = tr("There is no connection to %1 at the moment.").arg(link->computer().name);
+            noteFailure(none);
             return none;
         }
-        return link->call(head, parts, std::min(timeoutMs, 25000));
+        const RemoteAnswer answer = link->finish(link->begin(head, parts, std::min(timeoutMs, kHastyMs), false));
+        noteFailure(answer);
+        return answer;
     }
     QElapsedTimer waiting;
     waiting.start();
@@ -260,23 +281,24 @@ bool download(const QString &path, qint64 size, QIODevice *to, const std::functi
         }
         return to->write(answer.parts.value(0)) == size && (!progress || progress(size));
     }
-    if (onWindowsThread() && link->state() != RemoteLink::State::Ready) {
-        *error = tr("There is no connection to %1 at the moment.").arg(link->computer().name);
-        return false;
-    }
+    const bool hasty = isHasty();
+    // Less at once on the window's thread, so that a slow line is no dead one.
+    const int within = onWindowsThread() ? kHastyMs : 60000;
+    const size_t most = onWindowsThread() ? 2 : kAhead;
     qint64 at = 0, next = 0;
-    int patience = onWindowsThread() ? 0 : 20;
+    int patience = hasty ? 0 : 20;
     std::deque<std::shared_ptr<RemoteLink::Pending>> ahead;
     while (at < size) {
-        while (ahead.size() < kAhead && next < size) {
+        while (ahead.size() < most && next < size) {
             QJsonObject head = about("fs.read", path);
             head.insert(QStringLiteral("offset"), next);
             head.insert(QStringLiteral("size"), kPiece);
-            ahead.push_back(link->begin(head, {}, 60000));
+            ahead.push_back(link->begin(head, {}, within, !hasty));
             next += kPiece;
         }
         const RemoteAnswer answer = link->finish(ahead.front());
         ahead.pop_front();
+        noteFailure(answer);
         if (!answer.ok && (answer.code == QLatin1String("gone") || answer.code == QLatin1String("late")) && patience-- > 0) {
             ahead.clear();
             next = at;
@@ -327,22 +349,21 @@ bool sendUp(const QString &local, const QString &path, const std::function<bool(
         head.insert(QStringLiteral("whole"), size);
         return finished(request(RemoteDisk::computerOf(path), head, {file.readAll()})) && (!progress || progress(size));
     }
-    if (onWindowsThread() && link->state() != RemoteLink::State::Ready) {
-        *error = tr("There is no connection to %1 at the moment.").arg(link->computer().name);
-        return false;
-    }
+    const bool hasty = isHasty();
     std::deque<std::pair<std::shared_ptr<RemoteLink::Pending>, qint64>> ahead;
+    const int within = onWindowsThread() ? kHastyMs : 60000;
+    const size_t most = onWindowsThread() ? 2 : kAhead;
     qint64 next = 0, done = 0;
-    int patience = onWindowsThread() ? 0 : 20;
+    int patience = hasty ? 0 : 20;
     bool cancelled = false;
     while (done < size) {
-        while (ahead.size() < kAhead && next < size) {
+        while (ahead.size() < most && next < size) {
             file.seek(next);
             const QByteArray piece = file.read(kPiece);
             if (piece.isEmpty())
                 break;
             head.insert(QStringLiteral("offset"), next);
-            ahead.push_back({link->begin(head, {piece}, 60000), piece.size()});
+            ahead.push_back({link->begin(head, {piece}, within, !hasty), piece.size()});
             next += piece.size();
         }
         if (ahead.empty()) {
@@ -451,6 +472,16 @@ QString RemoteDisk::shown(const QString &path)
     if (!isRemote(path))
         return QDir::toNativeSeparators(path);
     return tidy(path);
+}
+
+RemoteDisk::NoPatience::NoPatience()
+    : m_before(std::exchange(t_hasty, this))
+{
+}
+
+RemoteDisk::NoPatience::~NoPatience()
+{
+    t_hasty = m_before;
 }
 
 // ---- looking and changing ----------------------------------------------------------------------
@@ -648,10 +679,19 @@ QString RemoteDisk::fetch(const QString &path, QString *error, const std::functi
                 one = std::make_shared<QMutex>();
             own = one;
         }
-        QMutexLocker alone(own.get());
-        const auto known = qScopeGuard([&here] {
-            QMutexLocker lock(&s_mutex);
-            s_fetching.remove(here);
+        // Another thread may be fetching it over a line that is dead.
+        if (!own->tryLock(isHasty() ? kHastyMs : -1)) {
+            why = tr("%1 is still on its way.").arg(shown(plain));
+            if (t_hasty)
+                t_hasty->m_failed = true;
+            break;
+        }
+        const auto known = qScopeGuard([&here, &own] {
+            {
+                QMutexLocker lock(&s_mutex);
+                s_fetching.remove(here);
+            }
+            own->unlock();
         });
         const QFileInfo kept(here);
         if (kept.exists() && kept.size() == entry->size) {

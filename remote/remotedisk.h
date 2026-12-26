@@ -65,6 +65,24 @@ bool rename(const QString &from, const QString &to, QString *error, bool over = 
 bool remove(const QString &path, bool bin, bool withContent, QString *error);
 void forget(const QString &path);    // what is remembered of it, and of the folder it is in
 
+// While one of these lives, its thread does not wait for a connection that is not there, as the
+// window's own never does: for what is only read ahead, or tried again soon anyway.
+class NoPatience
+{
+public:
+    NoPatience();
+    ~NoPatience();
+    NoPatience(const NoPatience &) = delete;
+    NoPatience &operator=(const NoPatience &) = delete;
+    // Something was not there because of the connection: it may be later.
+    bool lineFailed() const { return m_failed; }
+
+    bool m_failed = false;
+
+private:
+    NoPatience *m_before;
+};
+
 // The file as one of this computer; empty when it could not be fetched. `progress` gets the
 // bytes that are here; false ends it.
 QString fetch(const QString &path, QString *error, const std::function<bool(qint64 done)> &progress = {});

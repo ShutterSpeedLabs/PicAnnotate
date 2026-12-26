@@ -24,6 +24,7 @@
 #include "ai/trainrun.h"
 #include "core/fileio.h"
 #include "core/activity.h"
+#include "core/framesource.h"
 #include "core/project.h"
 #include "io/datasetdetector.h"
 #include "io/datasetrecipe.h"
@@ -54,6 +55,7 @@
 #include "remote/wire.h"
 #include "remote/workplace.h"
 #include "trackers/cvimageconvert.h"
+#include "ui/annotationgraphicsview.h"
 #include "ui/computersdialog.h"
 #include "ui/filechooser.h"
 #include "ui/partsdialog.h"
@@ -1432,6 +1434,30 @@ static void testMainWindow(const QString &root)
     write(native + "/labels (2).json", "worked on over there");
     CHECK(save() && waitFor([&] { return QFile::exists(native + "/labels (3).json"); }, 20000) && contentOf(native + "/labels (2).json") == "worked on over there");
     CHECK(waitFor([&] { return known().value(0) == there + "/labels (3).json"; }, 10000));
+
+    // The line breaks: another image is waited for on the canvas, not by the window.
+    const QString more = QFileInfo(root).canonicalFilePath() + "/more in the window";
+    QDir().mkpath(more);
+    for (int i = 0; i < 9; ++i)
+        CHECK(picture(i + 30).save(more + QStringLiteral("/m%1.jpg").arg(i), "JPG", 90));
+    McpAccess::setAllowedFolders({root, there, RemoteDisk::pathFor("computer-1", more)});
+    CHECK(!call("open_source", {{"path", RemoteDisk::pathFor("computer-1", more)}, {"discard_unsaved", true}})["isError"].toBool());
+    auto *canvas = w.findChild<AnnotationGraphicsView *>("graphicsView");
+    const auto waiting = [&w] { const auto *note = w.findChild<QLabel *>("imageIsComing"); return note && note->isVisible() && note->text().contains("Workstation"); };
+    CHECK(canvas && !canvas->displayedImage().isNull() && !waiting());
+    const auto instead = RemoteLink::s_instead;
+    RemoteLink::s_instead = [](const RemoteComputer &) { return QStringList{QStringLiteral("no-such-program")}; };
+    theLink()->disconnectNow();
+    CHECK(waitFor([&] { return theLink()->state() != RemoteLink::State::Ready; }, 5000));
+    QElapsedTimer clock;
+    clock.start();
+    call("go_to_frame", {{"frame", 7}});
+    CHECK(waiting() && canvas->displayedImage().isNull() && clock.elapsed() < 5000);
+    if (const QString shots = TestPaths::shots(); !shots.isEmpty())
+        w.grab().save(shots + "/remote_waiting.png");
+    RemoteLink::s_instead = instead;
+    theLink()->connectNow();
+    CHECK(waitFor([&] { return !waiting() && canvas->displayedImage().size() == QSize(640, 480); }, 30000));
     call("computers", {{"use", "this_computer"}});
     CHECK(!WorkPlace::isAway() && button->text().contains("This computer") && button->text().contains(ComputerFacts::name()));
 }
@@ -1642,6 +1668,7 @@ int main(int argc, char **argv)
         testDisk(root);
         testChooser(root);
         testProjectThere(root);
+        testLateImages(root);
     }
     if (wanted("parts")) {
         testPartWords();

@@ -365,6 +365,98 @@ static void testProjectThere(const QString &root)
 }
 
 // The window for opening and saving, with the switch between the computers.
+// Images there of which each can be held up as long as wanted.
+class SlowThere : public FrameSource
+{
+public:
+    explicit SlowThere(const QString &folder) : m_folder(folder) {}
+    int frameCount() const override { return 6; }
+    QString frameLabel(int index) const override { return QString::number(index); }
+    QString framePath(int index) const override { return m_folder + QStringLiteral("/%1.jpg").arg(index); }
+    QImage frameAt(int index) const override
+    {
+        if (index == held) {
+            begun = true;
+            gate.tryAcquire(1, 8000);
+        }
+        return picture(index);
+    }
+    std::atomic_int held{-1};
+    mutable std::atomic_bool begun{false};
+    mutable QSemaphore gate;
+
+private:
+    QString m_folder;
+};
+
+// The window does not stand still for an image that is on its way, or whose computer is gone.
+static void testLateImages(const QString &root)
+{
+    Part part("images that come later");
+    const QString native = QFileInfo(root).canonicalFilePath() + "/late";
+    QDir().mkpath(native);
+    for (int i = 0; i < 5; ++i)
+        CHECK(picture(i + 20).save(native + QStringLiteral("/l%1.jpg").arg(i), "JPG", 90));
+    const QString there = RemoteDisk::pathFor("computer-1", native);
+    QElapsedTimer clock;
+    bool coming = false;
+    {
+        FrameCache cache;
+        const auto slow = std::make_shared<SlowThere>(there);
+        std::atomic_int came{-1};
+        cache.setOnArrived([&came](int index) { came = index; });
+        cache.setSource(slow);
+        // One that is read ahead holds up no other one.
+        slow->held = 0;
+        cache.prefetch({0});
+        CHECK(waitFor([&] { return slow->begun.load(); }, 3000));
+        clock.start();
+        CHECK(samePixels(cache.frame(1), picture(1)) && clock.elapsed() < 3000);
+        slow->gate.release();
+        cache.waitForPrefetch();
+        CHECK(cache.contains(0));
+        CHECK(samePixels(cache.frameSoon(0, 100, &coming), picture(0)) && !coming && samePixels(cache.frameSoon(2, 5000, &coming), picture(2)) && !coming && came == -1);
+        // One that takes longer is told about when it is here.
+        slow->held = 3;
+        clock.start();
+        CHECK(cache.frameSoon(3, 50, &coming).isNull() && coming && cache.isAwaited(3) && cache.frame(3).isNull() && clock.elapsed() < 3000 && came == -1);
+        slow->gate.release();
+        CHECK(waitFor([&] { return came == 3; }, 5000) && !cache.isAwaited(3) && samePixels(cache.frameSoon(3, 0, &coming), picture(3)) && !coming);
+        // The window went on to another one meanwhile: nothing is told of the first.
+        came = -1;
+        slow->held = 4;
+        CHECK(cache.frameSoon(4, 50, &coming).isNull() && coming && samePixels(cache.frameSoon(1, 50, &coming), picture(1)) && !coming && !cache.isAwaited(4));
+        slow->gate.release();
+        cache.waitForPrefetch();
+        CHECK(came == -1);
+    }
+
+    // The line is down: that is known at once, and the image comes when the line is back.
+    CHECK(reachIt());
+    Project project;
+    QString error;
+    CHECK(project.openFolder(there, &error) && samePixels(project.frameAt(0), FileIO::readImage(native + "/l0.jpg")));
+    const auto instead = RemoteLink::s_instead;
+    if (!instead)
+        return;
+    RemoteLink::s_instead = [](const RemoteComputer &) { return QStringList{QStringLiteral("no-such-program")}; };
+    theLink()->disconnectNow();
+    CHECK(waitFor([] { return theLink()->state() == RemoteLink::State::Off; }, 5000));
+    std::atomic_int came{-1};
+    project.frameCache().setOnArrived([&came](int index) { came = index; });
+    clock.start();
+    CHECK(project.frameCache().frameSoon(3, 3000, &coming).isNull() && coming && clock.elapsed() < 2500);
+    project.prefetchAround(3);
+    CHECK(project.frameAt(3).isNull() && project.frameAt(1).isNull() && project.frameCache().isAwaited(3) && clock.elapsed() < 5000);
+    RemoteLink::s_instead = instead;
+    CHECK(reachIt() && waitFor([&] { return came == 3; }, 20000));
+    CHECK(samePixels(project.frameCache().frameSoon(3, 3000, &coming), FileIO::readImage(native + "/l3.jpg")) && !coming);
+    // One that is gone there is not waited for.
+    QFile::remove(native + "/l1.jpg");
+    RemoteDisk::forget(there + "/l1.jpg");
+    CHECK(project.frameCache().frameSoon(1, 20000, &coming).isNull() && !coming);
+}
+
 static void testChooser(const QString &root)
 {
     Part part("the window for opening and saving");

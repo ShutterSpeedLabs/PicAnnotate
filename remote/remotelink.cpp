@@ -67,6 +67,17 @@ QString RemoteLink::problemCode() const
     return m_problemCode;
 }
 
+bool RemoteLink::mayComeBack() const
+{
+    QMutexLocker lock(&m_mutex);
+    return mayComeBackLocked();
+}
+
+bool RemoteLink::mayComeBackLocked() const
+{
+    return m_problemCode.isEmpty() || m_problemCode == QLatin1String("gone") || m_problemCode == QLatin1String("unreachable");
+}
+
 QJsonObject RemoteLink::about() const
 {
     QMutexLocker lock(&m_mutex);
@@ -129,7 +140,7 @@ RemoteAnswer RemoteLink::call(const QJsonObject &request, const QVector<QByteArr
     return finish(begin(request, parts, timeoutMs));
 }
 
-std::shared_ptr<RemoteLink::Pending> RemoteLink::begin(const QJsonObject &request, const QVector<QByteArray> &parts, int timeoutMs)
+std::shared_ptr<RemoteLink::Pending> RemoteLink::begin(const QJsonObject &request, const QVector<QByteArray> &parts, int timeoutMs, bool connect)
 {
     Q_ASSERT(QThread::currentThread() != thread());
     const auto pending = std::make_shared<Pending>();
@@ -140,6 +151,8 @@ std::shared_ptr<RemoteLink::Pending> RemoteLink::begin(const QJsonObject &reques
     };
     {
         QMutexLocker lock(&m_mutex);
+        if (m_state != State::Ready && !connect)
+            return refused(QStringLiteral("gone"), tr("There is no connection to %1 at the moment.").arg(m_computer.name));
         if (m_state != State::Ready) {
             if (m_state != State::Connecting && !m_retired) {
                 // Else the wait below would end at once, with the failure of last time.
@@ -152,8 +165,7 @@ std::shared_ptr<RemoteLink::Pending> RemoteLink::begin(const QJsonObject &reques
                 return refused(QStringLiteral("closing"), tr("PicAnnotate is closing."));
             if (m_state != State::Ready) {
                 // Whoever waits for the line to come back should not wait for a key that is refused.
-                const bool mayComeBack = m_problemCode.isEmpty() || m_problemCode == QLatin1String("gone") || m_problemCode == QLatin1String("unreachable");
-                return refused(mayComeBack ? QStringLiteral("gone") : QStringLiteral("refused"), m_problem.isEmpty() ? tr("%1 did not answer.").arg(m_computer.name) : m_problem);
+                return refused(mayComeBackLocked() ? QStringLiteral("gone") : QStringLiteral("refused"), m_problem.isEmpty() ? tr("%1 did not answer.").arg(m_computer.name) : m_problem);
             }
         }
     }
