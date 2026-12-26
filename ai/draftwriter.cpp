@@ -155,6 +155,12 @@ void DraftWriter::stop()
     end();
 }
 
+void DraftWriter::release()
+{
+    if (!m_running)
+        m_reader.reset();
+}
+
 void DraftWriter::end()
 {
     if (!m_running)

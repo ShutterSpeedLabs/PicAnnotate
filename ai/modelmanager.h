@@ -80,6 +80,8 @@ public:
     // Id of the model selected for a task, falling back to the first usable
     // catalogue entry for that task when nothing has been chosen yet.
     QString selectedModelId(ModelTask task) const;
+    // Whether somebody chose it. Otherwise it may be another one as soon as more are here.
+    bool isSelectionChosen(ModelTask task) const;
     const ModelSpec *selectedModel(ModelTask task) const;
     void setSelectedModelId(ModelTask task, const QString &modelId);
 

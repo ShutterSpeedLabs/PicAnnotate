@@ -85,8 +85,8 @@ void PicAnnotate::setupFindCommands()
         if (!error.isEmpty() && !runsForAgent)
             showModelProblem(tr("Boxes to Outlines"), error, ModelTask::SamEncoder);
         else
-            statusBar()->showMessage(left > 0 ? tr("%1 boxes became outlines; %2 stayed boxes, as no outline fits them.").arg(outlined).arg(left)
-                                              : tr("%1 boxes became outlines.").arg(outlined), 10000);
+            statusBar()->showMessage(((left > 0 ? tr("%1 boxes became outlines; %2 stayed boxes, as no outline fits them.").arg(outlined).arg(left)
+                                               : tr("%1 boxes became outlines.").arg(outlined)) + QLatin1Char(' ') + outlineRun->warning()).trimmed(), 10000);
     });
     connect(autoTrackRun, &AutoTrackRun::started, this, [this](int frames) {
         setModelRunUiActive(true);

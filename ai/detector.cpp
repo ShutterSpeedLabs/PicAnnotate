@@ -3,6 +3,8 @@
 #include "detrdetector.h"
 #include "exampledetector.h"
 #include "imageblob.h"
+#include "onnxmetadata.h"
+#include "patientframes.h"
 #include "rfdetrdetector.h"
 #include "serverdetector.h"
 #include "sam3detector.h"
@@ -38,13 +40,26 @@ std::unique_ptr<Detector> Detector::forModel(const ModelSpec &spec)
     return std::make_unique<YoloDetector>();
 }
 
+QString Detector::familyOf(const QString &modelPath)
+{
+    const OnnxMetadata::Graph graph = OnnxMetadata::graph(modelPath);
+    const auto gives = [&graph](const char *name) { return graph.outputs.contains(QLatin1String(name)); };
+    if (gives("dets") && gives("labels"))
+        return QStringLiteral("rfdetr");
+    // Grounding DINO and OWLv2 give the same, but want words or an example too.
+    if (gives("logits") && gives("pred_boxes") && graph.inputs.contains(QLatin1String("pixel_values"))
+        && !graph.inputs.contains(QLatin1String("input_ids")) && !graph.inputs.contains(QLatin1String("query_pixel_values")))
+        return QStringLiteral("detr");
+    return QString();
+}
+
 QVector<Detection> Detector::detectFile(const QString &path, const DetectorOptions &options, QString *error)
 {
     const QImage image = FileIO::readImage(path);
     if (!image.isNull())
         return detect(qImageToBgrMat(image), options, error);
     if (error)
-        *error = QObject::tr("%1 could not be read.").arg(path);
+        *error = PatientFrames::unreadable(path);
     return {};
 }
 

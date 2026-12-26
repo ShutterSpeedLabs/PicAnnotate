@@ -1,6 +1,7 @@
 #include "imageindex.h"
 
 #include "modelmanager.h"
+#include "patientframes.h"
 
 #include "../core/project.h"
 #include "../trackers/cvimageconvert.h"
@@ -246,6 +247,7 @@ void ImageIndexWorker::release()
 SimilarImages::SimilarImages(Project *project, QObject *parent)
     : QObject(parent)
     , m_project(project)
+    , m_frames(new PatientFrames(project, this))
 {
     qRegisterMetaType<cv::Mat>("cv::Mat");
     qRegisterMetaType<ClipClassifier::Config>("ClipClassifier::Config");
@@ -425,6 +427,7 @@ bool SimilarImages::begin(QString *error)
     m_inFlight.clear();
     m_cancelled = false;
     m_running = true;
+    m_frames->begin([this] { sendNext(); });
     ensureWorker();
     emit started(int(m_queue.size()));
     if (m_queue.isEmpty() && m_question.kind != Question::Kind::Words) {
@@ -457,15 +460,24 @@ void SimilarImages::sendNext()
     }
     constexpr int kWithWorker = 2;
     while (m_inFlight.size() < kWithWorker && m_sent < m_queue.size()) {
-        const int place = m_queue.at(m_sent++);
+        const int place = m_queue.at(m_sent);
         const int frame = m_objects.isEmpty() ? place : m_objects.at(place).frame;
         // An image beside the model need not come here first.
         if (const QString path = m_objects.isEmpty() && !m_project->isVideoSource() ? m_project->framePath(frame) : QString(); !path.isEmpty() && RemoteModel::isBeside(path)) {
+            ++m_sent;
             m_inFlight.append(m_nextRequestId++);
             QMetaObject::invokeMethod(m_worker, "lookFile", Qt::QueuedConnection, Q_ARG(quint64, m_inFlight.last()), Q_ARG(int, place), Q_ARG(QString, path));
             continue;
         }
-        QImage image = m_project->frameAt(frame);
+        const std::optional<QImage> read = m_frames->read(frame);
+        if (!read) {
+            // The computer that it is on does not answer; this comes again by itself.
+            if (!m_frames->problem().isEmpty())
+                stop({}, m_frames->problem());
+            return;
+        }
+        ++m_sent;
+        QImage image = *read;
         if (!m_objects.isEmpty() && !image.isNull()) {
             // Squared and with a little around it, as CLIP knows photographs.
             const QRectF box = m_objects.at(place).box;
@@ -499,6 +511,13 @@ void SimilarImages::onLooked(quint64 requestId, int frame, const QVector<float> 
     if (!m_running || m_inFlight.isEmpty() || requestId != m_inFlight.first())
         return;
     m_inFlight.removeFirst();
+    if (PatientFrames::isUnreadable(error)) {
+        m_frames->leaveOut(m_objects.isEmpty() ? frame : m_objects.at(frame).frame);
+        ++m_done;
+        emit progress(m_done, int(m_queue.size()));
+        sendNext();
+        return;
+    }
     if (!error.isEmpty()) {
         stop({}, error);
         return;
@@ -548,6 +567,19 @@ void SimilarImages::answer()
     stop(matches, QString());
 }
 
+void SimilarImages::release()
+{
+    if (m_running || !m_worker)
+        return;
+    m_loadedKey.clear();
+    QMetaObject::invokeMethod(m_worker, "release", Qt::QueuedConnection);
+}
+
+QString SimilarImages::warning() const
+{
+    return m_frames->said();
+}
+
 void SimilarImages::cancel()
 {
     m_cancelled = true;
@@ -583,6 +615,7 @@ void SimilarImages::stop(const QVector<ImageIndex::Match> &matches, const QStrin
     if (!m_running)
         return;
     m_running = false;
+    m_frames->end();
     m_inFlight.clear();
     m_queue.clear();
     // The project may be another one by now, whose names would be written.

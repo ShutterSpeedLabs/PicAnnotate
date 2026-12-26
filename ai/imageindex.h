@@ -14,6 +14,7 @@
 #include <functional>
 #include <vector>
 
+class PatientFrames;
 class Project;
 class QThread;
 
@@ -127,6 +128,10 @@ public:
     void cancel();
     // Another source was opened.
     void abort();
+    // Takes the model out of the memory; the next question loads it again.
+    void release();
+    // How many images of the last run could not be read, in words; mostly empty.
+    QString warning() const;
 
 signals:
     void started(int imagesToLookAt);
@@ -148,6 +153,7 @@ private:
     void saveIndex();
 
     Project *m_project;
+    PatientFrames *m_frames;
     QThread *m_thread = nullptr;
     ImageIndexWorker *m_worker = nullptr;
     QString m_loadedKey;

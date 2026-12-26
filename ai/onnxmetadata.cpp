@@ -10,6 +10,12 @@ namespace {
 // Protobuf wire types.
 enum WireType { Varint = 0, Fixed64 = 1, LengthDelimited = 2, Fixed32 = 5 };
 
+// ModelProto.graph, what is wanted of it, and the name of a ValueInfoProto.
+constexpr quint64 kGraphField = 7;
+constexpr quint64 kInputField = 11;
+constexpr quint64 kOutputField = 12;
+constexpr quint64 kNameField = 1;
+
 // ModelProto.metadata_props and the two fields of StringStringEntryProto.
 constexpr quint64 kMetadataPropsField = 14;
 constexpr quint64 kKeyField = 1;
@@ -145,6 +151,45 @@ QHash<QString, QString> parseModel(const uchar *data, qint64 size, bool *ok)
     return result;
 }
 
+// Calls `take` with the number and the bytes of each field that has a length. False when
+// this is no message.
+template <typename Take>
+bool eachField(const uchar *data, qint64 size, const Take &take)
+{
+    Reader reader(data, size);
+    while (!reader.atEnd()) {
+        quint64 tag = 0;
+        if (!reader.varint(&tag))
+            return false;
+        if (int(tag & 7) != LengthDelimited) {
+            if (!reader.skip(int(tag & 7)))
+                return false;
+            continue;
+        }
+        const uchar *bytes = nullptr;
+        qint64 length = 0;
+        if (!reader.bytes(&bytes, &length))
+            return false;
+        take(tag >> 3, bytes, length);
+    }
+    return true;
+}
+
+// Gives `parse` the whole file. Mapping avoids reading hundreds of megabytes of weights just
+// to skip them.
+template <typename Parse>
+void withBytes(QFile &file, const Parse &parse)
+{
+    const qint64 size = file.size();
+    if (uchar *mapped = file.map(0, size)) {
+        parse(mapped, size);
+        file.unmap(mapped);
+    } else {
+        const QByteArray bytes = file.readAll();
+        parse(reinterpret_cast<const uchar *>(bytes.constData()), qint64(bytes.size()));
+    }
+}
+
 // Undoes the backslash escapes Python's repr() produces in a quoted string.
 QString unescapePython(const QString &text)
 {
@@ -210,22 +255,37 @@ QHash<QString, QString> read(const QString &path, QString *error)
         return {};
     }
 
-    const qint64 size = file.size();
     bool ok = true;
     QHash<QString, QString> result;
-
-    // Mapping avoids reading hundreds of megabytes of weights just to skip them.
-    if (uchar *mapped = file.map(0, size)) {
-        result = parseModel(mapped, size, &ok);
-        file.unmap(mapped);
-    } else {
-        const QByteArray bytes = file.readAll();
-        result = parseModel(reinterpret_cast<const uchar *>(bytes.constData()), bytes.size(), &ok);
-    }
+    withBytes(file, [&](const uchar *data, qint64 size) { result = parseModel(data, size, &ok); });
 
     if (!ok && error)
         *error = QObject::tr("%1 is not a readable ONNX file.").arg(path);
     return result;
+}
+
+Graph graph(const QString &path)
+{
+    Graph result;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return result;
+    bool ok = true;
+    withBytes(file, [&](const uchar *model, qint64 modelSize) {
+        ok = eachField(model, modelSize, [&](quint64 part, const uchar *graph, qint64 graphSize) {
+            if (part != kGraphField)
+                return;
+            ok = ok && eachField(graph, graphSize, [&](quint64 field, const uchar *info, qint64 infoSize) {
+                if (field != kInputField && field != kOutputField)
+                    return;
+                eachField(info, infoSize, [&](quint64 of, const uchar *name, qint64 length) {
+                    if (of == kNameField)
+                        (field == kInputField ? result.inputs : result.outputs) << QString::fromUtf8(reinterpret_cast<const char *>(name), qsizetype(length));
+                });
+            });
+        }) && ok;
+    });
+    return ok ? result : Graph();
 }
 
 QStringList classNames(const QHash<QString, QString> &metadata)

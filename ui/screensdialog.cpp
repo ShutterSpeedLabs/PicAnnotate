@@ -543,7 +543,8 @@ void ScreensDialog::askModels()
             changed();
             refresh();
         }
-        state->setText(!answers.error().isEmpty() ? answers.error() : tr("%n question(s) with two answers were added.", nullptr, count));
+        const QString added = tr("%n question(s) with two answers were added.", nullptr, count);
+        state->setText(answers.error().isEmpty() ? added : count > 0 ? answers.error() + QLatin1Char(' ') + added : answers.error());
     });
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     dialog.exec();

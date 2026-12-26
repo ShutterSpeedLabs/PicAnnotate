@@ -27,13 +27,16 @@
 #include <QMap>
 #include <QResource>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThread>
 
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 #include <opencv2/video/tracking.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -401,6 +404,22 @@ static void testSam(const QVector<Frame> &frames, ExecutionProvider provider)
     CHECK(ious.size() >= 10 && median > 0.75);
 }
 
+// What CLIP gets to see of a large region: all of it, not a pixel here and there.
+static void testClipSees()
+{
+    std::printf("-- a large image as CLIP sees it\n");
+    cv::Mat lines(2240, 2240, CV_8UC3, cv::Scalar(0, 0, 0));
+    for (int x = 0; x < lines.cols; x += 10)
+        lines(cv::Rect(x, 0, 1, lines.rows)).setTo(cv::Scalar(255, 255, 255));   // a tenth of it is white
+    const cv::Mat seen = ClipClassifier::fitted(lines);
+    CHECK(seen.size() == cv::Size(224, 224) && std::fabs(cv::mean(seen)[0] - 25.5) < 3.0);
+    // Up to twice the size it is the training's own way, unchanged.
+    cv::Mat small(300, 448, CV_8UC3), plain;
+    cv::randu(small, 0, 255);
+    cv::resize(small, plain, cv::Size(224, 224), 0, 0, cv::INTER_CUBIC);
+    CHECK(cv::norm(ClipClassifier::fitted(small), plain, cv::NORM_INF) == 0.0);
+}
+
 static void testClip(const QVector<Frame> &frames, ExecutionProvider provider)
 {
     std::printf("-- CLIP ViT-B/32 int8, classifying ground-truth crops (%s)\n",
@@ -725,6 +744,25 @@ static void testGpuRules()
     CHECK(tryWith("crashes", 20000).state == State::Failed && manager.preferredProvider() == Cpu && changes == 2);
     const GpuTrial hung = tryWith("hangs", 1500);
     CHECK(hung.state == State::Failed && hung.reason.contains("answer") && !trials.isRunning());
+    // The program is closed during a trial: that says nothing about the card.
+    const auto closeWith = [&trials](const GpuTrial &before) {
+        if (before.state == State::NotTried)
+            GpuTrials::forget(ExecutionProvider::WebGpu);
+        else
+            GpuTrials::record(ExecutionProvider::WebGpu, before);
+        trials.setCommand(QCoreApplication::applicationFilePath(), {"--stand-in", "hangs"}, 20000);
+        trials.start(ExecutionProvider::WebGpu);
+        CHECK(trials.isRunning() && GpuTrials::result(ExecutionProvider::WebGpu).state == State::Interrupted);
+        trials.giveUp();
+        CHECK(!trials.isRunning());
+        return GpuTrials::result(ExecutionProvider::WebGpu);
+    };
+    CHECK(closeWith(GpuTrial()).state == State::NotTried);
+    GpuTrial good;
+    good.state = State::Works;
+    good.processorMs = 100;
+    good.cardMs = 20;
+    CHECK(closeWith(good).state == State::Works && GpuTrials::result(WebGpu).cardMs == 20);
     trials.setCommand(folder.filePath("missing"), {}, 1000);
     trials.start(WebGpu);
     // Some systems say at once that there is no such program, others a moment later.
@@ -740,6 +778,80 @@ static void testGpuRules()
     GpuTrials::forget(WebGpu);
     GpuTrials::forget(Cuda);
     qunsetenv("PICANNOTATE_GPU_DIR");
+}
+
+// The user's own models: a file that people may write in by hand.
+static void testRegistry()
+{
+    std::printf("-- the list of the user's own models\n");
+    QStandardPaths::setTestModeEnabled(true);
+    const QString path = ModelRegistry::userCatalogPath();
+    const auto clear = [&path] {
+        QDir folder = QFileInfo(path).absoluteDir();
+        for (const QString &name : folder.entryList({"custom-models.json*"}, QDir::Files))
+            folder.remove(name);
+    };
+    clear();
+    ModelRegistry registry;
+    const ModelSpec first = registry.modelsForTask(ModelTask::Detection).value(0), second = registry.modelsForTask(ModelTask::Detection).value(1);
+    CHECK(!first.id.isEmpty() && !second.id.isEmpty() && !registry.isUserModel(first.id));
+
+    // Own ones in place of two that come with the program, and one more. Removing one brings back
+    // only the one that it stood for.
+    QString error;
+    ModelSpec mine = first, too = second, other = first;
+    mine.displayName = "my first";
+    too.displayName = "my second";
+    other.id = "quite-another";
+    CHECK(registry.addUserModel(mine, &error) && registry.addUserModel(too, &error) && registry.addUserModel(other, &error));
+    CHECK(registry.model(first.id)->displayName == "my first" && registry.removeUserModel(first.id, &error));
+    CHECK(registry.model(first.id)->displayName == first.displayName && !registry.isUserModel(first.id));
+    CHECK(registry.model(second.id)->displayName == "my second" && registry.isUserModel(second.id));
+    CHECK(registry.removeUserModel(other.id, &error) && !registry.model(other.id));
+    registry.reload();                               // as after a restart
+    CHECK(registry.model(second.id)->displayName == "my second" && registry.isUserModel(second.id));
+    CHECK(registry.userCatalogProblem().isEmpty());
+
+    // A comma that is missing: it is said, and what is in the file is not lost with the next model.
+    const auto put = [&path](const QByteArray &text) {
+        QFile file(path);
+        CHECK(file.open(QIODevice::WriteOnly) && file.write(text) == text.size());
+    };
+    const QByteArray broken = "{\"models\": [\n  {\"id\": \"a\"\n   \"fileName\": \"a.onnx\"}\n]}\n";
+    put(broken);
+    registry.reload();
+    std::printf("   %s\n", qPrintable(registry.userCatalogProblem()));
+    CHECK(registry.userCatalogProblem().contains("line ") && !registry.isUserModel("a") && registry.model(first.id));
+    CHECK(!QFile::exists(path + ".bak") && registry.addUserModel(other, &error) && registry.userCatalogProblem().isEmpty());
+    QFile kept(path + ".bak");
+    CHECK(kept.open(QIODevice::ReadOnly) && kept.readAll() == broken);
+    registry.reload();
+    CHECK(registry.isUserModel(other.id) && registry.userCatalogProblem().isEmpty());
+    // One model of two is no model: the other is there, and the file is kept once more.
+    put("{\"models\": [{\"id\": \"a\", \"fileName\": \"a.onnx\"}, {\"id\": \"b\"}]}");
+    registry.reload();
+    CHECK(registry.isUserModel("a") && !registry.userCatalogProblem().isEmpty());
+    CHECK(registry.removeUserModel("a", &error) && QFile::exists(path + ".bak2"));
+    clear();
+    QStandardPaths::setTestModeEnabled(false);
+}
+
+// The model that is chosen for a task stays that one, also when it was the one in use by itself.
+static void testChoice()
+{
+    std::printf("-- choosing a model that is in use already\n");
+    ModelManager &manager = ModelManager::instance();
+    const ModelTask task = ModelTask::Detection;
+    const QString before = manager.isSelectionChosen(task) ? manager.selectedModelId(task) : QString();
+    manager.setSelectedModelId(task, QString());
+    const QString byItself = manager.selectedModelId(task);
+    CHECK(!byItself.isEmpty() && !manager.isSelectionChosen(task));
+    int changes = 0;
+    const auto link = QObject::connect(&manager, &ModelManager::selectionChanged, &manager, [&changes] { ++changes; });
+    manager.setSelectedModelId(task, byItself);
+    CHECK(manager.isSelectionChosen(task) && manager.selectedModelId(task) == byItself && changes == 0);   // nothing is loaded anew
+    QObject::disconnect(link);
+    manager.setSelectedModelId(task, before);
 }
 
 // The trial as the other process does it, with the processor in the card's place.
@@ -839,6 +951,8 @@ int main(int argc, char **argv)
     if (want("gpu-rules")) testGpuRules();
     if (want("cuda-setup")) testCudaSetup();
     if (want("trial")) testTrialItself();
+    if (want("registry")) testRegistry();
+    if (want("choice")) testChoice();
     if (want("embed")) testEmbedding();
     if (want("yolo")) testYolo(frames);
     if (want("yolo-ort")) testYoloSame(frames, ExecutionProvider::Cpu);
@@ -847,6 +961,7 @@ int main(int argc, char **argv)
     if (want("sam")) testSam(frames, ExecutionProvider::Cpu);
     if (want("sam-webgpu")) testSam(frames, ExecutionProvider::WebGpu);
     if (want("sam-cuda")) testSam(frames, ExecutionProvider::Cuda);
+    if (want("clip-sees")) testClipSees();
     if (want("clip")) testClip(frames, ExecutionProvider::Cpu);
     if (want("clip-webgpu")) testClip(frames, ExecutionProvider::WebGpu);
     if (want("clip-cuda")) testClip(frames, ExecutionProvider::Cuda);

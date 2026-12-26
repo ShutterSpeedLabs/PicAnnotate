@@ -335,6 +335,10 @@ void ModelManagerDialog::refreshRuntimeBanner()
                            "rebuild with ONNX Runtime."));
         m_runtimeBanner->setStyleSheet(QStringLiteral("color: #c07000; font-weight: bold;"));
     }
+    if (const QString problem = ModelManager::instance().registry().userCatalogProblem(); !problem.isEmpty()) {
+        m_runtimeBanner->setText(problem + QStringLiteral("\n\n") + m_runtimeBanner->text());
+        m_runtimeBanner->setStyleSheet(QStringLiteral("color: #c07000; font-weight: bold;"));
+    }
 }
 
 void ModelManagerDialog::buildTree()
@@ -490,7 +494,7 @@ void ModelManagerDialog::refreshDetails()
     const QString part = manager.fetching(id);
     const bool downloading = !part.isEmpty();
     m_useButton->setEnabled(manager.isUsable(id)
-                            && manager.selectedModelId(spec->task) != id);
+                            && (manager.selectedModelId(spec->task) != id || !manager.isSelectionChosen(spec->task)));
     m_locateButton->setEnabled(!downloading);
     m_downloadButton->setEnabled(spec->isDownloadable() || downloading);
     m_downloadButton->setText(downloading ? QStringLiteral("Cancel Download")

@@ -27,7 +27,8 @@ ScoreRun::ScoreRun(Project *project, QObject *parent)
         m_found.clearAll();
         m_running = false;
         m_detector->release();
-        emit finished(error.isEmpty() || m_cancelled ? run : ModelRun(), m_cancelled ? QString() : error);
+        // Of another source its frames mean nothing any more.
+        emit finished(m_aborted ? ModelRun() : run, m_cancelled && !m_aborted ? QString() : error);
     });
 }
 
@@ -62,6 +63,7 @@ bool ScoreRun::start(const Settings &settings, QString *error)
     }
     m_found.clearAll();
     m_cancelled = false;
+    m_aborted = false;
     m_detector->setTask(settings.task);
     DetectorOptions &options = m_detector->detectorOptions();
     options = DetectorOptions();
@@ -90,5 +92,11 @@ void ScoreRun::cancel()
 
 void ScoreRun::abort()
 {
+    m_aborted = true;
     m_detector->abort();
+}
+
+QString ScoreRun::warning() const
+{
+    return m_detector->warning();
 }

@@ -294,6 +294,12 @@ QString ModelManager::selectedModelId(ModelTask task) const
     return candidates.isEmpty() ? QString() : candidates.first().id;
 }
 
+bool ModelManager::isSelectionChosen(ModelTask task) const
+{
+    const QString stored = QSettings().value(settingsKeyForSelection(task)).toString();
+    return !stored.isEmpty() && m_registry.model(stored);
+}
+
 const ModelSpec *ModelManager::selectedModel(ModelTask task) const
 {
     const QString id = selectedModelId(task);
@@ -302,16 +308,17 @@ const ModelSpec *ModelManager::selectedModel(ModelTask task) const
 
 void ModelManager::setSelectedModelId(ModelTask task, const QString &modelId)
 {
-    if (modelId == selectedModelId(task))
-        return;
-
+    const bool another = modelId != selectedModelId(task);
+    // Written down also when it is in use already, picked by itself: a choice stays when more
+    // models are here.
     QSettings settings;
     if (modelId.isEmpty())
         settings.remove(settingsKeyForSelection(task));
     else
         settings.setValue(settingsKeyForSelection(task), modelId);
 
-    emit selectionChanged(task, modelId);
+    if (another)
+        emit selectionChanged(task, modelId);
 }
 
 bool ModelManager::isDownloading(const QString &modelId) const

@@ -318,6 +318,14 @@ int ClipController::findShape(const QVector<AnnoShape> &shapes, const ShapeRef &
     return -1;
 }
 
+void ClipController::release()
+{
+    if (isBusy() || !m_worker)
+        return;
+    m_configuredFingerprint.clear();
+    QMetaObject::invokeMethod(m_worker, "release", Qt::QueuedConnection);
+}
+
 void ClipController::cancel()
 {
     m_hasPending = false;

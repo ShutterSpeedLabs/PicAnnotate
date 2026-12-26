@@ -96,6 +96,8 @@ public:
     int total() const { return m_total; }
     double secondsLeft() const;        // -1 while there is nothing to tell from
     const Summary &summary() const { return m_summary; }
+    // Takes the reader out of the memory, after the image it is on; it is loaded again when needed.
+    void release();
 
     // Whether the built-in reader can be used, and why not.
     static bool readerReady(QString *reason = nullptr);

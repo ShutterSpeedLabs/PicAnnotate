@@ -7,7 +7,7 @@
 #include <QStringList>
 
 // Reads the key/value metadata an exporter stores in an .onnx file, without
-// ONNX Runtime or protobuf: only the top level of the ModelProto is walked and
+// ONNX Runtime or protobuf: only the top levels of the ModelProto are walked and
 // every other field, the weights included, is skipped by its length.
 //
 // Ultralytics writes its class names, task and input size there, which is the
@@ -18,6 +18,10 @@ namespace OnnxMetadata {
 // Every metadata_props entry. Empty when the file has none or cannot be read;
 // `error` says which.
 QHash<QString, QString> read(const QString &path, QString *error = nullptr);
+
+// What the network takes and gives, by name. Empty when the file cannot be read.
+struct Graph { QStringList inputs, outputs; };
+Graph graph(const QString &path);
 
 // The `names` entry, written by Ultralytics as a Python dict literal such as
 // {0: 'person', 1: "rider's bike"}. Gaps in the ids are filled with

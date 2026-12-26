@@ -52,6 +52,9 @@ public:
     // Of a class only the examples that stand out well next to its best one.
     static QVector<Query> bestOf(QVector<Query> queries);
     static QVector<Detection> compare(const Seen &seen, const QVector<Query> &queries, const DetectorOptions &options);
+    // Whether these are the same examples on the same images. Those that are compared with are to
+    // be kept meanwhile: a new image can be put where one was that is gone.
+    static bool same(const QVector<DetectionExample> &some, const QVector<DetectionExample> &others);
 
 private:
     bool look(const cv::Mat &bgrImage, Seen *seen, QString *error);
@@ -59,7 +62,7 @@ private:
     OnnxSession m_session;
     ExecutionProvider m_provider = ExecutionProvider::Cpu;
     int m_side = 960;
-    QString m_queriesKey;                // which examples these are of
+    QVector<DetectionExample> m_queriesOf;   // the examples that these are of, with their images
     QVector<Query> m_queries;
 };
 

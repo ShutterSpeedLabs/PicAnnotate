@@ -1,11 +1,16 @@
 // Training a detector: what is written for it, what its models say, and a real small
 // training of a model for classes of images.
+#include "ai/autoannotator.h"
+#include "ai/clipcontroller.h"
 #include "ai/detector.h"
 #include "ai/imageclassifier.h"
+#include "ai/imageindex.h"
 #include "ai/modelmanager.h"
 #include "ai/predictioncontroller.h"
 #include "ai/predictionstore.h"
 #include "ai/rfdetrdetector.h"
+#include "ai/samcontroller.h"
+#include "ai/yolodetector.h"
 #include "io/detectordataset.h"
 #include "io/imageobjects.h"
 #include "../turnedphoto.h"
@@ -270,6 +275,31 @@ static void testTrainedModels(const QString &root)
     CHECK(found.size() == 2 && found[0].className == "ship" && found[0].isTurned() && std::fabs(found[0].rotation - 30) < 0.1);
     CHECK(std::fabs(found[0].turned.width() - 450) < 1 && std::fabs(found[0].turned.height() - 150) < 1);
 
+    // Files that were added without saying what they are: known by what they give.
+    CHECK(Detector::familyOf(data + "detr.onnx") == "detr" && Detector::familyOf(data + "rfdetr_outlines.onnx") == "rfdetr");
+    CHECK(Detector::familyOf(data + "yolo_pose.onnx").isEmpty() && Detector::familyOf(data + "nothing.onnx").isEmpty());
+    {
+        DetectionWorker worker;
+        ModelSpec spec;
+        spec.id = spec.displayName = "added";
+        spec.task = ModelTask::Detection;
+        bool ready = false;
+        QObject::connect(&worker, &DetectionWorker::configured, &worker, [&](bool ok, const QString &why) { ready = ok; error = why; });
+        QObject::connect(&worker, &DetectionWorker::detected, &worker, [&](quint64, int, const QVector<Detection> &all, const QString &why) { found = all; error = why; });
+        const int cpu = int(ExecutionProvider::Cpu);
+        worker.configure(spec, data + "detr.onnx", {}, cpu, {});
+        CHECK(ready && error.isEmpty());
+        worker.detect(1, 0, image, options);
+        CHECK(found.size() == 1 && found[0].classIndex == 2 && !found[0].className.isEmpty() && std::fabs(found[0].box.x() - 384) < 1 && std::fabs(found[0].box.height() - 288) < 1);
+        // What nobody can read is refused, instead of being taken for YOLO.
+        worker.configure(spec, data + "unknown.onnx", {}, cpu, {});
+        CHECK(!ready && error.contains("300"));
+        YoloDetector yolo;
+        CHECK(!yolo.load(spec, data + "detr.onnx", {}, &error) && error.contains("pred_boxes") && !yolo.load(spec, data + "rfdetr_keypoints.onnx", {}, &error));
+        worker.configure(spec, data + "yolo_pose.onnx", {}, cpu, {});
+        CHECK(ready && error.isEmpty());
+    }
+
     // Into the program, from the folder of a training.
     QDir().mkpath(root + "/round");
     CHECK(QFile::copy(data + "rfdetr_keypoints.onnx", root + "/round/model.onnx"));
@@ -318,6 +348,22 @@ static void testTrainedModels(const QString &root)
     CHECK(shapes.size() == 2 && shapes[0].type() == ShapeType::Skeleton && shapes[0].visibilityFlags() == QVector<int>({2, 1, 0}));
     CHECK(p.labelSchema().templateForClass(shapes[0].labelId()).pointNames == QStringList({"left", "right", "head"}));
     CHECK(shapes[1].rotation() == 25 && shapes[1].rect() == QRectF(100, 100, 100, 40));
+    CHECK(controller.whyLeft().isEmpty());
+
+    // Key points that the user made stay as they are, and so does the prediction.
+    LabelSchema &schema = p.labelSchema();
+    const KeypointTemplate own = KeypointTemplate::fromNames("mine", "mine", {"nose", "tail"});
+    schema.addKeypointTemplate(own);
+    schema.setClassKeypointTemplate(shapes[0].labelId(), own.id);
+    store.setFramePredictions(1, {skeleton, turned});
+    p.setAnnotations(1, FrameAnnotations());
+    CHECK(controller.acceptFrame(1) == 1 && store.visibleCount(1) == 1);
+    CHECK(schema.templateForClass(shapes[0].labelId()).pointNames == own.pointNames && std::as_const(p).annotationsAt(1).shapes().size() == 1);
+    CHECK(controller.whyLeft().contains("person") && !controller.acceptOne(1, store.allPredictions(1).first().id) && !controller.whyLeft().isEmpty());
+    // The usual 17 points are the user's as well, once something is labelled with them.
+    schema.setClassKeypointTemplate(shapes[0].labelId(), QString());
+    CHECK(controller.acceptFrame(1) == 0 && schema.templateForClass(shapes[0].labelId()).pointCount() == 17);
+    store.clearAll();
     CHECK(manager.registry().removeUserModel(id, &error));
 
     // Classes of images: red, green or blue. OpenCV has blue first.
@@ -330,6 +376,27 @@ static void testTrainedModels(const QString &root)
     CHECK(shares.size() == 3 && shares[0] > 0.9f);
     CHECK(!classifier.load(spec, data + "classes.onnx", {"one", "two"}, &error) && error.contains("3"));
     CHECK(!classifier.load(spec, data + "rfdetr_outlines.onnx", {}, &error) && !error.isEmpty());
+    // Before a training the models leave the card; what was never loaded is no problem either.
+    {
+        ImageClassWorker worker;
+        QVector<float> answer;
+        QObject::connect(&worker, &ImageClassWorker::classified, &worker, [&](quint64, int, const QVector<float> &all, const QString &why) { answer = all; error = why; });
+        worker.configure(spec, data + "classes.onnx", {"red", "green", "blue"}, int(ExecutionProvider::Cpu));
+        worker.classify(1, 0, cv::Mat(40, 60, CV_8UC3, cv::Scalar(20, 30, 220)));
+        CHECK(answer.size() == 3 && error.isEmpty());
+        worker.release();
+        worker.classify(2, 0, cv::Mat(40, 60, CV_8UC3, cv::Scalar(20, 30, 220)));
+        CHECK(answer.isEmpty() && !error.isEmpty());
+        SamController sam(&p);
+        ClipController clip(&p, &annotations);
+        SimilarImages similar(&p);
+        ImageClassRun classes(&p);
+        sam.release();
+        clip.release();
+        similar.release();
+        classes.release();
+        CHECK(!sam.isActive() && !sam.isBusy() && !clip.isBusy() && !similar.isRunning() && !classes.isRunning());
+    }
     const QVector<float> softened = ImageClassifier::asShares({2.0f, 1.0f, -3.0f}, true), several = ImageClassifier::asShares({2.0f, -2.0f}, false);
     CHECK(std::fabs(softened[0] - 0.727f) < 0.01f && std::fabs(several[0] - 0.881f) < 0.01f && std::fabs(several[1] - 0.119f) < 0.01f);
 }

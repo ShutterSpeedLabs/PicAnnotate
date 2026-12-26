@@ -60,6 +60,19 @@ bool YoloDetector::load(const ModelSpec &spec, const QString &modelPath,
         return false;
     }
 
+    // What other detectors give can have a shape that passes for YOLO's.
+    const QStringList outputs = OnnxMetadata::graph(modelPath).outputs;
+    for (const char *other : {"logits", "pred_logits", "pred_boxes", "dets"}) {
+        if (!outputs.contains(QLatin1String(other)))
+            continue;
+        if (error) {
+            *error = QObject::tr("%1 is no YOLO model: it gives %2. Of the others, PicAnnotate reads exports of RF-DETR that give \"dets\" and "
+                                 "\"labels\", and exports of D-FINE and RT-DETR that take \"pixel_values\" and give \"logits\" and \"pred_boxes\".")
+                         .arg(QFileInfo(modelPath).fileName(), outputs.join(QStringLiteral(", ")));
+        }
+        return false;
+    }
+
     if (!m_openCvOnly) {
         auto session = std::make_unique<OnnxSession>();
         if (session->load(modelPath, m_provider, nullptr)) {
@@ -260,7 +273,13 @@ bool YoloDetector::probeOutputLayout(QString *error)
         attributes = dim1;
     else if (dim1 == anchors)
         attributes = dim2;
-    else
+    else if (std::max(dim1, dim2) < anchors / 5) {
+        // Other strides give another number, but never only some hundred.
+        if (error)
+            *error = QObject::tr("%1 is no YOLO model that can be read: it gives %2 x %3 numbers for an image.")
+                         .arg(QFileInfo(m_modelPath).fileName()).arg(dim1).arg(dim2);
+        return false;
+    } else
         attributes = looksLikeAttributeMajor(dim1, dim2) ? dim1 : dim2;
 
     m_classCount = attributes - 4 - extra;

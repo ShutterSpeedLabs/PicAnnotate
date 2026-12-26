@@ -87,6 +87,10 @@ public:
     // again (now if SAM is on, else the next time it is switched on).
     void reloadModels();
 
+    // Takes the models off the graphics card, for something that needs its memory. The tool
+    // is switched off for that; on the processor it stays as it is.
+    void release();
+
     // Douglas-Peucker tolerance for the mask outline, as a fraction of its
     // perimeter. Exposed because the right value is a matter of taste: low
     // keeps organic edges, high gives a polygon that is pleasant to hand-edit.

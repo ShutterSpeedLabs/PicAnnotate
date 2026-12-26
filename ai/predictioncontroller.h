@@ -2,9 +2,10 @@
 #define PREDICTIONCONTROLLER_H
 
 #include <QObject>
+#include <QSet>
 #include <QString>
+#include <QStringList>
 
-class AnnoShape;
 struct Prediction;
 class AnnotationController;
 class PredictionStore;
@@ -41,7 +42,8 @@ public:
     const Options &options() const { return m_options; }
 
     // Accepts one visible prediction. False when the id is unknown, the
-    // prediction is below the threshold, or its class could not be resolved.
+    // prediction is below the threshold, its class could not be resolved, or it has other
+    // key points than the class.
     bool acceptOne(int frame, const QString &id);
 
     // Accepts every *visible* prediction on a frame as one undo step. Returns
@@ -50,6 +52,9 @@ public:
 
     // Accepts every visible prediction on every frame, as one undo step.
     int acceptAll();
+
+    // Why the last of these left predictions where they are, for the user; mostly empty.
+    QString whyLeft() const { return m_whyLeft.join(QStringLiteral("\n\n")); }
 
     void rejectOne(int frame, const QString &id);
     void rejectFrame(int frame);
@@ -67,13 +72,22 @@ private:
     // Shared by all three accept entry points. Assumes the caller has opened a
     // compound undo step when more than one frame is involved.
     int acceptFrameInternal(int frame);
-    // As it goes onto the image. Of a skeleton the class gets its points, if it has none.
-    AnnoShape shapeOf(const Prediction &prediction, int labelId);
+    // Puts it on the image and takes it out of the store. When not, whyLeft() knows why.
+    bool take(int frame, const Prediction &prediction);
+    // A class without key points gets those of the model. One with a different number of its
+    // own keeps them: labels would be drawn and exported with other names. False then.
+    bool pointsFit(const Prediction &prediction, int labelId);
+    // Whether labels of the class are skeletons already, on an image or in a track.
+    bool hasSkeletons(int labelId) const;
+    void beginAccept();
+    void noteLeft(const QString &why);
 
     Project *m_project;
     AnnotationController *m_annotations;
     PredictionStore *m_store;
     Options m_options;
+    QStringList m_whyLeft;
+    QSet<int> m_skeletonClasses;   // found by hasSkeletons() while accepting
 };
 
 #endif // PREDICTIONCONTROLLER_H

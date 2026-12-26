@@ -13,9 +13,9 @@ from onnx import TensorProto, helper, numpy_helper
 HERE = Path(__file__).resolve().parent
 
 
-def constant_model(name, size, outputs, metadata=None):
+def constant_model(name, size, outputs, metadata=None, takes="input"):
     """`outputs`: name -> array. The input counts for nothing, but it is used."""
-    nodes = [helper.make_node("ReduceMean", ["input"], ["mean"], axes=[1, 2, 3], keepdims=0),
+    nodes = [helper.make_node("ReduceMean", [takes], ["mean"], axes=[1, 2, 3], keepdims=0),
              helper.make_node("Constant", [], ["nothing"], value=numpy_helper.from_array(np.zeros(1, np.float32))),
              helper.make_node("Mul", ["mean", "nothing"], ["zero"])]
     infos = []
@@ -24,7 +24,7 @@ def constant_model(name, size, outputs, metadata=None):
         nodes += [helper.make_node("Constant", [], [key + "_c"], value=numpy_helper.from_array(value)),
                   helper.make_node("Add", [key + "_c", "zero"], [key])]
         infos.append(helper.make_tensor_value_info(key, TensorProto.FLOAT, value.shape))
-    graph = helper.make_graph(nodes, name, [helper.make_tensor_value_info("input", TensorProto.FLOAT, [1, 3, *size])], infos)
+    graph = helper.make_graph(nodes, name, [helper.make_tensor_value_info(takes, TensorProto.FLOAT, [1, 3, *size])], infos)
     save(graph, name, metadata)
 
 
@@ -73,6 +73,14 @@ obb[0, :, 10] = [32, 32, 30, 10, 0.05, 0.9, math.radians(30)]
 obb[0, :, 11] = [32, 33, 30, 10, 0.05, 0.7, math.radians(31)]   # the same once more
 obb[0, :, 12] = [32, 47, 30, 10, 0.05, 0.6, math.radians(30)]   # beside it: their straight boxes overlap
 constant_model("yolo_obb", (64, 64), {"output0": obb}, {"task": "obb", "names": "{0: 'plane', 1: 'ship'}", "imgsz": "[64, 64]"})
+
+# D-FINE as other programs export it, and one that no reader here knows: both give a row for
+# each of 300 queries, which could pass for YOLO's.
+seen = np.full((1, 300, 6), -5.0)
+seen[0, 7, 2] = logit(0.9)
+places = np.tile(np.array([0.5, 0.5, 0.2, 0.4]), (1, 300, 1))
+constant_model("detr", (None, None), {"logits": seen, "pred_boxes": places}, takes="pixel_values")
+constant_model("unknown", (640, 640), {"found": np.full((1, 300, 10), 0.5)})
 
 # Classes: how red, green and blue the image is.
 graph = helper.make_graph(

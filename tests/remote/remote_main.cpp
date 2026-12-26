@@ -20,6 +20,7 @@
 #include "ai/predictionstore.h"
 #include "ai/samsegmenter.h"
 #include "ai/samvideo.h"
+#include "ai/scorerun.h"
 #include "ai/textreader.h"
 #include "ai/trainrun.h"
 #include "core/fileio.h"
@@ -1540,6 +1541,7 @@ static int throughSsh(const QString &host, const QString &package, const QString
         testFetch();
         testDisk(root);
         testProjectThere(root);
+        testImagesThereModelHere(root);
         testParts(root);
         testPartsInTruth(root);
     }
@@ -1642,6 +1644,7 @@ int main(int argc, char **argv)
         testDisk(root);
         testChooser(root);
         testProjectThere(root);
+        testImagesThereModelHere(root);
     }
     if (wanted("parts")) {
         testPartWords();

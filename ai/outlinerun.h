@@ -11,6 +11,7 @@
 #include <QVector>
 
 class AnnotationController;
+class PatientFrames;
 class Project;
 class QThread;
 
@@ -66,6 +67,8 @@ public:
     void cancel();
     // Another source was opened: nothing is changed any more.
     void abort();
+    // How many images of the last run could not be read, in words; mostly empty.
+    QString warning() const;
 
 signals:
     void started(int frames);
@@ -83,6 +86,7 @@ private:
 
     Project *m_project;
     AnnotationController *m_annotations;
+    PatientFrames *m_frames;
     QThread *m_thread = nullptr;
     OutlineWorker *m_worker = nullptr;
     QString m_loadedKey;

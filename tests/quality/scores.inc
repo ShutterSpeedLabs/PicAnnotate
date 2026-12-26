@@ -479,4 +479,17 @@ static void testExampleScoring()
     Detector::Query poor = query;
     poor.background = 0.95f;
     CHECK(Detector::bestOf({query, poor}).size() == 1 && Detector::bestOf({poor}).size() == 1);
+
+    // What was made of the examples is used again for the same ones only: not for a box with the
+    // same numbers on another image, nor beside other objects.
+    DetectionExample one;
+    one.image = cv::Mat(20, 30, CV_8UC3, cv::Scalar(1, 2, 3));
+    one.box = QRectF(5, 5, 10, 10);
+    one.others = {QRectF(0, 0, 4, 4)};
+    one.className = "car";
+    DetectionExample elsewhere = one, beside = one, again = one;
+    elsewhere.image = one.image.clone();
+    beside.others = {QRectF(1, 0, 4, 4)};
+    CHECK(Detector::same({one}, {again}) && !Detector::same({one}, {elsewhere}) && !Detector::same({one}, {beside}));
+    CHECK(!Detector::same({one}, {}) && !Detector::same({one}, {one, one}));
 }

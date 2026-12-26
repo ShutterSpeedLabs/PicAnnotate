@@ -368,6 +368,23 @@ std::optional<QVector<float>> ClipClassifier::embedFile(const QString &path, QSt
     return std::nullopt;
 }
 
+cv::Mat ClipClassifier::fitted(const cv::Mat &bgrCrop)
+{
+    // CLIP resizes with bicubic; matching the training transform matters more
+    // here than the marginal speed of a cheaper filter. But OpenCV's takes 4 x 4 pixels for
+    // each new one, however many there are, where that of the training takes them all: what is
+    // more than twice as large is averaged down to that first.
+    cv::Mat source = bgrCrop, resized;
+    const cv::Size twice(std::min(source.cols, 2 * kImageSize), std::min(source.rows, 2 * kImageSize));
+    if (twice != source.size()) {
+        cv::Mat smaller;
+        cv::resize(source, smaller, twice, 0, 0, cv::INTER_AREA);
+        source = smaller;
+    }
+    cv::resize(source, resized, cv::Size(kImageSize, kImageSize), 0, 0, cv::INTER_CUBIC);
+    return resized;
+}
+
 std::optional<QVector<float>> ClipClassifier::embedImage(const cv::Mat &bgrCrop, QString *error)
 {
     if (bgrCrop.empty()) {
@@ -378,12 +395,7 @@ std::optional<QVector<float>> ClipClassifier::embedImage(const cv::Mat &bgrCrop,
     if (m_there)
         return vectorThere(QStringLiteral("embed"), {}, bgrCrop, error);
 
-    cv::Mat resized;
-    // CLIP resizes with bicubic; matching the training transform matters more
-    // here than the marginal speed of a cheaper filter.
-    cv::resize(bgrCrop, resized, cv::Size(kImageSize, kImageSize), 0, 0, cv::INTER_CUBIC);
-
-    const Tensor input = ImageBlob::toNchwFloat(resized, /*swapRedBlue=*/true,
+    const Tensor input = ImageBlob::toNchwFloat(fitted(bgrCrop), /*swapRedBlue=*/true,
                                                 /*scaleDivisor=*/255.0,
                                                 cv::Scalar(kMeanR, kMeanG, kMeanB),
                                                 cv::Scalar(kStdR, kStdG, kStdB));

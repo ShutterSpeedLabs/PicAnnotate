@@ -2002,7 +2002,7 @@ void PicAnnotate::onPredictionRunFinished(int framesProcessed, int totalDetectio
                                           const QString &error)
 {
     setModelRunUiActive(false);
-    predictionPanel->onRunFinished(framesProcessed, totalDetections, error);
+    predictionPanel->onRunFinished(framesProcessed, totalDetections, error, autoAnnotator->warning());
 
     // The run may have left the decoder on a different frame than the one on
     // screen; put the display back in step and show whatever landed here.
@@ -2029,8 +2029,7 @@ void PicAnnotate::onAcceptPredictionRequested(int frameIndex, const QString &pre
     if (!predictionController->acceptOne(frameIndex, predictionId)) {
         QMessageBox::information(
             this, "Accept Prediction",
-            "That prediction could not be accepted. Its class has no match in the label "
-            "schema, and \"Create missing classes on accept\" is off.");
+            "That prediction could not be accepted.\n\n" + predictionController->whyLeft());
     }
 }
 
@@ -2047,10 +2046,9 @@ void PicAnnotate::onAcceptFramePredictionsRequested(int frameIndex)
     if (taken < visible) {
         QMessageBox::information(
             this, "Accept Predictions",
-            QString("Accepted %1 of %2. The rest have classes with no match in the label "
-                    "schema, and \"Create missing classes on accept\" is off.")
+            QString("Accepted %1 of %2. The rest stay.\n\n")
                 .arg(taken)
-                .arg(visible));
+                .arg(visible) + predictionController->whyLeft());
     }
 }
 
@@ -2076,10 +2074,9 @@ void PicAnnotate::onAcceptAllPredictionsRequested()
     if (taken < visible) {
         QMessageBox::information(
             this, "Accept Predictions",
-            QString("Accepted %1 of %2. The rest have classes with no match in the label "
-                    "schema, and \"Create missing classes on accept\" is off.")
+            QString("Accepted %1 of %2. The rest stay.\n\n")
                 .arg(taken)
-                .arg(visible));
+                .arg(visible) + predictionController->whyLeft());
     }
 }
 
