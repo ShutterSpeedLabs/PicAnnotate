@@ -197,6 +197,12 @@ QString RemoteComputers::commandLine(const RemoteComputer &computer, const QStri
     return line;
 }
 
+QString RemoteComputers::encodedForWindows(const QString &text)
+{
+    const QByteArray wide(reinterpret_cast<const char *>(text.utf16()), text.size() * 2);
+    return QStringLiteral("powershell -NoProfile -NonInteractive -EncodedCommand ") + QString::fromLatin1(wide.toBase64());
+}
+
 QString RemoteComputers::privateKeyFile(const QString &path)
 {
     const QString other = path.endsWith(QLatin1String(".pub"), Qt::CaseInsensitive) ? path.chopped(4) : QString();
@@ -238,13 +244,14 @@ QString RemoteComputers::byHand(const RemoteComputer &computer, bool allowKey, c
         return ssh + QStringLiteral(" exit");
     const QString key = publicKeyFile(computer);
     const QString file = key.isEmpty() ? QDir::homePath() + QStringLiteral("/.ssh/id_ed25519.pub") : key;
-    // Windows keeps the keys of administrators in one file for all of them.
+    // Windows keeps the keys of administrators in one file for all of them. The groups go by their
+    // numbers: their names are in the language of that computer.
     const QString there = computer.system == QLatin1String("windows")
-        ? QStringLiteral("\"powershell -NoProfile -Command $k=[Console]::In.ReadToEnd().Trim(); "
-                         "$a=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators'); "
-                         "if($a){$f=$env:ProgramData+'\\ssh\\administrators_authorized_keys'}else{$f=$HOME+'\\.ssh\\authorized_keys'}; "
-                         "New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null; Add-Content -Encoding ascii $f $k; "
-                         "if($a){icacls $f /inheritance:r /grant Administrators:F /grant SYSTEM:F | Out-Null}\"")
+        ? encodedForWindows(QStringLiteral("$ErrorActionPreference='Stop'; $k=[Console]::In.ReadToEnd().Trim(); "
+                                           "$a=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator); "
+                                           "if($a){$f=$env:ProgramData+'\\ssh\\administrators_authorized_keys'}else{$f=$HOME+'\\.ssh\\authorized_keys'}; "
+                                           "New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null; Add-Content -Encoding ascii $f $k; "
+                                           "if($a){icacls $f /inheritance:r /grant *S-1-5-32-544:F /grant *S-1-5-18:F | Out-Null; exit $LASTEXITCODE}"))
         : QStringLiteral("\"umask 077; mkdir -p ~/.ssh; cat >> ~/.ssh/authorized_keys\"");
 #ifdef Q_OS_WIN
     const QString show = QStringLiteral("type \"%1\"").arg(QDir::toNativeSeparators(file));

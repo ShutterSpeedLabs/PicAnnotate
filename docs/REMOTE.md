@@ -61,7 +61,8 @@ your user name there.
   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` (on Windows
   `ssh-keygen -lf C:\ProgramData\ssh\ssh_host_ed25519_key.pub`). When it is the same, answer *yes*.
 - **Allow My Key** opens a terminal that puts your *public* key there, so that no password is
-  needed after that. It asks for your password there once. You type it into SSH; PicAnnotate
+  needed after that. It asks which system that computer has, when it was never connected, and for
+  your password there once. You type it into SSH; PicAnnotate
   never sees it, and it reads no private key either. If you have no key yet, one is made. When
   you give the key a passphrase, load it into the key agent of your system (`ssh-add`), or
   PicAnnotate cannot use it.

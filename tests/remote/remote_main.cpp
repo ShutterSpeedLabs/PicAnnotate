@@ -75,6 +75,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMutex>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
@@ -208,6 +209,18 @@ static void testCommands()
     CHECK(RemoteComputers::commandLine(c, "C:\\Users\\A B\\PicAnnotate.exe", {"--helper-connect"}) == "\"C:\\Users\\A B\\PicAnnotate.exe\" --helper-connect");
     c.shell = "powershell";
     CHECK(RemoteComputers::commandLine(c, "C:\\Users\\O'Neil\\PicAnnotate.exe", {"--helper-connect"}) == "& 'C:\\Users\\O''Neil\\PicAnnotate.exe' --helper-connect");
+
+    // The key's way there: no shell on the way, here or there, may find anything in it to change.
+    c.user = "anna";
+    const QString allow = RemoteComputers::byHand(c, true).section(QStringLiteral("anna@workstation "), 1);
+    const QString encoded = allow.section(QLatin1Char(' '), -1);
+    CHECK(allow.startsWith("powershell ") && allow.contains(" -EncodedCommand ") && !allow.contains('$') && !allow.contains('"') && !allow.contains('\'') && !allow.contains('%') && !allow.contains('|') && allow.size() < 8000);
+    const QByteArray wide = QByteArray::fromBase64(encoded.toLatin1());
+    const QString text = QString::fromUtf16(reinterpret_cast<const char16_t *>(wide.constData()), wide.size() / 2);
+    CHECK(text.contains("$HOME+'\\.ssh\\authorized_keys'") && text.contains("administrators_authorized_keys") && text.contains("*S-1-5-32-544:F") && text.contains("[Console]::In"));
+    c.system = "linux";
+    CHECK(RemoteComputers::byHand(c, true).contains("cat >> ~/.ssh/authorized_keys"));
+    c.system = "windows";
 
     QString code;
     const auto explained = [&](const char *said) { RemoteLink::explain(said, c, &code); return code; };
@@ -1447,6 +1460,27 @@ static void testWindow()
         dialog.grab().save(shots + "/computers.png");
     list->setCurrentRow(1);
     CHECK(dialog.findChild<QLineEdit *>("computerHost")->text() == "192.168.1.30");
+    // Before it was ever connected nobody knows its system: that is asked, as the way of the key
+    // depends on it, and is not taken for known.
+    QStringList terminals;
+    ComputersDialog::s_terminal = [&terminals](const RemoteComputer &computer, bool allowKey, QString *) { terminals << computer.system + (allowKey ? " key" : ""); return true; };
+    for (const char *wanted : {"Windows", "Linux or macOS", "Cancel"}) {
+        QTimer answer;
+        QObject::connect(&answer, &QTimer::timeout, &answer, [&answer, wanted] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (!box || box->objectName() != "whichSystem")
+                return;
+            answer.stop();
+            for (QAbstractButton *button : box->buttons()) {
+                if (button->text().remove('&') == QLatin1String(wanted))
+                    button->click();
+            }
+        });
+        answer.start(20);
+        dialog.findChild<QPushButton *>("computerAllow")->click();
+    }
+    CHECK(terminals == QStringList({"windows key", "linux key"}) && RemoteComputers::byId(other.id).system.isEmpty());
+    ComputersDialog::s_terminal = nullptr;
     // An address that cannot be one is not tried.
     dialog.findChild<QPushButton *>("computersAdd")->click();
     CHECK(!dialog.findChild<QLabel *>("computerFacts")->isVisible());     // nothing is known of it yet
