@@ -349,12 +349,19 @@ bool ModelDownload::isFile() const
 
 bool ModelDownload::isPassing() const
 {
+    // Too many ask at once. The other numbers from 400 say that something is wrong with the question.
+    if (m_reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 429)
+        return true;
     switch (m_reply->error()) {
     case QNetworkReply::RemoteHostClosedError:
     case QNetworkReply::OperationCanceledError:      // nothing came for too long
     case QNetworkReply::TimeoutError:
     case QNetworkReply::TemporaryNetworkFailureError:
     case QNetworkReply::NetworkSessionFailedError:
+    case QNetworkReply::InternalServerError:         // the server has a trouble of its own, with a number from 500
+    case QNetworkReply::ServiceUnavailableError:
+    case QNetworkReply::UnknownServerError:
+    case QNetworkReply::ProtocolFailure:             // HTTP/2: the server gave up this one file
         return true;
     case QNetworkReply::HostNotFoundError:           // a wireless network that is gone for a moment
     case QNetworkReply::ConnectionRefusedError:
@@ -372,11 +379,15 @@ bool ModelDownload::goOn()
     m_before = m_received;
     if (++m_tries > (m_received > 0 ? 5 : 2))
         return false;
-    if (m_reply)
+    int pause = s_pauseMs << (m_tries - 1);
+    if (m_reply) {
+        // Busy servers say when to come back, in seconds.
+        pause = std::max(pause, 1000 * std::clamp(m_reply->rawHeader("Retry-After").toInt(), 0, 60));
         m_reply->deleteLater();
+    }
     m_reply = nullptr;
     // From its first address: the one that it leads to is often good for some minutes only.
-    QTimer::singleShot(s_pauseMs << (m_tries - 1), this, [this] {
+    QTimer::singleShot(pause, this, [this] {
         if (!m_finished)
             ask(QUrl(m_items.at(m_current).url), 0);
     });

@@ -109,6 +109,12 @@ private:
             socket->write("HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\ngone");
         } else if (path == "/never") {
             socket->disconnectFromHost();
+        } else if (path == "/down") {
+            socket->write("HTTP/1.1 503 Down\r\nContent-Length: 4\r\n\r\ndown");
+        } else if (path.startsWith("/busy") && !first && (m_busy = !m_busy)) {      // every second time, when it is to go on
+            socket->write("HTTP/1.1 " + path.mid(5) + " Busy\r\nContent-Length: 4\r\n\r\nbusy");
+        } else if (path == "/later" && (m_busy = !m_busy)) {
+            socket->write("HTTP/1.1 429 Busy\r\nRetry-After: 1\r\nContent-Length: 4\r\n\r\nbusy");
         } else {
             const QByteArray &whole = path == "/large" ? large : small;
             const bool anew = path == "/anew";      // knows no parts
@@ -117,7 +123,7 @@ private:
             socket->write(from > 0 ? "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + QByteArray::number(from) + '-' + QByteArray::number(whole.size() - 1) + '/' + QByteArray::number(whole.size()) + "\r\n"
                                    : QByteArray("HTTP/1.1 200 OK\r\n"));
             socket->write("Content-Length: " + QByteArray::number(whole.size() - from) + "\r\n\r\n");
-            const bool half = first && path != "/large";
+            const bool half = first && path != "/large" && path != "/later";
             socket->write(half ? whole.left(whole.size() * 2 / 5) : whole.mid(from));
             if (half && path != "/stops")
                 socket->disconnectFromHost();
@@ -127,6 +133,7 @@ private:
     QSemaphore m_up;
     QMutex m_mutex;
     QStringList m_asked;
+    bool m_busy = false;
 };
 
 static void testDownloads(const QString &root)
@@ -189,7 +196,18 @@ static void testDownloads(const QString &root)
         CHECK(asked.size() == 2 && asked.value(0).endsWith(" 0") && !asked.value(1).endsWith(" 0") && most == server.small.size());
     }
     CHECK(is(fetched(at("/anew"), server.small)) && server.asked().size() == 2);
+    // Broken off, and then the server is busy for a moment: nothing of what is there is lost.
+    for (const char *path : {"/busy503", "/busy429", "/busy500", "/busy502"}) {
+        CHECK(is(fetched(at(path), server.small)));
+        const QStringList asked = server.asked();
+        CHECK(asked.size() == 3 && asked.value(0).endsWith(" 0") && !asked.value(1).endsWith(" 0") && asked.value(1) == asked.value(2));
+    }
+    // Busy at once, and it says when to come back.
+    QElapsedTimer waited;
+    waited.start();
+    CHECK(is(fetched(at("/later"), server.small)) && server.asked().size() == 2 && waited.elapsed() > 900);
     // What does not get better is not tried for ever.
+    CHECK(!fetched(at("/down"), server.small).isEmpty() && server.asked().size() == 3);
     CHECK(!fetched(at("/gone"), server.small).isEmpty() && server.asked().size() == 1);
     CHECK(!fetched(at("/never"), server.small).isEmpty() && server.asked().size() <= 6);
     CHECK(fetched(at("/unsafe"), server.small).contains("not safe") && server.asked().size() == 1);

@@ -22,7 +22,7 @@ class RemoteLink;
 // caught before it is committed — a half-written .onnx that loads and then emits
 // nonsense is far worse than a download that plainly failed.
 //
-// When the connection breaks off, or nothing comes any more, it goes on from there.
+// When the connection breaks off, nothing comes any more or the server is busy, it goes on from there.
 class ModelDownload : public QObject
 {
     Q_OBJECT
