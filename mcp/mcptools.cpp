@@ -289,7 +289,7 @@ QString McpTools::sourceProblem() const
     // What the user opened may be anywhere; agents still only reach what they
     // were given.
     QString error;
-    if (!McpAccess::isAllowed(w->project.sourcePath(), &error))
+    if (!McpAccess::mayUse(w->project.sourcePath(), w->project.isVideoSource() ? QStringList() : w->project.fileNames(), &error))
         return QStringLiteral("The user has something open that agents may not use. ") + error;
     return {};
 }

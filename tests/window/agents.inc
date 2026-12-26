@@ -105,8 +105,73 @@ static void testAgentShares(const QString &tmp)
     McpAccess::setAllowedFolders({});
 }
 
+// What a project file says about its images may lead anywhere.
+static void testAgentSources(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- agents: projects whose images lie outside of the allowed folders\n");
+    const QString in = QFileInfo(tmp).canonicalFilePath() + "/agent_in", out = QFileInfo(tmp).canonicalFilePath() + "/agent_out";
+    makeFolder(in + "/one", 3);
+    makeFolder(in + "/two", 4);
+    makeFolder(out, 3);
+    QString error;
+    const auto project = [&](const QString &file, const QString &folder, const QStringList &names) {
+        Project made;
+        CHECK((names.isEmpty() ? made.openFolder(folder, &error) : made.openImageList(folder, names, &error)) && made.frameCount() == (names.isEmpty() ? made.frameCount() : int(names.size())));
+        const int thing = made.labelSchema().addClass("thing", Qt::red);
+        FrameAnnotations a;
+        a.addShape(AnnoShape::makeRect(QRectF(20, 30, 100, 80), thing));
+        made.setAnnotations(0, a);
+        CHECK(made.save(in + '/' + file, &error));
+    };
+    project("fine.json", in + "/one", {});
+    project("both.json", in + "/one", {"img0.png", "../two/img3.png"});
+    project("outside.json", out, {});
+    project("sneaky.json", in + "/one", {"img0.png", "../../agent_out/img1.png"});
+
+    CHECK(McpAccess::mayUse(in, {"a.jpg", "b/c.jpg", "b..c.jpg"}) == false);      // nothing is allowed yet
+    AgentCalls call(w, {in});
+    CHECK(McpAccess::mayUse(in, {"a.jpg", "b/c.jpg", "b..c.jpg", "b/../c.jpg"}) && !McpAccess::mayUse(in, {"a.jpg", "../agent_out/a.jpg"}) && !McpAccess::mayUse(in, {"b/../../agent_out/a.jpg"})
+          && !McpAccess::mayUse(in, {out + "/a.jpg"}) && !McpAccess::mayUse(out, {}));
+    CHECK(McpAccess::levelsAbove(in + "/one") == 1 && McpAccess::levelsAbove(in) == 0);
+    CHECK(openFolder(w, in + "/one"));
+    for (const char *bad : {"outside.json", "sneaky.json"}) {
+        call("open_source", {{"path", in + '/' + bad}});
+        CHECK(call.refused && call.said.contains("outside the folders") && w.project.sourcePath() == in + "/one");
+        call("merge_datasets", {{"sources", QJsonArray{in + "/fine.json", in + '/' + bad}}});
+        CHECK(call.refused && call.said.contains(bad));
+        call("merge_datasets", {{"sources", QJsonArray{in + "/fine.json", in + '/' + bad}}, {"output_folder", in + "/merged"}});
+        CHECK(call.refused && !QFileInfo::exists(in + "/merged"));
+    }
+    // The user has it open; an agent still sees nothing of it.
+    CHECK(w.project.openImageList(in + "/one", {"img0.png", "../../agent_out/img1.png"}, &error) && w.project.frameCount() == 2);
+    call("get_image", {{"frame", 2}});
+    CHECK(call.refused);
+    call("get_image", {{"frame", 1}});
+    CHECK(call.refused);
+    // Names that stay in an allowed folder are welcome.
+    call("open_source", {{"path", in + "/both.json"}});
+    CHECK(!call.refused && w.project.frameCount() == 2);
+    call("get_image", {{"frame", 2}});
+    CHECK(!call.refused);
+    call("compare_labels", {{"path", in + "/fine.json"}});
+    CHECK(!call.said.contains("outside the folders"));
+    call("merge_datasets", {{"sources", QJsonArray{in + "/fine.json", in + "/both.json"}}, {"output_folder", in + "/merged"}, {"discard_changes", true}});
+    CHECK(!call.refused && QDir(in + "/merged/images").entryList(QDir::Files).size() >= 3);
+    if (w.mistakesDialog)
+        w.mistakesDialog->close();
+    QApplication::processEvents();
+    // Images that are gone are not called forbidden.
+    CHECK(openFolder(w, in + "/one"));
+    QFile file(in + "/gone.json");
+    CHECK(file.open(QIODevice::WriteOnly) && file.write(R"({"version": 5, "source": {"type": "folder", "path": "/no such folder/x"}, "classes": []})") > 0);
+    file.close();
+    call("open_source", {{"path", in + "/gone.json"}});
+    CHECK(call.refused && call.said.contains("source_path") && call.said.contains("no such folder"));
+}
+
 static void testAgents(PicAnnotate &w, const QString &tmp)
 {
     testAgentShares(tmp);
+    testAgentSources(w, tmp);
     testAgentKeepsWork(w, tmp);
 }

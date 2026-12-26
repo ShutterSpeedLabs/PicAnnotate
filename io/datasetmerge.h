@@ -22,6 +22,9 @@ struct Source
     QStringList classes;                // that it has
     int images = 0;
     int objects = 0;
+    QString imagesAt;                   // their folder, or the video
+    QStringList imageNames;             // as they are called from there; they may lie elsewhere
+    int levelsAbove = 3;                // for a dataset: how far up its labels are looked for
     QMap<QString, QString> rename;      // its class, and what that is called afterwards; an
                                         // empty name leaves its objects out
 };
@@ -51,7 +54,7 @@ struct Result
     QStringList notes;
 };
 
-// Opens it to see what is in it.
+// Opens it to see what is in it. Only `levelsAbove` of the source counts before.
 bool look(const QString &path, Source *source, QString *error);
 
 // Suggests which classes are the same: "Car", "car" and "cars" become the first of them.

@@ -297,6 +297,8 @@ void McpTools::addScoreTools()
             QString error;
             if (!McpAccess::isAllowed(args.value("path").toString(), &error))
                 return McpResult::fail(error);
+            if (!McpAccess::mayOpenProject(McpAccess::resolved(args.value("path").toString()), w->project.sourcePath(), &error))
+                return McpResult::fail(error);
             LabelComparison::Result result;
             if (!w->compareLabelsWith(McpAccess::resolved(args.value("path").toString()), &result, &error))
                 return McpResult::fail(error.isEmpty() ? QStringLiteral("Stopped.") : error);

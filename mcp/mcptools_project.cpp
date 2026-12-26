@@ -57,16 +57,6 @@ QStringList formatIds(bool exporting)
     return ids;
 }
 
-// How many of the folders above this one an agent may look into.
-int allowedLevelsAbove(const QString &folder)
-{
-    QDir dir(folder);
-    int levels = 0;
-    while (levels < 3 && dir.cdUp() && McpAccess::isAllowed(dir.absolutePath()))
-        ++levels;
-    return levels;
-}
-
 QJsonObject reportJson(const IoReport &report)
 {
     QJsonObject out{{"frames", report.frames}, {"shapes", report.shapes}};
@@ -127,6 +117,8 @@ void McpTools::openDataset(const DatasetDetector::Result &found, const QJsonObje
             };
             report = FormatRegistry::formatById(options.source.formatId)->importDataset(options, &dataset);
         });
+        if (QString outside; report.ok && !McpAccess::mayUse(dataset.imageDirectory, dataset.imageFileNames, &outside))
+            report.fail("The dataset's images: " + outside);
         const IoReport opened = report.ok && !job->cancelled ? w->openDataset(dataset) : report;
         if (!opened.ok || job->cancelled) {
             finishJob(job, {}, job->cancelled ? QString("Cancelled.") : opened.error);
@@ -267,7 +259,7 @@ void McpTools::addProjectTools()
             QStringList notes;
             bool ok = false;
             if (info.isDir() && args.value("labels").toString() != QLatin1String("none")) {
-                const DatasetDetector::Result found = DatasetDetector::detect(path, {}, allowedLevelsAbove(path));
+                const DatasetDetector::Result found = DatasetDetector::detect(path, {}, McpAccess::levelsAbove(path));
                 // A plain folder of images opens as it is, without its subfolders.
                 const bool plain = !args.contains("dataset") && !found.hasLabels()
                                    && !found.scan->images().value(QString()).isEmpty();
@@ -282,6 +274,8 @@ void McpTools::addProjectTools()
                 if (ok && QFileInfo::exists(saved) && Project::isProjectFile(saved))
                     notes << QString("This folder has saved annotations; open \"%1\" to load them.").arg(saved);
             } else if (suffix == "json") {
+                if (!McpAccess::mayOpenProject(path, moved.isEmpty() ? QString() : McpAccess::resolved(moved), &error))
+                    return McpResult::fail("The images of this project: " + error + " If they have moved, pass source_path with where they are now.");
                 const ProjectLoadResult result = w->project.loadProject(
                     path, moved.isEmpty() ? QString() : McpAccess::resolved(moved));
                 ok = result.ok;
@@ -331,7 +325,7 @@ void McpTools::addProjectTools()
             const QString path = McpAccess::resolved(args.value("path").toString());
             if (!QFileInfo(path).isDir())
                 return McpResult::fail(QString("\"%1\" is not a folder.").arg(args.value("path").toString()));
-            const DatasetDetector::Result found = DatasetDetector::detect(path, {}, allowedLevelsAbove(path));
+            const DatasetDetector::Result found = DatasetDetector::detect(path, {}, McpAccess::levelsAbove(path));
             return McpResult::ok({{"images", found.scan->imageCount()},
                                   {"labels_found_in", found.scan->root()},
                                   {"datasets", sourcesJson(found)}});
@@ -389,7 +383,7 @@ void McpTools::addProjectTools()
                 const QString folder = info.isDir() ? options.path : info.absolutePath();
                 if (!McpAccess::isAllowed(folder, &error))
                     return McpResult::fail(error);
-                const DatasetDetector::Result found = DatasetDetector::detect(folder, {}, allowedLevelsAbove(folder));
+                const DatasetDetector::Result found = DatasetDetector::detect(folder, {}, McpAccess::levelsAbove(folder));
                 const QString file = QDir(found.scan->root()).relativeFilePath(info.absoluteFilePath());
                 const DatasetSource *chosen = nullptr;
                 for (const DatasetSource &source : found.sources) {
@@ -408,7 +402,7 @@ void McpTools::addProjectTools()
             if (!read.ok)
                 return McpResult::fail(read.error);
             if (DatasetImporter::opensNewSource(w->project, dataset)) {
-                if (!McpAccess::isAllowed(dataset.imageDirectory, &error))
+                if (!McpAccess::mayUse(dataset.imageDirectory, dataset.imageFileNames, &error))
                     return McpResult::fail("The dataset's images: " + error);
                 takeWhatIsTyped();
                 if (w->hasUnsavedChanges() && !args.value("discard_unsaved").toBool())

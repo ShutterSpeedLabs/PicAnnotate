@@ -4,8 +4,13 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRandomGenerator>
+#include <QSet>
 #include <QSettings>
 
 #include <algorithm>
@@ -166,6 +171,73 @@ bool isAllowed(const QString &path, QString *error)
                   .arg(path, folders.join(QStringLiteral(", ")));
     }
     return false;
+}
+
+bool mayUse(const QString &source, const QStringList &names, QString *error)
+{
+    if (!isAllowed(source, error))
+        return false;
+    const QDir base(source);
+    QSet<QString> known;
+    for (const QString &name : names) {
+        // Nearly all of them, and there can be a hundred thousand.
+        if (!name.contains(QStringLiteral("..")) && !name.contains(QLatin1Char(':')) && !name.startsWith(QLatin1Char('/')) && !name.startsWith(QLatin1Char('\\')))
+            continue;
+        const QString target = QDir::cleanPath(base.absoluteFilePath(QDir::fromNativeSeparators(name)));
+        const QString folder = target.left(target.lastIndexOf(QLatin1Char('/')) + 1);
+        if (known.contains(folder))
+            continue;
+        known.insert(folder);
+        if (!isAllowed(folder, error))
+            return false;
+    }
+    return true;
+}
+
+bool mayOpenProject(const QString &file, const QString &source, QString *error)
+{
+    QFile in(file);
+    if (!in.open(QIODevice::ReadOnly))
+        return true;
+    const QJsonObject root = QJsonDocument::fromJson(in.readAll()).object();
+    const bool sound = root.contains(QStringLiteral("picannotate_sound"));
+    const QJsonObject said = root[QStringLiteral("source")].toObject();
+    if (!sound && said.isEmpty())
+        return true;
+    QStringList names;
+    for (const QJsonValue &one : sound ? root[QStringLiteral("files")].toArray() : said[QStringLiteral("files")].toArray())
+        names << (sound ? one[QStringLiteral("name")].toString() : one.toString());
+    if (!sound) {
+        for (const QJsonValue &one : said[QStringLiteral("missingFiles")].toArray())
+            names << one[1].toString();
+        names << root[QStringLiteral("orphanFrames")].toObject().keys();
+    }
+    QString where = source;
+    if (where.isEmpty()) {
+        // Beside the project first, as whoever opens it does.
+        const QString here = QFileInfo(file).absolutePath();
+        const QString relative = sound ? root[QStringLiteral("folder_from_here")].toString() : said[QStringLiteral("relativePath")].toString();
+        where = relative.isEmpty() && !sound ? QString() : QDir::cleanPath(QDir(here).absoluteFilePath(relative));
+        if (where.isEmpty() || (!isStrangeShare(where) && !QFileInfo::exists(where))) {
+            where = sound ? root[QStringLiteral("folder")].toString() : said[QStringLiteral("path")].toString();
+            // Written on another computer beside its images, it calls them as they are called there.
+            if (RemoteDisk::isRemote(here) && !RemoteDisk::isRemote(where))
+                where = RemoteDisk::pathFor(RemoteDisk::computerOf(here), where);
+            // Whoever opens it says that they are not there any more.
+            if (where.isEmpty() || (!isStrangeShare(where) && !QFileInfo::exists(where)))
+                return true;
+        }
+    }
+    return mayUse(where, names, error);
+}
+
+int levelsAbove(const QString &folder)
+{
+    QDir dir(folder);
+    int levels = 0;
+    while (levels < 3 && dir.cdUp() && isAllowed(dir.absolutePath()))
+        ++levels;
+    return levels;
 }
 
 } // namespace McpAccess

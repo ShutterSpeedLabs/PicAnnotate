@@ -44,6 +44,18 @@ QString resolved(const QString &path);
 // `error` says what to do otherwise.
 bool isAllowed(const QString &path, QString *error = nullptr);
 
+// Whether a source may be used: its folder or file, and the files of it, called as a project or a
+// dataset calls them. Such names can lead out of the folder: "../../private/a.jpg".
+bool mayUse(const QString &source, const QStringList &names, QString *error = nullptr);
+
+// A project file, also one of recordings, says itself where its images are. Looked at before it is
+// opened, so that nothing is touched there that agents may not use. `source`: where they are instead,
+// when that is known. Files that are no project are left to whoever reads them.
+bool mayOpenProject(const QString &file, const QString &source, QString *error = nullptr);
+
+// How many of the folders above this one, up to three, agents may look into.
+int levelsAbove(const QString &folder);
+
 } // namespace McpAccess
 
 #endif // MCPACCESS_H

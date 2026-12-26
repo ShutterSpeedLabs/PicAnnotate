@@ -129,9 +129,16 @@ void McpTools::addVersionTools()
             for (const QJsonValue &v : args.value("sources").toArray()) {
                 if (!McpAccess::isAllowed(v.toString(), &error))
                     return McpResult::fail(error);
+                // Its images are copied into the new folder, so they have to be in an allowed one too.
+                const QString path = McpAccess::resolved(v.toString());
                 DatasetMerge::Source one;
-                if (!DatasetMerge::look(McpAccess::resolved(v.toString()), &one, &error))
+                one.levelsAbove = McpAccess::levelsAbove(QFileInfo(path).isDir() ? path : QFileInfo(path).absolutePath());
+                if (!McpAccess::mayOpenProject(path, QString(), &error))
+                    return McpResult::fail(QString("The images of \"%1\": %2").arg(v.toString(), error));
+                if (!DatasetMerge::look(path, &one, &error))
                     return McpResult::fail(error);
+                if (!McpAccess::mayUse(one.imagesAt, one.imageNames, &error))
+                    return McpResult::fail(QString("The images of \"%1\": %2").arg(v.toString(), error));
                 sources.append(one);
             }
             DatasetMerge::suggestNames(&sources);
