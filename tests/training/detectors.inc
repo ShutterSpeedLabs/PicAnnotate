@@ -318,6 +318,22 @@ static void testTrainedModels(const QString &root)
     CHECK(shapes.size() == 2 && shapes[0].type() == ShapeType::Skeleton && shapes[0].visibilityFlags() == QVector<int>({2, 1, 0}));
     CHECK(p.labelSchema().templateForClass(shapes[0].labelId()).pointNames == QStringList({"left", "right", "head"}));
     CHECK(shapes[1].rotation() == 25 && shapes[1].rect() == QRectF(100, 100, 100, 40));
+    CHECK(controller.whyLeft().isEmpty());
+
+    // Key points that the user made stay as they are, and so does the prediction.
+    LabelSchema &schema = p.labelSchema();
+    const KeypointTemplate own = KeypointTemplate::fromNames("mine", "mine", {"nose", "tail"});
+    schema.addKeypointTemplate(own);
+    schema.setClassKeypointTemplate(shapes[0].labelId(), own.id);
+    store.setFramePredictions(1, {skeleton, turned});
+    p.setAnnotations(1, FrameAnnotations());
+    CHECK(controller.acceptFrame(1) == 1 && store.visibleCount(1) == 1);
+    CHECK(schema.templateForClass(shapes[0].labelId()).pointNames == own.pointNames && std::as_const(p).annotationsAt(1).shapes().size() == 1);
+    CHECK(controller.whyLeft().contains("person") && !controller.acceptOne(1, store.allPredictions(1).first().id) && !controller.whyLeft().isEmpty());
+    // The usual 17 points are the user's as well, once something is labelled with them.
+    schema.setClassKeypointTemplate(shapes[0].labelId(), QString());
+    CHECK(controller.acceptFrame(1) == 0 && schema.templateForClass(shapes[0].labelId()).pointCount() == 17);
+    store.clearAll();
     CHECK(manager.registry().removeUserModel(id, &error));
 
     // Classes of images: red, green or blue. OpenCV has blue first.

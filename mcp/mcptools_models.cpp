@@ -228,8 +228,9 @@ void McpTools::addModelTools()
                 if (!accept)
                     w->predictionController->rejectFrame(f);
             }
+            const QString why = accept ? w->predictionController->whyLeft() : QString();
             if (count == 0)
-                return McpResult::fail("There was nothing to " + args.value("action").toString() + ".");
+                return McpResult::fail(why.isEmpty() ? "There was nothing to " + args.value("action").toString() + "." : why);
             return McpResult::ok({{accept ? "shapes_added" : "rejected", count},
                                   {"predictions_left", w->predictionStore->totalVisibleCount()}});
         }));
