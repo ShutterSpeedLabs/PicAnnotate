@@ -1,6 +1,7 @@
 #include "keystore.h"
 
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QHash>
 #include <QMutex>
 
@@ -34,6 +35,9 @@ QString tr(const char *text)
 // Those that have no store, and those read already: a keychain may ask each time.
 QMutex s_mutex;
 QHash<QString, QString> s_here;
+// When no key was found. That is remembered for a moment only: the store may have been locked, and its
+// question closed. But the images of a run that come one after the other do not ask it again.
+QHash<QString, QElapsedTimer> s_none;
 
 // "PicAnnotate/openai"
 QString entryName(const QString &name)
@@ -336,6 +340,9 @@ bool storeWorks()
 #include "keystore.moc"
 #endif
 
+std::function<QString(const QString &name)> KeyStore::s_instead;
+int KeyStore::s_noneMs = 10000;
+
 KeyStore::Kept KeyStore::write(const QString &name, const QString &key, QString *error)
 {
     QString why;
@@ -357,10 +364,16 @@ QString KeyStore::read(const QString &name)
         const auto known = s_here.constFind(name);
         if (known != s_here.constEnd())
             return known.value();
+        const auto none = s_none.constFind(name);
+        if (none != s_none.constEnd() && none->elapsed() < s_noneMs)
+            return QString();
     }
-    const QString key = readStore(name).value_or(QString());
+    const QString key = s_instead ? s_instead(name) : readStore(name).value_or(QString());
     const QMutexLocker lock(&s_mutex);
-    s_here.insert(name, key);
+    if (key.isEmpty())
+        s_none[name].start();
+    else
+        s_here.insert(name, key);
     return key;
 }
 

@@ -60,6 +60,20 @@ static void testKeyStore()
     CHECK(KeyStore::write(name, "other") == kept && KeyStore::read(name) == "other");
     KeyStore::write(name, QString());
     CHECK(KeyStore::read(name).isEmpty());
+
+    // One that is locked now may be open later, but is not asked again by each image of a run.
+    int asked = 0;
+    bool locked = true;
+    KeyStore::s_instead = [&](const QString &) {
+        ++asked;
+        return locked ? QString() : QStringLiteral("sk-kept");
+    };
+    CHECK(KeyStore::read(name + "-locked").isEmpty() && KeyStore::read(name + "-locked").isEmpty() && asked == 1);
+    locked = false;
+    const int usual = std::exchange(KeyStore::s_noneMs, 0);
+    CHECK(KeyStore::read(name + "-locked") == "sk-kept" && KeyStore::read(name + "-locked") == "sk-kept" && asked == 2);
+    KeyStore::s_noneMs = usual;
+    KeyStore::s_instead = nullptr;
 }
 
 static void testServices()
