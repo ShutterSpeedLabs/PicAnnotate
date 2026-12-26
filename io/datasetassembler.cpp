@@ -48,9 +48,28 @@ void scaleShapes(FrameAnnotations *frame, double sx, double sy)
     }
 }
 
-QString versionOf(const QString &path)
+// Which version of the images this one is: its folder as seen from the label's. What the two have
+// in common, such as the recording both belong to, is no version: with
+//   berlin/rec1/labels/7.txt   berlin/rec1/raw/7.png   berlin/rec1/grey/7.png
+//   berlin/rec2/labels/3.txt   berlin/rec2/raw/3.png   berlin/rec2/grey/3.png
+// there are two versions, "raw" and "grey", and not four. kBeside: the label's own folder.
+const QString kBeside = QStringLiteral(".");
+
+QString versionOf(const QString &path, const QString &labelFile)
 {
-    return DatasetPath::withoutPart(DatasetPath::folderOf(path));
+    QStringList folders = DatasetPath::withoutPart(DatasetPath::folderOf(path)).split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    QStringList label = DatasetPath::withoutPart(DatasetPath::folderOf(labelFile)).split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (folders == label)
+        return kBeside;
+    while (!folders.isEmpty() && !label.isEmpty() && folders.first() == label.first()) {
+        folders.removeFirst();
+        label.removeFirst();
+    }
+    while (folders.size() > 1 && label.size() > 1 && folders.last() == label.last()) {
+        folders.removeLast();
+        label.removeLast();
+    }
+    return folders.isEmpty() ? QStringLiteral("..") : folders.join(QLatin1Char('/'));
 }
 
 } // namespace
@@ -86,22 +105,41 @@ void DatasetAssembler::chooseVersions()
     QSet<QString> namedVersions;    // folders of images whose very path the labels give
     int several = 0;       // images there in more than one version
     QHash<QString, int> coverage;
+    QSet<QString> labelled;    // folders with label files: the images there have labels of their own
+    for (const Image &image : m_images)
+        labelled.insert(DatasetPath::folderOf(image.labelFile));
     for (int i = 0; i < n; ++i) {
+        const QString own = DatasetPath::folderOf(m_images[i].labelFile);
+        const QString above = DatasetPath::folderOf(own);
+        QString beside;        // the type of the image that lies with its label file
         QSet<QString> versions;
         QVector<FolderScan::Match> kept;
         int kinship = -1;
         for (const FolderScan::Match &match : m_scan->findImages(m_images[i].name, m_images[i].labelFile)) {
-            const QString version = versionOf(match.path);
-            if (m_labelFolders.contains(DatasetPath::folderOf(match.path))
-                || (!match.exact && DatasetPath::looksLikeMasks(version))) {
+            const QString version = versionOf(match.path, m_images[i].labelFile);
+            const QString folder = DatasetPath::folderOf(match.path);
+            const QString type = match.path.section(QLatin1Char('.'), -1).toLower();
+            // A photograph in "annotations", with the label file of its name, is what was labelled.
+            // Masks are never kept as JPEG.
+            const bool photo = folder == own && !m_images[i].labelFile.isEmpty()
+                               && (type == QLatin1String("jpg") || type == QLatin1String("jpeg"));
+            if (m_labelFolders.contains(folder)
+                || (!match.exact && !photo && DatasetPath::looksLikeMasks(DatasetPath::withoutPart(folder)))) {
                 continue;
             }
+            if (folder == own)
+                beside = type;
             // Of images with only the name in common, those in less related
             // folders are other images: frame 1 of another video.
             if (!match.exact) {
-                if (kinship >= 0 && match.kinship < kinship)
+                // But next to the label's own folder, and of another type than the image in it, is
+                // the same image once more: 7.jpg with 7.txt, and the 16 bits of it in raw/7.png.
+                const bool again = !beside.isEmpty() && type != beside && !own.isEmpty()
+                                   && DatasetPath::folderOf(folder) == above && !labelled.contains(folder);
+                if (kinship >= 0 && match.kinship < kinship && !again)
                     continue;
-                kinship = match.kinship;
+                if (!again)
+                    kinship = match.kinship;
             }
             if (!versions.contains(version)) {
                 versions.insert(version);
@@ -111,7 +149,7 @@ void DatasetAssembler::chooseVersions()
         }
         matches[i] = kept;
         if (!kept.isEmpty() && kept.first().exact) {
-            namedVersions.insert(versionOf(kept.first().path));
+            namedVersions.insert(versionOf(kept.first().path, m_images[i].labelFile));
         }
         several += versions.size() > 1 ? 1 : 0;
     }
@@ -144,8 +182,9 @@ void DatasetAssembler::chooseVersions()
         for (int k = 0; k < std::min(n, 25); ++k) {
             const int i = int(qint64(k) * n / std::min(n, 25));
             for (const FolderScan::Match &match : std::as_const(matches[i])) {
-                const QString version = versionOf(match.path);
-                int score = match.exact ? 100 : 0;
+                const QString version = versionOf(match.path, m_images[i].labelFile);
+                // With nothing else to go by, the image that lies with its label.
+                int score = match.exact ? 100 : version == kBeside ? 5 : 0;
                 const Image &image = m_images[i];
                 if (!image.declaredSize.isEmpty() || image.channels > 0) {
                     QImageReader reader(m_scan->absolute(match.path));
@@ -175,7 +214,7 @@ void DatasetAssembler::chooseVersions()
     m_paths.resize(n);
     for (int i = 0; i < n; ++i) {
         for (const FolderScan::Match &match : std::as_const(matches[i])) {
-            if (versions.isEmpty() || versionOf(match.path) == chosen) {
+            if (versions.isEmpty() || versionOf(match.path, m_images[i].labelFile) == chosen) {
                 m_paths[i] = match.path;
                 break;
             }

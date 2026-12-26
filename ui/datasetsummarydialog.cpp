@@ -181,6 +181,7 @@ void DatasetSummaryDialog::showChoice()
     for (const QString &version : versions) {
         const QString shown = shared.isEmpty() ? version : version.mid(shared.size() + 1);
         m_versionCombo->addItem(version == QLatin1String("*") ? tr("All of them")
+                                : version == QLatin1String(".") ? tr("The ones beside the labels")
                                 : shown.isEmpty()             ? tr("(main folder)")
                                                               : shown,
                                 version);

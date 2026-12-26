@@ -46,10 +46,11 @@ QVector<Series> findSeries(const Project &project, const QList<int> &frames, QVe
     }
 
     static const QRegularExpression pattern(QStringLiteral("^(.*?)(\\d{1,18})$"));
-    // "video-7cJxWPFM-frame-000289-AHgt2W4m": a number that is said to be a
-    // frame's counts wherever it stands.
-    static const QRegularExpression framed(QStringLiteral("^(.*\\bframe[-_]?)(\\d{1,18})(?:[-_].*)?$"),
-                                           QRegularExpression::CaseInsensitiveOption);
+    // "video-7cJxWPFM-frame-000289-AHgt2W4m", "frameIndex_120_2019-11-26_18.32.07": a number
+    // that is said to be a frame's counts wherever it stands.
+    static const QRegularExpression framed(
+        QStringLiteral("^(.*(?:\\b|_)frame[-_ ]?(?:index|idx|number|num|nr|no|id)?[-_ ]?)(\\d{1,18})([-_. ].*)?$"),
+        QRegularExpression::CaseInsensitiveOption);
     // Roboflow's name for a changed copy: the old name, its type, and letters by chance.
     static const QRegularExpression copy(QStringLiteral("_(?:jpe?g|png|bmp|webp|tiff?|gif|heic|avif)\\.rf\\.[0-9a-z]+$"),
                                          QRegularExpression::CaseInsensitiveOption);
@@ -57,6 +58,15 @@ QVector<Series> findSeries(const Project &project, const QList<int> &frames, QVe
     QHash<QString, int> firstCopy;
     QHash<int, int> seriesOf;           // of a photograph without a number
     QHash<int, qlonglong> numbers;
+    // What follows the number names the video when frames have it in common, as a date does.
+    // Letters by chance, others for each frame, say nothing.
+    QHash<QString, int> endings;
+    const auto endingOf = [](const QFileInfo &info, const QString &rest) { return info.path() + QLatin1Char('/') + rest.toLower(); };
+    for (int frame : frames) {
+        const QFileInfo info(project.frameLabel(frame));
+        if (const QRegularExpressionMatch match = framed.match(info.completeBaseName()); match.hasMatch() && !match.captured(3).isEmpty())
+            ++endings[endingOf(info, match.captured(3))];
+    }
     for (int i = 0; i < frames.size(); ++i) {
         const QFileInfo info(project.frameLabel(frames.at(i)));
         QString name = info.completeBaseName();
@@ -68,8 +78,13 @@ QVector<Series> findSeries(const Project &project, const QList<int> &frames, QVe
             (*photo)[i] = firstCopy.value(key);
         }
         QRegularExpressionMatch match = framed.match(name);
-        if (!match.hasMatch())
+        QString ending;
+        if (match.hasMatch()) {
+            if (const QString rest = match.captured(3); endings.value(endingOf(info, rest)) > 1)
+                ending = QLatin1Char('*') + rest.toLower();
+        } else {
             match = pattern.match(name);
+        }
         if (!match.hasMatch()) {
             const int first = photo->at(i);
             if (first == i) {
@@ -81,7 +96,7 @@ QVector<Series> findSeries(const Project &project, const QList<int> &frames, QVe
             continue;
         }
         numbers.insert(i, match.captured(2).toLongLong());
-        const QString prefix = info.path() + QLatin1Char('/') + match.captured(1).toLower();
+        const QString prefix = info.path() + QLatin1Char('/') + match.captured(1).toLower() + ending;
         const auto known = byPrefix.constFind(prefix);
         if (known == byPrefix.constEnd()) {
             byPrefix.insert(prefix, int(all.size()));

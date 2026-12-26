@@ -1074,7 +1074,7 @@ bool parseRow(const QString &line, int *classIndex, QVector<double> *values)
     return *classIndex >= 0;
 }
 
-bool looksLikeLabels(const QString &path)
+std::optional<bool> looksLikeLabels(const QString &path)
 {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
@@ -1094,7 +1094,10 @@ bool looksLikeLabels(const QString &path)
         }
         ++rows;
     }
-    return rows > 0;
+    // Nothing but empty lines: an image without objects, as an empty file is.
+    if (rows == 0)
+        return std::nullopt;
+    return true;
 }
 
 // Class names kept beside the labels, one per line: classes.txt from labelImg,
@@ -1116,7 +1119,7 @@ QStringList namesBeside(const FolderScan &scan, const QStringList &labelFolders)
         for (const QString &folder : std::as_const(folders)) {
             for (const QString &name : files.value(folder)) {
                 const QString path = scan.absolute(DatasetPath::join(folder, name));
-                if (!kNames.contains(name.toLower()) || looksLikeLabels(path))
+                if (!kNames.contains(name.toLower()) || looksLikeLabels(path).value_or(false))
                     continue;
                 QFile file(path);
                 if (!file.open(QIODevice::ReadOnly | QIODevice::Text))

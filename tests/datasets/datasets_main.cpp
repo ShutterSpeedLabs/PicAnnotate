@@ -5,6 +5,7 @@
 #include "io/datasetimporter.h"
 #include "io/formatregistry.h"
 #include "io/maskpolygons.h"
+#include "io/splitplanner.h"
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QDir>
@@ -298,5 +299,6 @@ blue</values></attribute>
 #include "more.inc"
 #include "public.inc"
 #include "faithful.inc"
+#include "layouts.inc"
 
-int main(int c, char **v) { std::setvbuf(stdout, nullptr, _IONBF, 0); QCoreApplication app(c, v); QTemporaryDir t; const QString r = c > 1 ? QString::fromLocal8Bit(v[1]) : t.path(); testCoco(r + "/coco_"); testYolo(r + "/yolo_"); testVoc(r + "/voc_"); testJsonKinds(r + "/j"); testMasks(r + "/m"); testClasses(r + "/k"); testExports(r + "/x"); testMotAndDota(r + "/t"); testMoreFormats(r + "/n"); testOthersFiles(r + "/o"); testStatedParts(r + "/y"); testRecipes(r + "/p"); testEvenSplit(r + "/q"); testMerge(r + "/s"); testPublicDatasets(r + "/u"); testFaithful(r + "/g"); std::printf("%d checks, %d failures\n", checks, fails); return fails ? 1 : 0; }
+int main(int c, char **v) { std::setvbuf(stdout, nullptr, _IONBF, 0); QCoreApplication app(c, v); QTemporaryDir t; const QString r = c > 1 ? QString::fromLocal8Bit(v[1]) : t.path(); testCoco(r + "/coco_"); testYolo(r + "/yolo_"); testLayouts(r + "/layouts_"); testVoc(r + "/voc_"); testJsonKinds(r + "/j"); testMasks(r + "/m"); testClasses(r + "/k"); testExports(r + "/x"); testMotAndDota(r + "/t"); testMoreFormats(r + "/n"); testOthersFiles(r + "/o"); testStatedParts(r + "/y"); testRecipes(r + "/p"); testEvenSplit(r + "/q"); testMerge(r + "/s"); testPublicDatasets(r + "/u"); testFaithful(r + "/g"); std::printf("%d checks, %d failures\n", checks, fails); return fails ? 1 : 0; }
