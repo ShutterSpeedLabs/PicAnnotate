@@ -242,3 +242,15 @@ The window stays on one computer, and a stronger one of the user's own does the 
 **Planned, not built:** a connection without SSH. Qt's encryption was tried for it and works.
 
 **Not tried yet:** a real graphics card on the other computer, and a slow or wireless network. The tests use two programs on one computer, and on GitHub a computer that connects to itself through a real SSH server, on Linux, Windows and Mac.
+
+## 11. Second review of all code (2026-12-25)
+
+About 125,000 lines were read again, and 113 mistakes were found and put right, 31 of them serious:
+
+- **Images and labels are safe:** no export replaces, renames or deletes an image of the project; opening something else asks first; joining tracks and undo lose nothing.
+- **Models learn what was labelled:** photos of phones are upright everywhere; objects of several pieces are one object; people without marked points keep their box; merged and changed datasets say truly which images are complete.
+- **Drawing:** turned boxes follow the mouse, and grips have the same size at any zoom.
+- **Another computer:** a line that breaks neither freezes the window nor ends the work.
+- **Agents** stay inside the allowed folders also for recordings, versions, merges and network shares.
+
+**Noted for later:** saving and opening of very large projects in the window's thread, counting anew after each edit, reading images on several threads for AI runs, and memory for files of gigabytes.

@@ -417,7 +417,7 @@ bool FrameFilterProxy::filterAcceptsRow(int sourceRow, const QModelIndex &) cons
 
 namespace {
 
-// Says when the keys have put the mark on another row. currentChanged() would also speak when
+// Says when the keys have put the mark on another row, or go to the one that is marked. currentChanged() would also speak when
 // the program or a filter does so.
 class FrameList : public QListView
 {
@@ -431,7 +431,9 @@ protected:
         const QPersistentModelIndex before(currentIndex());
         QListView::keyPressEvent(event);
         const QModelIndex now = currentIndex();
-        if (now.isValid() && now != before && movedByKeys)
+        // On a Mac, Enter does not say activated().
+        const bool enter = event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter;
+        if (now.isValid() && (now != before || enter) && movedByKeys)
             movedByKeys(now);
     }
 };

@@ -1605,7 +1605,12 @@ static void testMainWindow(const QString &root)
     for (int i = 0; i < 9; ++i)
         CHECK(picture(i + 30).save(more + QStringLiteral("/m%1.jpg").arg(i), "JPG", 90));
     McpAccess::setAllowedFolders({root, there, RemoteDisk::pathFor("computer-1", more)});
-    CHECK(!call("open_source", {{"path", RemoteDisk::pathFor("computer-1", more)}, {"discard_unsaved", true}})["isError"].toBool());
+    // Made just now, and the folder above was listed a moment ago.
+    RemoteDisk::forget(RemoteDisk::pathFor("computer-1", QFileInfo(more).absolutePath()));
+    const QJsonObject openedThere = call("open_source", {{"path", RemoteDisk::pathFor("computer-1", more)}, {"discard_unsaved", true}});
+    CHECK(!openedThere["isError"].toBool());
+    if (openedThere["isError"].toBool())
+        std::printf("     %s\n", QJsonDocument(openedThere).toJson(QJsonDocument::Compact).left(600).constData());
     auto *canvas = w.findChild<AnnotationGraphicsView *>("graphicsView");
     const auto waiting = [&w] { const auto *note = w.findChild<QLabel *>("imageIsComing"); return note && note->isVisible() && note->text().contains("Workstation"); };
     CHECK(canvas && !canvas->displayedImage().isNull() && !waiting());
@@ -1615,8 +1620,11 @@ static void testMainWindow(const QString &root)
     CHECK(waitFor([&] { return theLink()->state() != RemoteLink::State::Ready; }, 5000));
     QElapsedTimer clock;
     clock.start();
-    call("go_to_frame", {{"frame", 7}});
-    CHECK(waiting() && canvas->displayedImage().isNull() && clock.elapsed() < 5000);
+    // As a click does it; an agent is refused while nobody can say whether the folder is allowed.
+    CHECK(QMetaObject::invokeMethod(&w, "onFrameRequested", Q_ARG(int, 7)));
+    const qint64 took = clock.elapsed();
+    CHECK(waiting() && canvas->displayedImage().isNull() && took < 5000);
+    std::printf("     the window went on after %lld ms\n", took);
     if (const QString shots = TestPaths::shots(); !shots.isEmpty())
         w.grab().save(shots + "/remote_waiting.png");
     RemoteLink::s_instead = instead;
