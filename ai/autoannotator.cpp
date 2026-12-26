@@ -14,10 +14,13 @@
 
 #include <algorithm>
 
-void DetectionWorker::configure(const ModelSpec &spec, const QString &modelPath,
+void DetectionWorker::configure(const ModelSpec &chosen, const QString &modelPath,
                                 const QStringList &classNames, int provider, const SamSegmenter::Config &outlines)
 {
     QString error;
+    ModelSpec spec = chosen;
+    if (spec.family.isEmpty())
+        spec.family = Detector::familyOf(modelPath);
     m_detector = Detector::forModel(spec);
     m_detector->setProvider(static_cast<ExecutionProvider>(provider));
     bool ok = m_detector->load(spec, modelPath, classNames, &error);

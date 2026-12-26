@@ -55,7 +55,8 @@ each class.
 
 **AI > Model Manager > Add a Trained Model** takes the `model.json` that a training wrote, on
 this or another computer. ONNX files of other programs for boxes, outlines, keypoints and turned
-boxes can be added with **Add a Model**.
+boxes can be added with **Add a Model**: YOLO (v8 and later), RF-DETR, D-FINE and RT-DETR. Which of
+them a file is, PicAnnotate sees itself; one that it cannot read is refused when it is first used.
 
 **AI > Classes of Images** has a trained model say what class each image is.
 

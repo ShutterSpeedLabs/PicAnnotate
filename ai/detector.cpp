@@ -3,6 +3,7 @@
 #include "detrdetector.h"
 #include "exampledetector.h"
 #include "imageblob.h"
+#include "onnxmetadata.h"
 #include "patientframes.h"
 #include "rfdetrdetector.h"
 #include "serverdetector.h"
@@ -37,6 +38,19 @@ std::unique_ptr<Detector> Detector::forModel(const ModelSpec &spec)
     if (spec.family == QLatin1String("detr"))
         return std::make_unique<DetrDetector>();
     return std::make_unique<YoloDetector>();
+}
+
+QString Detector::familyOf(const QString &modelPath)
+{
+    const OnnxMetadata::Graph graph = OnnxMetadata::graph(modelPath);
+    const auto gives = [&graph](const char *name) { return graph.outputs.contains(QLatin1String(name)); };
+    if (gives("dets") && gives("labels"))
+        return QStringLiteral("rfdetr");
+    // Grounding DINO and OWLv2 give the same, but want words or an example too.
+    if (gives("logits") && gives("pred_boxes") && graph.inputs.contains(QLatin1String("pixel_values"))
+        && !graph.inputs.contains(QLatin1String("input_ids")) && !graph.inputs.contains(QLatin1String("query_pixel_values")))
+        return QStringLiteral("detr");
+    return QString();
 }
 
 QVector<Detection> Detector::detectFile(const QString &path, const DetectorOptions &options, QString *error)

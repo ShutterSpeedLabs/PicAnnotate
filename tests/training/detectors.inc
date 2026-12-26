@@ -1,11 +1,13 @@
 // Training a detector: what is written for it, what its models say, and a real small
 // training of a model for classes of images.
+#include "ai/autoannotator.h"
 #include "ai/detector.h"
 #include "ai/imageclassifier.h"
 #include "ai/modelmanager.h"
 #include "ai/predictioncontroller.h"
 #include "ai/predictionstore.h"
 #include "ai/rfdetrdetector.h"
+#include "ai/yolodetector.h"
 #include "io/detectordataset.h"
 #include "io/imageobjects.h"
 #include "../turnedphoto.h"
@@ -269,6 +271,31 @@ static void testTrainedModels(const QString &root)
     found = detector->detect(image, options, &error);
     CHECK(found.size() == 2 && found[0].className == "ship" && found[0].isTurned() && std::fabs(found[0].rotation - 30) < 0.1);
     CHECK(std::fabs(found[0].turned.width() - 450) < 1 && std::fabs(found[0].turned.height() - 150) < 1);
+
+    // Files that were added without saying what they are: known by what they give.
+    CHECK(Detector::familyOf(data + "detr.onnx") == "detr" && Detector::familyOf(data + "rfdetr_outlines.onnx") == "rfdetr");
+    CHECK(Detector::familyOf(data + "yolo_pose.onnx").isEmpty() && Detector::familyOf(data + "nothing.onnx").isEmpty());
+    {
+        DetectionWorker worker;
+        ModelSpec spec;
+        spec.id = spec.displayName = "added";
+        spec.task = ModelTask::Detection;
+        bool ready = false;
+        QObject::connect(&worker, &DetectionWorker::configured, &worker, [&](bool ok, const QString &why) { ready = ok; error = why; });
+        QObject::connect(&worker, &DetectionWorker::detected, &worker, [&](quint64, int, const QVector<Detection> &all, const QString &why) { found = all; error = why; });
+        const int cpu = int(ExecutionProvider::Cpu);
+        worker.configure(spec, data + "detr.onnx", {}, cpu, {});
+        CHECK(ready && error.isEmpty());
+        worker.detect(1, 0, image, options);
+        CHECK(found.size() == 1 && found[0].classIndex == 2 && !found[0].className.isEmpty() && std::fabs(found[0].box.x() - 384) < 1 && std::fabs(found[0].box.height() - 288) < 1);
+        // What nobody can read is refused, instead of being taken for YOLO.
+        worker.configure(spec, data + "unknown.onnx", {}, cpu, {});
+        CHECK(!ready && error.contains("300"));
+        YoloDetector yolo;
+        CHECK(!yolo.load(spec, data + "detr.onnx", {}, &error) && error.contains("pred_boxes") && !yolo.load(spec, data + "rfdetr_keypoints.onnx", {}, &error));
+        worker.configure(spec, data + "yolo_pose.onnx", {}, cpu, {});
+        CHECK(ready && error.isEmpty());
+    }
 
     // Into the program, from the folder of a training.
     QDir().mkpath(root + "/round");

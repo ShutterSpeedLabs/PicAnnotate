@@ -57,7 +57,9 @@ public:
 
     // The right one for a model, by its family. Never null.
     static std::unique_ptr<Detector> forModel(const ModelSpec &spec);
-
+    // The family of a file that was added without one, by the names of what the network takes
+    // and gives; empty for YOLO, and for what is not known.
+    static QString familyOf(const QString &modelPath);
     // Where the next load() puts the network. Where the card cannot be used it is the
     // processor, see activeProvider().
     virtual void setProvider(ExecutionProvider provider) = 0;
