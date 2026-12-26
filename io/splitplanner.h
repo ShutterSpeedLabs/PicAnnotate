@@ -36,4 +36,7 @@ struct SplitPlan
 
 SplitPlan planSplit(const Project &project, const QList<int> &frames, const ExportOptions &options);
 
+// How many recordings the names of images speak of; an image that belongs to none counts as one.
+int recordingsIn(const QStringList &names);
+
 #endif // SPLITPLANNER_H

@@ -189,6 +189,7 @@ IoReport VocFormat::importDataset(const ImportOptions &given, ImportedDataset *o
             assembler.add(byStem || voc.filename.isEmpty() ? stem : voc.filename, file.place());
         image.declaredSize = voc.size;
         image.channels = voc.depth;
+        image.saysNothing = voc.objects.isEmpty();
         const auto part = parts.constFind(stem.toLower());
         if (part != parts.constEnd())
             image.part = part.value();

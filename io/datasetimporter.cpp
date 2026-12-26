@@ -343,6 +343,9 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
         return report;
     }
 
+    if (dataset.series != SeriesRule())
+        project.setSeriesRule(dataset.series);
+
     // The dataset's own train, validation and test parts, for later exports.
     if (!dataset.parts.isEmpty() && project.datasetSplit().isEmpty()) {
         DatasetSplit split;

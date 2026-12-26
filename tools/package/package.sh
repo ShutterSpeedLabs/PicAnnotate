@@ -37,6 +37,18 @@ licences() {   # what belongs to the libraries that go along
     cp "$PROJECT/docs/THIRD_PARTY.md" "$1/"
 }
 
+# The models that are too large to be compiled in lie in a folder of their own.
+models_beside() {   # models_beside FOLDER
+    local from="$PROJECT/bundled-models/beside"
+    if [ -d "$from" ]; then
+        mkdir -p "$1"
+        cp "$from"/* "$1/"
+        ls -la "$1"
+    else
+        echo "No models in bundled-models/beside: the package goes without the language model."
+    fi
+}
+
 # ONNX Runtime was built with Microsoft's compiler and needs its C++ runtime, which not
 # every computer has. Microsoft allows to put it beside a program. Visual Studio brings it.
 microsoft_runtime() {   # microsoft_runtime FOLDER
@@ -76,6 +88,7 @@ windows() {
         "ONNXRUNTIME_WEBGPU_DIR=$(cygpath -m "$DEPS_DIR/gpu/webgpu")" "OPENCV_MINGW_DIR=$(cygpath -m "$OPENCV_DIR")"
     windeployqt --release --compiler-runtime --no-translations --no-system-d3d-compiler release/PicAnnotate.exe > deploy.log
     licences release/licences
+    models_beside release/models
     microsoft_runtime release
     all_there release
     # Object files lie in the same folder.
@@ -97,6 +110,7 @@ linux() {
     mkdir -p "$app/usr/bin" "$app/usr/plugins" "$app/usr/share/applications" "$app/usr/share/icons/hicolor/scalable/apps"
     cp PicAnnotate "$app/usr/bin/"
     cp -R models gpu "$app/usr/bin/"
+    models_beside "$app/usr/bin/models"
     licences "$app/usr/share/doc/picannotate"
     cp "$PROJECT/tools/linux/picannotate.desktop" "$app/usr/share/applications/"
     cp "$PROJECT/resources/brand/picannotate.svg" "$app/usr/share/icons/hicolor/scalable/apps/"
@@ -177,6 +191,7 @@ mac() {
         QMAKE_MACOSX_DEPLOYMENT_TARGET=14.0 QMAKE_APPLE_DEVICE_ARCHS=arm64
     local app="$BUILD/PicAnnotate.app" library
     licences "$app/Contents/Resources/licences"
+    models_beside "$app/Contents/Resources/models"
     mkdir -p "$app/Contents/Frameworks"
     collect_mac "$app/Contents/MacOS/PicAnnotate" "$app/Contents/Frameworks"
     ls "$app/Contents/Frameworks"

@@ -31,6 +31,7 @@ const TaskName kTaskNames[] = {
     {ModelTask::TextReader,     "text-reader"},
     {ModelTask::SamVideo,       "sam-video"},
     {ModelTask::ExampleDetection, "example-detection"},
+    {ModelTask::Language, "language"},
 };
 
 } // namespace
@@ -60,6 +61,7 @@ QString modelTaskDisplayName(ModelTask task)
     case ModelTask::TextReader:     return QObject::tr("Text reader: reads lines");
     case ModelTask::SamVideo:       return QObject::tr("Following in a video");
     case ModelTask::ExampleDetection: return QObject::tr("Finding by example");
+    case ModelTask::Language: return QObject::tr("Reading texts");
     case ModelTask::Unknown:        break;
     }
     return QObject::tr("Unknown");

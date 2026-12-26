@@ -1285,11 +1285,13 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
 
         DatasetAssembler::Image &image = assembler.add(stem, where);
         image.normalised = true;
+        image.saysNothing = true;
         int lineNumber = 0;
         for (const QString &line : QString::fromUtf8(file.text).split(QLatin1Char('\n'))) {
             ++lineNumber;
             if (line.trimmed().isEmpty())
                 continue;
+            image.saysNothing = false;
             const auto skip = [&](const QString &why) {
                 report.warn(QStringLiteral("%1:%2 %3").arg(file.name).arg(lineNumber).arg(why));
                 ++report.skipped;

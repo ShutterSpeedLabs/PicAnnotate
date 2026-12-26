@@ -59,6 +59,47 @@ labels will not fit; the notes say so when the sizes differ.
 with Alt+1 to Alt+9. *Only one class per image* is what a classifier needs; leave
 it off for tags such as weather and time of day.
 
+## Datasets that do not say everything
+
+Many datasets leave out what whoever made them knew: labels that only number their classes,
+every picture in three versions, a folder for each drive. The window that opens then asks:
+
+- **Classes.** A table with each number, how many objects it has, and examples cut out of the
+  images. Type what it is. Two classes with the same name become one.
+- **Image version.** Pictures that lie with their label files come first. Other folders of the
+  same pictures beside them, such as raw 16-bit files, can be chosen.
+- **Empty label files.** Is there nothing on these images, or has nobody labelled them yet?
+  PicAnnotate takes the second until you say otherwise: an image that is wrongly called empty
+  teaches a model to overlook things.
+- **Recordings.** Which images are frames of one recording. An export never divides one between
+  training and validation. PicAnnotate reads it from the names; where they do not tell, choose
+  the folder or the number in the name that does. It is kept in the project.
+
+**In your own words** takes a sentence and fills in the fields: *3 is cyclist, empty files mean
+nobody is there, use the images in rgb, every folder is a recording*. It says what it understood.
+This goes by rules and is for English.
+
+**Text files.** When the classes have no names, PicAnnotate looks for them in the text files of the
+dataset, such as `readme.txt`, whatever they are called. Lists, tables and sentences in the usual
+forms are read by rules. For others there is a small language model, Qwen3 0.6B, which is in the
+installers. It takes some seconds on the processor, is only used for this, and what it says
+counts only where the words are in the text. Nothing leaves your computer.
+
+**Guess Names From the Pictures** compares the examples with about 90 everyday things. On infrared
+and unusual pictures it is often wrong. Guesses are in slanted letters.
+
+### Configurations
+
+*Remember this as a configuration* keeps all of it under a name. The next folder that is laid out
+alike, a new city or another day, is then read in the same way by itself; the window shows which
+configuration it is, and you can choose another or none. What counts as alike: the type of the
+labels, how label files and their folders are called apart from numbers, the versions of the images,
+and the classes. Layouts that half of all datasets have (`images/12.jpg`, `labels/12.txt`) are only
+offered as *may fit*, because their classes may be others.
+
+**Dataset > Configurations** lists them, renames and deletes them, and saves one as a small file for
+somebody else. They are on this computer only; nothing is written into your datasets.
+
 ## Things to know
 
 - Images with labels are marked *boxes complete* when they are opened, because a

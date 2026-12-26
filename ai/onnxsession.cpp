@@ -333,6 +333,11 @@ bool runSession(Ort::Session &session, const QStringList &defaultOutputs,
                     memoryInfo, reinterpret_cast<int64_t *>(const_cast<qint64 *>(t.i64.data())),
                     t.i64.size(), shape.data(), shape.size()));
                 break;
+            case Tensor::Type::Float16:
+                inputValues.push_back(Ort::Value::CreateTensor<Ort::Float16_t>(
+                    memoryInfo, reinterpret_cast<Ort::Float16_t *>(const_cast<quint16 *>(t.f16.data())),
+                    t.f16.size(), shape.data(), shape.size()));
+                break;
             case Tensor::Type::Int32:
                 inputValues.push_back(Ort::Value::CreateTensor<int32_t>(
                     memoryInfo, reinterpret_cast<int32_t *>(const_cast<qint32 *>(t.i32.data())),
@@ -384,6 +389,12 @@ bool runSession(Ort::Session &session, const QStringList &defaultOutputs,
                 const int64_t *data = value.GetTensorData<int64_t>();
                 tensor.type = Tensor::Type::Int64;
                 tensor.i64.assign(data, data + count);
+                break;
+            }
+            case ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16: {
+                const auto *data = reinterpret_cast<const quint16 *>(value.GetTensorData<Ort::Float16_t>());
+                tensor.type = Tensor::Type::Float16;
+                tensor.f16.assign(data, data + count);
                 break;
             }
             case ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32: {

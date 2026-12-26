@@ -6,7 +6,7 @@ compiles that resource file into the executable when it exists; without it the
 app builds as before and looks for models on disk.
 
     python tools/bundle_models.py                 # everything
-    python tools/bundle_models.py --only clip     # one group: clip, reader, detector, yolo, sam, local
+    python tools/bundle_models.py --only clip     # one group: clip, reader, detector, language, yolo, sam, local
 
 Groups:
   clip   CLIP ViT-B/32 int8 image and text encoders and the tokenizer files,
@@ -16,6 +16,9 @@ Groups:
          letters, downloaded from Hugging Face and checked in the same way.
   detector  D-FINE S, a detector under the Apache licence, downloaded from Hugging Face
          and checked in the same way.
+  language  Qwen3 0.6B, a small language model that reads the readme of a dataset, downloaded
+         and checked in the same way. Too large for the executable: it goes into the folder
+         beside/ and from there into models/ next to the program (tools/package/package.sh).
   yolo   Ultralytics YOLOv8 n/s/m, YOLOv8 n/s-seg and YOLO11 n/n-seg, exported
          to ONNX (opset 12, 640x640, simplified), which is what cv::dnn reads.
          Needs `pip install ultralytics`.
@@ -49,6 +52,7 @@ YOLO_MODELS = ["yolov8n", "yolov8s", "yolov8m", "yolo11n",
                "yolov8n-seg", "yolov8s-seg", "yolo11n-seg"]
 CLIP_MODELS = ["clip-vit-b32-image-int8", "clip-vit-b32-text-int8"]
 DETECTOR_MODELS = ["dfine-s"]
+LANGUAGE_MODELS = ["qwen3-0.6b"]
 READER_MODELS = ["ppocrv5-text-finder", "ppocrv5-text-reader-devanagari"]
 
 MOBILE_SAM_URL = "https://github.com/ChaoningZhang/MobileSAM/raw/master/weights/mobile_sam.pt"
@@ -231,7 +235,7 @@ def main():
     parser.add_argument("--out", default=str(ROOT / "bundled-models"))
     parser.add_argument("--work", default=None,
                         help="scratch folder for checkpoints (default: <out>/../bundled-models-work)")
-    parser.add_argument("--only", default="clip,reader,detector,yolo,sam,local")
+    parser.add_argument("--only", default="clip,reader,detector,language,yolo,sam,local")
     parser.add_argument("--pgvq", default=None, help="path to paligemma-mask-encoder.pgvq")
     parser.add_argument("--public", action="store_true",
                         help="leave out models whose licences a program for everyone cannot keep (YOLO, PaliGemma's masks)")
@@ -251,6 +255,8 @@ def main():
         gather_downloads(out, "Text reader", READER_MODELS)
     if "detector" in groups:
         gather_downloads(out, "Detector", DETECTOR_MODELS)
+    if "language" in groups:
+        gather_downloads(out / "beside", "Language model", LANGUAGE_MODELS)
     if "yolo" in groups:
         gather_yolo(out, work)
     if "sam" in groups:

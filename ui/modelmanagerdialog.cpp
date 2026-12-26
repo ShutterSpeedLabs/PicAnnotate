@@ -42,6 +42,7 @@ const ModelTask kGroupedTasks[] = {
     ModelTask::Segmentation,
     ModelTask::TextDetection,
     ModelTask::ExampleDetection,
+    ModelTask::Language,
     ModelTask::SamEncoder,
     ModelTask::SamDecoder,
     ModelTask::SamVideo,

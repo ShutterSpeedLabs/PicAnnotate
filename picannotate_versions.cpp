@@ -7,6 +7,7 @@
 #include "core/edithistory.h"
 #include "io/datasetmerge.h"
 #include "io/projectversions.h"
+#include "ui/layoutsdialog.h"
 #include "ui/historydialog.h"
 #include "ui/labelpanel.h"
 #include "ui/mergedialog.h"
@@ -37,6 +38,9 @@ void PicAnnotate::setupVersionCommands()
                                                       [this] { openVersions(); }));
     menuDataset->insertAction(leaveOutAction, command(tr("Merge Datasets..."), "actionMerge_Datasets", tr("Make one dataset of several, with one list of classes"),
                                                       [this] { mergeDatasets(); }));
+    menuDataset->insertAction(leaveOutAction, command(tr("Configurations..."), "actionDataset_Configurations",
+                                                      tr("How folders are read that do not say it themselves: what their classes are called, and which images are meant"),
+                                                      [this] { LayoutsDialog(this).exec(); }));
     menuDataset->insertSeparator(leaveOutAction);
     ui->menuFile->insertAction(ui->menuFile->actions().value(int(ui->menuFile->actions().indexOf(ui->actionOpen_Folder)) + 1),
                                command(tr("Get a Public Dataset..."), "actionPublic_Datasets", tr("COCO, Open Images and others: choose classes and how many images"), [this] {

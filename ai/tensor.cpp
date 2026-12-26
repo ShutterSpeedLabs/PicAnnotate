@@ -61,6 +61,7 @@ bool Tensor::isValid() const
     case Type::Float32: return static_cast<qint64>(f32.size()) == expected;
     case Type::Int32:   return static_cast<qint64>(i32.size()) == expected;
     case Type::Int64:   return static_cast<qint64>(i64.size()) == expected;
+    case Type::Float16: return static_cast<qint64>(f16.size()) == expected;
     }
     return false;
 }
@@ -86,5 +87,6 @@ void Tensor::clear()
     f32.clear();
     i32.clear();
     i64.clear();
+    f16.clear();
     type = Type::Float32;
 }

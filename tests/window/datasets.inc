@@ -3,7 +3,10 @@
 #include "ui/importdatasetdialog.h"
 #include "ui/imageclasspanel.h"
 #include "io/classificationformat.h"
+#include "ui/layoutsdialog.h"
+#include "io/datasetlayout.h"
 #include <QCheckBox>
+#include <QFormLayout>
 
 static void coco2(const QString &dir, const QStringList &names, const QString &cls = "car")
 { QJsonArray im, an; int id = 1; for (const QString &n : names) { im << QJsonObject{{"id", id}, {"file_name", n}, {"width", 320}, {"height", 240}}; an << QJsonObject{{"id", id}, {"image_id", id}, {"category_id", 1}, {"bbox", QJsonArray{50, 60, 120, 80}}}; ++id; }
@@ -56,8 +59,68 @@ static void testDatasetsWindow(PicAnnotate &w, const QString &tmp)
     const auto data = [](const QJsonObject &r) { return r["structuredContent"].toObject(); }; const auto refused = [](const QJsonObject &r) { return r["isError"].toBool(); };
     QJsonObject r = data(call("inspect_folder", {{"path", d + "/flir"}})); CHECK(r["images"] == 16 && r["datasets"][0]["format"] == "coco" && r["datasets"].toArray().size() == 2); CHECK(refused(call("inspect_folder", {{"path", "C:/Windows"}})));
     r = data(call("open_source", {{"path", d + "/flir"}, {"discard_unsaved", true}, {"wait_seconds", 20}})); const QString all = QString::fromUtf8(QJsonDocument(r).toJson()); CHECK(p.frameCount() == 8 && p.totalShapeCount() == 8 && all.contains("\"image_versions\"") && all.contains("\"validation\": 4")); if (p.frameCount() != 8) std::printf("%s\n", qPrintable(all.left(900)));
-    r = data(call("open_source", {{"path", d + "/flir"}, {"image_version", "scenes/raw"}, {"discard_unsaved", true}, {"wait_seconds", 20}})); CHECK(p.framePath(0).endsWith(".png")); r = data(call("open_source", {{"path", d + "/plain"}, {"discard_unsaved", true}})); CHECK(p.frameCount() == 3 && r["frames"] == 3); CHECK(refused(call("open_source", {{"path", d + "/flir"}, {"dataset", 9}, {"discard_unsaved", true}})));
+    r = data(call("open_source", {{"path", d + "/flir"}, {"image_version", "raw"}, {"discard_unsaved", true}, {"wait_seconds", 20}})); CHECK(p.framePath(0).endsWith(".png")); r = data(call("open_source", {{"path", d + "/plain"}, {"discard_unsaved", true}})); CHECK(p.frameCount() == 3 && r["frames"] == 3); CHECK(refused(call("open_source", {{"path", d + "/flir"}, {"dataset", 9}, {"discard_unsaved", true}})));
     r = data(call("set_image_classes", {{"frames", QJsonArray{1, 2}}, {"classes", QJsonArray{"cat"}}})); CHECK(r["frames_changed"] == 2 && p.annotationsAt(1).imageClasses().size() == 1); CHECK(data(call("get_annotations", {{"frames", QJsonArray{1}}}))["frames"][0]["image_classes"][0] == "cat"); call("edit_image_classes", {{"only_one", true}}); CHECK(refused(call("set_image_classes", {{"classes", QJsonArray{"a", "b"}}})));
     r = data(call("edit_image_classes", {{"only_one", false}, {"add", QJsonArray{"day"}}, {"rename", "cat"}, {"to", "tiger"}})); CHECK(r["one_image_class_only"] == false && QString::fromUtf8(QJsonDocument(r).toJson()).contains("tiger")); CHECK(refused(call("edit_image_classes", {{"remove", "nobody"}}))); r = data(call("set_image_classes", {{"frames", QJsonArray{3}}, {"classes", QJsonArray{"tiger", "day"}}})); CHECK(p.annotationsAt(2).imageClasses().size() == 2);
     r = data(call("export_dataset", {{"format", "classification"}, {"output_folder", d + "/cls"}, {"wait_seconds", 20}})); CHECK(QFileInfo::exists(d + "/cls/labels.csv")); r = data(call("import_dataset", {{"path", d + "/flir/scenes_val"}, {"discard_unsaved", true}})); CHECK(p.frameCount() == 4 && p.totalShapeCount() == 4); if (p.totalShapeCount() != 4) std::printf("%s\n", qPrintable(QString::fromUtf8(QJsonDocument(r).toJson()).left(600)));
+}
+
+// A folder that leaves open what only the user knows, and how it is remembered.
+static void testLayoutsWindow(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- datasets: configurations\n"); const Project &p = w.project; const QString d = tmp + "/layouts"; QString e;
+    const QString keep = DatasetLayouts::folder(); CHECK(keep.contains("PicAnnotateTest")); if (!keep.contains("PicAnnotateTest")) return; for (const DatasetLayout &one : DatasetLayouts::all()) CHECK(DatasetLayouts::remove(one.name, &e));
+    const auto city = [&](const QString &name, const QStringList &days) { for (const QString &day : days) for (int i = 0; i < 6; ++i) { const QString n = QString("/%1/%2_done/").arg(name, day), f = QString("frameIndex_%1_%2").arg(i * 10).arg(day);
+        pic(d + n + "annotations/" + f + ".jpg", i % 2 ? QColor(40, 60, 30) : QColor(90, 40, 60)); pic(d + n + "16BitFrames/" + f + ".png", Qt::black); QFile t(d + n + "annotations/" + f + ".txt"); if (t.open(QIODevice::WriteOnly) && i % 3) t.write("0 0.5 0.5 0.2 0.4\n1 0.25 0.5 0.1 0.3\n"); } };
+    city("Berlin", {"2019-11-16_23.08.04", "2019-11-17_00.59.17"}); const auto settle = [](int ms = 60) { QTest::qWait(ms); };
+    w.annotations->undoStack()->setClean(); w.unsavedOutsideUndo = false;
+    const auto open = [&](const QString &folder, const std::function<void(DatasetSummaryDialog *)> &look) { bool saw = false; auto *t = new QTimer(&w); QObject::connect(t, &QTimer::timeout, &w, [&, t] { auto *dlg = qobject_cast<DatasetSummaryDialog *>(QApplication::activeModalWidget()); if (!dlg || saw) return; saw = true; t->stop(); t->deleteLater(); look(dlg); }); t->start(30); w.openFolderPath(folder); return saw; };
+
+    CHECK(open(d + "/Berlin", [&](DatasetSummaryDialog *dlg) {
+        CHECK(!dlg->m_table->isHidden() && dlg->m_table->rowCount() == 2 && dlg->m_classes->isHidden()); CHECK(dlg->m_layoutCombo->currentText().contains("new") && !dlg->m_remember->isHidden() && dlg->m_remember->isChecked() && dlg->m_name->text() == "Berlin");
+        CHECK(dlg->m_versionCombo->currentText() == "The ones beside the labels" && dlg->m_versionCombo->count() == 2); CHECK(dlg->m_form->isRowVisible(dlg->m_emptyCombo) && dlg->m_emptyCombo->currentIndex() == 0 && dlg->m_notes->toPlainText().contains("4 images have a label file"));
+        for (int i = 0; i < 60 && dlg->m_examples.size() < 2; ++i) settle(50); settle(100); CHECK(dlg->m_examples.size() == 2 && !dlg->m_table->item(0, 3)->data(Qt::DecorationRole).value<QPixmap>().isNull());
+        // By hand, and in words.
+        dlg->m_table->item(0, 1)->setText("  pedestrian "); CHECK(dlg->m_table->item(0, 1)->text() == "pedestrian");
+        dlg->m_words->setText("1 is cyclist, empty files mean nobody is there, every folder is a recording"); CHECK(dlg->m_take->isDefault()); QTest::keyClick(dlg->m_words, Qt::Key_Return); settle();
+        CHECK(dlg->isVisible() && dlg->m_table->item(1, 1)->text() == "cyclist" && dlg->m_emptyCombo->currentIndex() == 1); CHECK(dlg->m_said->text().startsWith("Understood:") && !dlg->m_said->isHidden()); CHECK(dlg->layoutNow().series.kind == SeriesRule::Kind::Folder && dlg->layoutNow().series.above == 1);
+        grab(dlg, "dataset_layout.png");
+        dlg->m_words->setText("9 is a tree"); dlg->m_take->click(); CHECK(dlg->m_said->text().contains("Not in this dataset")); dlg->m_words->setText("hello there"); dlg->m_take->click(); CHECK(dlg->m_said->text().contains("Nothing of this"));
+        // Other images: the names stay.
+        dlg->m_versionCombo->setCurrentIndex(1); emit dlg->m_versionCombo->activated(1); settle(); CHECK(dlg->m_dataset.version == "16BitFrames" && dlg->m_table->item(1, 1)->text() == "cyclist" && dlg->m_emptyCombo->currentIndex() == 1); dlg->m_versionCombo->setCurrentIndex(0); emit dlg->m_versionCombo->activated(0); settle();
+        dlg->m_name->setText("Night drives"); dlg->accept(); }));
+    CHECK(p.frameCount() == 12 && p.framePath(0).endsWith(".jpg") && p.labelSchema().findClassByName("pedestrian") && p.labelSchema().findClassByName("cyclist") && p.labelSchema().classes().size() == 2); { int n = 0; for (int i = 0; i < 12; ++i) n += p.annotationsAt(i).boxesComplete(); CHECK(n == 12); } CHECK(p.seriesRule().above == 1 && !w.hasUnsavedChanges());
+    CHECK(DatasetLayouts::all().size() == 1 && DatasetLayouts::all().value(0).name == "Night drives" && DatasetLayouts::all().value(0).version == ".");
+
+    // The next city: known, and nothing to remember.
+    city("Paris", {"2024-05-01_10.00.00"}); CHECK(open(d + "/Paris", [&](DatasetSummaryDialog *dlg) { CHECK(dlg->m_layoutCombo->currentText() == "Night drives" && dlg->m_table->item(0, 1)->text() == "pedestrian" && dlg->m_emptyCombo->currentIndex() == 1 && dlg->m_remember->isHidden());
+        // Something is changed: it asks whether the configuration is to have it too.
+        dlg->m_table->item(1, 1)->setText("rider"); CHECK(!dlg->m_remember->isHidden() && !dlg->m_remember->isChecked() && dlg->m_name->text() == "Night drives"); settle(80); grab(dlg, "dataset_layout_known.png"); dlg->accept(); }));
+    CHECK(p.frameCount() == 6 && p.labelSchema().findClassByName("rider") && DatasetLayouts::all().value(0).classNames.value("class_1") == "cyclist");
+    // Without it after all.
+    CHECK(open(d + "/Paris", [&](DatasetSummaryDialog *dlg) { dlg->m_layoutCombo->setCurrentIndex(0); emit dlg->m_layoutCombo->activated(0); settle(); CHECK(dlg->m_table->item(0, 1)->text().isEmpty() && !dlg->m_remember->isHidden()); dlg->m_remember->setChecked(false); dlg->accept(); }));
+    CHECK(p.labelSchema().findClassByName("class_0") && !p.annotationsAt(0).boxesComplete() && DatasetLayouts::all().size() == 1);
+    // A name that is taken is asked about; no name is refused.
+    CHECK(open(d + "/Paris", [&](DatasetSummaryDialog *dlg) { dlg->useSaved(-1); dlg->m_remember->setChecked(true); dlg->m_name->setText("night DRIVES"); bool asked = false; whenAsked([&](QMessageBox *b) { asked = true; b->button(QMessageBox::No)->click(); }); dlg->accept(); CHECK(asked && dlg->isVisible());
+        dlg->m_name->clear(); asked = false; whenAsked([&](QMessageBox *b) { asked = true; b->accept(); }); dlg->accept(); CHECK(asked && dlg->isVisible()); dlg->reject(); }));
+    // A list of classes under another name than usual is read by itself.
+    { QFile f(d + "/Paris/what_is_what.txt"); if (f.open(QIODevice::WriteOnly)) f.write("0 = walker\n1 = biker\n"); } CHECK(open(d + "/Paris", [&](DatasetSummaryDialog *dlg) { dlg->useSaved(-1); for (int i = 0; i < 40 && dlg->m_table->item(1, 1)->text().isEmpty(); ++i) settle(50); CHECK(dlg->m_table->item(0, 1)->text() == "walker" && dlg->m_table->item(1, 1)->text() == "biker" && dlg->m_said->text().contains("what_is_what.txt")); dlg->reject(); }));
+
+    // The list of them.
+    { LayoutsDialog dlg(&w); dlg.show(); CHECK(dlg.m_list->count() == 1 && dlg.m_about->text().contains("0 = pedestrian") && dlg.m_about->text().contains("beside the labels") && dlg.m_about->text().contains("nothing is on the image")); grab(&dlg, "dataset_configurations.png");
+      DatasetLayout one = DatasetLayouts::all().value(0); const QString file = d + "/sent.dataset.json"; CHECK(DatasetLayouts::writeFile(one, file, &e)); dlg.takeFile(file); CHECK(dlg.m_list->count() == 1); one.emptyIsNothing = false; CHECK(DatasetLayouts::writeFile(one, file, &e)); dlg.takeFile(file); CHECK(dlg.m_list->count() == 2 && dlg.current() == "Night drives 2");
+      bool warned = false; whenAsked([&](QMessageBox *b) { warned = b->text().contains("no dataset configuration"); b->accept(); }); { QFile f(d + "/other.json"); if (f.open(QIODevice::WriteOnly)) f.write("{}"); } dlg.takeFile(d + "/other.json"); CHECK(warned && dlg.m_list->count() == 2);
+      for (int left = 1; left >= 0; --left) { whenAsked([](QMessageBox *b) { b->button(QMessageBox::Yes)->click(); }); dlg.m_remove->click(); CHECK(dlg.m_list->count() == left); } CHECK(!dlg.m_rename->isEnabled() && DatasetLayouts::all().isEmpty()); }
+    CHECK(w.findChild<QAction *>("actionDataset_Configurations"));
+
+    // The same for agents.
+    McpAccess::setAllowedFolders({tmp}); McpHost host(&w, false); int id = 0;
+    const auto call = [&](const QString &tool, const QJsonObject &args) { QJsonObject out; bool answered = false; host.server()->handle({{"jsonrpc", "2.0"}, {"id", ++id}, {"method", "tools/call"}, {"params", QJsonObject{{"name", tool}, {"arguments", args}}}}, nullptr, [&](const McpServer::Reply &rep) { out = rep.message["result"].toObject(); answered = true; }); for (int i = 0; i < 700 && !answered; ++i) QTest::qWait(20); CHECK(answered); return out; };
+    host.server()->handle({{"jsonrpc", "2.0"}, {"id", 0}, {"method", "initialize"}, {"params", QJsonObject{{"protocolVersion", "2025-11-25"}, {"clientInfo", QJsonObject{{"name", "robot"}}}}}}, nullptr, [](const McpServer::Reply &) {});
+    const auto data = [](const QJsonObject &r) { return r["structuredContent"].toObject(); };
+    QJsonObject r = data(call("open_source", {{"path", d + "/Berlin"}, {"discard_unsaved", true}, {"wait_seconds", 20}, {"class_names", QJsonObject{{"0", "person"}}}}))["dataset"].toObject(); CHECK(r["classes_without_a_name"].toArray() == QJsonArray{"class_1"} && r["empty_label_files"] == 4 && r["empty_label_files_mean"] == "not_labelled_yet" && r["image_version"] == ".");
+    r = data(call("open_source", {{"path", d + "/Berlin"}, {"discard_unsaved", true}, {"wait_seconds", 20}, {"class_names", QJsonObject{{"0", "person"}, {"1", "rider"}}}, {"empty_label_files", "nothing_there"}, {"recordings", QJsonObject{{"by", "folder"}, {"above", 1}}}, {"remember_as", "By an agent"}}))["dataset"].toObject(); CHECK(r["configuration"] == "By an agent" && p.annotationsAt(0).boxesComplete() && p.seriesRule().above == 1);
+    r = data(call("open_source", {{"path", d + "/Paris"}, {"discard_unsaved", true}, {"wait_seconds", 20}}))["dataset"].toObject(); CHECK(r["configuration"] == "By an agent" && p.labelSchema().findClassByName("rider")); CHECK(call("open_source", {{"path", d + "/Paris"}, {"configuration", "gone"}, {"discard_unsaved", true}, {"wait_seconds", 20}})["isError"].toBool());
+    CHECK(data(call("dataset_configurations", {}))["configurations"].toArray().size() == 1); CHECK(data(call("dataset_configurations", {{"action", "delete"}, {"name", "By an agent"}}))["configurations"].toArray().isEmpty());
+    w.annotations->undoStack()->setClean(); w.unsavedOutsideUndo = false;
 }

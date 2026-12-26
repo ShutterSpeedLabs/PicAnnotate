@@ -43,6 +43,7 @@
 #include "ui/outlinedialog.h"
 #include "ui/reviewbar.h"
 #include "core/project.h"
+#include "ui/layoutsdialog.h"
 #undef private
 #undef protected
 
@@ -1243,6 +1244,12 @@ int main(int argc, char **argv)
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
     }
+    if (app.arguments().contains(QStringLiteral("layouts"))) {
+        testDatasetsWindow(w, data.path());
+        testLayoutsWindow(w, data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
     if (app.arguments().contains(QStringLiteral("safety"))) {
         testSafety(w, data.path());
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
@@ -1300,6 +1307,7 @@ int main(int argc, char **argv)
     testStage1Window(w, data.path());
     stage2(w, data.path());
     testDatasetsWindow(w, data.path());
+    testLayoutsWindow(w, data.path());
     testDraftsWindow(w, data.path());
     testClipsPanel(w, data.path());
     testTrainAndCompare(w, data.path());

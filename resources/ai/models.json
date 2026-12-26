@@ -930,6 +930,33 @@
       "companion": "sam3-encoder",
       "license": "SAM License (Meta)",
       "licenseUrl": "https://github.com/facebookresearch/sam3/blob/main/LICENSE"
+    },
+    {
+      "id": "qwen3-0.6b",
+      "displayName": "Qwen3 0.6B — reads class names in texts",
+      "description": "A small language model, only for the readme of a dataset: it finds which number is which class where the text says it in its own way. Runs on the processor in some seconds, and nothing leaves the computer (570 MB).",
+      "task": "language",
+      "runtime": "onnxruntime",
+      "fileName": "qwen3-0.6b.onnx",
+      "url": "https://huggingface.co/onnx-community/Qwen3-0.6B-ONNX/resolve/79346d370dfae34801d26993fda9ae2372900fd0/onnx/model_q4f16.onnx",
+      "sha256": "9e33a5911974174761d0dfdcc0bec975d9c45af0eae5e9eb647b8ba9442a8f91",
+      "bytes": 569789750,
+      "extraFiles": [
+        {
+          "url": "https://huggingface.co/onnx-community/Qwen3-0.6B-ONNX/resolve/79346d370dfae34801d26993fda9ae2372900fd0/vocab.json",
+          "fileName": "qwen3-0.6b-vocab.json",
+          "sha256": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910",
+          "bytes": 2776833
+        },
+        {
+          "url": "https://huggingface.co/onnx-community/Qwen3-0.6B-ONNX/resolve/79346d370dfae34801d26993fda9ae2372900fd0/merges.txt",
+          "fileName": "qwen3-0.6b-merges.txt",
+          "sha256": "8831e4f1a044471340f7c0a83d7bd71306a5b867e95fd870f74d0c5308a904d5",
+          "bytes": 1671853
+        }
+      ],
+      "license": "Apache-2.0",
+      "licenseUrl": "https://huggingface.co/Qwen/Qwen3-0.6B/blob/main/LICENSE"
     }
   ]
 }

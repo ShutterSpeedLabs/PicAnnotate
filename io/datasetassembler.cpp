@@ -411,6 +411,9 @@ bool DatasetAssembler::finish(bool mayStayUnmatched)
                 frame.setImageClasses(frame.imageClasses() + image.content.imageClasses());
                 frame.setTexts(frame.texts() + image.content.texts());
             }
+            m_out->emptyLabels.remove(key);
+        } else if (image.saysNothing && !m_out->byFileName.contains(key)) {
+            m_out->emptyLabels.insert(key, image.content.imageSize());
         }
         for (int track : std::as_const(image.tracksLeave))
             m_out->tracksLeave.append({key, track});

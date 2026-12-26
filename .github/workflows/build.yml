@@ -158,10 +158,10 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: test-models
-          key: test-models-1-${{ hashFiles('resources/ai/models.json') }}
+          key: test-models-2-${{ hashFiles('resources/ai/models.json') }}
           enableCrossOsArchive: true
       - name: Models that are not built in, for the tests
-        run: python tools/bundle_models.py --out test-models --fetch dfine-s sam2.1-tiny-encoder sam2.1-tiny-decoder grounding-dino-tiny-int8 edgetam-video owlv2-base-int8 rfdetr-nano
+        run: python tools/bundle_models.py --out test-models --fetch dfine-s sam2.1-tiny-encoder sam2.1-tiny-decoder grounding-dino-tiny-int8 edgetam-video owlv2-base-int8 rfdetr-nano qwen3-0.6b
 
       - name: Tests
         run: |

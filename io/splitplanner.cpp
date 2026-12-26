@@ -2,8 +2,10 @@
 
 #include "datasetformat.h"
 
+#include "../core/naturalorder.h"
 #include "../core/project.h"
 
+#include <QDir>
 #include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
@@ -31,17 +33,33 @@ struct Series
 };
 
 // `photo` tells the changed copies of one photograph: the same number for each of them.
-QVector<Series> findSeries(const Project &project, const QList<int> &frames, QVector<int> *photo)
+QVector<Series> findSeries(const QStringList &labels, const QStringList &paths, const SeriesRule &rule, QVector<int> *photo)
 {
     QVector<Series> all;
-    photo->resize(frames.size());
+    const int n = int(labels.size());
+    photo->resize(n);
     std::iota(photo->begin(), photo->end(), 0);
-    if (project.isVideoSource()) {
-        Series video;
-        video.numbered = true;
-        for (int i = 0; i < frames.size(); ++i)
-            video.members.append(i);
-        all.append(video);
+
+    // The user has said which images belong together.
+    if (rule.kind != SeriesRule::Kind::Automatic) {
+        QHash<QString, int> known;
+        QStringList order;
+        for (int i = 0; i < n; ++i) {
+            const SeriesRule::Place place = rule.placeOf(QDir::fromNativeSeparators(paths.at(i)));
+            order.append(place.order);
+            const auto at = known.constFind(place.series);
+            if (at == known.constEnd()) {
+                known.insert(place.series, int(all.size()));
+                all.append({{i}, false});
+            } else {
+                all[at.value()].members.append(i);
+            }
+        }
+        for (Series &series : all) {
+            std::stable_sort(series.members.begin(), series.members.end(),
+                             [&](int a, int b) { return NaturalOrder::compare(order.at(a), order.at(b)) < 0; });
+            series.numbered = series.members.size() > 1;
+        }
         return all;
     }
 
@@ -62,13 +80,13 @@ QVector<Series> findSeries(const Project &project, const QList<int> &frames, QVe
     // Letters by chance, others for each frame, say nothing.
     QHash<QString, int> endings;
     const auto endingOf = [](const QFileInfo &info, const QString &rest) { return info.path() + QLatin1Char('/') + rest.toLower(); };
-    for (int frame : frames) {
-        const QFileInfo info(project.frameLabel(frame));
+    for (const QString &label : labels) {
+        const QFileInfo info(label);
         if (const QRegularExpressionMatch match = framed.match(info.completeBaseName()); match.hasMatch() && !match.captured(3).isEmpty())
             ++endings[endingOf(info, match.captured(3))];
     }
-    for (int i = 0; i < frames.size(); ++i) {
-        const QFileInfo info(project.frameLabel(frames.at(i)));
+    for (int i = 0; i < n; ++i) {
+        const QFileInfo info(labels.at(i));
         QString name = info.completeBaseName();
         if (const QRegularExpressionMatch made = copy.match(name); made.hasMatch()) {
             name.truncate(made.capturedStart());
@@ -114,6 +132,22 @@ QVector<Series> findSeries(const Project &project, const QList<int> &frames, QVe
         series.numbered = series.members.size() > 1;
     }
     return all;
+}
+
+QVector<Series> findSeries(const Project &project, const QList<int> &frames, QVector<int> *photo)
+{
+    if (project.isVideoSource()) {
+        photo->resize(frames.size());
+        std::iota(photo->begin(), photo->end(), 0);
+        return {Series{*photo, true}};
+    }
+    QStringList labels;
+    QStringList paths;
+    for (int frame : frames) {
+        labels.append(project.frameLabel(frame));
+        paths.append(project.framePath(frame));
+    }
+    return findSeries(labels, paths, project.seriesRule(), photo);
 }
 
 class Planner
@@ -618,4 +652,10 @@ SplitPlan planSplit(const Project &project, const QList<int> &frames, const Expo
                                             "video.").arg(shared));
     }
     return plan;
+}
+
+int recordingsIn(const QStringList &names)
+{
+    QVector<int> photo;
+    return int(findSeries(names, names, SeriesRule(), &photo).size());
 }

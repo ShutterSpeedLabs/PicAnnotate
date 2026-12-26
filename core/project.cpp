@@ -263,6 +263,7 @@ void Project::resetAnnotations()
     m_orphanFrames = QJsonObject();
     m_orphanTracks = QJsonArray();
     m_datasetSplit = DatasetSplit();
+    m_seriesRule = SeriesRule();
     m_notes = ProjectNotes();
     m_screens = ScreenBook();
 }
@@ -828,6 +829,7 @@ ProjectSnapshot Project::snapshot(const QString &filePath) const
             snap.orphanTracks.append(track);
     }
     snap.split = m_datasetSplit;
+    snap.series = m_seriesRule;
     snap.notes = m_notes;
     snap.screens = m_screens;
     return snap;
@@ -872,6 +874,8 @@ bool Project::writeSnapshot(const ProjectSnapshot &snap, const QString &filePath
         root["orphanTracks"] = snap.orphanTracks;
     if (!snap.split.isEmpty() || !snap.split.missing.isEmpty())
         root["splits"] = splitToJson(snap.split);
+    if (snap.series != SeriesRule())
+        root["recordings"] = snap.series.toJson();
     if (!snap.notes.isEmpty())
         root["notes"] = snap.notes.toJson();
     if (!snap.screens.isEmpty())
@@ -1264,6 +1268,7 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
 
     m_datasetSplit = splitFromJson(root["splits"].toObject(),
                                    byName ? int(savedFiles.size()) : count, mapFrame, savedFiles, frameOf);
+    m_seriesRule = SeriesRule::fromJson(root["recordings"].toObject());
     m_notes = ProjectNotes::fromJson(root["notes"].toObject());
     m_screens = ScreenBook::fromJson(root["screens"].toObject());
 

@@ -9,13 +9,14 @@
 
 // A dense N-D array crossing the boundary between the app and ONNX Runtime.
 //
-// Only the three element types the models here actually use are supported:
-// float32 for images and embeddings, int64 for CLIP token ids, int32 for the
-// odd graph that wants narrow indices. Keeping this a plain struct means nothing
+// Only the element types the models here actually use are supported: float32 for
+// images and embeddings, int64 for CLIP token ids, int32 for the odd graph that
+// wants narrow indices, and float16 for the memory of a language model, which is
+// only passed on and never looked into. Keeping this a plain struct means nothing
 // outside ai/onnxsession.cpp has to see an ORT header.
 struct Tensor
 {
-    enum class Type { Float32, Int32, Int64 };
+    enum class Type { Float32, Int32, Int64, Float16 };
 
     QVector<qint64> shape;
     Type type = Type::Float32;
@@ -23,6 +24,7 @@ struct Tensor
     std::vector<float> f32;
     std::vector<qint32> i32;
     std::vector<qint64> i64;
+    std::vector<quint16> f16;    // the bits
 
     static Tensor fromFloats(const QVector<qint64> &shape, std::vector<float> data);
     static Tensor fromInt64s(const QVector<qint64> &shape, std::vector<qint64> data);

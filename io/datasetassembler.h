@@ -31,6 +31,8 @@ public:
         int channels = 0;      // the same: 1 for grey, 3 for colour, 0 unknown
         bool normalised = false;               // shapes are in 0-1 of the image's size
         std::optional<DatasetPart> part;       // when the dataset says so itself
+        // It has a label file with nothing in it, not even something that could not be read.
+        bool saysNothing = false;
         FrameAnnotations content;
         QVector<int> tracksLeave;              // see ImportedDataset::tracksLeave
     };

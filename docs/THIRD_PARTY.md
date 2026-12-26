@@ -15,6 +15,7 @@ The installers contain these works of others, each under its own licence.
 | MobileSAM | Apache-2.0 | <https://github.com/ChaoningZhang/MobileSAM> |
 | CLIP ViT-B/32 | MIT | <https://github.com/openai/CLIP>, converted by <https://huggingface.co/Xenova/clip-vit-base-patch32> |
 | PP-OCRv5, the text reader | Apache-2.0 | <https://github.com/PaddlePaddle/PaddleOCR> |
+| Qwen3 0.6B, a small language model | Apache-2.0 | <https://huggingface.co/Qwen/Qwen3-0.6B>, converted by <https://huggingface.co/onnx-community/Qwen3-0.6B-ONNX> |
 | NanoTrack, the tracker | Apache-2.0 | <https://github.com/HonglinChu/SiamTrackers> |
 
 Qt, and FFmpeg on Windows and in the AppImage, are separate library files. You may replace

@@ -161,6 +161,12 @@ SOURCES += \
     $$PWD/io/soundexport.cpp \
     $$PWD/io/soundsamples.cpp \
     $$PWD/io/splitplanner.cpp \
+    $$PWD/core/seriesrule.cpp \
+    $$PWD/io/datasetlayout.cpp \
+    $$PWD/io/layoutadvice.cpp \
+    $$PWD/ai/bytepieces.cpp \
+    $$PWD/ai/smalltalker.cpp \
+    $$PWD/ui/layoutsdialog.cpp \
     $$PWD/io/vlmdataset.cpp \
     $$PWD/io/vlmformat.cpp \
     $$PWD/io/vlmmodels.cpp \
@@ -442,6 +448,12 @@ HEADERS += \
     $$PWD/io/soundexport.h \
     $$PWD/io/soundsamples.h \
     $$PWD/io/splitplanner.h \
+    $$PWD/core/seriesrule.h \
+    $$PWD/io/datasetlayout.h \
+    $$PWD/io/layoutadvice.h \
+    $$PWD/ai/bytepieces.h \
+    $$PWD/ai/smalltalker.h \
+    $$PWD/ui/layoutsdialog.h \
     $$PWD/io/steadychance.h \
     $$PWD/io/vlmdataset.h \
     $$PWD/io/vlmformat.h \

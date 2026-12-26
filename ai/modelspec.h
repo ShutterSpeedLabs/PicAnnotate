@@ -29,6 +29,7 @@ enum class ModelTask {
     TextReader,     // line of text -> its letters
     SamVideo,       // follows an outline through a video: a SAM with a memory
     ExampleDetection,   // image + objects shown to it -> boxes around those like them
+    Language,       // text -> text: reads the readme of a dataset (see SmallTalker)
     Unknown
 };
 

@@ -216,6 +216,13 @@ struct ImportedDataset
     QStringList versions;
     QString version;
 
+    // Images that have a label file, or are named in one, with nothing on them; and their
+    // sizes. There is nothing to see on them, or nobody has labelled them yet: only the user
+    // knows (see DatasetLayout).
+    QHash<QString, QSize> emptyLabels;
+    // What belongs to one recording, when the names do not tell.
+    SeriesRule series;
+
     int missingImages = 0;   // labelled, but no such file
 
     // Track gaps, as (image, track id): the object is out of view from here on.

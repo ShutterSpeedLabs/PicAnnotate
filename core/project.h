@@ -2,6 +2,7 @@
 #define PROJECT_H
 
 #include "datasetsplit.h"
+#include "seriesrule.h"
 #include "framecache.h"
 #include "framesource.h"
 #include "frameannotations.h"
@@ -80,6 +81,7 @@ struct ProjectSnapshot
     QJsonObject orphanFrames;
     QJsonArray orphanTracks;
     DatasetSplit split;
+    SeriesRule series;
     ProjectNotes notes;
     ScreenBook screens;
     // What models found and nobody has accepted yet. The project itself does not have
@@ -226,6 +228,10 @@ public:
     const DatasetSplit &datasetSplit() const { return m_datasetSplit; }
     void setDatasetSplit(const DatasetSplit &split) { m_datasetSplit = split; }
 
+    // Which images are one recording, where their names do not tell.
+    const SeriesRule &seriesRule() const { return m_seriesRule; }
+    void setSeriesRule(const SeriesRule &rule) { m_seriesRule = rule; }
+
     const ProjectNotes &notes() const { return m_notes; }
     void setNotes(const ProjectNotes &notes) { m_notes = notes; }
 
@@ -336,6 +342,7 @@ private:
     QMap<int, FrameAnnotations> m_annotations;
     TrackTimeline m_tracks;
     DatasetSplit m_datasetSplit;
+    SeriesRule m_seriesRule;
     ProjectNotes m_notes;
     ScreenBook m_screens;
     mutable QHash<int, QSize> m_frameSizeCache;

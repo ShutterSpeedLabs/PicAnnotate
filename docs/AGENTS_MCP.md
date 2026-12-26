@@ -63,7 +63,7 @@ let PicAnnotate through its firewall.
 
 | Area | Tools |
 |---|---|
-| Project | `get_state`, `inspect_folder`, `open_source`, `save_project`, `import_dataset`, `check_dataset`, `export_dataset`, `create_dataset`, `merge_datasets`, `versions`, `undo`, `redo` |
+| Project | `get_state`, `inspect_folder`, `open_source`, `dataset_configurations`, `save_project`, `import_dataset`, `check_dataset`, `export_dataset`, `create_dataset`, `merge_datasets`, `versions`, `undo`, `redo` |
 | Frames | `get_image`, `list_frames`, `go_to_frame`, `set_frame_status`, `set_boxes_complete`, `set_image_texts`, `set_image_classes` |
 | Classes | `edit_image_classes`, `add_class`, `edit_class`, `remove_class`, `list_question_wordings`, `set_question_wordings`, `list_skeletons`, `add_skeleton` |
 | Quality and search | `search_dataset`, `sort_images`, `check_quality`, `check_quality_ai`, `dataset_statistics`, `image_history` |
@@ -85,7 +85,9 @@ it while *Keep shapes inside the image* is on in Preferences. Opening another
 folder keeps the classes, as it does in the window.
 
 **Dataset folders.** `open_source` on a folder that holds a dataset opens it with
-its labels; `inspect_folder` says beforehand which datasets are in it.
+its labels; `inspect_folder` says beforehand which datasets are in it. A saved
+[configuration](DATASETS.md#configurations) that fits is used. Without one, `class_names`,
+`empty_label_files` and `recordings` say what the dataset leaves open, and `remember_as` keeps it.
 [Datasets](DATASETS.md) lists the types.
 
 **Finding.** `run_detection` with `find: ["forklift", "yellow helmet"]` looks for anything that

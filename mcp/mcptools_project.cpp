@@ -7,6 +7,7 @@
 #include "../ai/paligemmamaskencoder.h"
 #include "../ai/predictionstore.h"
 #include "../core/annotationcontroller.h"
+#include "../io/datasetlayout.h"
 #include "../io/datasetbuilder.h"
 #include "../io/datasetimporter.h"
 #include "../io/datasetrecipe.h"
@@ -106,6 +107,9 @@ void McpTools::openDataset(const DatasetDetector::Result &found, const QJsonObje
     QTimer::singleShot(0, this, [this, job, found, choice, number] {
         ImportedDataset dataset;
         IoReport report;
+        DatasetLayout layout;
+        const QVector<DatasetLayout> saved = DatasetLayouts::all();
+        QString used;
         ImportOptions options = DatasetDetector::optionsFor(found, found.sources.at(number),
                                                             choice.value("image_version").toString());
         ProgressRunner::run(w, tr("Open Folder"), tr("Reading %1 of %2..."),
@@ -115,8 +119,61 @@ void McpTools::openDataset(const DatasetDetector::Result &found, const QJsonObje
                 job->total = total;
                 return progress(n, total) && !job->cancelled;
             };
-            report = FormatRegistry::formatById(options.source.formatId)->importDataset(options, &dataset);
+            const IDatasetFormat *format = FormatRegistry::formatById(options.source.formatId);
+            report = format->importDataset(options, &dataset);
+            if (!report.ok || job->cancelled)
+                return;
+            // A saved configuration, and then what was asked for here.
+            layout = DatasetLayouts::describe(found, options.source, dataset);
+            const QString wanted = choice.value("configuration").toString();
+            int at = wanted.isEmpty() ? DatasetLayouts::best(saved, layout, dataset.schema) : -1;
+            for (int i = 0; i < saved.size() && !wanted.isEmpty(); ++i)
+                at = saved.at(i).name.compare(wanted, Qt::CaseInsensitive) == 0 ? i : at;
+            if (at < 0 && !wanted.isEmpty() && wanted != QLatin1String("none")) {
+                report.fail(QString("There is no configuration \"%1\"; see dataset_configurations.").arg(wanted));
+                return;
+            }
+            if (at >= 0) {
+                const DatasetLayout &one = saved.at(at);
+                used = one.name;
+                layout.name = one.name;
+                layout.classNames = one.classNames;
+                layout.emptyIsNothing = one.emptyIsNothing;
+                layout.series = one.series;
+                if (!choice.contains("image_version") && !one.version.isEmpty() && one.version != dataset.version && dataset.versions.contains(one.version)) {
+                    options.imageVersion = one.version;
+                    dataset = ImportedDataset();
+                    report = format->importDataset(options, &dataset);
+                }
+            }
+            const QJsonObject names = choice.value("class_names").toObject();
+            for (auto it = names.constBegin(); it != names.constEnd(); ++it) {
+                const QString numbered = QStringLiteral("class_") + it.key();
+                layout.classNames.insert(dataset.schema.findClassByName(it.key()) ? it.key() : numbered, it.value().toString());
+            }
+            if (choice.contains("empty_label_files"))
+                layout.emptyIsNothing = choice.value("empty_label_files").toString() == QLatin1String("nothing_there");
+            if (choice.contains("recordings"))
+                layout.series = SeriesRule::fromJson(choice.value("recordings").toObject());
+            if (dataset.versions.size() > 1)
+                layout.version = dataset.version;
         });
+        const int empty = int(dataset.emptyLabels.size());
+        QStringList unnamed;
+        if (report.ok) {
+            DatasetLayouts::apply(layout, &dataset);
+            for (const LabelClass &label : dataset.schema.classes()) {
+                if (DatasetLayouts::isNumbered(label.name))
+                    unnamed << label.name;
+            }
+            if (const QString name = choice.value("remember_as").toString().simplified(); !name.isEmpty() && !job->cancelled) {
+                layout.name = name;
+                if (QString error; DatasetLayouts::save(layout, &error))
+                    used = name;
+                else
+                    report.warn("The configuration was not kept: " + error);
+            }
+        }
         if (QString outside; report.ok && !McpAccess::mayUse(dataset.imageDirectory, dataset.imageFileNames, &outside))
             report.fail("The dataset's images: " + outside);
         const IoReport opened = report.ok && !job->cancelled ? w->openDataset(dataset) : report;
@@ -127,6 +184,14 @@ void McpTools::openDataset(const DatasetDetector::Result &found, const QJsonObje
         QJsonObject about{{"format", options.source.formatId}, {"number", number + 1},
                           {"images", int(dataset.imageFileNames.size())}, {"shapes", report.shapes},
                           {"notes", QJsonArray::fromStringList(report.warnings + opened.warnings)}};
+        if (!used.isEmpty())
+            about.insert("configuration", used);
+        if (!unnamed.isEmpty())
+            about.insert("classes_without_a_name", QJsonArray::fromStringList(unnamed));
+        if (empty > 0) {
+            about.insert("empty_label_files", empty);
+            about.insert("empty_label_files_mean", layout.emptyIsNothing ? "nothing_there" : "not_labelled_yet");
+        }
         if (!dataset.versions.isEmpty()) {
             about.insert("image_versions", QJsonArray::fromStringList(dataset.versions));
             about.insert("image_version", dataset.version);
@@ -231,7 +296,20 @@ void McpTools::addProjectTools()
                 {"dataset", whole("For a folder with several sets of labels: the number of the one to load, "
                                   "from inspect_folder (default: the likeliest).", 1, 1000)},
                 {"image_version", str("When the images are there in several versions, such as infrared and "
-                                      "visible: which one, from inspect_folder.")},
+                                      "visible: which one, from inspect_folder. \".\" is the one beside the label files.")},
+                {"configuration", str("For a folder: a saved configuration by name, see dataset_configurations, or none. "
+                                      "Default: the one that fits, if any.")},
+                {"class_names", QJsonObject{{"type", "object"}, {"description", "For labels that only number their classes: number to name, "
+                                                                                "such as {\"0\": \"pedestrian\"}."},
+                                            {"additionalProperties", QJsonObject{{"type", "string"}}}}},
+                {"empty_label_files", str("What a label file with nothing in it means. Say nothing_there only when that is known.",
+                                          {"nothing_there", "not_labelled_yet"})},
+                {"recordings", object({{"by", str("folder: each folder of images; name: the names but for one number; nothing: single photos.",
+                                                  {"folder", "name", "nothing"})},
+                                       {"above", whole("For folder: so many levels above the images' own folder (default 0).", 0, 50)},
+                                       {"number", whole("For name: which number in the name counts the images, from 0.", 0, 50)}},
+                                      {"by"}, "Which images are one recording, when their names do not tell. A split keeps it whole.")},
+                {"remember_as", str("Keep all of this as a configuration under this name, for folders that are laid out alike.")},
                 wait(),
                 {"source_path", str("For a project whose images or video have moved: where they are now.")},
                 discard}, {"path"}),
@@ -329,6 +407,27 @@ void McpTools::addProjectTools()
             return McpResult::ok({{"images", found.scan->imageCount()},
                                   {"labels_found_in", found.scan->root()},
                                   {"datasets", sourcesJson(found)}});
+        }));
+
+    add("dataset_configurations", "Configurations for datasets",
+        "How folders are read that do not say it themselves: names for numbered classes, which images, what an empty label "
+        "file means. Saved with open_source (remember_as), and used for folders that are laid out alike.",
+        object({{"action", str("What to do (default list).", {"list", "rename", "delete"})}, {"name", str("Which one.")},
+                {"new_name", str("With rename.")}}),
+        NeedNothing, false, true, Simple([](const QJsonObject &args) {
+            const QString action = args.value("action").toString("list");
+            QString error;
+            if (action == QLatin1String("rename") && !DatasetLayouts::rename(args.value("name").toString(), args.value("new_name").toString(), &error))
+                return McpResult::fail(error);
+            if (action == QLatin1String("delete") && !DatasetLayouts::remove(args.value("name").toString(), &error))
+                return McpResult::fail(error);
+            QJsonArray list;
+            for (const DatasetLayout &layout : DatasetLayouts::all()) {
+                QJsonObject one = layout.toJson();
+                one.remove("picannotate_dataset");
+                list.append(one);
+            }
+            return McpResult::ok({{"configurations", list}});
         }));
 
     add("save_project", "Save the project",
