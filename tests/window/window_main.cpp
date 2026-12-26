@@ -576,6 +576,18 @@ static void testFileWindow(const QString &tmp)
     QTest::keyClick(folder.m_path, Qt::Key_Return);
     CHECK(folder.isVisible() && !folder.m_ok->isEnabled());
     CHECK(QTest::qWaitFor([&] { return !folder.m_loading; }, 10000) && folder.folder() == one && folder.m_ok->isEnabled() && !folder.m_state->text().isEmpty());
+    // The lower field takes a whole path too, and still a name in the folder that is shown.
+    const auto chooses = [&](const QString &typed) {
+        FileChooser other(nullptr, "Folder", one, {}, FileChooser::Wanted::Folder);
+        other.show();
+        CHECK(QTest::qWaitFor([&] { return other.folder() == one && !other.m_loading; }, 10000));
+        other.m_name->setText(typed);
+        other.m_ok->click();
+        return other.result() == QDialog::Accepted ? other.chosen().value(0) : other.m_state->text();
+    };
+    QDir().mkpath(one + "/inside");
+    CHECK(chooses(QDir::toNativeSeparators(two)) == two && chooses(two + "/") == two && chooses("inside") == one + "/inside" && chooses(QString()) == one);
+    CHECK(chooses(two + "/nothing").contains("no folder") && chooses("nothing").contains("no folder"));
 
     // Cancel: its window stays as long as something is still being done, and nothing comes of it.
     std::atomic_bool stays{false};

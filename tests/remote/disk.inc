@@ -531,6 +531,19 @@ static void testChooser(const QString &root)
     folders->setCurrentIndex(folders->model()->index(0, 0));
     folder.findChild<QPushButton *>("fileOk")->click();
     CHECK(folder.chosen() == QStringList{there + "/a folder"});
+    // A whole path, as it is written there, from another folder; one that is not there is said.
+    FileChooser typed(nullptr, "Folder", there + "/a folder", {}, FileChooser::Wanted::Folder);
+    typed.show();
+    CHECK(waitFor([&] { return typed.folder() == there + "/a folder"; }, 10000));
+    auto *line = typed.findChild<QLineEdit *>("fileName");
+    auto *take = typed.findChild<QPushButton *>("fileOk");
+    line->setText(native + "/nothing");
+    take->click();
+    CHECK(typed.isVisible() && typed.chosen().isEmpty() && typed.findChild<QLabel *>("fileState")->text().contains("no folder"));
+    line->setText(native);
+    CHECK(take->text() == "Choose \"choose\"");
+    take->click();
+    CHECK(typed.result() == QDialog::Accepted && typed.chosen() == QStringList{there});
 
     // Saving: the ending is added.
     FileChooser save(nullptr, "Save", there + "/project.json", "PicAnnotate Project (*.json)", FileChooser::Wanted::NewFile);

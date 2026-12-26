@@ -502,7 +502,7 @@ FileChooser::FileChooser(QWidget *parent, const QString &caption, const QString 
         if (m_wanted == Wanted::Folder)
             got << QFileDialog::getExistingDirectory(this, windowTitle(), m_folder);
         else if (m_wanted == Wanted::NewFile)
-            got << QFileDialog::getSaveFileName(this, windowTitle(), under(m_name->text()), filters);
+            got << QFileDialog::getSaveFileName(this, windowTitle(), typedPath(m_name->text().trimmed()), filters);
         else if (m_wanted == Wanted::File)
             got << QFileDialog::getOpenFileName(this, windowTitle(), m_folder, filters);
         else
@@ -562,6 +562,17 @@ QString FileChooser::chosenFilter() const
 QString FileChooser::under(const QString &name) const
 {
     return m_folder.endsWith(QLatin1Char('/')) ? m_folder + name : m_folder + QLatin1Char('/') + name;
+}
+
+QString FileChooser::typedPath(const QString &typed) const
+{
+    const QString name = QDir::fromNativeSeparators(typed);
+    if (RemoteDisk::isRemote(name))
+        return name;
+    if (!name.startsWith(QLatin1Char('/')) && !QDir::isAbsolutePath(name))
+        return under(name);
+    const QString id = m_place->currentData().toString();
+    return id.isEmpty() ? QDir::cleanPath(name) : RemoteDisk::pathFor(id, name);
 }
 
 void FileChooser::changePlace()
@@ -777,8 +788,24 @@ void FileChooser::updateButtons()
     // Not while a folder is being read. Enter in the field for the path reads the one that was
     // typed and is then passed on to this button, which would take the folder before it.
     m_ok->setEnabled(!m_loading && (m_wanted == Wanted::Folder ? !m_folder.isEmpty() : !m_name->text().trimmed().isEmpty()));
-    if (m_wanted == Wanted::Folder)
-        m_ok->setText(m_name->text().trimmed().isEmpty() ? tr("Choose This Folder") : tr("Choose \"%1\"").arg(m_name->text().trimmed().left(30)));
+    if (m_wanted == Wanted::Folder) {
+        // Of a whole path, the folder itself says enough.
+        const QString typed = m_name->text().trimmed();
+        const QString last = QDir::fromNativeSeparators(typed).section(QLatin1Char('/'), -1, -1, QString::SectionSkipEmpty);
+        m_ok->setText(typed.isEmpty() ? tr("Choose This Folder") : tr("Choose \"%1\"").arg((last.isEmpty() ? typed : last).left(30)));
+    }
+}
+
+// The list of a folder there is remembered for a while; one made or mounted since then is not in it.
+static bool isThere(const QString &path, bool folder)
+{
+    const auto look = [&] { const QFileInfo info(path); return folder ? info.isDir() : info.exists(); };
+    if (look())
+        return true;
+    if (!RemoteDisk::isRemote(path))
+        return false;
+    RemoteDisk::forget(path);
+    return look();
 }
 
 void FileChooser::accept()
@@ -799,8 +826,9 @@ void FileChooser::accept()
         QDialog::accept();
     };
     if (m_wanted == Wanted::Folder) {
-        const QString path = typed.isEmpty() ? m_folder : under(typed);
-        if (!typed.isEmpty() && !QFileInfo(path).isDir()) {
+        const QString path = typed.isEmpty() ? m_folder : typedPath(typed);
+        if (!typed.isEmpty() && !isThere(path, true)) {
+            m_state->setStyleSheet(QStringLiteral("color: #f0b95a;"));
             m_state->setText(tr("There is no folder %1.").arg(typed));
             return;
         }
@@ -818,12 +846,9 @@ void FileChooser::accept()
     } else {
         names << typed;
     }
-    const QString id = m_place->currentData().toString();
     QStringList paths;
-    for (const QString &name : std::as_const(names)) {
-        const bool whole = name.startsWith(QLatin1Char('/')) || RemoteDisk::isRemote(name) || QDir::isAbsolutePath(name);
-        paths << (!whole ? under(name) : id.isEmpty() || RemoteDisk::isRemote(name) ? name : RemoteDisk::pathFor(id, name));
-    }
+    for (const QString &name : std::as_const(names))
+        paths << typedPath(name);
     if (paths.size() == 1 && QFileInfo(paths.first()).isDir()) {
         enter(paths.first());
         m_name->clear();
@@ -842,7 +867,7 @@ void FileChooser::accept()
         return;
     }
     for (const QString &path : std::as_const(paths)) {
-        if (!QFileInfo::exists(path)) {
+        if (!isThere(path, false)) {
             m_state->setStyleSheet(QStringLiteral("color: #f0b95a;"));
             m_state->setText(tr("There is no file %1.").arg(RemoteDisk::shown(path)));
             return;

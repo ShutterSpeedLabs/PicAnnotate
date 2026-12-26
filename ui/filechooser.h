@@ -90,6 +90,8 @@ private:
     void showMenu(const QPoint &at);
     QStringList selected() const;
     QString under(const QString &name) const;
+    // What was typed: a name in this folder, or a whole path, as it is written on the computer shown.
+    QString typedPath(const QString &typed) const;
     void makeFolder();
     void renameOne();
     void removeSome();
