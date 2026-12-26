@@ -13,6 +13,18 @@
 
 using namespace McpSchema;
 
+namespace {
+
+QStringList namesOf(const SoundProject &project)
+{
+    QStringList names;
+    for (int i = 0; i < project.count(); ++i)
+        names << project.file(i).name;
+    return names;
+}
+
+} // namespace
+
 void McpTools::addSoundTools()
 {
     QStringList formats;
@@ -41,8 +53,12 @@ void McpTools::addSoundTools()
                 const QString path = McpAccess::resolved(args.value("path").toString());
                 SoundProject project;
                 const bool saved = SoundProject::isSoundProject(path);
+                if (saved && !McpAccess::mayOpenProject(path, QString(), &error))
+                    return McpResult::fail("The recordings of this project: " + error);
                 if (!(saved ? project.load(path, &error) : QFileInfo(path).isDir() ? project.openFolder(path, &error) : project.openFile(path, &error)))
                     return McpResult::fail(error);
+                if (!McpAccess::mayUse(project.folder(), namesOf(project), &error))
+                    return McpResult::fail("The recordings of this project: " + error);
                 w->openSound();
                 w->soundWindow->take(project, saved ? path : QString());
                 return McpResult::ok({{"recordings", project.count()}, {"folder", project.folder()}});
@@ -50,6 +66,9 @@ void McpTools::addSoundTools()
             if (!w->soundWindow || std::as_const(*w->soundWindow).project().count() == 0)
                 return McpResult::fail("No recordings are open. See action open.");
             SoundProject &project = w->soundWindow->project();
+            // What the user opened may be anywhere; agents still only reach what they were given.
+            if (!McpAccess::mayUse(std::as_const(project).folder(), namesOf(project), &error))
+                return McpResult::fail("The user has recordings open that agents may not use. " + error);
             if (action == QLatin1String("list")) {
                 QJsonArray out;
                 for (int i = 0; i < project.count(); ++i) {

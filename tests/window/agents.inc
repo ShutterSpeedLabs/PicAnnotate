@@ -169,8 +169,69 @@ static void testAgentSources(PicAnnotate &w, const QString &tmp)
     CHECK(call.refused && call.said.contains("source_path") && call.said.contains("no such folder"));
 }
 
+// Recordings, and the versions beside a project file, that the user has open somewhere else.
+static void testAgentOtherSources(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- agents: recordings and versions outside of the allowed folders\n");
+    const QString root = QFileInfo(tmp).canonicalFilePath(), in = root + "/agent_sound", out = root + "/agent_sound_out";
+    for (const QString &folder : {in, out}) {
+        QDir().mkpath(folder);
+        QFile file(folder + "/talk.wav");
+        CHECK(file.open(QIODevice::WriteOnly) && file.write(tones(2.0).wav()) > 0);
+    }
+    QString error;
+    const auto project = [&](const QString &file, const QString &folder) {
+        SoundProject made;
+        CHECK(made.openFolder(folder, &error) && made.count() == 1 && made.save(file, &error));
+    };
+    project(in + "/fine.json", in);
+    project(in + "/outside.json", out);
+    project(in + "/sneaky.json", in);
+    QFile sneaky(in + "/sneaky.json");
+    CHECK(sneaky.open(QIODevice::ReadOnly));
+    const QByteArray text = sneaky.readAll();
+    sneaky.close();
+    CHECK(text.contains("\"talk.wav\"") && sneaky.open(QIODevice::WriteOnly) && sneaky.write(QByteArray(text).replace("\"talk.wav\"", "\"../agent_sound_out/talk.wav\"")) > 0);
+    sneaky.close();
+
+    AgentCalls call(w, {in});
+    for (const char *bad : {"outside.json", "sneaky.json"}) {
+        call("recordings", {{"action", "open"}, {"path", in + '/' + bad}, {"discard_changes", true}});
+        CHECK(call.refused && call.said.contains("outside the folders"));
+    }
+    call("recordings", {{"action", "open"}, {"path", in + "/fine.json"}, {"discard_changes", true}});
+    CHECK(!call.refused && call("recordings", {})["recordings"].toArray().size() == 1);
+    // The user opens others: nothing of them is told, changed or written into an allowed folder.
+    SoundProject private1;
+    CHECK(private1.openFolder(out, &error) && w.soundWindow);
+    w.soundWindow->take(private1, QString());
+    for (const char *action : {"list", "get", "add_marks", "classes", "export", "save"}) {
+        call("recordings", {{"action", action}, {"output_folder", in + "/pieces"}, {"path", in + "/taken.json"}, {"classes", QJsonArray{"secret"}},
+                            {"marks", QJsonArray{QJsonObject{{"from", 0.1}, {"to", 0.5}, {"class", "x"}}}}});
+        CHECK(call.refused && call.said.contains("agents may not use"));
+    }
+    CHECK(std::as_const(*w.soundWindow).project().file(0).marks.isEmpty() && !QFileInfo::exists(in + "/pieces") && !QFileInfo::exists(in + "/taken.json"));
+    w.soundWindow->close();
+
+    // Its images are in an allowed folder, but its file, with the versions beside it, is not.
+    makeFolder(in + "/images", 2);
+    CHECK(openFolder(w, in + "/images") && w.saveProjectTo(out + "/mine.json") && w.currentProjectPath == out + "/mine.json");
+    CHECK(w.saveVersion("first", QString(), &error));
+    const auto kept = [&] { return ProjectVersions::list(out + "/mine.json"); };
+    CHECK(kept().size() == 1);
+    for (const char *action : {"list", "save", "compare", "go_back", "delete"}) {
+        call("versions", {{"action", action}, {"name", "by an agent"}, {"version", kept().value(0).id}});
+        CHECK(call.refused && call.said.contains("outside the folders") && kept().size() == 1);
+    }
+    call("save_project", {{"path", in + "/mine.json"}});
+    CHECK(!call.refused);
+    call("versions", {{"action", "save"}, {"name", "by an agent"}});
+    CHECK(!call.refused && ProjectVersions::list(in + "/mine.json").size() == 1);
+}
+
 static void testAgents(PicAnnotate &w, const QString &tmp)
 {
+    testAgentOtherSources(w, tmp);
     testAgentShares(tmp);
     testAgentSources(w, tmp);
     testAgentKeepsWork(w, tmp);

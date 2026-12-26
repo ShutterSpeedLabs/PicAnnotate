@@ -30,6 +30,9 @@ void McpTools::addVersionTools()
             const QString file = w->currentProjectPath;
             if (file.isEmpty())
                 return McpResult::fail("Save the project first: its versions lie beside its file.");
+            QString error;
+            if (!McpAccess::isAllowed(file, &error))
+                return McpResult::fail("The versions lie beside the project file. " + error);
             const auto listed = [&file] {
                 QJsonArray out;
                 for (const ProjectVersion &one : ProjectVersions::list(file))
@@ -37,7 +40,6 @@ void McpTools::addVersionTools()
                                            {"labelled", one.labelled}, {"objects", one.objects}});
                 return out;
             };
-            QString error;
             if (action == QLatin1String("list"))
                 return McpResult::ok({{"versions", listed()}});
             if (action == QLatin1String("save")) {
