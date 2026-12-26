@@ -85,7 +85,7 @@ start() {
     local name="$1"; shift
     local program="$BUILD/$name/${SUB}test_$name$EXE"
     if [ ! -x "$program" ]; then echo "not built: $program" > "$LOGS/$name.log"; return; fi
-    if [ "$windows" = 1 ] && { [ "$name" = inference ] || [ "$name" = training ] || [ "$name" = drafts ] || [ "$name" = window ] || [ "$name" = finders ] || [ "$name" = remote ]; }; then
+    if [ "$windows" = 1 ] && { [ "$name" = datasets ] || [ "$name" = inference ] || [ "$name" = training ] || [ "$name" = drafts ] || [ "$name" = window ] || [ "$name" = finders ] || [ "$name" = remote ]; }; then
         # System32 has an onnxruntime.dll of its own, which would be found first. Not
         # cp -u: one of another version may be there, and newer by its date.
         cp "$ONNXRUNTIME_DIR"/lib/*.dll "$(dirname "$program")/"
