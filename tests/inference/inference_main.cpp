@@ -27,6 +27,7 @@
 #include <QMap>
 #include <QResource>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThread>
 
@@ -742,6 +743,40 @@ static void testGpuRules()
     qunsetenv("PICANNOTATE_GPU_DIR");
 }
 
+// The user's own models: a file that people may write in by hand.
+static void testRegistry()
+{
+    std::printf("-- the list of the user's own models\n");
+    QStandardPaths::setTestModeEnabled(true);
+    const QString path = ModelRegistry::userCatalogPath();
+    const auto clear = [&path] {
+        QDir folder = QFileInfo(path).absoluteDir();
+        for (const QString &name : folder.entryList({"custom-models.json*"}, QDir::Files))
+            folder.remove(name);
+    };
+    clear();
+    ModelRegistry registry;
+    const ModelSpec first = registry.modelsForTask(ModelTask::Detection).value(0), second = registry.modelsForTask(ModelTask::Detection).value(1);
+    CHECK(!first.id.isEmpty() && !second.id.isEmpty() && !registry.isUserModel(first.id));
+
+    // Own ones in place of two that come with the program, and one more. Removing one brings back
+    // only the one that it stood for.
+    QString error;
+    ModelSpec mine = first, too = second, other = first;
+    mine.displayName = "my first";
+    too.displayName = "my second";
+    other.id = "quite-another";
+    CHECK(registry.addUserModel(mine, &error) && registry.addUserModel(too, &error) && registry.addUserModel(other, &error));
+    CHECK(registry.model(first.id)->displayName == "my first" && registry.removeUserModel(first.id, &error));
+    CHECK(registry.model(first.id)->displayName == first.displayName && !registry.isUserModel(first.id));
+    CHECK(registry.model(second.id)->displayName == "my second" && registry.isUserModel(second.id));
+    CHECK(registry.removeUserModel(other.id, &error) && !registry.model(other.id));
+    registry.reload();                               // as after a restart
+    CHECK(registry.model(second.id)->displayName == "my second" && registry.isUserModel(second.id));
+    clear();
+    QStandardPaths::setTestModeEnabled(false);
+}
+
 // The trial as the other process does it, with the processor in the card's place.
 static void testTrialItself()
 {
@@ -839,6 +874,7 @@ int main(int argc, char **argv)
     if (want("gpu-rules")) testGpuRules();
     if (want("cuda-setup")) testCudaSetup();
     if (want("trial")) testTrialItself();
+    if (want("registry")) testRegistry();
     if (want("embed")) testEmbedding();
     if (want("yolo")) testYolo(frames);
     if (want("yolo-ort")) testYoloSame(frames, ExecutionProvider::Cpu);

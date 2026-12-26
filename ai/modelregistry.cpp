@@ -84,10 +84,15 @@ void ModelRegistry::loadBuiltIn()
     if (!readCatalog(file.readAll(), &labelSets, &models, nullptr))
         return;
 
-    for (const LabelSet &set : labelSets)
-        m_labelSets.insert(set.id, set);
-    for (const ModelSpec &spec : models)
-        mergeSpec(spec, false);
+    // Never in place of what is there: that is the user's.
+    for (const LabelSet &set : labelSets) {
+        if (!m_labelSets.contains(set.id))
+            m_labelSets.insert(set.id, set);
+    }
+    for (const ModelSpec &spec : models) {
+        if (!m_models.contains(spec.id))
+            mergeSpec(spec, false);
+    }
 }
 
 void ModelRegistry::loadUserCatalog()
@@ -204,7 +209,7 @@ bool ModelRegistry::removeUserModel(const QString &id, QString *error)
     if (!saveUserCatalog(error))
         return false;
 
-    // A user entry may have been shadowing a built-in one; bring that back.
+    // The user's entry may have been shadowing a built-in one; bring that back.
     loadBuiltIn();
     return true;
 }
