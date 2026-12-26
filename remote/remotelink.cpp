@@ -25,6 +25,22 @@ RemoteAnswer failed(const QString &code, const QString &error)
 
 } // namespace
 
+int RemotePatience::s_ms = 90000;
+
+bool RemotePatience::isOfTheLine(const RemoteAnswer &answer)
+{
+    return !answer.ok && (answer.code == QLatin1String("gone") || answer.code == QLatin1String("late"));
+}
+
+bool RemotePatience::lasts(const RemoteAnswer &answer)
+{
+    if (!isOfTheLine(answer))
+        return false;
+    if (!m_since.isValid())
+        m_since.start();
+    return m_since.elapsed() < s_ms;
+}
+
 std::function<QStringList(const RemoteComputer &)> RemoteLink::s_instead;
 
 RemoteLink::RemoteLink(const RemoteComputer &computer)
@@ -46,6 +62,9 @@ RemoteComputer RemoteLink::computer() const
 void RemoteLink::setComputer(const RemoteComputer &computer)
 {
     QMutexLocker lock(&m_mutex);
+    // At another address it is one that nobody has seen yet.
+    if (m_computer.address() != computer.address() || m_computer.port != computer.port)
+        m_about = QJsonObject();
     m_computer = computer;
 }
 
@@ -75,7 +94,11 @@ bool RemoteLink::mayComeBack() const
 
 bool RemoteLink::mayComeBackLocked() const
 {
-    return m_problemCode.isEmpty() || m_problemCode == QLatin1String("gone") || m_problemCode == QLatin1String("unreachable");
+    if (m_problemCode.isEmpty() || m_problemCode == QLatin1String("gone") || m_problemCode == QLatin1String("unreachable"))
+        return true;
+    // Never seen, it is a wrong name. Seen before, this computer has just woken up and has no
+    // network yet, or that one is starting again.
+    return !m_about.isEmpty() && (m_problemCode == QLatin1String("address") || m_problemCode == QLatin1String("no-server"));
 }
 
 QJsonObject RemoteLink::about() const

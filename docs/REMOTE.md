@@ -112,7 +112,9 @@ want and press **Install** once. Nothing is installed without a tick.
   computer and the SSH connection, as long as the window is open. This computer then only leads to
   pypi.org, pytorch.org, github.com and ollama.com. Two things cannot come that way: NVIDIA's driver
   and Ollama's models.
-- A download that breaks off, or stands still for half a minute, goes on from where it was.
+- A download that breaks off, or stands still for half a minute, goes on from where it was. So does
+  a file on its way between the two computers, as long as the connection is back within a minute and
+  a half.
 - You can close the window while it installs; it goes on there. **What Is There...** shows how far it is.
 
 When this PicAnnotate becomes newer, the window says **Update...**. A training that is at work

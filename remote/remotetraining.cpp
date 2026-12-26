@@ -9,7 +9,6 @@
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
-#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -240,12 +239,17 @@ void RemoteTraining::start(const QString &computer, const Setup &setup)
         // What it has already is not sent again; a second round is for what got lost.
         bool complete = false;
         QString error;
+        RemotePatience patience;
+        qsizetype lacking = -1;
         for (int round = 0; round < 3 && !complete; ++round) {
             const RemoteAnswer answer = link->call({{"op", "train.prepare"}, {"job", job}, {"files", manifest}}, {}, 600000);
             if (!answer.ok) {
                 error = answer.error;
-                if (answer.code == QLatin1String("gone"))
+                if (patience.lasts(answer) && !shared->cancelled) {
+                    QThread::msleep(700);
+                    --round;
                     continue;
+                }
                 if (answer.code == QLatin1String("busy")) {
                     atWork();
                     return;
@@ -259,6 +263,11 @@ void RemoteTraining::start(const QString &computer, const Setup &setup)
                 complete = true;
                 break;
             }
+            // As long as something arrives each time, it goes on.
+            patience.arrived();
+            if (lacking < 0 || missing.size() < lacking)
+                round = 0;
+            lacking = missing.size();
             QVector<ToSend> wanted;
             qint64 total = 0, sent = 0;
             for (const ToSend &one : std::as_const(all)) {
@@ -332,14 +341,12 @@ void RemoteTraining::start(const QString &computer, const Setup &setup)
             begun.ok = false;
             begun.code = QStringLiteral("gone");
         }
-        const auto isLost = [](const RemoteAnswer &answer) { return !answer.ok && (answer.code == QLatin1String("gone") || answer.code == QLatin1String("late")); };
         // Without its answer nobody knows whether it was begun; that is asked from now on.
-        const bool lost = isLost(begun);
+        const bool lost = RemotePatience::isOfTheLine(begun);
         if (shared->cancelled) {
             // Stopped in the same moment: it would be at work there and nobody would see it.
-            QElapsedTimer since;
-            since.start();
-            while ((begun.ok || lost) && isLost(link->call({{"op", "train.kill"}, {"job", job}, {"begun", mark}}, {}, 20000)) && since.elapsed() < 90000)
+            RemotePatience ending;
+            while ((begun.ok || lost) && ending.lasts(link->call({{"op", "train.kill"}, {"job", job}, {"begun", mark}}, {}, 20000)))
                 QThread::msleep(1000);
             return;
         }
@@ -528,16 +535,16 @@ void RemoteTraining::fetch(const QJsonObject &data)
                 break;
             }
             qint64 at = 0, next = 0;
-            int patience = 60;
+            RemotePatience patience;
             std::deque<std::shared_ptr<RemoteLink::Pending>> ahead;
             while (at < size && !shared->cancelled && problem.isEmpty()) {
-                while (ahead.size() < 4 && next < size) {
+                while (ahead.size() < 4 && next < size && (ahead.empty() || link->state() == RemoteLink::State::Ready)) {
                     ahead.push_back(link->begin({{"op", "train.get"}, {"job", job}, {"name", name}, {"offset", next}, {"size", kPiece}}));
                     next += kPiece;
                 }
                 const RemoteAnswer answer = link->finish(ahead.front());
                 ahead.pop_front();
-                if (!answer.ok && (answer.code == QLatin1String("gone") || answer.code == QLatin1String("late")) && patience-- > 0) {
+                if (patience.lasts(answer)) {
                     ahead.clear();
                     next = at;
                     QThread::msleep(1000);
@@ -548,6 +555,7 @@ void RemoteTraining::fetch(const QJsonObject &data)
                     problem = !answer.ok ? answer.error : piece.isEmpty() ? tr("%1 changed while it was fetched.").arg(name) : tr("Could not write %1. Is the disk full?").arg(QDir::toNativeSeparators(path));
                     break;
                 }
+                patience.arrived();
                 at += piece.size();
                 done += piece.size();
                 QMetaObject::invokeMethod(qApp, [self, computer, done, total] {

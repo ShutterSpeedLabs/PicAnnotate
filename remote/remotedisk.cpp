@@ -292,10 +292,10 @@ bool download(const QString &path, qint64 size, QIODevice *to, const std::functi
     const int within = onWindowsThread() ? kHastyMs : 60000;
     const size_t most = onWindowsThread() ? 2 : kAhead;
     qint64 at = 0, next = 0;
-    int patience = hasty ? 0 : 20;
+    RemotePatience patience;
     std::deque<std::shared_ptr<RemoteLink::Pending>> ahead;
     while (at < size) {
-        while (ahead.size() < most && next < size) {
+        while (ahead.size() < most && next < size && (ahead.empty() || link->state() == RemoteLink::State::Ready)) {
             QJsonObject head = about("fs.read", path);
             head.insert(QStringLiteral("offset"), next);
             head.insert(QStringLiteral("size"), kPiece);
@@ -305,7 +305,7 @@ bool download(const QString &path, qint64 size, QIODevice *to, const std::functi
         const RemoteAnswer answer = link->finish(ahead.front());
         ahead.pop_front();
         noteFailure(answer);
-        if (!answer.ok && (answer.code == QLatin1String("gone") || answer.code == QLatin1String("late")) && patience-- > 0) {
+        if (!hasty && patience.lasts(answer)) {
             ahead.clear();
             next = at;
             if (progress && !progress(at)) {
@@ -324,6 +324,7 @@ bool download(const QString &path, qint64 size, QIODevice *to, const std::functi
             *error = tr("Could not write here: %1").arg(to->errorString());
             return false;
         }
+        patience.arrived();
         at += piece.size();
         if (progress && !progress(at)) {
             *error = tr("Cancelled.");
@@ -360,10 +361,10 @@ bool sendUp(const QString &local, const QString &path, const std::function<bool(
     const int within = onWindowsThread() ? kHastyMs : 60000;
     const size_t most = onWindowsThread() ? 2 : kAhead;
     qint64 next = 0, done = 0;
-    int patience = hasty ? 0 : 20;
+    RemotePatience patience;
     bool cancelled = false;
     while (done < size) {
-        while (ahead.size() < most && next < size) {
+        while (ahead.size() < most && next < size && (ahead.empty() || link->state() == RemoteLink::State::Ready)) {
             file.seek(next);
             const QByteArray piece = file.read(kPiece);
             if (piece.isEmpty())
@@ -381,7 +382,7 @@ bool sendUp(const QString &local, const QString &path, const std::function<bool(
         ahead.pop_front();
         if (!answer.ok) {
             // Written to the same place once more, a piece does no harm.
-            if ((answer.code == QLatin1String("gone") || answer.code == QLatin1String("late")) && patience-- > 0) {
+            if (!hasty && patience.lasts(answer)) {
                 ahead.clear();
                 next = done;
                 QThread::msleep(700);
@@ -390,6 +391,7 @@ bool sendUp(const QString &local, const QString &path, const std::function<bool(
             *error = answer.error;
             break;
         }
+        patience.arrived();
         done += length;
         if (progress && !progress(done)) {
             cancelled = true;

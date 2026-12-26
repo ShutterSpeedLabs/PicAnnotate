@@ -528,6 +528,72 @@ static void testFiles(const QString &root)
     CHECK(contentOf(link->about()["folder"].toString() + "/store/" + sha.left(2) + "/" + sha) == bytes);
 }
 
+// What was connected once may come back: a laptop that wakes up does not know the name yet, and a
+// computer that starts again refuses at first. One that nobody has seen has a wrong name.
+static void testComingBack(const QString &root)
+{
+    Part part("a computer that comes back");
+    // As ssh fails: something is said, and it ends.
+    const auto failing = [](const QString &said) {
+#ifdef Q_OS_WIN
+        return QStringList{QStringLiteral("cmd"), QStringLiteral("/c"), QStringLiteral("echo %1 1>&2").arg(said)};
+#else
+        return QStringList{QStringLiteral("sh"), QStringLiteral("-c"), QStringLiteral("echo '%1' >&2; exit 255").arg(said)};
+#endif
+    };
+    const auto instead = RemoteLink::s_instead;
+    const auto codeOf = [&](RemoteLink *link, const char *said) {
+        const QStringList command = failing(QLatin1String(said));
+        RemoteLink::s_instead = [command](const RemoteComputer &) { return command; };
+        if (link->state() != RemoteLink::State::Off)
+            link->disconnectNow();
+        CHECK(waitFor([&] { return link->state() == RemoteLink::State::Off; }, 5000));
+        RemoteAnswer answer;
+        away([&] { answer = link->call({{"op", "hello"}}); });
+        CHECK(!answer.ok);
+        return answer.code;
+    };
+    RemoteLink *link = theLink();
+    CHECK(!link->about().isEmpty());
+    CHECK(codeOf(link, "ssh: Could not resolve hostname workstation: Name or service not known") == "gone" && link->mayComeBack());
+    CHECK(codeOf(link, "ssh: connect to host workstation port 22: Connection refused") == "gone" && link->mayComeBack());
+    CHECK(codeOf(link, "anna@workstation: Permission denied (publickey).") == "refused" && !link->mayComeBack());
+    RemoteComputer sleeper;
+    sleeper.name = sleeper.host = "Sleeper";
+    sleeper.program = "/x";
+    sleeper = RemoteComputers::add(sleeper);
+    CHECK(codeOf(WorkPlace::linkTo(sleeper.id), "ssh: Could not resolve hostname sleeper: Name or service not known") == "refused");
+    RemoteComputers::remove(sleeper.id);
+
+    // A file waits for it, however often it is tried in vain, and goes on.
+    const QByteArray bytes = QByteArray("comes back ").repeated(1000);
+    write(root + "/waits.bin", bytes);
+    const QString sha = sha256OfFile(root + "/waits.bin");
+    auto left = std::make_shared<std::atomic_int>(6);
+    const QStringList command = failing(QStringLiteral("ssh: Could not resolve hostname workstation: Name or service not known"));
+    RemoteLink::s_instead = [left, command, instead](const RemoteComputer &there) { return --*left >= 0 ? command : instead(there); };
+    link->disconnectNow();
+    CHECK(waitFor([&] { return link->state() == RemoteLink::State::Off; }, 5000));
+    bool sent = false;
+    QString error;
+    away([&] { sent = sendRemoteFile(link, root + "/waits.bin", "store", QString(), sha, {}, &error); });
+    CHECK(sent && *left < 0);
+    RemoteLink::s_instead = instead;
+
+    // By the clock, and anew after something has arrived.
+    const int usual = std::exchange(RemotePatience::s_ms, 60);
+    RemoteAnswer gone, changed;
+    gone.code = "gone";
+    changed.code = "changed";
+    RemotePatience patience;
+    CHECK(patience.lasts(gone) && !patience.lasts(changed));
+    QThread::msleep(100);
+    CHECK(!patience.lasts(gone));
+    patience.arrived();
+    CHECK(patience.lasts(gone));
+    RemotePatience::s_ms = usual;
+}
+
 // How fast files travel; only when it is asked for: "test_remote speed".
 static void testSpeed(const QString &root)
 {
@@ -1715,6 +1781,7 @@ int main(int argc, char **argv)
     QProcess::execute(QCoreApplication::applicationFilePath(), {"--helper-forget"});    // of a run that was ended
     testConnection();
     testFiles(root);
+    testComingBack(root);
     if (only.contains("speed"))
         testSpeed(root);
     if (wanted("models")) {

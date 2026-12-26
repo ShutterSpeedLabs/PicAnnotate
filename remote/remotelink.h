@@ -4,6 +4,7 @@
 #include "remotecomputer.h"
 #include "wire.h"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QMutex>
@@ -28,6 +29,22 @@ struct RemoteAnswer
     QString error;           // for people
     QJsonObject data;
     QVector<QByteArray> parts;
+};
+
+// How long a transfer waits for a line that broke: by the clock, as a try may take a moment or half
+// a minute, and anew whenever something has arrived.
+class RemotePatience
+{
+public:
+    // Whether to try once more after this answer.
+    bool lasts(const RemoteAnswer &answer);
+    void arrived() { m_since.invalidate(); }
+    static bool isOfTheLine(const RemoteAnswer &answer);
+
+    static int s_ms;
+
+private:
+    QElapsedTimer m_since;
 };
 
 // The connection to the helper on one other computer, through the system's own ssh.
