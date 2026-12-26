@@ -334,7 +334,7 @@ void McpTools::addProjectTools()
     add("save_project", "Save the project",
         "Saves to the project's own file, or to `path` (a .json file).",
         object({{"path", str("Full path of the project file. Needed the first time a project is saved.")},
-                {"overwrite", yes("Replace a different file that already exists at path.")}}),
+                overwrite("Replace a different file that already exists at path.")}),
         NeedBoth, false, true, Simple([this](const QJsonObject &args) {
             QString path = args.value("path").toString();
             if (path.isEmpty())
@@ -350,9 +350,8 @@ void McpTools::addProjectTools()
             path = McpAccess::resolved(path);
             const bool own = !w->currentProjectPath.isEmpty()
                              && McpAccess::resolved(w->currentProjectPath) == path;
-            if (!own && QFileInfo::exists(path) && !args.value("overwrite").toBool())
-                return McpResult::fail(QString("\"%1\" already exists. Choose another name or pass "
-                                               "overwrite: true.").arg(path));
+            if (const QString problem = own ? QString() : problemOfWriting(path, args); !problem.isEmpty())
+                return McpResult::fail(problem);
             if (!QFileInfo(QFileInfo(path).absolutePath()).isDir())
                 return McpResult::fail(QString("The folder of \"%1\" does not exist.").arg(path));
             if (!w->saveProjectTo(path))

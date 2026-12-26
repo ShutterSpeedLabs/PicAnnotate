@@ -229,8 +229,66 @@ static void testAgentOtherSources(PicAnnotate &w, const QString &tmp)
     CHECK(!call.refused && ProjectVersions::list(in + "/mine.json").size() == 1);
 }
 
+// Files that are there are replaced only when the agent says so.
+static void testAgentReplaces(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- agents: files that are there already\n");
+    const QString in = QFileInfo(tmp).canonicalFilePath() + "/agent_files";
+    makeFolder(in, 2);
+    const auto contentOf = [](const QString &path) { QFile file(path); return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray(); };
+    CHECK(openFolder(w, in) && w.saveProjectTo(in + "/project.json"));
+    const QByteArray labels = contentOf(in + "/project.json");
+    {
+        QFile file(in + "/talk.wav");
+        CHECK(!labels.isEmpty() && file.open(QIODevice::WriteOnly) && file.write(tones(2.0).wav()) > 0);
+    }
+    AgentCalls call(w, {in});
+    call("recordings", {{"action", "open"}, {"path", in}, {"discard_changes", true}});
+    CHECK(!call.refused);
+    call("recordings", {{"action", "save"}, {"path", in + "/project.json"}});
+    CHECK(call.refused && call.said.contains("overwrite") && contentOf(in + "/project.json") == labels);
+    call("recordings", {{"action", "save"}, {"path", in + "/sounds.json"}});
+    CHECK(!call.refused && contentOf(in + "/sounds.json").contains("picannotate_sound"));
+    call("recordings", {{"action", "save"}});                                    // its own file
+    CHECK(!call.refused);
+    call("recordings", {{"action", "add_marks"}, {"marks", QJsonArray{QJsonObject{{"from", 0.1}, {"to", 0.5}, {"class", "horn"}}}}});
+    CHECK(!call.refused);
+    const QStringList before = QDir(in).entryList(QDir::Files);
+    call("recordings", {{"action", "export"}, {"output_folder", in}});
+    CHECK(call.refused && call.said.contains("overwrite") && QDir(in).entryList(QDir::Files) == before);
+    call("recordings", {{"action", "export"}, {"output_folder", in + "/pieces"}});
+    CHECK(!call.refused && QFile::exists(in + "/pieces/sound.jsonl"));
+    call("recordings", {{"action", "export"}, {"output_folder", in + "/pieces"}, {"overwrite", true}});
+    CHECK(!call.refused);
+    call("recordings", {{"action", "save"}});
+    w.soundWindow->close();
+
+    Screen screen;
+    screen.id = "usable";
+    screen.name = "Usable";
+    ScreenPart choice;
+    choice.kind = ScreenPart::Kind::Choice;
+    choice.name = "usable";
+    choice.title = "Usable?";
+    choice.cells = QRect(0, 0, 4, 3);
+    choice.options = QStringList{"yes", "no"};
+    screen.parts = {choice};
+    w.project.screens().setScreen(screen);
+    call("labelling_screens", {{"action", "answer"}, {"screen", "usable"}, {"frame", 1}, {"answers", QJsonObject{{"usable", "yes"}}}});
+    CHECK(!call.refused);
+    call("labelling_screens", {{"action", "export"}, {"screen", "usable"}, {"file", in + "/project.json"}});
+    CHECK(call.refused && call.said.contains("overwrite") && contentOf(in + "/project.json") == labels);
+    call("labelling_screens", {{"action", "export"}, {"screen", "usable"}, {"file", in + "/answers.jsonl"}});
+    CHECK(!call.refused && contentOf(in + "/answers.jsonl").contains("yes"));
+    call("labelling_screens", {{"action", "export"}, {"screen", "usable"}, {"file", in + "/answers.jsonl"}});
+    CHECK(call.refused);
+    call("labelling_screens", {{"action", "export"}, {"screen", "usable"}, {"file", in + "/answers.jsonl"}, {"overwrite", true}});
+    CHECK(!call.refused);
+}
+
 static void testAgents(PicAnnotate &w, const QString &tmp)
 {
+    testAgentReplaces(w, tmp);
     testAgentOtherSources(w, tmp);
     testAgentShares(tmp);
     testAgentSources(w, tmp);
