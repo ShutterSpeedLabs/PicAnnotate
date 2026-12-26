@@ -52,6 +52,9 @@ public:
     void startWhereWanted();
     bool isRunning() const { return m_process != nullptr; }
     ExecutionProvider running() const { return m_running; }
+    // The program ends: so does the trial, which says nothing about the card then. What was
+    // known before counts, and one that was never tried is tried at the next start.
+    void giveUp();
 
     // The other process: tries `provider`, prints one line of JSON, returns 0.
     static int run(ExecutionProvider provider);
@@ -72,6 +75,7 @@ private:
 
     QProcess *m_process = nullptr;
     ExecutionProvider m_running = ExecutionProvider::Cpu;
+    GpuTrial m_before;           // what was known about it until now
     QList<ExecutionProvider> m_waiting;
     QString m_program;
     QStringList m_arguments;

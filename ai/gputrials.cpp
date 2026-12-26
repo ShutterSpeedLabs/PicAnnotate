@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -194,6 +195,8 @@ void GpuTrials::next()
     if (m_process || m_waiting.isEmpty())
         return;
     m_running = m_waiting.takeFirst();
+    m_before = result(m_running);
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this, &GpuTrials::giveUp, Qt::UniqueConnection);
     // Written first: if the computer goes down with it, it is not tried again by itself.
     GpuTrial begun;
     begun.state = GpuTrial::State::Interrupted;
@@ -226,6 +229,23 @@ void GpuTrials::next()
     });
     emit started(m_running);
     m_process->start();
+}
+
+void GpuTrials::giveUp()
+{
+    m_waiting.clear();
+    if (!m_process)
+        return;
+    m_process->disconnect(this);
+    m_process->kill();
+    m_process->waitForFinished(2000);
+    delete std::exchange(m_process, nullptr);
+    // After it, not before: only if this goes well was nothing wrong with the card.
+    if (m_before.state == GpuTrial::State::NotTried)
+        forget(m_running);
+    else
+        record(m_running, m_before);
+    QSettings().sync();
 }
 
 void GpuTrials::done(const GpuTrial &trial)

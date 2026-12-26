@@ -726,6 +726,25 @@ static void testGpuRules()
     CHECK(tryWith("crashes", 20000).state == State::Failed && manager.preferredProvider() == Cpu && changes == 2);
     const GpuTrial hung = tryWith("hangs", 1500);
     CHECK(hung.state == State::Failed && hung.reason.contains("answer") && !trials.isRunning());
+    // The program is closed during a trial: that says nothing about the card.
+    const auto closeWith = [&trials](const GpuTrial &before) {
+        if (before.state == State::NotTried)
+            GpuTrials::forget(ExecutionProvider::WebGpu);
+        else
+            GpuTrials::record(ExecutionProvider::WebGpu, before);
+        trials.setCommand(QCoreApplication::applicationFilePath(), {"--stand-in", "hangs"}, 20000);
+        trials.start(ExecutionProvider::WebGpu);
+        CHECK(trials.isRunning() && GpuTrials::result(ExecutionProvider::WebGpu).state == State::Interrupted);
+        trials.giveUp();
+        CHECK(!trials.isRunning());
+        return GpuTrials::result(ExecutionProvider::WebGpu);
+    };
+    CHECK(closeWith(GpuTrial()).state == State::NotTried);
+    GpuTrial good;
+    good.state = State::Works;
+    good.processorMs = 100;
+    good.cardMs = 20;
+    CHECK(closeWith(good).state == State::Works && GpuTrials::result(WebGpu).cardMs == 20);
     trials.setCommand(folder.filePath("missing"), {}, 1000);
     trials.start(WebGpu);
     // Some systems say at once that there is no such program, others a moment later.
