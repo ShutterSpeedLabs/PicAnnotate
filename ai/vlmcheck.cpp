@@ -461,6 +461,7 @@ struct VlmCheckRun::Work
     quint64 run = 0;
     int judged = -1;
     QString key;
+    ChatServer::Request request;
     int tries = 0;
     QPointer<ChatCall> reply;
 };
@@ -524,7 +525,7 @@ bool VlmCheckRun::start(const QList<int> &frames, const Setup &setup, QString *e
     m_queue.clear();
     for (int i = 0; i < m_judged.size(); ++i)
         m_queue.append(i);
-    m_next = m_done = m_failuresInARow = 0;
+    m_next = m_done = m_failuresInARow = m_unreadInARow = 0;
     m_second = false;
     m_running = true;
     m_imageOf = -1;
@@ -624,46 +625,15 @@ void VlmCheckRun::next()
             m_image = m_project->frameAt(target.frame);
             m_imageOf = target.frame;
         }
-        const ChatServer::Request request = m_image.isNull() ? ChatServer::Request() : VlmCheck::request(*m_project, m_image, target, m_setup.options);
-        if (request.images.isEmpty()) {
+        if (!m_image.isNull())
+            work->request = VlmCheck::request(*m_project, m_image, target, m_setup.options);
+        if (work->request.images.isEmpty()) {
             ++m_summary.failed;
             take(work, std::nullopt);
             continue;
         }
         m_working.append(work);
-        const auto ask = std::make_shared<std::function<void()>>();
-        *ask = [this, work, request, server, target, ask] {
-            ++m_summary.asked;
-            work->reply = m_server->ask(server, request, [this, work, target, ask](const ChatServer::Answer &answer) {
-                if (work->run != m_run)
-                    return;
-                std::optional<VlmCheck::Opinion> opinion;
-                if (answer.ok())
-                    opinion = VlmCheck::read(*m_project, answer.text, target, m_setup.options);
-                if (answer.ok() && !opinion && ++work->tries < 2) {
-                    (*ask)();   // not in the form asked for: once more
-                    return;
-                }
-                m_working.removeOne(work);
-                *ask = nullptr;
-                if (opinion) {
-                    m_failuresInARow = 0;
-                    remember(work->key, *opinion);
-                } else {
-                    ++m_summary.failed;
-                    if (m_summary.problem.isEmpty())
-                        m_summary.problem = answer.ok() ? tr("the model's answer was not in the form asked for") : answer.error;
-                    if (!answer.ok() && ++m_failuresInARow >= 5) {
-                        m_summary.error = answer.error;
-                        end();
-                        return;
-                    }
-                }
-                take(work, opinion);
-                next();
-            });
-        };
-        (*ask)();
+        ask(work);
     }
     if (m_running && m_working.isEmpty() && m_next >= m_queue.size()) {
         if (!m_second && m_setup.second)
@@ -671,6 +641,45 @@ void VlmCheckRun::next()
         else
             end();
     }
+}
+
+void VlmCheckRun::ask(const std::shared_ptr<Work> &work)
+{
+    ++m_summary.asked;
+    // Both models are never at work at the same time.
+    work->reply = m_server->ask(m_second ? *m_setup.second : m_setup.first, work->request, [this, work](const ChatServer::Answer &answer) {
+        if (work->run != m_run)
+            return;
+        std::optional<VlmCheck::Opinion> opinion;
+        if (answer.ok())
+            opinion = VlmCheck::read(*m_project, answer.text, m_judged.at(work->judged).target, m_setup.options);
+        if (answer.ok() && !opinion && ++work->tries < 2) {
+            ask(work);   // not in the form asked for: once more
+            return;
+        }
+        m_working.removeOne(work);
+        if (opinion) {
+            m_failuresInARow = m_unreadInARow = 0;
+            remember(work->key, *opinion);
+        } else {
+            ++m_summary.failed;
+            if (m_summary.problem.isEmpty())
+                m_summary.problem = answer.ok() ? tr("the model's answer was not in the form asked for") : answer.error;
+            if (!answer.ok() && ++m_failuresInARow >= 5) {
+                m_summary.error = answer.error;
+                end();
+                return;
+            }
+            // A model that does not understand what is wanted does not learn it on the way, and it may cost money.
+            if (answer.ok() && ++m_unreadInARow >= 5 && m_next < m_queue.size()) {
+                m_summary.error = tr("%1 answers in a row could not be read. Choose another model.").arg(m_unreadInARow);
+                end();
+                return;
+            }
+        }
+        take(work, opinion);
+        next();
+    });
 }
 
 void VlmCheckRun::take(const std::shared_ptr<Work> &work, const std::optional<VlmCheck::Opinion> &opinion)
@@ -691,7 +700,7 @@ void VlmCheckRun::secondRound()
     }
     m_summary.doubted = int(m_queue.size());
     m_second = true;
-    m_next = m_done = m_failuresInARow = 0;
+    m_next = m_done = m_failuresInARow = m_unreadInARow = 0;
     m_imageOf = -1;
     if (!m_queue.isEmpty())
         emit progress(0, int(m_queue.size()), true);

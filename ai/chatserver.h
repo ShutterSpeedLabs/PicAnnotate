@@ -102,7 +102,8 @@ public:
     static QVector<Model> readModels(const QByteArray &reply);
 
     // Asks; again when the service is busy, or does not know a part of the request. The call
-    // ends by itself; nothing when it was refused, which `done` has been told.
+    // ends by itself. `done` is always called later, never from in here, also when asking is
+    // not allowed.
     ChatCall *ask(const Settings &settings, const Request &request, const AnswerHandler &done);
 
     // About what asking `images` times costs, or -1 when the service does not tell.

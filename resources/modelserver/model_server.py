@@ -18,7 +18,7 @@ import urllib.request
 from html import unescape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 
 def find(image, classes):
@@ -69,7 +69,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             for task in asked["tasks"]:
                 with urllib.request.urlopen(task["data"]["image"], timeout=60) as reply:
-                    image = Image.open(io.BytesIO(reply.read())).convert("RGB")
+                    # Phones store photos lying on their side, with a mark to turn them. Places are for the upright photo.
+                    image = ImageOps.exif_transpose(Image.open(io.BytesIO(reply.read()))).convert("RGB")
                 found = [result(item, *image.size) for item in find(image, classes)]
                 results.append({"model_version": "1", "score": max((r["score"] for r in found), default=0.0), "result": found})
         except Exception as why:

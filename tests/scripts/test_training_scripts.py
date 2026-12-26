@@ -160,6 +160,13 @@ with tempfile.TemporaryDirectory() as folder:
         with run.answers('val') as a: a.add({}, '', '', '', False); raise KeyError
     except KeyError: pass
     check(json.loads(open(folder + '/out/answers_val.jsonl', encoding='utf-8').readline())['task'] == 'detect_all' and not os.path.exists(folder + '/out/answers_val.jsonl.part'), 'the last answers stay when scoring is cut short')
+# Photos of phones: stored lying on their side with a mark to turn them, and labelled upright.
+with tempfile.TemporaryDirectory() as folder:
+    lying = Image.new('RGB', (80, 40), (255, 0, 0)); lying.paste((0, 0, 255), (40, 0, 80, 40)); mark = Image.Exif(); mark[0x0112] = 6
+    lying.save(folder + '/phone.jpg', quality=95, exif=mark)
+    for name, script in (('chat', vc), ('Florence-2', fl), ('PaliGemma', pg)):
+        photo = script.load_image(folder, 'phone.jpg'); top, bottom = photo.getpixel((20, 10)), photo.getpixel((20, 70)) if photo.size == (40, 80) else (0, 0, 0)
+        check(photo.size == (40, 80) and photo.mode == 'RGB' and top[0] > 200 and bottom[2] > 200, f'{name}: a photo of a phone is upright: {photo.size}')
 s = vs.Scores(); check(s.add_boxes('d', [('car', (0, 0, 1, 1))], [('car', (0, 0, 1, 1))]) and not s.add_boxes('d', [], [('car', (0, 0, 1, 1))]) and s.add_text('t', 'a', 'a ') and not s.add_text('t', 'a', 'b'), 'right or not')
 check(s.table()[0]['recall'] == .5 and s.table()[1]['exact'] == .5, 'the table for the Train window')
 # Every maker's card, pretended.
@@ -182,4 +189,29 @@ for kind, bf16, dtype, precision, where, memory, used in (
     card, fake = pretend(kind, bf16)
     check((card.dtype, card.precision(), card.device_map, card.memory, card.used()) == (dtype, precision, where, memory, used), f'training on {kind}, bf16 {bf16}')
     check(card.device == {'none': 'cpu'}.get(kind, kind), f'the place for {kind}')
+# Classes of images: float16 loses small gradients unless they are made larger, bfloat16 does not.
+tc = load('tc', PROJECT + '/resources/detector/train_classes.py')
+def card(supported): return types.SimpleNamespace(cuda=types.SimpleNamespace(is_bf16_supported=supported), bfloat16='bfloat16', float16='float16')
+check(tc.short_numbers(card(lambda including_emulation=True: True), 'cuda') == ('bfloat16', False) and tc.short_numbers(card(lambda: True), 'cuda') == ('bfloat16', False), 'classes on a card with bfloat16')
+check(tc.short_numbers(card(lambda including_emulation=True: including_emulation), 'cuda') == ('float16', True) and tc.short_numbers(card(lambda: False), 'cuda') == ('float16', True), 'classes on an older card')
+check(tc.short_numbers(card(lambda: True), 'cpu') == (None, False) and tc.short_numbers(card(lambda: True), 'mps') == (None, False), 'classes without an NVIDIA card')
+src = open(PROJECT + '/resources/detector/train_classes.py', encoding='utf-8').read(); check(0 < src.index('scaler.scale(loss).backward()') < src.index('scaler.unscale_(optimizer)') < src.index('clip_grad_norm_(') < src.index('scaler.step(optimizer)') < src.index('scaler.update()'), 'gradients are made larger, and small again before they are limited')
+# The PyTorch for another computer: one that its NVIDIA driver can run, or nothing at all.
+me = load('me', PROJECT + '/resources/remote/make_environment.py')
+def build(told, system='linux', there=('nvidia-smi',)):
+    def run(*_, **__):
+        if told is None: raise OSError('gone')
+        return types.SimpleNamespace(stdout=told)
+    real = me.shutil, me.subprocess, me.sys
+    me.shutil = types.SimpleNamespace(which=lambda name: name if name in there else None)
+    me.subprocess = types.SimpleNamespace(run=run, SubprocessError=real[1].SubprocessError)
+    me.sys = types.SimpleNamespace(platform=system, exit=sys.exit)
+    try: return me.card()
+    except SystemExit as why: return str(why)
+    finally: me.shutil, me.subprocess, me.sys = real
+check(build('580.65.06\n') == build('595.71\n595.71\n', 'win32') == 'cu132', 'a new driver')
+check(build('579.99\n') == build('535.183.01\n') == build('550.54.14\n550.54.14\n', 'win32') == 'cu128', 'an older driver gets an older CUDA')
+check('470' in build('470.256.02\n') and '580' in build('470.256.02\n'), 'a driver that is too old for any: ' + build('470.256.02\n'))
+check(build('NVIDIA-SMI has failed because it could not communicate with the NVIDIA driver.\n') == build('') == build(None) == 'cu132', 'a driver that does not say')
+check(build('580.65\n', 'darwin') == '' and build(None, there=('rocminfo',)) == 'rocm10.2' and build(None, 'win32', ()) == '', 'without an NVIDIA card')
 print(f'{checks} checks, {fails} failures'); sys.exit(1 if fails else 0)

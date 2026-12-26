@@ -20,7 +20,7 @@ import random
 import re
 
 import torch
-from PIL import Image
+from PIL import Image, ImageOps
 
 import vlm_run
 from vlm_scoring import Scores, polygon_mask
@@ -55,7 +55,8 @@ def read_jsonl(path):
 
 def load_image(data_dir, ref):
     path = ref if os.path.isabs(ref) else os.path.join(data_dir, ref)
-    return Image.open(path).convert("RGB")
+    # Phones store photos lying on their side, with a mark to turn them. The labels are for the upright photo.
+    return ImageOps.exif_transpose(Image.open(path)).convert("RGB")
 
 
 # ---- reading answers -------------------------------------------------------------

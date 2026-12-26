@@ -12,6 +12,7 @@
 #include "ai/serverdetector.h"
 #include "ai/modelmanager.h"
 #include "ai/textreader.h"
+#include "ai/vlmcheck.h"
 #include "ai/vlmfinder.h"
 #include "ai/predictionstore.h"
 #include "core/annotationcontroller.h"
@@ -140,8 +141,14 @@ static void testServerRules()
     away.url = "https://api.openai.com/v1";
     away.model = "m";
     ChatServer::Answer got;
-    CHECK(server.ask(away, ChatServer::Request(), [&got](const ChatServer::Answer &a) { got = a; }) == nullptr);
-    CHECK(!got.ok());
+    // A refusal comes later, as an answer does: never while one is still asking.
+    bool there = false;
+    CHECK(server.ask(away, ChatServer::Request(), [&](const ChatServer::Answer &a) { got = a; there = true; }) && !there);
+    CHECK(QTest::qWaitFor([&there] { return there; }, 5000) && !got.ok());
+    there = false;
+    server.ask(away, ChatServer::Request(), [&](const ChatServer::Answer &) { there = true; })->cancel();
+    QTest::qWait(50);
+    CHECK(!there);
 }
 
 static void testRequests()
@@ -686,6 +693,7 @@ int main(int argc, char **argv)
     if (wanted.isEmpty() || wanted.contains("services")) {
         testServices();
         testFindRun();
+        testCheckRun();
         testModelServer();
         testImageMaker();
     }

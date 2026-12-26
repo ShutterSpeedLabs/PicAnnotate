@@ -31,11 +31,12 @@ Form formOf(const QString &model);
 QString warningFor(const QString &model);
 
 ChatServer::Request boxesRequest(const QImage &image, const QStringList &classes, const QString &about, Form form);
-// `problem` says why nothing could be read, or what was left out.
-QVector<Prediction> readBoxes(const QString &answer, const QSize &image, const QStringList &classes, const QString &modelId, QString *problem);
+// `problem` says why nothing could be read, or what was left out. Of an answer that breaks off, the
+// objects before that. `unread`: nothing could be read, which is not the same as nothing there.
+QVector<Prediction> readBoxes(const QString &answer, const QSize &image, const QStringList &classes, const QString &modelId, QString *problem, bool *unread = nullptr);
 
 ChatServer::Request classesRequest(const QImage &image, const QStringList &classes, bool onlyOne, const QString &about);
-QStringList readClasses(const QString &answer, const QStringList &classes, bool onlyOne, QString *problem);
+QStringList readClasses(const QString &answer, const QStringList &classes, bool onlyOne, QString *problem, bool *unread = nullptr);
 
 } // namespace VlmFinder
 
@@ -95,6 +96,7 @@ private:
     int m_total = 0;
     int m_working = 0;
     int m_inARow = 0;            // failures without a success between
+    int m_unreadInARow = 0;      // answers that could not be read
     quint64 m_run = 0;
     bool m_running = false;
 };

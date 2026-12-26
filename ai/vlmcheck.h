@@ -137,6 +137,7 @@ signals:
 private:
     struct Work;
     void next();
+    void ask(const std::shared_ptr<Work> &work);
     void take(const std::shared_ptr<Work> &work, const std::optional<VlmCheck::Opinion> &opinion);
     void secondRound();
     void end();
@@ -152,6 +153,7 @@ private:
     int m_next = 0;
     int m_done = 0;
     int m_failuresInARow = 0;
+    int m_unreadInARow = 0;           // answers that could not be read, also not at the second try
     bool m_second = false;
     bool m_running = false;
     quint64 m_run = 0;

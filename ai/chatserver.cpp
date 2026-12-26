@@ -206,7 +206,10 @@ QByteArray ChatServer::body(const Settings &settings, const Request &request)
     const AiService target = settings.target();
     const bool local = target.kind == AiService::Kind::Local || target.isLocal();
     const QSet<QString> refused = refusedParts().value(modelKey(settings));
-    const bool tellSchema = !request.schema.isEmpty() && refused.contains(QStringLiteral("response_format"));
+    const bool withoutSchema = refused.contains(QStringLiteral("response_format"));
+    // Not every service promises to hold to a schema, and some leave it unread without a word: those are told in the prompt too.
+    const bool promised = local || target.kind == AiService::Kind::OpenAi || target.kind == AiService::Kind::Gemini;
+    const bool tellSchema = !request.schema.isEmpty() && (withoutSchema || !promised);
     QJsonArray messages;
     if (!request.system.isEmpty())
         messages.append(QJsonObject{{"role", "system"}, {"content", request.system}});
@@ -250,7 +253,7 @@ QByteArray ChatServer::body(const Settings &settings, const Request &request)
         if (target.kind == AiService::Kind::OpenRouter)
             body["usage"] = QJsonObject{{"include", true}};
     }
-    if (!request.schema.isEmpty() && !tellSchema) {
+    if (!request.schema.isEmpty() && !withoutSchema) {
         body["response_format"] = QJsonObject{
             {"type", "json_schema"},
             {"json_schema", QJsonObject{{"name", "answer"}, {"strict", true}, {"schema", local ? request.schema : strictSchema(request.schema)}}}};
@@ -409,13 +412,6 @@ void ChatServer::listModels(const Settings &settings, const ModelsHandler &done)
 
 ChatCall *ChatServer::ask(const Settings &settings, const Request &request, const AnswerHandler &done)
 {
-    QString why;
-    if (!mayAsk(settings, &why)) {
-        Answer refused;
-        refused.error = why;
-        done(refused);
-        return nullptr;
-    }
     auto *call = new ChatCall(this);
     send(call, settings, request, done);
     return call;
@@ -427,10 +423,15 @@ void ChatServer::send(ChatCall *call, const Settings &settings, const Request &r
     // since the run began.
     QString why;
     if (!mayAsk(settings, &why)) {
-        Answer refused;
-        refused.error = why;
-        call->deleteLater();
-        done(refused);
+        // Told later, as an answer is: whoever asks is still in the middle of something.
+        QTimer::singleShot(0, call, [call, why, done] {
+            if (call->m_cancelled)
+                return;
+            call->deleteLater();
+            Answer refused;
+            refused.error = why;
+            done(refused);
+        });
         return;
     }
     const AiService target = settings.target();
@@ -442,10 +443,11 @@ void ChatServer::send(ChatCall *call, const Settings &settings, const Request &r
     message.setTransferTimeout(settings.timeoutSeconds * 1000);
     if (const QString key = local && !target.needsKey ? QString() : KeyStore::read(target.id); !key.isEmpty())
         message.setRawHeader("Authorization", "Bearer " + key.toUtf8());
+    const QSet<QString> leftOut = refusedParts().value(modelKey(settings));
     QNetworkReply *reply = (local ? m_network : m_internet)->post(message, body(settings, request));
     call->m_reply = reply;
     ++call->m_tries;
-    connect(reply, &QNetworkReply::finished, call, [this, call, reply, settings, request, target, local, done] {
+    connect(reply, &QNetworkReply::finished, call, [this, call, reply, settings, request, target, local, leftOut, done] {
         reply->deleteLater();
         call->m_reply = nullptr;
         if (call->m_cancelled)
@@ -458,16 +460,16 @@ void ChatServer::send(ChatCall *call, const Settings &settings, const Request &r
         }
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         if (!local && call->m_tries < 6) {
-            // A part of the request that this model does not know: once more without it.
+            // A part of the request that this model does not know: once more without it. One that was
+            // asked at the same time may have noted it by now, but this request still had it.
             if (status == 400 || status == 422) {
                 const QString said = QString::fromUtf8(content);
-                QSet<QString> &refused = refusedParts()[modelKey(settings)];
                 for (const char *part : {"max_completion_tokens", "reasoning_effort", "response_format"}) {
                     const QString name = QLatin1String(part);
                     const bool named = said.contains(name) || (name == QLatin1String("response_format") && (said.contains(QLatin1String("json_schema")) || said.contains(QLatin1String("schema"))))
                                        || (name == QLatin1String("reasoning_effort") && said.contains(QLatin1String("reasoning")));
-                    if (named && !refused.contains(name)) {
-                        refused.insert(name);
+                    if (named && !leftOut.contains(name)) {
+                        refusedParts()[modelKey(settings)].insert(name);
                         send(call, settings, request, done);
                         return;
                     }
