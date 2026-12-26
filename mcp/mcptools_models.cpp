@@ -508,8 +508,11 @@ void McpTools::addModelTools()
                     one.insert("why_not", reason);
                 out.append(one);
             }
-            return McpResult::ok({{"models", out}, {"runs_on", executionProviderToString(manager.preferredProvider())},
-                                  {"graphics_cards", graphicsCardsJson()}, {"computer", WorkPlace::instance().name()}});
+            QJsonObject all{{"models", out}, {"runs_on", executionProviderToString(manager.preferredProvider())},
+                            {"graphics_cards", graphicsCardsJson()}, {"computer", WorkPlace::instance().name()}};
+            if (!manager.registry().userCatalogProblem().isEmpty())
+                all.insert("problem", manager.registry().userCatalogProblem());
+            return McpResult::ok(all);
         }));
 
     add("computers", "Where heavy work is done",

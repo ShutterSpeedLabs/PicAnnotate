@@ -335,6 +335,10 @@ void ModelManagerDialog::refreshRuntimeBanner()
                            "rebuild with ONNX Runtime."));
         m_runtimeBanner->setStyleSheet(QStringLiteral("color: #c07000; font-weight: bold;"));
     }
+    if (const QString problem = ModelManager::instance().registry().userCatalogProblem(); !problem.isEmpty()) {
+        m_runtimeBanner->setText(problem + QStringLiteral("\n\n") + m_runtimeBanner->text());
+        m_runtimeBanner->setStyleSheet(QStringLiteral("color: #c07000; font-weight: bold;"));
+    }
 }
 
 void ModelManagerDialog::buildTree()

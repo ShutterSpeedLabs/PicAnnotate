@@ -45,11 +45,14 @@ public:
     // Where user-defined specs are stored, shown in the Model Manager so the
     // file can be edited or shared.
     static QString userCatalogPath();
+    // What is wrong with that file, for the user; empty when all of it was understood. The
+    // file is kept under another name before it is written anew.
+    QString userCatalogProblem() const { return m_problem; }
 
 private:
     void loadBuiltIn();
     void loadUserCatalog();
-    bool saveUserCatalog(QString *error) const;
+    bool saveUserCatalog(QString *error);
     void mergeSpec(const ModelSpec &spec, bool userDefined);
 
     // Insertion order is the display order, so the catalogue reads the way it
@@ -59,6 +62,7 @@ private:
     QHash<QString, LabelSet> m_labelSets;
     QSet<QString> m_userIds;
     QSet<QString> m_userSets;
+    QString m_problem;
 };
 
 #endif // MODELREGISTRY_H

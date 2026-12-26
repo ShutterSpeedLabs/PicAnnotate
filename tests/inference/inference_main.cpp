@@ -773,6 +773,28 @@ static void testRegistry()
     CHECK(registry.removeUserModel(other.id, &error) && !registry.model(other.id));
     registry.reload();                               // as after a restart
     CHECK(registry.model(second.id)->displayName == "my second" && registry.isUserModel(second.id));
+    CHECK(registry.userCatalogProblem().isEmpty());
+
+    // A comma that is missing: it is said, and what is in the file is not lost with the next model.
+    const auto put = [&path](const QByteArray &text) {
+        QFile file(path);
+        CHECK(file.open(QIODevice::WriteOnly) && file.write(text) == text.size());
+    };
+    const QByteArray broken = "{\"models\": [\n  {\"id\": \"a\"\n   \"fileName\": \"a.onnx\"}\n]}\n";
+    put(broken);
+    registry.reload();
+    std::printf("   %s\n", qPrintable(registry.userCatalogProblem()));
+    CHECK(registry.userCatalogProblem().contains("line ") && !registry.isUserModel("a") && registry.model(first.id));
+    CHECK(!QFile::exists(path + ".bak") && registry.addUserModel(other, &error) && registry.userCatalogProblem().isEmpty());
+    QFile kept(path + ".bak");
+    CHECK(kept.open(QIODevice::ReadOnly) && kept.readAll() == broken);
+    registry.reload();
+    CHECK(registry.isUserModel(other.id) && registry.userCatalogProblem().isEmpty());
+    // One model of two is no model: the other is there, and the file is kept once more.
+    put("{\"models\": [{\"id\": \"a\", \"fileName\": \"a.onnx\"}, {\"id\": \"b\"}]}");
+    registry.reload();
+    CHECK(registry.isUserModel("a") && !registry.userCatalogProblem().isEmpty());
+    CHECK(registry.removeUserModel("a", &error) && QFile::exists(path + ".bak2"));
     clear();
     QStandardPaths::setTestModeEnabled(false);
 }

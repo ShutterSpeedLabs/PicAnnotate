@@ -1,5 +1,6 @@
 #include "modelregistry.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -18,7 +19,8 @@ const char *kBuiltInCatalog = ":/ai/models.json";
 
 // Parses a catalogue document of the form
 //   { "labelSets": [ ... ], "models": [ ... ] }
-// Both arrays are optional so a user catalogue can carry models alone.
+// Both arrays are optional so a user catalogue can carry models alone. True with an error:
+// some of the models lack what each of them needs, the others are there.
 bool readCatalog(const QByteArray &data, QVector<LabelSet> *labelSets,
                  QVector<ModelSpec> *models, QString *error)
 {
@@ -26,7 +28,7 @@ bool readCatalog(const QByteArray &data, QVector<LabelSet> *labelSets,
     const QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
     if (doc.isNull()) {
         if (error)
-            *error = parseError.errorString();
+            *error = QCoreApplication::translate("ModelRegistry", "%1 in line %2").arg(parseError.errorString()).arg(data.left(parseError.offset).count('\n') + 1);
         return false;
     }
     if (!doc.isObject()) {
@@ -49,6 +51,8 @@ bool readCatalog(const QByteArray &data, QVector<LabelSet> *labelSets,
         const ModelSpec spec = ModelSpec::fromJson(value.toObject());
         if (spec.isValid())
             models->append(spec);
+        else if (error)
+            *error = QCoreApplication::translate("ModelRegistry", "a model needs an id and a file name");
     }
 
     return true;
@@ -68,6 +72,7 @@ void ModelRegistry::reload()
     m_labelSets.clear();
     m_userIds.clear();
     m_userSets.clear();
+    m_problem.clear();
 
     loadBuiltIn();
     loadUserCatalog();
@@ -98,13 +103,18 @@ void ModelRegistry::loadBuiltIn()
 void ModelRegistry::loadUserCatalog()
 {
     QFile file(userCatalogPath());
-    if (!file.exists() || !file.open(QIODevice::ReadOnly))
+    if (!file.exists())
         return;
 
     QVector<LabelSet> labelSets;
     QVector<ModelSpec> models;
-    if (!readCatalog(file.readAll(), &labelSets, &models, nullptr))
-        return;
+    QString why;
+    const bool read = file.open(QIODevice::ReadOnly) ? readCatalog(file.readAll(), &labelSets, &models, &why) : false;
+    if (!read || !why.isEmpty()) {
+        m_problem = QCoreApplication::translate("ModelRegistry", "Models that you added are missing: %1 could not be read (%2). Correct the file and start PicAnnotate "
+                                                "again. If you add or remove a model before that, the file as it is now is kept beside it, with .bak at the end.")
+                        .arg(QDir::toNativeSeparators(file.fileName()), why.isEmpty() ? file.errorString() : why);
+    }
 
     for (const LabelSet &set : labelSets)
         addUserLabelSet(set);
@@ -214,13 +224,26 @@ bool ModelRegistry::removeUserModel(const QString &id, QString *error)
     return true;
 }
 
-bool ModelRegistry::saveUserCatalog(QString *error) const
+bool ModelRegistry::saveUserCatalog(QString *error)
 {
     const QString path = userCatalogPath();
     if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
         if (error)
             *error = QStringLiteral("Could not create %1.").arg(QFileInfo(path).absolutePath());
         return false;
+    }
+
+    // What was not understood would be gone with the first save.
+    if (!m_problem.isEmpty()) {
+        QString kept = path + QStringLiteral(".bak");
+        for (int i = 2; QFile::exists(kept); ++i)
+            kept = path + QStringLiteral(".bak%1").arg(i);
+        if (!QFile::copy(path, kept)) {
+            if (error)
+                *error = m_problem;
+            return false;
+        }
+        m_problem.clear();
     }
 
     QJsonArray models;
