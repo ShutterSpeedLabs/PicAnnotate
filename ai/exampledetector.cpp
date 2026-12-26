@@ -3,7 +3,6 @@
 #include "imageblob.h"
 #include "onnxpatch.h"
 
-#include <QCryptographicHash>
 #include <QHash>
 #include <QObject>
 
@@ -42,7 +41,7 @@ float dot(const float *a, const float *b, int length)
 bool ExampleDetector::load(const ModelSpec &spec, const QString &modelPath, const QStringList &, QString *error)
 {
     m_queries.clear();
-    m_queriesKey.clear();
+    m_queriesOf.clear();
     m_side = spec.inputSize.isValid() ? spec.inputSize.width() : 960;
     m_session.setPatch([](const QByteArray &model, QString *why) {
         return OnnxPatch::withOutputs(model, {QLatin1String(kDirections)}, why);
@@ -203,6 +202,14 @@ QVector<Detection> ExampleDetector::compare(const Seen &seen, const QVector<Quer
     return kept;
 }
 
+bool ExampleDetector::same(const QVector<DetectionExample> &some, const QVector<DetectionExample> &others)
+{
+    return std::equal(some.cbegin(), some.cend(), others.cbegin(), others.cend(), [](const DetectionExample &a, const DetectionExample &b) {
+        return a.image.data == b.image.data && a.image.size() == b.image.size() && a.box == b.box && a.others == b.others
+               && a.classIndex == b.classIndex && a.className == b.className && a.counter == b.counter;
+    });
+}
+
 QVector<Detection> ExampleDetector::detect(const cv::Mat &bgrImage, const DetectorOptions &options, QString *error)
 {
     const bool some = std::any_of(options.examples.begin(), options.examples.end(), [](const DetectionExample &one) { return !one.counter; });
@@ -211,14 +218,7 @@ QVector<Detection> ExampleDetector::detect(const cv::Mat &bgrImage, const Detect
             *error = QObject::tr("Show an example first: select an object on the image.");
         return {};
     }
-    QCryptographicHash hash(QCryptographicHash::Md5);
-    for (const DetectionExample &one : options.examples) {
-        hash.addData(QStringLiteral("%1 %2 %3 %4 %5 %6 %7 %8 %9\n").arg(quintptr(one.image.data)).arg(one.image.cols).arg(one.box.x()).arg(one.box.y())
-                         .arg(one.box.width()).arg(one.box.height()).arg(one.classIndex).arg(int(one.counter)).arg(one.others.size()).toUtf8());
-        hash.addData(one.className.toUtf8());
-    }
-    const QString key = QString::fromLatin1(hash.result().toHex());
-    if (key != m_queriesKey) {
+    if (!same(options.examples, m_queriesOf)) {
         QVector<Query> queries;
         Seen seen;
         const uchar *lookedAt = nullptr;
@@ -236,7 +236,7 @@ QVector<Detection> ExampleDetector::detect(const cv::Mat &bgrImage, const Detect
             queries.append(query);
         }
         m_queries = bestOf(queries);
-        m_queriesKey = key;
+        m_queriesOf = options.examples;
     }
     m_warning.clear();
     const bool good = std::any_of(m_queries.cbegin(), m_queries.cend(), [](const Query &one) { return !one.counter && one.standsOut() >= kStandsOut; });
