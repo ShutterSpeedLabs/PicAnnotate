@@ -1095,6 +1095,21 @@ static void testTraining(const QString &root)
         QTest::qWait(500);
         CHECK(!atWork());
     }
+#ifdef Q_OS_WIN
+    // The model cannot take the place of one that is in use: that is said, and it is fetched later.
+    {
+        setup.arguments = QStringList{"--steps", "1"};
+        write(output + "/model.onnx", "the old one");
+        QFile inUse(output + "/model.onnx");
+        CHECK(inUse.open(QIODevice::ReadOnly));
+        TrainRun run;
+        CHECK(run.start(setup, &error) && until(run) && run.state() == TrainRun::State::Failed && run.error().contains("model.onnx") && stage() == "running");
+        inUse.close();
+        CHECK(contentOf(output + "/model.onnx") == "the old one");
+        TrainRun again;
+        CHECK(again.attach(output) && until(again) && again.state() == TrainRun::State::Done && stage() == "fetched" && contentOf(output + "/model.onnx").startsWith("modelmodel"));
+    }
+#endif
     // The making of a Python there, without installing anything.
     {
         RemoteAnswer made, look;

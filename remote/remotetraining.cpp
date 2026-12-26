@@ -559,7 +559,11 @@ void RemoteTraining::fetch(const QJsonObject &data)
                 return;
             if (!problem.isEmpty())
                 break;
-            file.commit();
+            // The disk is full, or the old one is in use, as it is on Windows while a model runs.
+            if (!file.commit()) {
+                problem = tr("%1 could not be put in its place: %2.").arg(QDir::toNativeSeparators(path), file.errorString());
+                break;
+            }
         }
         QMetaObject::invokeMethod(qApp, [self, problem] {
             if (!self)
