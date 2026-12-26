@@ -17,7 +17,8 @@ the window you have open, so you see each change, and Undo takes it back.
 
 Agents do not ask before each step. Work that Undo cannot bring back needs an
 explicit argument from the agent (`overwrite`, `replace_previous`,
-`discard_unsaved`), but no click from you.
+`discard_unsaved`), but no click from you. What you do while `create_dataset` writes
+images counts as well: the agent then hears where they are, and your project stays open.
 
 ## Connect
 

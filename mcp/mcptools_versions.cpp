@@ -154,6 +154,7 @@ void McpTools::addVersionTools()
             }
             if (!McpAccess::isAllowed(args.value("output_folder").toString(), &error))
                 return McpResult::fail(error);
+            takeWhatIsTyped();
             if (w->hasUnsavedChanges() && !args.value("discard_changes").toBool())
                 return McpResult::fail("The open project has unsaved changes. Save it first, or pass discard_changes: true.");
             DatasetMerge::Options options;

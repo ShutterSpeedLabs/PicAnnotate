@@ -15,6 +15,7 @@
 #include "../ui/framelistpanel.h"
 #include "../ui/framenavigator.h"
 #include "../ui/labelpanel.h"
+#include "../ui/screenwindow.h"
 #include "../ui/textpanel.h"
 #include "ui_picannotate.h"
 
@@ -137,16 +138,8 @@ void McpTools::add(const QString &name, const QString &title, const QString &des
                     .arg(m_active->id).arg(m_active->kind)));
                 return;
             }
-            if (w->runInProgress) {
-                done(McpResult::fail(QStringLiteral(
-                    "The user is running a model or the tracker in the window. Try again when it "
-                    "has finished.")));
-                return;
-            }
-            if (QWidget *modal = QApplication::activeModalWidget()) {
-                done(McpResult::fail(QStringLiteral(
-                    "The user has a dialog open in PicAnnotate (\"%1\"). Try again when it is "
-                    "closed.").arg(modal->windowTitle())));
+            if (const QString problem = windowProblem(); !problem.isEmpty()) {
+                done(McpResult::fail(problem));
                 return;
             }
         }
@@ -271,6 +264,22 @@ void McpTools::answerWhenDone(const std::shared_ptr<Job> &job, double seconds, c
 }
 
 // ---- helpers -----------------------------------------------------------------
+
+QString McpTools::windowProblem() const
+{
+    if (w->runInProgress)
+        return QStringLiteral("The user is running a model or the tracker in the window. Try again when it has finished.");
+    if (const QWidget *modal = QApplication::activeModalWidget())
+        return QStringLiteral("The user has a dialog open in PicAnnotate (\"%1\"). Try again when it is closed.").arg(modal->windowTitle());
+    return QString();
+}
+
+void McpTools::takeWhatIsTyped()
+{
+    w->textPanel->commitPending();
+    if (w->screenWindow)
+        w->screenWindow->keepNow();
+}
 
 QString McpTools::sourceProblem() const
 {

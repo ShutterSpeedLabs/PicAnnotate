@@ -256,7 +256,7 @@ void McpTools::addProjectTools()
             const QString moved = args.value("source_path").toString();
             if (!moved.isEmpty() && !McpAccess::isAllowed(moved, &error))
                 return McpResult::fail(error);
-            w->textPanel->commitPending();
+            takeWhatIsTyped();
             if (w->hasUnsavedChanges() && !args.value("discard_unsaved").toBool())
                 return McpResult::fail(kDiscardHint);
 
@@ -410,7 +410,7 @@ void McpTools::addProjectTools()
             if (DatasetImporter::opensNewSource(w->project, dataset)) {
                 if (!McpAccess::isAllowed(dataset.imageDirectory, &error))
                     return McpResult::fail("The dataset's images: " + error);
-                w->textPanel->commitPending();
+                takeWhatIsTyped();
                 if (w->hasUnsavedChanges() && !args.value("discard_unsaved").toBool())
                     return McpResult::fail(kDiscardHint);
             } else {
@@ -732,7 +732,8 @@ void McpTools::addProjectTools()
                 return;
             }
             const bool open = args.value("open_result").toBool(true);
-            w->textPanel->commitPending();
+            const bool mayLose = args.value("discard_unsaved").toBool();
+            takeWhatIsTyped();
             if (open && w->hasUnsavedChanges() && !args.value("discard_unsaved").toBool()) {
                 done(McpResult::fail(kDiscardHint));
                 return;
@@ -752,6 +753,8 @@ void McpTools::addProjectTools()
             s.imageFormat = args.value("image_format").toString("jpg");
             s.jpegQuality = args.value("jpeg_quality").toInt(92);
 
+            // The user may go on working meanwhile, and that is not what the agent agreed to lose.
+            const int before = w->annotations->undoStack()->index();
             const auto job = startJob("create_dataset", 0);
             auto *thread = new QThread(this);
             auto *builder = new DatasetBuilder;
@@ -763,7 +766,7 @@ void McpTools::addProjectTools()
                         job->message = QString("Source %1 of %2 (%3): %4 image(s) written, %5 frame(s) looked at")
                                            .arg(index + 1).arg(count).arg(name).arg(written).arg(examined);
                     });
-            connect(builder, &DatasetBuilder::finished, this, [this, job, thread, open](const BuildReport &report) {
+            connect(builder, &DatasetBuilder::finished, this, [this, job, thread, open, mayLose, before](const BuildReport &report) {
                 thread->quit();
                 QJsonObject out{{"images_written", report.framesWritten}, {"frames_looked_at", report.framesExamined},
                                 {"skipped_by_sampling", report.skippedBySampling},
@@ -774,7 +777,13 @@ void McpTools::addProjectTools()
                 job->cancelled = report.cancelled;
                 QString error = report.ok ? QString() : report.error;
                 if (report.ok && open && report.framesWritten > 0) {
-                    if (w->project.openFolder(report.imageDirectory, &error))
+                    takeWhatIsTyped();
+                    QString busy = windowProblem();
+                    if (busy.isEmpty() && w->hasUnsavedChanges() && !(mayLose && before == w->annotations->undoStack()->index()))
+                        busy = QStringLiteral("The user has worked on the open project meanwhile, and that is not saved yet.");
+                    if (!busy.isEmpty())
+                        out.insert("not_opened", QString("%1 The images are ready in \"%2\"; they were not opened. Open them with open_source when the user agrees.").arg(busy, report.imageDirectory));
+                    else if (w->project.openFolder(report.imageDirectory, &error))
                         afterSourceOpened(QString());
                 }
                 finishJob(job, out, error);

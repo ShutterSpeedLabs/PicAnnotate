@@ -96,6 +96,11 @@ private:
 
     // ---- helpers -----------------------------------------------------------
     QString sourceProblem() const;
+    // What the user is doing in the window that must end first; empty when nothing.
+    QString windowProblem() const;
+    // Text that is being typed and answers that are ticked on a labelling screen go into the
+    // project now: they are unsaved work too.
+    void takeWhatIsTyped();
     int frameFrom(const QJsonObject &args, QString *error,
                   const QString &key = QStringLiteral("frame")) const;   // 0-based, -1 on error
     void showFrame(int frame);
