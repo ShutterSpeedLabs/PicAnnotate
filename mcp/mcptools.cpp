@@ -20,6 +20,8 @@
 #include "ui_picannotate.h"
 
 #include <QApplication>
+#include <QDateTime>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QMessageBox>
 #include <QPainter>
@@ -272,6 +274,12 @@ QString McpTools::windowProblem() const
     if (const QWidget *modal = QApplication::activeModalWidget())
         return QStringLiteral("The user has a dialog open in PicAnnotate (\"%1\"). Try again when it is closed.").arg(modal->windowTitle());
     return QString();
+}
+
+QString McpTools::keyOfImage(const Project &project, int frame)
+{
+    const QFileInfo file(project.isVideoSource() ? project.sourcePath() : project.framePath(frame));
+    return QStringList{project.sourcePath(), QString::number(frame), project.frameLabel(frame), QString::number(file.size()), QString::number(file.lastModified().toMSecsSinceEpoch())}.join(QLatin1Char('|'));
 }
 
 void McpTools::takeWhatIsTyped()

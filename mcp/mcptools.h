@@ -98,6 +98,9 @@ private:
     QString sourceProblem() const;
     // What the user is doing in the window that must end first; empty when nothing.
     QString windowProblem() const;
+    // Changes when frame number `frame` shows another picture than before: images were added to the
+    // folder, or the file was written anew.
+    static QString keyOfImage(const Project &project, int frame);
     // Text that is being typed and answers that are ticked on a labelling screen go into the
     // project now: they are unsaved work too.
     void takeWhatIsTyped();

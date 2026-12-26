@@ -1,6 +1,9 @@
 // What agents may never do: lose the user's work, or reach what lies outside the folders that
 // they may use.
 #include "ui/screenwindow.h"
+#define private public
+#include "mcp/mcptools.h"
+#undef private
 
 // Calls tools as an agent does.
 struct AgentCalls
@@ -286,8 +289,45 @@ static void testAgentReplaces(PicAnnotate &w, const QString &tmp)
     CHECK(!call.refused);
 }
 
+static void testAgentImages(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- agents: which picture a number stands for, and copies of objects of several parts\n");
+    const QString in = QFileInfo(tmp).canonicalFilePath() + "/agent_copies";
+    makeFolder(in, 3);
+    CHECK(openFolder(w, in));
+    // SAM keeps the picture that it has looked at; it must not take it for another one.
+    const QString first = McpTools::keyOfImage(w.project, 1);
+    CHECK(first == McpTools::keyOfImage(w.project, 1) && first != McpTools::keyOfImage(w.project, 0));
+    CHECK(QFile::copy(in + "/img2.png", in + "/img0a.png") && openFolder(w, in) && w.project.frameCount() == 4 && w.project.frameLabel(1) != "img1.png");
+    CHECK(McpTools::keyOfImage(w.project, 1) != first);
+    const QString before = McpTools::keyOfImage(w.project, 1);
+    QFile file(w.project.framePath(1));
+    CHECK(file.open(QIODevice::ReadWrite) && file.setFileTime(QDateTime::currentDateTime().addSecs(-1000), QFileDevice::FileModificationTime));
+    file.close();
+    CHECK(McpTools::keyOfImage(w.project, 1) != before);
+
+    const int car = newClasses(w, {"car"});
+    const auto twoParts = [&](int frame) {
+        for (int x : {10, 200}) {
+            AnnoShape part = AnnoShape::makeRect(QRectF(x, 10 + 100 * frame, 50, 40), car);
+            part.setAttribute(QLatin1String(ShapeAttribute::kObjectGroup), "1");
+            w.annotations->addShape(frame, part);
+        }
+    };
+    twoParts(0);
+    twoParts(1);
+    AgentCalls call(w, {in});
+    call("copy_shapes", {{"from_frame", 1}, {"to_frames", QJsonArray{2, 3}}});
+    CHECK(!call.refused && shapesOn(w, 1) == 4 && shapesOn(w, 2) == 2);
+    QHash<QString, int> objects;
+    for (const AnnoShape &one : w.project.resolvedShapes(1))
+        ++objects[one.attributes().value(QLatin1String(ShapeAttribute::kObjectGroup)).toString()];
+    CHECK(objects.size() == 2 && objects.value("1") == 2 && !objects.contains(QString()));      // two objects of two parts, not one of four
+}
+
 static void testAgents(PicAnnotate &w, const QString &tmp)
 {
+    testAgentImages(w, tmp);
     testAgentReplaces(w, tmp);
     testAgentOtherSources(w, tmp);
     testAgentShares(tmp);
