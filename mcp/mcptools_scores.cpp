@@ -233,15 +233,17 @@ void McpTools::addScoreTools()
                                    : by == QLatin1String("class_names") ? ModelTask::TextDetection : ModelTask::Detection;
             answerWhenDone(job, waitSeconds(args), done);
             if (!w->startScoring(task, list, [this, job, scored, args](ModelRun run, const QString &problem) {
-                    if (!problem.isEmpty() || run.isEmpty()) {
+                    if (run.isEmpty()) {
                         finishJob(job, {}, problem.isEmpty() ? QStringLiteral("Stopped.") : problem);
                         return;
                     }
                     ModelRuns::save(w->project, &run);
                     // Another window of progress is not opened from within the end of a run.
-                    QTimer::singleShot(0, this, [this, job, scored, args, run] {
+                    QTimer::singleShot(0, this, [this, job, scored, args, run, problem] {
                         QString why;
-                        const QJsonObject out = scored(run, args, &why);
+                        QJsonObject out = scored(run, args, &why);
+                        if (!problem.isEmpty())
+                            out.insert("warning", QString("Only %1 images were looked at: %2").arg(run.frames.size()).arg(problem));
                         finishJob(job, out, why);
                     });
                 }, &error))

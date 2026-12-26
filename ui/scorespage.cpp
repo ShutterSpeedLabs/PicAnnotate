@@ -319,10 +319,11 @@ void ScoresPage::newRun(ModelTask task)
         return;
     }
     m_host.run(task, frames, [this](const ModelRun &run, const QString &error) {
-        if (!error.isEmpty())
-            setNote(error, true);
-        else if (!run.isEmpty())
+        // What was looked at before a problem came up is worth its scores.
+        if (!run.isEmpty())
             add(run);
+        if (!error.isEmpty())
+            setNote(run.isEmpty() ? error : tr("%1 Only %2 of the images were looked at.").arg(error).arg(run.frames.size()), true);
     });
 }
 

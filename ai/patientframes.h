@@ -35,7 +35,10 @@ public:
     std::optional<QImage> read(int frame);
     QString problem() const { return m_problem; }
 
-    // One that could not be read elsewhere.
+    // What a model on the computer of the image answers when it cannot read it there: an error
+    // that begins with "unreadable:". It is about this one image, and no reason to end a run.
+    static QString unreadable(const QString &path);
+    static bool isUnreadable(const QString &error);
     void leaveOut(int frame) { m_leftOut.insert(frame); }
     int leftOut() const { return int(m_leftOut.size()); }
     // How many, for the end of the run; empty when there were none.

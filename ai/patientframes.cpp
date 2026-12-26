@@ -10,6 +10,7 @@
 
 namespace {
 constexpr int kStepMs = 700;   // as RemoteModel does
+const QLatin1String kUnreadable("unreadable:");
 }
 
 PatientFrames::PatientFrames(Project *project, QObject *parent)
@@ -73,6 +74,16 @@ std::optional<QImage> PatientFrames::read(int frame)
         m_timer->start();
     }
     return std::nullopt;
+}
+
+QString PatientFrames::unreadable(const QString &path)
+{
+    return kUnreadable + tr("%1 could not be read.").arg(path);
+}
+
+bool PatientFrames::isUnreadable(const QString &error)
+{
+    return error.startsWith(kUnreadable);
 }
 
 QString PatientFrames::said() const

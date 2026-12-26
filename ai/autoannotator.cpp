@@ -336,6 +336,14 @@ void AutoAnnotator::onDetected(quint64 requestId, int frameIndex,
         return;
     m_inFlight.removeFirst();
 
+    if (PatientFrames::isUnreadable(error)) {
+        m_frames->leaveOut(frameIndex);
+        ++m_done;
+        emit progress(m_done, int(m_queue.size()), m_detectionCount);
+        if (m_running)
+            sendFrames();
+        return;
+    }
     if (!error.isEmpty()) {
         stop(error);
         return;

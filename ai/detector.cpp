@@ -3,6 +3,7 @@
 #include "detrdetector.h"
 #include "exampledetector.h"
 #include "imageblob.h"
+#include "patientframes.h"
 #include "rfdetrdetector.h"
 #include "serverdetector.h"
 #include "sam3detector.h"
@@ -44,7 +45,7 @@ QVector<Detection> Detector::detectFile(const QString &path, const DetectorOptio
     if (!image.isNull())
         return detect(qImageToBgrMat(image), options, error);
     if (error)
-        *error = QObject::tr("%1 could not be read.").arg(path);
+        *error = PatientFrames::unreadable(path);
     return {};
 }
 

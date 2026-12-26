@@ -20,6 +20,7 @@
 #include "ai/predictionstore.h"
 #include "ai/samsegmenter.h"
 #include "ai/samvideo.h"
+#include "ai/scorerun.h"
 #include "ai/textreader.h"
 #include "ai/trainrun.h"
 #include "core/fileio.h"

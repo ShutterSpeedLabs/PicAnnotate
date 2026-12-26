@@ -516,6 +516,70 @@ static void testImagesThereModelHere(const QString &root)
     CHECK(waitFor([&] { return over; }, 40000) && problem.contains("Workstation") && answers.size() >= 2 && answers.size() < 7);
     std::printf("     %d answers: %s\n", int(answers.size()), qPrintable(problem));
 
+    // Models beside the images: the damaged one is refused there, and the others are looked at.
+    RemoteModel::s_patienceMs = 90000;
+    s_broken = false;
+    CHECK(reachIt());
+    over = false;
+    breakAt = -1;
+    goThere();
+    CHECK(run.start(all, &error));
+    CHECK(waitFor([&] { return over; }, 60000) && problem.isEmpty() && answers.size() == 7 && run.warning().contains('1'));
+    const QString before = manager.selectedModelId(ModelTask::Detection);
+    LabelSet names;
+    names.id = "tiny-names";
+    names.classNames = QStringList{"car", "bus"};
+    manager.registry().addUserLabelSet(names);
+    spec.id = spec.displayName = "tiny-found";
+    spec.family = "rfdetr";
+    spec.task = ModelTask::Detection;
+    spec.fileName = "tiny-found.onnx";
+    spec.labelSetId = names.id;
+    CHECK(manager.registry().addUserModel(spec, &error));
+    manager.setUserPath(spec.id, TestPaths::data("detectors/rfdetr_outlines.onnx"));
+    manager.use(spec.id);
+    {
+        PredictionStore store;
+        AutoAnnotator annotator(&project, &store);
+        int looked = -1;
+        over = false;
+        QObject::connect(&annotator, &AutoAnnotator::finished, &annotator, [&](int frames, int, const QString &why) { looked = frames; problem = why; over = true; });
+        CHECK(annotator.runOnFrames(all, &error) && waitFor([&] { return over; }, 60000));
+        CHECK(problem.isEmpty() && looked == 7 && annotator.warning().contains('1'));
+    }
+
+    // Scores keep what was found until the line was gone for good; of another source there is nothing to keep.
+    const int car = project.labelSchema().addClass("car", Qt::red);
+    for (int f : all) {
+        FrameAnnotations labels;
+        labels.addShape(AnnoShape::makeRect(QRectF(100, 100, 200, 200), car));
+        project.setAnnotations(f, labels);
+    }
+    {
+        ScoreRun scores(&project);
+        ModelRun kept;
+        over = false;
+        RemoteModel::s_patienceMs = 1000;
+        QObject::connect(&scores, &ScoreRun::progress, &scores, [&](int now) {
+            if (now == 4)
+                breakLine();
+        });
+        QObject::connect(&scores, &ScoreRun::finished, &scores, [&](const ModelRun &found, const QString &why) { kept = found; problem = why; over = true; });
+        ScoreRun::Settings settings;
+        settings.frames = all;
+        CHECK(scores.start(settings, &error) && waitFor([&] { return over; }, 60000));
+        CHECK(!problem.isEmpty() && kept.frames.size() >= 3 && kept.frames.size() < 7);
+        s_broken = false;
+        CHECK(reachIt());
+        over = false;
+        CHECK(scores.start(settings, &error));
+        scores.abort();
+        CHECK(over && kept.isEmpty() && !problem.isEmpty());
+    }
+    comeBack();
+    manager.use(before);
+    breakLine();
+
     // Cancel does not wait for the line.
     over = false;
     breakAt = -1;

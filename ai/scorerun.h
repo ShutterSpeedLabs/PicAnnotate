@@ -34,11 +34,13 @@ public:
     bool start(const Settings &settings, QString *error);
     void cancel();
     void abort();
+    // What should be known about the last run although it went well; mostly empty.
+    QString warning() const;
 
 signals:
     void started(int frames);
     void progress(int done, int total);
-    // Not empty also when it was stopped: what was looked at until then.
+    // Not empty also when it was stopped or something went wrong: what was looked at until then.
     void finished(const ModelRun &run, const QString &error);
 
 private:
@@ -49,6 +51,7 @@ private:
     QSet<int> m_known;
     bool m_running = false;
     bool m_cancelled = false;
+    bool m_aborted = false;
 };
 
 #endif // SCORERUN_H

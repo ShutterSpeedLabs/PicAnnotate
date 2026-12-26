@@ -210,6 +210,13 @@ bool ImageClassRun::start(const QList<int> &frames, QString *error)
         connect(m_worker, &ImageClassWorker::classified, this, [this](quint64 id, int frame, const QVector<float> &shares, const QString &why) {
             if (!m_running || id != m_id)
                 return;
+            if (PatientFrames::isUnreadable(why)) {
+                m_wanted->leaveOut(frame);
+                ++m_done;
+                emit progress(m_done, int(m_frames.size()));
+                next();
+                return;
+            }
             if (!why.isEmpty()) {
                 stop(why);
                 return;

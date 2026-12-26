@@ -511,6 +511,13 @@ void SimilarImages::onLooked(quint64 requestId, int frame, const QVector<float> 
     if (!m_running || m_inFlight.isEmpty() || requestId != m_inFlight.first())
         return;
     m_inFlight.removeFirst();
+    if (PatientFrames::isUnreadable(error)) {
+        m_frames->leaveOut(m_objects.isEmpty() ? frame : m_objects.at(frame).frame);
+        ++m_done;
+        emit progress(m_done, int(m_queue.size()));
+        sendNext();
+        return;
+    }
     if (!error.isEmpty()) {
         stop({}, error);
         return;

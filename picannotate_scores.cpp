@@ -62,6 +62,8 @@ void PicAnnotate::setupScoreCommands()
         closeRunProgress();
         setModelRunUiActive(false);
         displayCurrentFrame();
+        if (!scoreRun->warning().isEmpty())
+            statusBar()->showMessage(scoreRun->warning(), 10000);
         if (const auto answer = std::exchange(scoreAnswer, nullptr))
             answer(run, error);
     });

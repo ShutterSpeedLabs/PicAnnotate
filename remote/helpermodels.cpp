@@ -10,6 +10,7 @@
 #include "../ai/imageindex.h"
 #include "../ai/modeldownload.h"
 #include "../ai/modelmanager.h"
+#include "../ai/patientframes.h"
 #include "../ai/samsegmenter.h"
 #include "../ai/samvideo.h"
 #include "../ai/textreader.h"
@@ -263,7 +264,8 @@ void HelperModels::runThere(const HelperCallPtr &call)
             if (value[QStringLiteral("small")].toBool())
                 read = SimilarImages::small(read);
             if (read.isNull()) {
-                call->refuse(QStringLiteral("model"), RemoteHelper::tr("%1 could not be read.").arg(path));
+                // Not the model's fault: a run goes on with the next image.
+                call->refuse(QStringLiteral("unreadable"), PatientFrames::unreadable(path));
                 return;
             }
             images.insert(key, qImageToBgrMat(read));
