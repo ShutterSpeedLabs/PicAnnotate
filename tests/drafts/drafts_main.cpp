@@ -4,6 +4,7 @@
 #include "testpaths.h"
 
 #include "ai/aiservices.h"
+#include "ai/answerrun.h"
 #include "ai/chatserver.h"
 #include "ai/draftprompts.h"
 #include "ai/draftwriter.h"
@@ -463,6 +464,36 @@ static void testTrouble()
     CHECK(unloaded && answered);
 }
 
+// The same question to two models, and the server goes away in the middle.
+static void testTwoAnswers()
+{
+    std::printf("-- two answers to a question, and a server that goes away\n");
+    Bench b(6);
+    FakeServer server;
+    int asked = 0;
+    server.answer = [&asked](const QString &, const QJsonObject &) -> FakeServer::Reply {
+        // Six answers of the first model and one of the second: one question has both.
+        if (++asked <= 7)
+            return {200, FakeServer::chat("A road."), 1};
+        return {404, R"({"error": {"message": "model 'seer' not found"}})", 1};
+    };
+    AnswerRun::Setup setup;
+    ChatServer::Settings settings;
+    settings.url = server.url();
+    settings.model = "seer";
+    setup.models = {settings, settings};
+    setup.prompts = QStringList{"What is this?"};
+    AnswerRun run(&b.project);
+    int done = 0;
+    bool over = false;
+    QObject::connect(&run, &AnswerRun::progress, &run, [&done](int now) { done = now; });
+    QObject::connect(&run, &AnswerRun::finished, &run, [&over] { over = true; });
+    QString error;
+    CHECK(run.start({0, 1, 2, 3, 4, 5}, setup, &error) && run.total() == 12);
+    CHECK(QTest::qWaitFor([&over] { return over; }, 20000));
+    CHECK(run.comparisons().size() == 1 && done == 10 && run.error().contains("not found"));
+}
+
 static QImage page(const QStringList &lines, const QString &family, int pixels, double angle = 0, QColor ink = Qt::black, QColor paper = Qt::white)
 {
     QImage image(900, 120 + int(lines.size() * pixels * 1.9), QImage::Format_RGB32);
@@ -680,6 +711,7 @@ int main(int argc, char **argv)
         testAnswers();
         testRun();
         testTrouble();
+        testTwoAnswers();
     }
     if (wanted.isEmpty() || wanted.contains("services") || wanted.contains("keys"))
         testKeyStore();

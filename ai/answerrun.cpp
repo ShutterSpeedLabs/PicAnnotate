@@ -101,7 +101,7 @@ void AnswerRun::next()
         emit progress(m_asked, m_total);
         if (!answer.ok()) {
             // Without one answer the question is of no use.
-            if (++m_failed >= 3 && m_done.isEmpty()) {
+            if (++m_failed >= 3) {   // in a row: the server is gone, and the rest would only wait for it
                 m_error = answer.error;
                 end();
                 return;
