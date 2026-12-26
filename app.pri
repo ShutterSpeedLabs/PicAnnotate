@@ -5,7 +5,7 @@ QT += core gui widgets network svg core-private
 CONFIG += c++17
 INCLUDEPATH += $$PWD
 
-isEmpty(VERSION): VERSION = 0.2.0
+isEmpty(VERSION): VERSION = 0.2.1
 DEFINES += APP_VERSION=\\\"$$VERSION\\\"
 
 # The tests get these files as a library and only need the settings.
