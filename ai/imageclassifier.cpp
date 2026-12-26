@@ -115,6 +115,10 @@ QVector<float> ImageClassifier::classify(const cv::Mat &bgrImage, QString *error
         const auto answer = m_there->ask(QStringLiteral("classify"), {}, bgrImage, error);
         return answer && !answer->parts.isEmpty() ? RemoteCodec::toFloats(answer->parts.first()) : QVector<float>();
     }
+    if (!m_session.isLoaded()) {
+        *error = QObject::tr("The model is not loaded.");
+        return {};
+    }
     cv::Mat fitted;
     if (m_plain) {
         const int side = std::min(bgrImage.cols, bgrImage.rows);

@@ -471,7 +471,7 @@ static void testRuns()
     QObject::connect(&annotator, &AutoAnnotator::finished, [&](int done, int, const QString &why) { processed = done; problem = why; });
     CHECK(annotator.runOnFrames(all, &error));
     CHECK(waitFor(&annotator, &AutoAnnotator::finished));
-    CHECK(processed == frames && problem.isEmpty());
+    CHECK(processed == frames - 1 && problem.isEmpty() && annotator.warning().contains("1 image(s)"));   // the broken one is told apart
     int filled = 0;
     for (int f : all)
         filled += store.allPredictions(f).isEmpty() ? 0 : 1;

@@ -828,7 +828,7 @@ static void testRegistry()
     registry.reload();
     CHECK(registry.isUserModel(other.id) && registry.userCatalogProblem().isEmpty());
     // One model of two is no model: the other is there, and the file is kept once more.
-    put("{\"models\": [{\"id\": \"a\", \"fileName\": \"a.onnx\"}, {\"id\": \"b\"}]}");
+    put("{\"models\": [{\"id\": \"a\", \"fileName\": \"a.onnx\"}, {\"fileName\": \"b.onnx\"}]}");
     registry.reload();
     CHECK(registry.isUserModel("a") && !registry.userCatalogProblem().isEmpty());
     CHECK(registry.removeUserModel("a", &error) && QFile::exists(path + ".bak2"));
