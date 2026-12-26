@@ -57,6 +57,9 @@ struct Place { QString kind, path, name; double freeGb = -1.0; };
 std::optional<QVector<Entry>> list(const QString &folder, QString *error, bool afresh = false);
 std::optional<Entry> stat(const QString &path, QString *error = nullptr);
 QVector<Place> places(const QString &computerId, QString *error);
+// Whether a name that another computer has sent stays inside of the folder it is put into, `here`
+// on this computer: somebody may have broken into that one.
+bool isInside(const QString &name, bool here);
 // Where it really leads, links there followed; empty when that cannot be told.
 QString real(const QString &path);
 bool makeFolder(const QString &path, bool parents, QString *error);
@@ -64,6 +67,24 @@ bool rename(const QString &from, const QString &to, QString *error, bool over = 
 // Into the bin there, or for good. `error` begins with "bin:" when there is no bin.
 bool remove(const QString &path, bool bin, bool withContent, QString *error);
 void forget(const QString &path);    // what is remembered of it, and of the folder it is in
+
+// While one of these lives, its thread does not wait for a connection that is not there, as the
+// window's own never does: for what is only read ahead, or tried again soon anyway.
+class NoPatience
+{
+public:
+    NoPatience();
+    ~NoPatience();
+    NoPatience(const NoPatience &) = delete;
+    NoPatience &operator=(const NoPatience &) = delete;
+    // Something was not there because of the connection: it may be later.
+    bool lineFailed() const { return m_failed; }
+
+    bool m_failed = false;
+
+private:
+    NoPatience *m_before;
+};
 
 // The file as one of this computer; empty when it could not be fetched. `progress` gets the
 // bytes that are here; false ends it.

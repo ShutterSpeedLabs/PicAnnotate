@@ -278,7 +278,7 @@ void McpTools::addModelTools()
             const auto job = startJob("segment", 0);
             job->cancel = [] {};   // over in seconds; its answer is dropped
             answerWhenDone(job, waitSeconds(args), done);
-            const QString imageKey = w->project.sourcePath() + '|' + QString::number(f);
+            const QString imageKey = keyOfImage(w->project, f);
             QPointer<McpTools> self(this);
             m_pool->start([self, state = m_sam, config, imageKey, image, prompt, job, args, f] {
                 QString problem;

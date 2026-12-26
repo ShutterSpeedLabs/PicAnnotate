@@ -28,6 +28,9 @@ private:
     void look(const HelperCallPtr &call);
     void get(const HelperCallPtr &call);
     void watch(const QString &job);
+    // The word under which a window has begun it the last time.
+    static QString begunFile(const QString &job);
+    static QString begunAs(const QString &job);
 
     RemoteHelper *m_helper;
     QHash<QString, TrainRun *> m_runs;

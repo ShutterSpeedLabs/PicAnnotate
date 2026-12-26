@@ -1,6 +1,7 @@
 #include "remotedisk.h"
 
 #include "codec.h"
+#include "helperfiles.h"
 #include "workplace.h"
 
 #include "../core/fileio.h"
@@ -104,6 +105,22 @@ bool onWindowsThread()
     return qApp && QThread::currentThread() == qApp->thread();
 }
 
+constexpr int kHastyMs = 25000;     // for one answer, where nobody waits for the line to come back
+thread_local RemoteDisk::NoPatience *t_hasty = nullptr;
+
+bool isHasty()
+{
+    return t_hasty || onWindowsThread();
+}
+
+// Whatever does not come from the helper there is about the line.
+void noteFailure(const RemoteAnswer &answer)
+{
+    static const QStringList line{QStringLiteral("gone"), QStringLiteral("late"), QStringLiteral("refused"), QStringLiteral("closing")};
+    if (t_hasty && !answer.ok && line.contains(answer.code))
+        t_hasty->m_failed = true;
+}
+
 RemoteAnswer request(const QString &computerId, const QJsonObject &head, const QVector<QByteArray> &parts = {}, int timeoutMs = 60000)
 {
     RemoteAnswer none;
@@ -113,13 +130,18 @@ RemoteAnswer request(const QString &computerId, const QJsonObject &head, const Q
         none.error = tr("This computer is not in the list any more.");
         return none;
     }
-    if (onWindowsThread()) {
+    if (isHasty()) {
         if (link->state() != RemoteLink::State::Ready) {
-            link->connectNow();
+            // Tried again and again it would knock at a door that stays shut.
+            if (!t_hasty || link->mayComeBack())
+                link->connectNow();
             none.error = tr("There is no connection to %1 at the moment.").arg(link->computer().name);
+            noteFailure(none);
             return none;
         }
-        return link->call(head, parts, std::min(timeoutMs, 25000));
+        const RemoteAnswer answer = link->finish(link->begin(head, parts, std::min(timeoutMs, kHastyMs), false));
+        noteFailure(answer);
+        return answer;
     }
     QElapsedTimer waiting;
     waiting.start();
@@ -216,8 +238,12 @@ ListingPtr listing(const QString &folder, bool afresh, QString *error)
             return nullptr;
     } else {
         for (const QJsonValue &row : rowsIn(answer)) {
-            made->byName.insert(row[0].toString(), made->entries.size());
-            made->entries.append(entryFrom(row));
+            const RemoteDisk::Entry one = entryFrom(row);
+            // One with a separator in its name could not be reached anyway.
+            if (one.name.contains(QLatin1Char('/')) || !RemoteDisk::isInside(one.name, false))
+                continue;
+            made->byName.insert(one.name, made->entries.size());
+            made->entries.append(one);
         }
     }
     QMutexLocker lock(&s_mutex);
@@ -237,8 +263,9 @@ QString keyOf(const QString &path, const RemoteDisk::Entry &entry)
 QString keptPath(const QString &path, const RemoteDisk::Entry &entry)
 {
     const QString key = keyOf(path, entry);
-    // Whoever opens it may go by the ending.
-    const QString suffix = QFileInfo(nameOf(path)).suffix().left(12);
+    // Whoever opens it may go by the ending. The name is another computer's.
+    QString suffix = QFileInfo(nameOf(path)).suffix().left(12);
+    suffix.removeIf([](QChar c) { return !c.isLetterOrNumber(); });
     return QStringLiteral("%1/%2/%3%4").arg(RemoteDisk::keptFolder(), key.left(2), key, suffix.isEmpty() ? QString() : QLatin1Char('.') + suffix);
 }
 
@@ -260,24 +287,25 @@ bool download(const QString &path, qint64 size, QIODevice *to, const std::functi
         }
         return to->write(answer.parts.value(0)) == size && (!progress || progress(size));
     }
-    if (onWindowsThread() && link->state() != RemoteLink::State::Ready) {
-        *error = tr("There is no connection to %1 at the moment.").arg(link->computer().name);
-        return false;
-    }
+    const bool hasty = isHasty();
+    // Less at once on the window's thread, so that a slow line is no dead one.
+    const int within = onWindowsThread() ? kHastyMs : 60000;
+    const size_t most = onWindowsThread() ? 2 : kAhead;
     qint64 at = 0, next = 0;
-    int patience = onWindowsThread() ? 0 : 20;
+    RemotePatience patience;
     std::deque<std::shared_ptr<RemoteLink::Pending>> ahead;
     while (at < size) {
-        while (ahead.size() < kAhead && next < size) {
+        while (ahead.size() < most && next < size && (ahead.empty() || link->state() == RemoteLink::State::Ready)) {
             QJsonObject head = about("fs.read", path);
             head.insert(QStringLiteral("offset"), next);
             head.insert(QStringLiteral("size"), kPiece);
-            ahead.push_back(link->begin(head, {}, 60000));
+            ahead.push_back(link->begin(head, {}, within, !hasty));
             next += kPiece;
         }
         const RemoteAnswer answer = link->finish(ahead.front());
         ahead.pop_front();
-        if (!answer.ok && (answer.code == QLatin1String("gone") || answer.code == QLatin1String("late")) && patience-- > 0) {
+        noteFailure(answer);
+        if (!hasty && patience.lasts(answer)) {
             ahead.clear();
             next = at;
             if (progress && !progress(at)) {
@@ -296,6 +324,7 @@ bool download(const QString &path, qint64 size, QIODevice *to, const std::functi
             *error = tr("Could not write here: %1").arg(to->errorString());
             return false;
         }
+        patience.arrived();
         at += piece.size();
         if (progress && !progress(at)) {
             *error = tr("Cancelled.");
@@ -327,22 +356,21 @@ bool sendUp(const QString &local, const QString &path, const std::function<bool(
         head.insert(QStringLiteral("whole"), size);
         return finished(request(RemoteDisk::computerOf(path), head, {file.readAll()})) && (!progress || progress(size));
     }
-    if (onWindowsThread() && link->state() != RemoteLink::State::Ready) {
-        *error = tr("There is no connection to %1 at the moment.").arg(link->computer().name);
-        return false;
-    }
+    const bool hasty = isHasty();
     std::deque<std::pair<std::shared_ptr<RemoteLink::Pending>, qint64>> ahead;
+    const int within = onWindowsThread() ? kHastyMs : 60000;
+    const size_t most = onWindowsThread() ? 2 : kAhead;
     qint64 next = 0, done = 0;
-    int patience = onWindowsThread() ? 0 : 20;
+    RemotePatience patience;
     bool cancelled = false;
     while (done < size) {
-        while (ahead.size() < kAhead && next < size) {
+        while (ahead.size() < most && next < size && (ahead.empty() || link->state() == RemoteLink::State::Ready)) {
             file.seek(next);
             const QByteArray piece = file.read(kPiece);
             if (piece.isEmpty())
                 break;
             head.insert(QStringLiteral("offset"), next);
-            ahead.push_back({link->begin(head, {piece}, 60000), piece.size()});
+            ahead.push_back({link->begin(head, {piece}, within, !hasty), piece.size()});
             next += piece.size();
         }
         if (ahead.empty()) {
@@ -354,7 +382,7 @@ bool sendUp(const QString &local, const QString &path, const std::function<bool(
         ahead.pop_front();
         if (!answer.ok) {
             // Written to the same place once more, a piece does no harm.
-            if ((answer.code == QLatin1String("gone") || answer.code == QLatin1String("late")) && patience-- > 0) {
+            if (!hasty && patience.lasts(answer)) {
                 ahead.clear();
                 next = done;
                 QThread::msleep(700);
@@ -363,6 +391,7 @@ bool sendUp(const QString &local, const QString &path, const std::function<bool(
             *error = answer.error;
             break;
         }
+        patience.arrived();
         done += length;
         if (progress && !progress(done)) {
             cancelled = true;
@@ -453,6 +482,16 @@ QString RemoteDisk::shown(const QString &path)
     return tidy(path);
 }
 
+RemoteDisk::NoPatience::NoPatience()
+    : m_before(std::exchange(t_hasty, this))
+{
+}
+
+RemoteDisk::NoPatience::~NoPatience()
+{
+    t_hasty = m_before;
+}
+
 // ---- looking and changing ----------------------------------------------------------------------
 
 std::optional<QVector<RemoteDisk::Entry>> RemoteDisk::list(const QString &folder, QString *error, bool afresh)
@@ -507,6 +546,21 @@ std::optional<RemoteDisk::Entry> RemoteDisk::stat(const QString &path, QString *
         return std::nullopt;
     }
     return found->entries.at(*it);
+}
+
+bool RemoteDisk::isInside(const QString &name, bool here)
+{
+    QString plain = name;
+#ifdef Q_OS_WIN
+    // Here it would name a drive, or a part of a file that nobody sees.
+    const bool colon = !here;
+#else
+    Q_UNUSED(here);
+    const bool colon = true;
+#endif
+    if (colon)
+        plain.replace(QLatin1Char(':'), QLatin1Char('_'));
+    return HelperFiles::isBelow(plain);
 }
 
 QVector<RemoteDisk::Place> RemoteDisk::places(const QString &computerId, QString *error)
@@ -648,10 +702,19 @@ QString RemoteDisk::fetch(const QString &path, QString *error, const std::functi
                 one = std::make_shared<QMutex>();
             own = one;
         }
-        QMutexLocker alone(own.get());
-        const auto known = qScopeGuard([&here] {
-            QMutexLocker lock(&s_mutex);
-            s_fetching.remove(here);
+        // Another thread may be fetching it over a line that is dead.
+        if (!own->tryLock(isHasty() ? kHastyMs : -1)) {
+            why = tr("%1 is still on its way.").arg(shown(plain));
+            if (t_hasty)
+                t_hasty->m_failed = true;
+            break;
+        }
+        const auto known = qScopeGuard([&here, &own] {
+            {
+                QMutexLocker lock(&s_mutex);
+                s_fetching.remove(here);
+            }
+            own->unlock();
         });
         const QFileInfo kept(here);
         if (kept.exists() && kept.size() == entry->size) {
@@ -878,6 +941,11 @@ bool RemoteDisk::copyInto(const QStringList &from, const QString &folder, const 
             }
             for (const QJsonValue &row : rowsIn(answer)) {
                 const Entry one = entryFrom(row);
+                if (!isInside(one.name, !isRemote(target))) {
+                    *error = tr("\"%1\" on %2 has a name that cannot be used here. Rename it there, then copy again. Nothing was copied.")
+                                 .arg(one.name, RemoteComputers::byId(computerOf(plain)).name);
+                    return false;
+                }
                 if (one.folder)
                     folders << under(target, one.name);
                 else

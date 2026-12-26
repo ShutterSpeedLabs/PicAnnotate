@@ -60,7 +60,9 @@ HelperTraining::HelperTraining(RemoteHelper *helper)
         call->answer();
     });
     helper->handle(QStringLiteral("train.kill"), [this](const HelperCallPtr &call) {
-        if (TrainRun *run = m_runs.value(call->text("job")))
+        const QString job = call->text("job"), begun = call->text("begun");
+        // Meant for one that may have been begun again since.
+        if (TrainRun *run = m_runs.value(job); run && (begun.isEmpty() || begun == begunAs(job)))
             run->kill();
         call->answer();
     });
@@ -72,6 +74,17 @@ HelperTraining::HelperTraining(RemoteHelper *helper)
 QString HelperTraining::folderOf(const QString &job)
 {
     return jobsFolder() + QLatin1Char('/') + job;
+}
+
+QString HelperTraining::begunFile(const QString &job)
+{
+    return folderOf(job) + QStringLiteral("/begun.txt");
+}
+
+QString HelperTraining::begunAs(const QString &job)
+{
+    QFile file(begunFile(job));
+    return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.read(200)) : QString();
 }
 
 void HelperTraining::watch(const QString &job)
@@ -108,6 +121,11 @@ void HelperTraining::prepare(const HelperCallPtr &call)
     const QString job = call->text("job");
     if (!isJob(job)) {
         call->refuse(QStringLiteral("path"), tr("This training cannot be taken in there."));
+        return;
+    }
+    // It reads its images from there: also when the window has lost sight of it, or is another one.
+    if (TrainRun *run = m_runs.value(job); run && run->isActive()) {
+        call->refuse(QStringLiteral("busy"), tr("This training is at work already."));
         return;
     }
     const QString data = folderOf(job) + QStringLiteral("/data");
@@ -172,12 +190,16 @@ void HelperTraining::start(const HelperCallPtr &call)
     }
     if (call->head()[QStringLiteral("afresh")].toBool())
         QDir(out).removeRecursively();
+    QFile::remove(begunFile(job));
     TrainRun begin;
     QString error;
     if (!begin.start(setup, &error)) {
         call->refuse(QStringLiteral("training"), error);
         return;
     }
+    // The answer may get lost on the way; whoever asks later knows by this whether it was begun.
+    if (QFile file(begunFile(job)); file.open(QIODevice::WriteOnly))
+        file.write(call->text("begun").toUtf8());
     watch(job);
     call->answer({{"folder", folderOf(job)}});
 }
@@ -245,7 +267,7 @@ void HelperTraining::look(const HelperCallPtr &call)
             files.append(QJsonObject{{"name", QDir(out).relativeFilePath(file.absoluteFilePath())}, {"size", file.size()}});
         }
     }
-    call->answer({{"running", running}, {"log_size", QFileInfo(out + QStringLiteral("/train_log.txt")).size()}, {"files", files}, {"folder", folderOf(job)}}, {log, errors});
+    call->answer({{"running", running}, {"log_size", QFileInfo(out + QStringLiteral("/train_log.txt")).size()}, {"files", files}, {"folder", folderOf(job)}, {"begun", begunAs(job)}}, {log, errors});
 }
 
 void HelperTraining::get(const HelperCallPtr &call)

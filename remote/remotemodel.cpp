@@ -20,6 +20,7 @@
 #include <QUuid>
 
 #include <deque>
+#include <utility>
 
 namespace {
 
@@ -90,8 +91,10 @@ bool sendRemoteFile(RemoteLink *link, const QString &path, const QString &to, co
             out.insert(QStringLiteral("offset"), offset);
         return out;
     };
-    int patience = 3;
+    RemotePatience patience;
+    int spoilt = 0;                 // times that it arrived otherwise than it left
     qint64 at = -1;                 // what the other side has; -1: that has to be asked
+    qint64 known = 0;               // the same, as it was the last time
     qint64 next = 0;                // what is sent next
     struct Sent
     {
@@ -105,7 +108,8 @@ bool sendRemoteFile(RemoteLink *link, const QString &path, const QString &to, co
         if (at < 0) {
             answer = link->call(request("put.look", -1));
         } else {
-            while (ahead.size() < kAhead && (next < size || (size == 0 && ahead.empty()))) {
+            // Without a connection each of them would wait for one by itself.
+            while (ahead.empty() ? next < size || size == 0 : ahead.size() < kAhead && next < size && link->state() == RemoteLink::State::Ready) {
                 if (!file.seek(next)) {
                     *error = tr("Could not read %1.").arg(QDir::toNativeSeparators(path));
                     return false;
@@ -124,7 +128,11 @@ bool sendRemoteFile(RemoteLink *link, const QString &path, const QString &to, co
         }
         if (!answer.ok) {
             // The line broke, or a piece was lost: it knows how much it has.
-            if ((answer.code == QLatin1String("gone") || answer.code == QLatin1String("late") || answer.code == QLatin1String("changed")) && patience-- > 0) {
+            if (patience.lasts(answer) || (answer.code == QLatin1String("changed") && spoilt++ < 3)) {
+                if (progress && !progress(known, size)) {
+                    *error = tr("Cancelled.");
+                    return false;
+                }
                 at = -1;
                 ahead.clear();
                 QThread::msleep(500);
@@ -135,9 +143,12 @@ bool sendRemoteFile(RemoteLink *link, const QString &path, const QString &to, co
         }
         if (answer.data[QStringLiteral("done")].toBool())
             return true;
-        at = answer.data[QStringLiteral("have")].toInteger();
+        const qint64 before = std::exchange(at, answer.data[QStringLiteral("have")].toInteger());
+        if (before >= 0 && at > before)
+            patience.arrived();
         if (at > size)
             at = 0;
+        known = at;
         if (at != expected) {
             // It begins somewhere else than was thought: those that are under way are for nothing.
             for (const Sent &one : ahead)

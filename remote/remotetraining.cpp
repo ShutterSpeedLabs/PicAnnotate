@@ -19,6 +19,7 @@
 #include <QSet>
 #include <QThread>
 #include <QTimer>
+#include <QUuid>
 
 #include <algorithm>
 #include <atomic>
@@ -63,6 +64,7 @@ struct RemoteTraining::Shared
 };
 
 int RemoteTraining::s_askMs = 1500;
+bool RemoteTraining::s_loseAnswer = false;
 
 RemoteTraining::RemoteTraining(QObject *parent)
     : QObject(parent)
@@ -104,6 +106,7 @@ void RemoteTraining::say(const QString &status)
 void RemoteTraining::end(const QString &problem)
 {
     m_running = false;
+    m_sending = false;
     m_timer->stop();
     m_problem = problem;
     m_status.clear();
@@ -121,6 +124,8 @@ void RemoteTraining::start(const QString &computer, const Setup &setup)
                              : QStringLiteral("t%1-%2").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss"))).arg(QRandomGenerator::global()->bounded(0x10000), 4, 16, QLatin1Char('0'))},
                 {"started", QDateTime::currentDateTime().toString(Qt::ISODate)},
                 {"arguments", QJsonArray::fromStringList(setup.arguments)},
+                // By this it is known there again, should the answer to "begin" get lost.
+                {"begun", QUuid::createUuid().toString(QUuid::WithoutBraces)},
                 {"files", setup.goOn ? before[QStringLiteral("files")] : QJsonValue()}};
     remember(QStringLiteral("sending"));
     m_read = 0;
@@ -128,6 +133,7 @@ void RemoteTraining::start(const QString &computer, const Setup &setup)
     m_over = false;
     m_problem.clear();
     m_running = true;
+    m_sending = true;
     m_shared = std::make_shared<Shared>();
     say(tr("Looking through the dataset ..."));
 
@@ -140,6 +146,7 @@ void RemoteTraining::start(const QString &computer, const Setup &setup)
     const std::shared_ptr<Shared> shared = m_shared;
     const QString job = m_record.value(QStringLiteral("job")).toString();
     const QString name = m_record.value(QStringLiteral("computer_name")).toString();
+    const QString mark = m_record.value(QStringLiteral("begun")).toString();
     // Everything that touches the window's side goes through its thread.
     const auto tell = [self](const QString &text) {
         QMetaObject::invokeMethod(qApp, [self, text] {
@@ -147,11 +154,26 @@ void RemoteTraining::start(const QString &computer, const Setup &setup)
                 self->say(text);
         }, Qt::QueuedConnection);
     };
-    QThread *thread = QThread::create([self, shared, setup, link, job, name, tell] {
+    QThread *thread = QThread::create([self, shared, setup, link, job, name, mark, before, tell] {
         const auto failed = [self](const QString &why) {
             QMetaObject::invokeMethod(qApp, [self, why] {
-                if (self && self->m_running)
-                    self->end(why);
+                if (!self || !self->m_running)
+                    return;
+                if (self->m_record.value(QStringLiteral("stage")).toString() != QLatin1String("sending"))
+                    self->remember(QStringLiteral("sending"));
+                self->end(why);
+            }, Qt::QueuedConnection);
+        };
+        // Another window has begun it, or this one before it lost sight of it. What is known of
+        // that one stays, so that it can be seen and stopped.
+        const auto atWork = [self, before, name] {
+            QMetaObject::invokeMethod(qApp, [self, before, name] {
+                if (!self || !self->m_running)
+                    return;
+                self->m_record = before;
+                self->m_record.remove(QStringLiteral("asked"));
+                self->remember(QStringLiteral("running"));
+                self->end(tr("This training is at work on %1 already. Choose the folder again to see how it goes, or to stop it.").arg(name));
             }, Qt::QueuedConnection);
         };
         const QDir data(setup.data), output(setup.output);
@@ -217,12 +239,21 @@ void RemoteTraining::start(const QString &computer, const Setup &setup)
         // What it has already is not sent again; a second round is for what got lost.
         bool complete = false;
         QString error;
+        RemotePatience patience;
+        qsizetype lacking = -1;
         for (int round = 0; round < 3 && !complete; ++round) {
             const RemoteAnswer answer = link->call({{"op", "train.prepare"}, {"job", job}, {"files", manifest}}, {}, 600000);
             if (!answer.ok) {
                 error = answer.error;
-                if (answer.code == QLatin1String("gone"))
+                if (patience.lasts(answer) && !shared->cancelled) {
+                    QThread::msleep(700);
+                    --round;
                     continue;
+                }
+                if (answer.code == QLatin1String("busy")) {
+                    atWork();
+                    return;
+                }
                 break;
             }
             QSet<QString> missing;
@@ -232,6 +263,11 @@ void RemoteTraining::start(const QString &computer, const Setup &setup)
                 complete = true;
                 break;
             }
+            // As long as something arrives each time, it goes on.
+            patience.arrived();
+            if (lacking < 0 || missing.size() < lacking)
+                round = 0;
+            lacking = missing.size();
             QVector<ToSend> wanted;
             qint64 total = 0, sent = 0;
             for (const ToSend &one : std::as_const(all)) {
@@ -295,17 +331,44 @@ void RemoteTraining::start(const QString &computer, const Setup &setup)
         }
         if (shared->cancelled)
             return;
-        const RemoteAnswer begun = link->call({{"op", "train.start"}, {"job", job}, {"script", setup.script}, {"arguments", QJsonArray::fromStringList(arguments)},
-                                               {"detectors", setup.detectors}, {"afresh", !setup.goOn}}, {}, 60000);
-        if (!begun.ok) {
+        QMetaObject::invokeMethod(qApp, [self] {
+            if (self && self->m_running)
+                self->remember(QStringLiteral("starting"));
+        }, Qt::QueuedConnection);
+        RemoteAnswer begun = link->call({{"op", "train.start"}, {"job", job}, {"script", setup.script}, {"arguments", QJsonArray::fromStringList(arguments)},
+                                         {"detectors", setup.detectors}, {"afresh", !setup.goOn}, {"begun", mark}}, {}, 60000);
+        if (s_loseAnswer) {
+            begun.ok = false;
+            begun.code = QStringLiteral("gone");
+        }
+        // Without its answer nobody knows whether it was begun; that is asked from now on.
+        const bool lost = RemotePatience::isOfTheLine(begun);
+        if (shared->cancelled) {
+            // Stopped in the same moment: it would be at work there and nobody would see it.
+            RemotePatience ending;
+            while ((begun.ok || lost) && ending.lasts(link->call({{"op", "train.kill"}, {"job", job}, {"begun", mark}}, {}, 20000)))
+                QThread::msleep(1000);
+            return;
+        }
+        if (begun.code == QLatin1String("busy")) {
+            atWork();
+            return;
+        }
+        if (!begun.ok && !lost) {
             failed(begun.error);
             return;
         }
-        QMetaObject::invokeMethod(qApp, [self] {
+        QMetaObject::invokeMethod(qApp, [self, link, job, mark, lost, name] {
             if (!self)
                 return;
-            self->remember(QStringLiteral("running"));
-            self->say(QString());
+            if (!self->m_running) {
+                link->ask({{"op", "train.kill"}, {"job", job}, {"begun", mark}}, {}, self, [](const RemoteAnswer &) {});
+                return;
+            }
+            self->m_sending = false;
+            if (!lost)
+                self->remember(QStringLiteral("running"));
+            self->say(lost ? tr("The connection to %1 broke while the training began. Looking whether it is at work ...").arg(name) : QString());
             self->m_timer->start(300);
         }, Qt::QueuedConnection);
     });
@@ -324,7 +387,7 @@ void RemoteTraining::attach(const QString &output, const QJsonObject &record)
     // What is here of it was copied byte by byte, so its length is where to go on.
     m_read = QFileInfo(QDir(m_output).filePath(kLogFile)).size();
     const QString stage = record[QStringLiteral("stage")].toString();
-    m_running = stage == QLatin1String("running");
+    m_running = stage == QLatin1String("running") || stage == QLatin1String("starting");
     if (stage == QLatin1String("sending"))
         m_problem = tr("PicAnnotate was closed while the dataset was on its way. Start it again: what has arrived is not sent twice.");
     if (m_running)
@@ -333,7 +396,7 @@ void RemoteTraining::attach(const QString &output, const QJsonObject &record)
 
 void RemoteTraining::askToStop()
 {
-    if (m_record.value(QStringLiteral("stage")).toString() == QLatin1String("sending")) {
+    if (m_sending) {
         m_shared->cancelled = true;
         remember(QStringLiteral("stopped"));
         end(QString());
@@ -350,7 +413,7 @@ void RemoteTraining::askToStop()
 
 void RemoteTraining::kill()
 {
-    if (m_record.value(QStringLiteral("stage")).toString() == QLatin1String("sending")) {
+    if (m_sending) {
         askToStop();
         return;
     }
@@ -375,6 +438,16 @@ void RemoteTraining::ask()
         m_asking = false;
         if (!m_running)
             return;
+        if (m_record.value(QStringLiteral("stage")).toString() == QLatin1String("starting") && (answer.ok || answer.code == QLatin1String("unknown"))) {
+            // A helper of an earlier version does not say as what it was begun.
+            const bool ours = answer.ok && (answer.data.contains(QStringLiteral("begun")) ? answer.data[QStringLiteral("begun")] == m_record.value(QStringLiteral("begun")) : answer.data[QStringLiteral("running")].toBool());
+            if (!ours) {
+                remember(QStringLiteral("sending"));
+                end(tr("The connection to %1 broke before the training began there. Start it again: what has arrived is not sent twice.").arg(m_record.value(QStringLiteral("computer_name")).toString()));
+                return;
+            }
+            remember(QStringLiteral("running"));
+        }
         if (answer.ok) {
             m_status.clear();
             onLook(answer.data, answer.parts.value(0), answer.parts.value(1));
@@ -462,16 +535,16 @@ void RemoteTraining::fetch(const QJsonObject &data)
                 break;
             }
             qint64 at = 0, next = 0;
-            int patience = 60;
+            RemotePatience patience;
             std::deque<std::shared_ptr<RemoteLink::Pending>> ahead;
             while (at < size && !shared->cancelled && problem.isEmpty()) {
-                while (ahead.size() < 4 && next < size) {
+                while (ahead.size() < 4 && next < size && (ahead.empty() || link->state() == RemoteLink::State::Ready)) {
                     ahead.push_back(link->begin({{"op", "train.get"}, {"job", job}, {"name", name}, {"offset", next}, {"size", kPiece}}));
                     next += kPiece;
                 }
                 const RemoteAnswer answer = link->finish(ahead.front());
                 ahead.pop_front();
-                if (!answer.ok && (answer.code == QLatin1String("gone") || answer.code == QLatin1String("late")) && patience-- > 0) {
+                if (patience.lasts(answer)) {
                     ahead.clear();
                     next = at;
                     QThread::msleep(1000);
@@ -482,6 +555,7 @@ void RemoteTraining::fetch(const QJsonObject &data)
                     problem = !answer.ok ? answer.error : piece.isEmpty() ? tr("%1 changed while it was fetched.").arg(name) : tr("Could not write %1. Is the disk full?").arg(QDir::toNativeSeparators(path));
                     break;
                 }
+                patience.arrived();
                 at += piece.size();
                 done += piece.size();
                 QMetaObject::invokeMethod(qApp, [self, computer, done, total] {
@@ -493,7 +567,11 @@ void RemoteTraining::fetch(const QJsonObject &data)
                 return;
             if (!problem.isEmpty())
                 break;
-            file.commit();
+            // The disk is full, or the old one is in use, as it is on Windows while a model runs.
+            if (!file.commit()) {
+                problem = tr("%1 could not be put in its place: %2.").arg(QDir::toNativeSeparators(path), file.errorString());
+                break;
+            }
         }
         QMetaObject::invokeMethod(qApp, [self, problem] {
             if (!self)

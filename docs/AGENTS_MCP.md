@@ -12,12 +12,17 @@ the window you have open, so you see each change, and Undo takes it back.
 1. In PicAnnotate, open **AI > Agents (MCP)**.
 2. Tick **Let agents use PicAnnotate**.
 3. Add the folders agents may use. They cannot open, save or export anywhere
-   else, and a project of yours that lies outside them stays closed to them.
+   else, and a project of yours that lies outside them stays closed to them. That
+   counts for the images as well: a project file in an allowed folder whose images
+   lie elsewhere is refused.
+   A folder in the network (`\\server\share`) is not even looked for unless one on the
+   same share is in this list.
 4. Pick your agent under **Connect an agent** and copy what it shows.
 
 Agents do not ask before each step. Work that Undo cannot bring back needs an
 explicit argument from the agent (`overwrite`, `replace_previous`,
-`discard_unsaved`), but no click from you.
+`discard_unsaved`), but no click from you. What you do while `create_dataset` writes
+images counts as well: the agent then hears where they are, and your project stays open.
 
 ## Connect
 

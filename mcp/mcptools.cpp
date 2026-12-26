@@ -15,10 +15,13 @@
 #include "../ui/framelistpanel.h"
 #include "../ui/framenavigator.h"
 #include "../ui/labelpanel.h"
+#include "../ui/screenwindow.h"
 #include "../ui/textpanel.h"
 #include "ui_picannotate.h"
 
 #include <QApplication>
+#include <QDateTime>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QMessageBox>
 #include <QPainter>
@@ -137,16 +140,8 @@ void McpTools::add(const QString &name, const QString &title, const QString &des
                     .arg(m_active->id).arg(m_active->kind)));
                 return;
             }
-            if (w->runInProgress) {
-                done(McpResult::fail(QStringLiteral(
-                    "The user is running a model or the tracker in the window. Try again when it "
-                    "has finished.")));
-                return;
-            }
-            if (QWidget *modal = QApplication::activeModalWidget()) {
-                done(McpResult::fail(QStringLiteral(
-                    "The user has a dialog open in PicAnnotate (\"%1\"). Try again when it is "
-                    "closed.").arg(modal->windowTitle())));
+            if (const QString problem = windowProblem(); !problem.isEmpty()) {
+                done(McpResult::fail(problem));
                 return;
             }
         }
@@ -272,6 +267,28 @@ void McpTools::answerWhenDone(const std::shared_ptr<Job> &job, double seconds, c
 
 // ---- helpers -----------------------------------------------------------------
 
+QString McpTools::windowProblem() const
+{
+    if (w->runInProgress)
+        return QStringLiteral("The user is running a model or the tracker in the window. Try again when it has finished.");
+    if (const QWidget *modal = QApplication::activeModalWidget())
+        return QStringLiteral("The user has a dialog open in PicAnnotate (\"%1\"). Try again when it is closed.").arg(modal->windowTitle());
+    return QString();
+}
+
+QString McpTools::keyOfImage(const Project &project, int frame)
+{
+    const QFileInfo file(project.isVideoSource() ? project.sourcePath() : project.framePath(frame));
+    return QStringList{project.sourcePath(), QString::number(frame), project.frameLabel(frame), QString::number(file.size()), QString::number(file.lastModified().toMSecsSinceEpoch())}.join(QLatin1Char('|'));
+}
+
+void McpTools::takeWhatIsTyped()
+{
+    w->textPanel->commitPending();
+    if (w->screenWindow)
+        w->screenWindow->keepNow();
+}
+
 QString McpTools::sourceProblem() const
 {
     if (!w->project.hasSource())
@@ -280,7 +297,7 @@ QString McpTools::sourceProblem() const
     // What the user opened may be anywhere; agents still only reach what they
     // were given.
     QString error;
-    if (!McpAccess::isAllowed(w->project.sourcePath(), &error))
+    if (!McpAccess::mayUse(w->project.sourcePath(), w->project.isVideoSource() ? QStringList() : w->project.fileNames(), &error))
         return QStringLiteral("The user has something open that agents may not use. ") + error;
     return {};
 }

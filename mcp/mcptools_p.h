@@ -7,6 +7,8 @@
 
 #include "../ai/samsegmenter.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QStringList>
@@ -78,7 +80,22 @@ inline Prop wait()
                                 "instead (default 45).", 0, 55)};
 }
 
+inline Prop overwrite(const QString &what)
+{
+    return {"overwrite", yes(what)};
+}
+
 } // namespace McpSchema
+
+// Nothing that is there is replaced unless the agent says so. Empty when it may be written.
+inline QString problemOfWriting(const QString &path, const QJsonObject &args)
+{
+    const QFileInfo there(path);
+    if (args.value("overwrite").toBool() || !there.exists() || (there.isDir() && QDir(path).isEmpty()))
+        return QString();
+    return there.isDir() ? QString("\"%1\" already holds files. Choose a new folder or pass overwrite: true.").arg(path)
+                         : QString("\"%1\" already exists. Choose another name or pass overwrite: true.").arg(path);
+}
 
 inline double waitSeconds(const QJsonObject &args) { return args.value("wait_seconds").toDouble(45); }
 

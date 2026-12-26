@@ -13,6 +13,18 @@
 
 using namespace McpSchema;
 
+namespace {
+
+QStringList namesOf(const SoundProject &project)
+{
+    QStringList names;
+    for (int i = 0; i < project.count(); ++i)
+        names << project.file(i).name;
+    return names;
+}
+
+} // namespace
+
 void McpTools::addSoundTools()
 {
     QStringList formats;
@@ -29,7 +41,8 @@ void McpTools::addSoundTools()
         object({{"action", str("What to do (default list).", {"open", "list", "get", "add_marks", "change_marks", "delete_marks", "classes", "save", "export"})},
                 {"path", str("With open: full path. With save: where to, when it was not saved yet.")}, recording, mark, {"ids", list("With delete_marks.", str("Id"), 1, 2000)},
                 {"classes", list("With classes: of the whole recording.", str("Name"))}, {"done", yes("With classes: the recording is done.")}, {"format", str("With export.", formats)},
-                {"output_folder", str("With export: full path.")}, {"drafts", yes("With export: also texts that nobody has checked.")}, {"discard_changes", yes("With open: go on although there are unsaved changes.")}}),
+                {"output_folder", str("With export: full path.")}, {"drafts", yes("With export: also texts that nobody has checked.")}, {"discard_changes", yes("With open: go on although there are unsaved changes.")},
+                overwrite("With save and export: replace a different file that is there already, or write into a folder that is not empty.")}),
         NeedIdle, false, true, Simple([this](const QJsonObject &args) {
             const QString action = args.value("action").toString("list");
             QString error;
@@ -41,8 +54,12 @@ void McpTools::addSoundTools()
                 const QString path = McpAccess::resolved(args.value("path").toString());
                 SoundProject project;
                 const bool saved = SoundProject::isSoundProject(path);
+                if (saved && !McpAccess::mayOpenProject(path, QString(), &error))
+                    return McpResult::fail("The recordings of this project: " + error);
                 if (!(saved ? project.load(path, &error) : QFileInfo(path).isDir() ? project.openFolder(path, &error) : project.openFile(path, &error)))
                     return McpResult::fail(error);
+                if (!McpAccess::mayUse(project.folder(), namesOf(project), &error))
+                    return McpResult::fail("The recordings of this project: " + error);
                 w->openSound();
                 w->soundWindow->take(project, saved ? path : QString());
                 return McpResult::ok({{"recordings", project.count()}, {"folder", project.folder()}});
@@ -50,6 +67,9 @@ void McpTools::addSoundTools()
             if (!w->soundWindow || std::as_const(*w->soundWindow).project().count() == 0)
                 return McpResult::fail("No recordings are open. See action open.");
             SoundProject &project = w->soundWindow->project();
+            // What the user opened may be anywhere; agents still only reach what they were given.
+            if (!McpAccess::mayUse(std::as_const(project).folder(), namesOf(project), &error))
+                return McpResult::fail("The user has recordings open that agents may not use. " + error);
             if (action == QLatin1String("list")) {
                 QJsonArray out;
                 for (int i = 0; i < project.count(); ++i) {
@@ -67,8 +87,13 @@ void McpTools::addSoundTools()
                     path = McpAccess::resolved(args.value("path").toString());
                 if (path.isEmpty())
                     return McpResult::fail("Give the path of the project file.");
-                if (!McpAccess::isAllowed(path, &error) || !w->soundWindow->save(path))
-                    return McpResult::fail(error.isEmpty() ? QStringLiteral("It could not be saved.") : error);
+                if (!McpAccess::isAllowed(path, &error))
+                    return McpResult::fail(error);
+                const bool own = !w->soundWindow->projectFile().isEmpty() && McpAccess::resolved(w->soundWindow->projectFile()) == McpAccess::resolved(path);
+                if (const QString problem = own ? QString() : problemOfWriting(path, args); !problem.isEmpty())
+                    return McpResult::fail(problem);
+                if (!w->soundWindow->save(path))
+                    return McpResult::fail("It could not be saved.");
                 return McpResult::ok({{"file", path}});
             }
             if (action == QLatin1String("export")) {
@@ -76,6 +101,8 @@ void McpTools::addSoundTools()
                     return McpResult::fail(error);
                 SoundExport::Options options;
                 options.folder = McpAccess::resolved(args.value("output_folder").toString());
+                if (const QString problem = problemOfWriting(options.folder, args); !problem.isEmpty())
+                    return McpResult::fail(problem);
                 options.drafts = args.value("drafts").toBool();
                 for (const SoundExport::FormatInfo &one : SoundExport::formats()) {
                     if (one.id != args.value("format").toString("jsonl"))

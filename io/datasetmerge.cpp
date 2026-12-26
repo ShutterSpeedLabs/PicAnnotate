@@ -26,7 +26,7 @@ QString tr(const char *text, int n = -1)
     return QCoreApplication::translate("DatasetMerge", text, nullptr, n);
 }
 
-bool openSource(const QString &path, Project *project, QString *error)
+bool openSource(const QString &path, int levelsAbove, Project *project, QString *error)
 {
     if (Project::isProjectFile(path)) {
         const ProjectLoadResult loaded = project->loadProject(path);
@@ -35,7 +35,7 @@ bool openSource(const QString &path, Project *project, QString *error)
         return loaded.ok;
     }
     const QFileInfo info(path);
-    const DatasetDetector::Result found = DatasetDetector::detect(info.isFile() ? info.absolutePath() : path);
+    const DatasetDetector::Result found = DatasetDetector::detect(info.isFile() ? info.absolutePath() : path, {}, levelsAbove);
     if (!found.scan || !found.hasLabels()) {
         // Images alone are welcome too.
         if (info.isDir() && project->openFolder(path, error) && project->frameCount() > 0)
@@ -87,12 +87,14 @@ QString plainWord(const QString &name)
 bool DatasetMerge::look(const QString &path, Source *source, QString *error)
 {
     Project project;
-    if (!openSource(path, &project, error))
+    if (!openSource(path, source->levelsAbove, &project, error))
         return false;
     source->path = path;
     const QFileInfo info(path);
     source->name = info.isDir() ? info.fileName() : info.completeBaseName();
     source->images = project.frameCount();
+    source->imagesAt = project.sourcePath();
+    source->imageNames = project.isVideoSource() ? QStringList() : project.fileNames();
     source->objects = 0;
     source->classes.clear();
     for (const LabelClass &label : project.labelSchema().classes())
@@ -152,7 +154,7 @@ DatasetMerge::Result DatasetMerge::merge(const QVector<Source> &sources, const Q
         const Source &source = sources.at(s);
         Project from;
         QString error;
-        if (!openSource(source.path, &from, &error))
+        if (!openSource(source.path, source.levelsAbove, &from, &error))
             return fail(error);
         const Project &project = from;
         // Its classes under the names they get.

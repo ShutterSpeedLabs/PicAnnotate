@@ -52,8 +52,7 @@ QString script(const RemoteComputer &computer, const QString &text)
     }
     // In this form no quote and no percent sign can be misread on the way.
     const QString all = QStringLiteral("$ProgressPreference='SilentlyContinue'; $ErrorActionPreference='Stop'; ") + text;
-    const QByteArray wide(reinterpret_cast<const char *>(all.utf16()), all.size() * 2);
-    return QStringLiteral("powershell -NoProfile -NonInteractive -EncodedCommand ") + QString::fromLatin1(wide.toBase64());
+    return RemoteComputers::encodedForWindows(all);
 }
 
 // What a failed command said, for people.

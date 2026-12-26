@@ -55,6 +55,9 @@ QStringList sshArguments(const RemoteComputer &computer, const QString &command)
 // A command line that the shell there takes for `program` with `arguments`.
 QString commandLine(const RemoteComputer &computer, const QString &program, const QStringList &arguments);
 QString quoted(const RemoteComputer &computer, const QString &text);
+// Commands for PowerShell on Windows as one word without quotes or signs that a shell on the way,
+// here or there, would read for itself.
+QString encodedForWindows(const QString &text);
 
 // A terminal window in which the user connects by hand: to see whether it is the right
 // computer, the first time, and to enter a password. `allowKey` also puts the user's own

@@ -22,7 +22,8 @@ class QProcess;
 //
 // parts.look     what there is
 // parts.install  begins; {"what": [...], "model", "through": through the window's internet}
-// parts.state    how far it is, and what came of it
+// parts.state    how far it is, and what came of it; {"lead": whose}: this window's computer leads to
+//                the internet from now on, also after a break of the line
 // parts.cancel   ends it
 class HelperParts : public QObject
 {
@@ -36,6 +37,8 @@ public:
     // card that Ollama can use for sure.
     static QJsonObject modelFor(double cardGb);
     static double memoryGb();            // of the computer
+    // "qwen3.8:27b", and nothing that a shell would read otherwise.
+    static bool isModelName(const QString &name);
 
 private:
     struct Looking;

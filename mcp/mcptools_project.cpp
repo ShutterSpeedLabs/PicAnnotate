@@ -57,16 +57,6 @@ QStringList formatIds(bool exporting)
     return ids;
 }
 
-// How many of the folders above this one an agent may look into.
-int allowedLevelsAbove(const QString &folder)
-{
-    QDir dir(folder);
-    int levels = 0;
-    while (levels < 3 && dir.cdUp() && McpAccess::isAllowed(dir.absolutePath()))
-        ++levels;
-    return levels;
-}
-
 QJsonObject reportJson(const IoReport &report)
 {
     QJsonObject out{{"frames", report.frames}, {"shapes", report.shapes}};
@@ -127,6 +117,8 @@ void McpTools::openDataset(const DatasetDetector::Result &found, const QJsonObje
             };
             report = FormatRegistry::formatById(options.source.formatId)->importDataset(options, &dataset);
         });
+        if (QString outside; report.ok && !McpAccess::mayUse(dataset.imageDirectory, dataset.imageFileNames, &outside))
+            report.fail("The dataset's images: " + outside);
         const IoReport opened = report.ok && !job->cancelled ? w->openDataset(dataset) : report;
         if (!opened.ok || job->cancelled) {
             finishJob(job, {}, job->cancelled ? QString("Cancelled.") : opened.error);
@@ -256,7 +248,7 @@ void McpTools::addProjectTools()
             const QString moved = args.value("source_path").toString();
             if (!moved.isEmpty() && !McpAccess::isAllowed(moved, &error))
                 return McpResult::fail(error);
-            w->textPanel->commitPending();
+            takeWhatIsTyped();
             if (w->hasUnsavedChanges() && !args.value("discard_unsaved").toBool())
                 return McpResult::fail(kDiscardHint);
 
@@ -267,7 +259,7 @@ void McpTools::addProjectTools()
             QStringList notes;
             bool ok = false;
             if (info.isDir() && args.value("labels").toString() != QLatin1String("none")) {
-                const DatasetDetector::Result found = DatasetDetector::detect(path, {}, allowedLevelsAbove(path));
+                const DatasetDetector::Result found = DatasetDetector::detect(path, {}, McpAccess::levelsAbove(path));
                 // A plain folder of images opens as it is, without its subfolders.
                 const bool plain = !args.contains("dataset") && !found.hasLabels()
                                    && !found.scan->images().value(QString()).isEmpty();
@@ -282,6 +274,8 @@ void McpTools::addProjectTools()
                 if (ok && QFileInfo::exists(saved) && Project::isProjectFile(saved))
                     notes << QString("This folder has saved annotations; open \"%1\" to load them.").arg(saved);
             } else if (suffix == "json") {
+                if (!McpAccess::mayOpenProject(path, moved.isEmpty() ? QString() : McpAccess::resolved(moved), &error))
+                    return McpResult::fail("The images of this project: " + error + " If they have moved, pass source_path with where they are now.");
                 const ProjectLoadResult result = w->project.loadProject(
                     path, moved.isEmpty() ? QString() : McpAccess::resolved(moved));
                 ok = result.ok;
@@ -331,7 +325,7 @@ void McpTools::addProjectTools()
             const QString path = McpAccess::resolved(args.value("path").toString());
             if (!QFileInfo(path).isDir())
                 return McpResult::fail(QString("\"%1\" is not a folder.").arg(args.value("path").toString()));
-            const DatasetDetector::Result found = DatasetDetector::detect(path, {}, allowedLevelsAbove(path));
+            const DatasetDetector::Result found = DatasetDetector::detect(path, {}, McpAccess::levelsAbove(path));
             return McpResult::ok({{"images", found.scan->imageCount()},
                                   {"labels_found_in", found.scan->root()},
                                   {"datasets", sourcesJson(found)}});
@@ -340,7 +334,7 @@ void McpTools::addProjectTools()
     add("save_project", "Save the project",
         "Saves to the project's own file, or to `path` (a .json file).",
         object({{"path", str("Full path of the project file. Needed the first time a project is saved.")},
-                {"overwrite", yes("Replace a different file that already exists at path.")}}),
+                overwrite("Replace a different file that already exists at path.")}),
         NeedBoth, false, true, Simple([this](const QJsonObject &args) {
             QString path = args.value("path").toString();
             if (path.isEmpty())
@@ -356,9 +350,8 @@ void McpTools::addProjectTools()
             path = McpAccess::resolved(path);
             const bool own = !w->currentProjectPath.isEmpty()
                              && McpAccess::resolved(w->currentProjectPath) == path;
-            if (!own && QFileInfo::exists(path) && !args.value("overwrite").toBool())
-                return McpResult::fail(QString("\"%1\" already exists. Choose another name or pass "
-                                               "overwrite: true.").arg(path));
+            if (const QString problem = own ? QString() : problemOfWriting(path, args); !problem.isEmpty())
+                return McpResult::fail(problem);
             if (!QFileInfo(QFileInfo(path).absolutePath()).isDir())
                 return McpResult::fail(QString("The folder of \"%1\" does not exist.").arg(path));
             if (!w->saveProjectTo(path))
@@ -389,7 +382,7 @@ void McpTools::addProjectTools()
                 const QString folder = info.isDir() ? options.path : info.absolutePath();
                 if (!McpAccess::isAllowed(folder, &error))
                     return McpResult::fail(error);
-                const DatasetDetector::Result found = DatasetDetector::detect(folder, {}, allowedLevelsAbove(folder));
+                const DatasetDetector::Result found = DatasetDetector::detect(folder, {}, McpAccess::levelsAbove(folder));
                 const QString file = QDir(found.scan->root()).relativeFilePath(info.absoluteFilePath());
                 const DatasetSource *chosen = nullptr;
                 for (const DatasetSource &source : found.sources) {
@@ -408,9 +401,9 @@ void McpTools::addProjectTools()
             if (!read.ok)
                 return McpResult::fail(read.error);
             if (DatasetImporter::opensNewSource(w->project, dataset)) {
-                if (!McpAccess::isAllowed(dataset.imageDirectory, &error))
+                if (!McpAccess::mayUse(dataset.imageDirectory, dataset.imageFileNames, &error))
                     return McpResult::fail("The dataset's images: " + error);
-                w->textPanel->commitPending();
+                takeWhatIsTyped();
                 if (w->hasUnsavedChanges() && !args.value("discard_unsaved").toBool())
                     return McpResult::fail(kDiscardHint);
             } else {
@@ -732,7 +725,8 @@ void McpTools::addProjectTools()
                 return;
             }
             const bool open = args.value("open_result").toBool(true);
-            w->textPanel->commitPending();
+            const bool mayLose = args.value("discard_unsaved").toBool();
+            takeWhatIsTyped();
             if (open && w->hasUnsavedChanges() && !args.value("discard_unsaved").toBool()) {
                 done(McpResult::fail(kDiscardHint));
                 return;
@@ -752,6 +746,8 @@ void McpTools::addProjectTools()
             s.imageFormat = args.value("image_format").toString("jpg");
             s.jpegQuality = args.value("jpeg_quality").toInt(92);
 
+            // The user may go on working meanwhile, and that is not what the agent agreed to lose.
+            const int before = w->annotations->undoStack()->index();
             const auto job = startJob("create_dataset", 0);
             auto *thread = new QThread(this);
             auto *builder = new DatasetBuilder;
@@ -763,7 +759,7 @@ void McpTools::addProjectTools()
                         job->message = QString("Source %1 of %2 (%3): %4 image(s) written, %5 frame(s) looked at")
                                            .arg(index + 1).arg(count).arg(name).arg(written).arg(examined);
                     });
-            connect(builder, &DatasetBuilder::finished, this, [this, job, thread, open](const BuildReport &report) {
+            connect(builder, &DatasetBuilder::finished, this, [this, job, thread, open, mayLose, before](const BuildReport &report) {
                 thread->quit();
                 QJsonObject out{{"images_written", report.framesWritten}, {"frames_looked_at", report.framesExamined},
                                 {"skipped_by_sampling", report.skippedBySampling},
@@ -774,7 +770,13 @@ void McpTools::addProjectTools()
                 job->cancelled = report.cancelled;
                 QString error = report.ok ? QString() : report.error;
                 if (report.ok && open && report.framesWritten > 0) {
-                    if (w->project.openFolder(report.imageDirectory, &error))
+                    takeWhatIsTyped();
+                    QString busy = windowProblem();
+                    if (busy.isEmpty() && w->hasUnsavedChanges() && !(mayLose && before == w->annotations->undoStack()->index()))
+                        busy = QStringLiteral("The user has worked on the open project meanwhile, and that is not saved yet.");
+                    if (!busy.isEmpty())
+                        out.insert("not_opened", QString("%1 The images are ready in \"%2\"; they were not opened. Open them with open_source when the user agrees.").arg(busy, report.imageDirectory));
+                    else if (w->project.openFolder(report.imageDirectory, &error))
                         afterSourceOpened(QString());
                 }
                 finishJob(job, out, error);

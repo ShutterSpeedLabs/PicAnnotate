@@ -77,6 +77,12 @@ static void testPartWords()
           && all.indexOf("ollama list") > all.indexOf("install.sh") && all.indexOf("ollama list") < all.indexOf("ollama pull"));
     const QString through = RemoteParts::command({"ollama", "model"}, "qwen3.8:27b", 40123);
     CHECK(through.contains("HTTPS_PROXY=http://127.0.0.1:40123;") && !through.contains("ollama pull") && RemoteParts::command({}, "x", 0).isEmpty());
+    // The other computer says the name; here it stands in a file that this computer runs.
+    CHECK(HelperParts::isModelName("qwen3.8:27b") && HelperParts::isModelName("library/llava-1.6:7b-Q4"));
+    for (const char *bad : {"", "x & calc", "x\"&calc", "x;y", "$(id)", "`id`", "x|y", "%PATH%", "x\n", "x\ny", "../x", "-x", "x'", "X Y"}) {
+        CHECK(!HelperParts::isModelName(bad));
+        CHECK(!RemoteParts::command({"ollama", "model"}, bad, 0).contains("ollama pull"));
+    }
     RemoteComputer computer = RemoteComputers::byId("computer-1");
     computer.host = "ws";
     computer.user = "anna";
@@ -157,7 +163,47 @@ static void testWeb()
         CHECK(RemoteWeb::s_sent - start > 0 && RemoteWeb::s_sent - start < (16 << 20));
         lazy.abort();
     }
+
+    // The line breaks: the port stays, who asks there waits, and this side leads on when it is back.
     RemoteWeb::allow(theLink(), false);
+    CHECK(!RemoteWeb::isAllowed(theLink()));
+    RemoteWeb::s_lookMs = 100;
+    RemoteWeb::allow(theLink(), true);
+    CHECK(RemoteWeb::isAllowed(theLink()));
+    theLink()->disconnectNow();
+    QByteArray later;
+    // Not once for all: one that asked before the other side saw the end is cut off with it.
+    for (int i = 0; i < 5 && !later.startsWith(yes); ++i) {
+        asked.clear();
+        later = through("CONNECT pypi.org:443 HTTP/1.1", "please\n", 60000);
+    }
+    CHECK(later.startsWith(yes) && later.mid(yes.size()) == large);
+    // Another window does not take the way of this one, and only says how it is.
+    RemoteAnswer state;
+    bool told = false;
+    theLink()->ask({{"op", "parts.state"}}, {}, qApp, [&](const RemoteAnswer &answer) { state = answer; told = true; });
+    CHECK(waitFor([&] { return told; }, 10000) && state.data["led"].toBool() && !state.data["mine"].toBool() && !state.data["running"].toBool() && !state.data["through"].toBool());
+    RemoteWeb::allow(theLink(), false);
+
+    // For an installation it is allowed whatever happens to the window, and until it is over.
+    RemoteWeb::whileInstalling(theLink());
+    RemoteComputer computer = RemoteComputers::byId("computer-1");
+    { PartsDialog window(computer, freshUbuntu(false)); }
+    CHECK(RemoteWeb::isAllowed(theLink()));
+    const int usual = std::exchange(RemoteWeb::s_beginsMs, 200);
+    CHECK(waitFor([] { return !RemoteWeb::isAllowed(theLink()); }, 10000));
+    RemoteWeb::s_beginsMs = usual;
+    // The window is opened again while one goes on that has lost its way.
+    QJsonObject running = freshUbuntu(false);
+    running["running"] = running["through"] = running["led"] = true;
+    { PartsDialog window(computer, running); }
+    CHECK(!RemoteWeb::isAllowed(theLink()));
+    running["led"] = false;
+    { PartsDialog window(computer, running); }
+    CHECK(RemoteWeb::isAllowed(theLink()));
+    RemoteWeb::whileInstalling(theLink(), false);
+    CHECK(!RemoteWeb::isAllowed(theLink()));
+    RemoteWeb::s_lookMs = 5000;
     RemoteWeb::s_instead = nullptr;
 }
 

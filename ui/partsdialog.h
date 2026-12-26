@@ -42,12 +42,15 @@ private:
     void ask();                      // how far it is
     void over(const QJsonObject &results);
     void openTerminal(const QStringList &ids, int port);
+    // Gives the other computer the internet of this one again, when it installs through it and
+    // nobody does that at the moment.
+    void leadAgain(const QJsonObject &answer);
 
     RemoteComputer m_computer;
     QJsonObject m_answer;
     QVector<RemoteParts::Part> m_parts;
     bool m_looking = false, m_running = false;
-    bool m_terminal = false;         // one there uses the internet of this computer
+    bool m_through = false;          // what is installed comes through this computer
     int m_lost = 0;                  // questions in a row that nobody answered
     QString m_wrong;                 // what failed, to be read after looking again
 

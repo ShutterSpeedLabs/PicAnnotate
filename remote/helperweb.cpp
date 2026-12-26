@@ -4,12 +4,24 @@
 #include <QRegularExpression>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTimer>
+
+namespace {
+
+constexpr int kHoldMs = 90000;          // for the window's computer to come back, for one connection
+constexpr int kAloneMs = 10 * 60000;    // and altogether
+
+} // namespace
 
 HelperWeb::HelperWeb(RemoteHelper *helper)
     : QObject(helper)
     , m_helper(helper)
     , m_server(new QTcpServer(this))
+    , m_alone(new QTimer(this))
 {
+    m_alone->setSingleShot(true);
+    m_alone->setInterval(kAloneMs);
+    connect(m_alone, &QTimer::timeout, this, &HelperWeb::close);
     connect(m_server, &QTcpServer::newConnection, this, [this] { onConnection(m_server, {}); });
     const auto mine = [this](const HelperCallPtr &call) {
         const qint64 stream = call->head()[QStringLiteral("stream")].toInteger();
@@ -21,15 +33,7 @@ HelperWeb::HelperWeb(RemoteHelper *helper)
             return;
         Stream &one = m_streams[stream];
         if (!call->head()[QStringLiteral("ok")].toBool()) {
-            const QByteArray why = call->text("error").toUtf8();
-            if (!one.place.isEmpty()) {
-                // An encrypted connection is expected here: a text would only confuse.
-                m_refused.insert(one.place, call->text("error"));
-                one.socket->disconnectFromHost();
-                return;
-            }
-            one.socket->write("HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\nContent-Length: " + QByteArray::number(why.size()) + "\r\n\r\n" + why);
-            one.socket->disconnectFromHost();
+            refuse(stream, call->text("error"));
             return;
         }
         one.open = true;
@@ -47,9 +51,52 @@ HelperWeb::HelperWeb(RemoteHelper *helper)
             m_streams[stream].socket->disconnectFromHost();     // after what is still to be written
     });
     connect(helper, &RemoteHelper::sessionClosed, this, [this](QObject *session) {
-        if (session == m_session)
-            close();
+        if (session != m_session)
+            return;
+        // What is being installed goes on when the window's computer is back.
+        m_session.clear();
+        dropAsked();
+        m_alone->start();
     });
+}
+
+void HelperWeb::refuse(qint64 stream, const QString &reason)
+{
+    const Stream one = m_streams.value(stream);
+    if (!one.socket)
+        return;
+    if (!one.place.isEmpty()) {
+        // An encrypted connection is expected here: a text would only confuse.
+        m_refused.insert(one.place, reason);
+        one.socket->disconnectFromHost();
+        return;
+    }
+    const QByteArray why = reason.toUtf8();
+    one.socket->write("HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\nContent-Length: " + QByteArray::number(why.size()) + "\r\n\r\n" + why);
+    one.socket->disconnectFromHost();
+}
+
+bool HelperWeb::lead(QObject *session, const QString &who)
+{
+    if (session == m_session) {
+        m_who = who;
+        return true;
+    }
+    // Its old connection may not be known to be dead here yet.
+    if (m_session && (who.isEmpty() || who != m_who))
+        return false;
+    // Nothing was asked for, or it is over.
+    if (!m_server->isListening() && m_ports.isEmpty())
+        return false;
+    dropAsked();
+    m_session = session;
+    m_who = who;
+    m_alone->stop();
+    for (qint64 stream : m_streams.keys()) {
+        if (const Stream one = m_streams.value(stream); !one.host.isEmpty() && !one.asked)
+            ask(stream, one.host, one.port);
+    }
+    return true;
 }
 
 quint16 HelperWeb::open(QObject *session)
@@ -57,6 +104,7 @@ quint16 HelperWeb::open(QObject *session)
     if (session != m_session)
         close();
     m_session = session;
+    m_alone->stop();
     if (!m_server->isListening() && !m_server->listen(QHostAddress::LocalHost))
         return 0;
     return m_server->serverPort();
@@ -65,7 +113,7 @@ quint16 HelperWeb::open(QObject *session)
 quint16 HelperWeb::to(const QUrl &url, QString *error)
 {
     const QString place = url.host() + QLatin1Char(':') + QString::number(url.port(443));
-    if (!m_session) {
+    if (!m_session && !m_alone->isActive()) {
         *error = tr("The connection to the window has ended, and with it the internet through it.");
         return 0;
     }
@@ -97,6 +145,8 @@ void HelperWeb::close()
     for (qint64 stream : all)
         drop(stream);
     m_session.clear();
+    m_who.clear();
+    m_alone->stop();
 }
 
 void HelperWeb::onConnection(QTcpServer *server, const QString &place)
@@ -135,7 +185,7 @@ void HelperWeb::onBytes(qint64 stream)
         return;
     }
     it->early += it->socket->readAll();
-    if (it->asked)
+    if (it->asked || !it->host.isEmpty())
         return;
     const qsizetype end = it->early.indexOf("\r\n\r\n");
     if (end < 0) {
@@ -156,8 +206,27 @@ void HelperWeb::onBytes(qint64 stream)
 
 void HelperWeb::ask(qint64 stream, const QString &host, int port)
 {
-    m_streams[stream].asked = true;
+    Stream &one = m_streams[stream];
+    one.host = host;
+    one.port = port;
+    if (!m_session) {
+        // It waits, as it would for a slow server.
+        QTimer::singleShot(kHoldMs, this, [this, stream] {
+            if (m_streams.contains(stream) && !m_streams.value(stream).asked)
+                refuse(stream, tr("The connection to the window has ended, and with it the internet through it."));
+        });
+        return;
+    }
+    one.asked = true;
     m_helper->tell(m_session, {{"event", "web.open"}, {"stream", stream}, {"host", host}, {"port", port}});
+}
+
+void HelperWeb::dropAsked()
+{
+    for (qint64 stream : m_streams.keys()) {
+        if (m_streams.value(stream).asked)
+            drop(stream);
+    }
 }
 
 void HelperWeb::drop(qint64 stream)

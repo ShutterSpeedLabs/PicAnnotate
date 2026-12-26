@@ -4,6 +4,7 @@
 #include "remotecomputer.h"
 #include "wire.h"
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonObject>
 #include <QMutex>
@@ -30,6 +31,22 @@ struct RemoteAnswer
     QVector<QByteArray> parts;
 };
 
+// How long a transfer waits for a line that broke: by the clock, as a try may take a moment or half
+// a minute, and anew whenever something has arrived.
+class RemotePatience
+{
+public:
+    // Whether to try once more after this answer.
+    bool lasts(const RemoteAnswer &answer);
+    void arrived() { m_since.invalidate(); }
+    static bool isOfTheLine(const RemoteAnswer &answer);
+
+    static int s_ms;
+
+private:
+    QElapsedTimer m_since;
+};
+
 // The connection to the helper on one other computer, through the system's own ssh.
 //
 // One connection carries everything: ssh on Windows cannot share one between several of its
@@ -50,6 +67,8 @@ public:
     State state() const;
     QString problem() const;           // why it Failed
     QString problemCode() const;       // "stranger", "key", "unreachable", "missing", "version", ...
+    // Whether waiting may help: a line that broke, not a key that is refused.
+    bool mayComeBack() const;
     QJsonObject about() const;         // what the helper said about its computer
 
     void connectNow();
@@ -63,7 +82,8 @@ public:
     // The same in two steps, to have several questions under way: a large file would
     // otherwise wait for the way there and back after every piece.
     class Pending;
-    std::shared_ptr<Pending> begin(const QJsonObject &request, const QVector<QByteArray> &parts = {}, int timeoutMs = 300000);
+    // `connect` false: without a connection it fails at once, instead of waiting for one.
+    std::shared_ptr<Pending> begin(const QJsonObject &request, const QVector<QByteArray> &parts = {}, int timeoutMs = 300000, bool connect = true);
     RemoteAnswer finish(const std::shared_ptr<Pending> &pending);
     static bool isThere(const std::shared_ptr<Pending> &pending);     // finish() would not wait
     // Asks, and tells `done` on the thread of `context`, unless that is gone by then.
@@ -93,6 +113,7 @@ private:
     void open();
     void close(State state, const QString &code, const QString &problem);
     void setState(State state, const QString &code = {}, const QString &problem = {});
+    bool mayComeBackLocked() const;
     void onOutput();
     void onMessage(const RemoteMessage &message);
     void post(const QJsonObject &request, const QVector<QByteArray> &parts, const std::function<void(const RemoteAnswer &)> &done, int timeoutMs);

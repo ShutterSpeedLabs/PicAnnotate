@@ -25,6 +25,22 @@ RemoteAnswer failed(const QString &code, const QString &error)
 
 } // namespace
 
+int RemotePatience::s_ms = 90000;
+
+bool RemotePatience::isOfTheLine(const RemoteAnswer &answer)
+{
+    return !answer.ok && (answer.code == QLatin1String("gone") || answer.code == QLatin1String("late"));
+}
+
+bool RemotePatience::lasts(const RemoteAnswer &answer)
+{
+    if (!isOfTheLine(answer))
+        return false;
+    if (!m_since.isValid())
+        m_since.start();
+    return m_since.elapsed() < s_ms;
+}
+
 std::function<QStringList(const RemoteComputer &)> RemoteLink::s_instead;
 
 RemoteLink::RemoteLink(const RemoteComputer &computer)
@@ -46,6 +62,9 @@ RemoteComputer RemoteLink::computer() const
 void RemoteLink::setComputer(const RemoteComputer &computer)
 {
     QMutexLocker lock(&m_mutex);
+    // At another address it is one that nobody has seen yet.
+    if (m_computer.address() != computer.address() || m_computer.port != computer.port)
+        m_about = QJsonObject();
     m_computer = computer;
 }
 
@@ -65,6 +84,21 @@ QString RemoteLink::problemCode() const
 {
     QMutexLocker lock(&m_mutex);
     return m_problemCode;
+}
+
+bool RemoteLink::mayComeBack() const
+{
+    QMutexLocker lock(&m_mutex);
+    return mayComeBackLocked();
+}
+
+bool RemoteLink::mayComeBackLocked() const
+{
+    if (m_problemCode.isEmpty() || m_problemCode == QLatin1String("gone") || m_problemCode == QLatin1String("unreachable"))
+        return true;
+    // Never seen, it is a wrong name. Seen before, this computer has just woken up and has no
+    // network yet, or that one is starting again.
+    return !m_about.isEmpty() && (m_problemCode == QLatin1String("address") || m_problemCode == QLatin1String("no-server"));
 }
 
 QJsonObject RemoteLink::about() const
@@ -129,7 +163,7 @@ RemoteAnswer RemoteLink::call(const QJsonObject &request, const QVector<QByteArr
     return finish(begin(request, parts, timeoutMs));
 }
 
-std::shared_ptr<RemoteLink::Pending> RemoteLink::begin(const QJsonObject &request, const QVector<QByteArray> &parts, int timeoutMs)
+std::shared_ptr<RemoteLink::Pending> RemoteLink::begin(const QJsonObject &request, const QVector<QByteArray> &parts, int timeoutMs, bool connect)
 {
     Q_ASSERT(QThread::currentThread() != thread());
     const auto pending = std::make_shared<Pending>();
@@ -140,6 +174,8 @@ std::shared_ptr<RemoteLink::Pending> RemoteLink::begin(const QJsonObject &reques
     };
     {
         QMutexLocker lock(&m_mutex);
+        if (m_state != State::Ready && !connect)
+            return refused(QStringLiteral("gone"), tr("There is no connection to %1 at the moment.").arg(m_computer.name));
         if (m_state != State::Ready) {
             if (m_state != State::Connecting && !m_retired) {
                 // Else the wait below would end at once, with the failure of last time.
@@ -152,8 +188,7 @@ std::shared_ptr<RemoteLink::Pending> RemoteLink::begin(const QJsonObject &reques
                 return refused(QStringLiteral("closing"), tr("PicAnnotate is closing."));
             if (m_state != State::Ready) {
                 // Whoever waits for the line to come back should not wait for a key that is refused.
-                const bool mayComeBack = m_problemCode.isEmpty() || m_problemCode == QLatin1String("gone") || m_problemCode == QLatin1String("unreachable");
-                return refused(mayComeBack ? QStringLiteral("gone") : QStringLiteral("refused"), m_problem.isEmpty() ? tr("%1 did not answer.").arg(m_computer.name) : m_problem);
+                return refused(mayComeBackLocked() ? QStringLiteral("gone") : QStringLiteral("refused"), m_problem.isEmpty() ? tr("%1 did not answer.").arg(m_computer.name) : m_problem);
             }
         }
     }

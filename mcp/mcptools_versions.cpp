@@ -30,6 +30,9 @@ void McpTools::addVersionTools()
             const QString file = w->currentProjectPath;
             if (file.isEmpty())
                 return McpResult::fail("Save the project first: its versions lie beside its file.");
+            QString error;
+            if (!McpAccess::isAllowed(file, &error))
+                return McpResult::fail("The versions lie beside the project file. " + error);
             const auto listed = [&file] {
                 QJsonArray out;
                 for (const ProjectVersion &one : ProjectVersions::list(file))
@@ -37,7 +40,6 @@ void McpTools::addVersionTools()
                                            {"labelled", one.labelled}, {"objects", one.objects}});
                 return out;
             };
-            QString error;
             if (action == QLatin1String("list"))
                 return McpResult::ok({{"versions", listed()}});
             if (action == QLatin1String("save")) {
@@ -129,9 +131,16 @@ void McpTools::addVersionTools()
             for (const QJsonValue &v : args.value("sources").toArray()) {
                 if (!McpAccess::isAllowed(v.toString(), &error))
                     return McpResult::fail(error);
+                // Its images are copied into the new folder, so they have to be in an allowed one too.
+                const QString path = McpAccess::resolved(v.toString());
                 DatasetMerge::Source one;
-                if (!DatasetMerge::look(McpAccess::resolved(v.toString()), &one, &error))
+                one.levelsAbove = McpAccess::levelsAbove(QFileInfo(path).isDir() ? path : QFileInfo(path).absolutePath());
+                if (!McpAccess::mayOpenProject(path, QString(), &error))
+                    return McpResult::fail(QString("The images of \"%1\": %2").arg(v.toString(), error));
+                if (!DatasetMerge::look(path, &one, &error))
                     return McpResult::fail(error);
+                if (!McpAccess::mayUse(one.imagesAt, one.imageNames, &error))
+                    return McpResult::fail(QString("The images of \"%1\": %2").arg(v.toString(), error));
                 sources.append(one);
             }
             DatasetMerge::suggestNames(&sources);
@@ -154,6 +163,7 @@ void McpTools::addVersionTools()
             }
             if (!McpAccess::isAllowed(args.value("output_folder").toString(), &error))
                 return McpResult::fail(error);
+            takeWhatIsTyped();
             if (w->hasUnsavedChanges() && !args.value("discard_changes").toBool())
                 return McpResult::fail("The open project has unsaved changes. Save it first, or pass discard_changes: true.");
             DatasetMerge::Options options;

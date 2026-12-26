@@ -23,7 +23,8 @@ void McpTools::addScreenTools()
         object({{"action", str("What to do (default list).", {"list", "save", "answer", "export", "delete"})}, {"screen", str("Its id.")},
                 {"design", QJsonObject{{"type", "object"}, {"description", "With save: {name, goes_through: images | stretches | comparisons, seconds, parts: [{kind: " + ScreenPart::kindIds().join(" | ") +
                                                                                ", name, title, cells: [x, y, width, height] on a grid 12 wide, options, several, image_class, required, tools, least, most, lines, only_when: \"usable = no\"}]}"}}},
-                frame(), {"answers", QJsonObject{{"type", "object"}, {"description", "With answer: name of the part -> answer. null takes one away."}}}, {"file", str("With export: full path.")}}),
+                frame(), {"answers", QJsonObject{{"type", "object"}, {"description", "With answer: name of the part -> answer. null takes one away."}}}, {"file", str("With export: full path.")},
+                overwrite("With export: replace a file that is there already.")}),
         NeedBoth, false, true, Simple([this, changed](const QJsonObject &args) {
             const QString action = args.value("action").toString("list"), id = args.value("screen").toString();
             const ScreenBook &book = std::as_const(w->project).screens();
@@ -69,6 +70,8 @@ void McpTools::addScreenTools()
                 const QString file = args.value("file").toString();
                 if (!McpAccess::isAllowed(file, &error))
                     return McpResult::fail(error);
+                if (const QString problem = problemOfWriting(McpAccess::resolved(file), args); !problem.isEmpty())
+                    return McpResult::fail(problem);
                 const IoReport report = ScreenExport::saveAnswers(w->project, *screen, McpAccess::resolved(file));
                 return report.ok ? McpResult::ok({{"file", McpAccess::resolved(file)}, {"answers", report.frames}}) : McpResult::fail(report.error);
             }
@@ -121,7 +124,8 @@ void McpTools::addScreenTools()
         object({{"action", str("What to do (default list).", {"list", "add", "read_file", "decide", "save_for_training"})}, frame(), {"prompt", str("With add: the question.")},
                 {"answers", list("With add: the answers.", object({{"text", str("The answer.")}, {"from", str("Which model gave it.")}}, {"text"}), 2, 10)}, {"id", str("With decide: the question's id.")},
                 {"better", str("With decide: the number of the better answer from 1, equal, or all_bad.")}, {"why", str("With decide: the reason.")},
-                {"file", str("With read_file: full path.")}, {"output_folder", str("With save_for_training: full path of a new folder.")}, {"open_only", yes("With list: only those that are not decided.")}}),
+                {"file", str("With read_file: full path.")}, {"output_folder", str("With save_for_training: full path of a new folder.")}, {"open_only", yes("With list: only those that are not decided.")},
+                overwrite("With save_for_training: renew an earlier one in that folder.")}),
         NeedBoth, false, true, Simple([this, changed](const QJsonObject &args) {
             const QString action = args.value("action").toString("list");
             ScreenBook &book = w->project.screens();
@@ -184,6 +188,8 @@ void McpTools::addScreenTools()
             if (!McpAccess::isAllowed(args.value("output_folder").toString(), &error))
                 return McpResult::fail(error);
             options.folder = McpAccess::resolved(args.value("output_folder").toString());
+            if (const QString problem = problemOfWriting(options.folder, args); !problem.isEmpty())
+                return McpResult::fail(problem);
             const IoReport report = ScreenExport::saveForTrl(w->project, options);
             return report.ok ? McpResult::ok({{"folder", options.folder}, {"pairs", report.shapes}, {"images", report.frames}, {"notes", QJsonArray::fromStringList(report.notes)}}) : McpResult::fail(report.error);
         }));

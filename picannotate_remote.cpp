@@ -22,11 +22,13 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
+#include <QLabel>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStatusBar>
 #include <QThreadPool>
+#include <QVBoxLayout>
 
 namespace {
 
@@ -167,4 +169,33 @@ void PicAnnotate::setupRemoteCommands()
     // Connected from the start, so that the first click with SAM does not wait for it.
     if (RemoteLink *link = WorkPlace::link())
         link->connectNow();
+
+    // An image of another computer that came after the window had gone on without it.
+    project.frameCache().setOnArrived([this](int frame) {
+        QMetaObject::invokeMethod(this, [this, frame] {
+            if (frame == project.currentIndex() && frame == shownFrame)
+                displayCurrentFrame();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void PicAnnotate::showImageIsComing(const QString &path)
+{
+    QWidget *canvas = ui->graphicsView->viewport();
+    auto *note = canvas->findChild<QLabel *>(QStringLiteral("imageIsComing"));
+    if (!note && !path.isEmpty()) {
+        note = new QLabel(canvas);
+        note->setObjectName(QStringLiteral("imageIsComing"));
+        note->setAttribute(Qt::WA_TransparentForMouseEvents);
+        note->setAlignment(Qt::AlignCenter);
+        note->setAutoFillBackground(true);
+        note->setMargin(12);
+        auto *middle = new QVBoxLayout(canvas);
+        middle->setSizeConstraint(QLayout::SetNoConstraint);
+        middle->addWidget(note, 0, Qt::AlignCenter);
+    }
+    if (!path.isEmpty())
+        note->setText(tr("This image is still on its way from %1.\nIt is shown as soon as it is here. You can go on with other images.").arg(RemoteComputers::byId(RemoteDisk::computerOf(path)).name));
+    if (note)
+        note->setVisible(!path.isEmpty());
 }

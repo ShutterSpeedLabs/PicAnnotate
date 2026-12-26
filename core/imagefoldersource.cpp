@@ -153,6 +153,9 @@ QSize ImageFolderSource::frameSize(int index) const
     // Header only, so sizing a whole folder for export does not decode a single
     // pixel. EXIF orientation is applied, matching frameAt().
     const QSize size = FileIO::imageSize(m_directory.absoluteFilePath(m_fileList.at(index)));
+    // None at the moment is not for good: another computer may be out of reach.
+    if (size.isEmpty())
+        return size;
     const QMutexLocker lock(&m_sizeMutex);
     m_sizeCache.insert(index, size);
     return size;

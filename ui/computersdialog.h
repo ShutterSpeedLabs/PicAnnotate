@@ -33,6 +33,9 @@ public:
 
     void reject() override;     // not while something is going on there
 
+    // For tests: gets what a terminal would be opened with.
+    static std::function<bool(const RemoteComputer &computer, bool allowKey, QString *error)> s_terminal;
+
 private:
     struct Outcome
     {

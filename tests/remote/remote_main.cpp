@@ -25,6 +25,7 @@
 #include "ai/trainrun.h"
 #include "core/fileio.h"
 #include "core/activity.h"
+#include "core/framesource.h"
 #include "core/project.h"
 #include "io/datasetdetector.h"
 #include "io/datasetrecipe.h"
@@ -55,6 +56,7 @@
 #include "remote/wire.h"
 #include "remote/workplace.h"
 #include "trackers/cvimageconvert.h"
+#include "ui/annotationgraphicsview.h"
 #include "ui/computersdialog.h"
 #include "ui/filechooser.h"
 #include "ui/partsdialog.h"
@@ -74,6 +76,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMutex>
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
@@ -207,6 +210,18 @@ static void testCommands()
     CHECK(RemoteComputers::commandLine(c, "C:\\Users\\A B\\PicAnnotate.exe", {"--helper-connect"}) == "\"C:\\Users\\A B\\PicAnnotate.exe\" --helper-connect");
     c.shell = "powershell";
     CHECK(RemoteComputers::commandLine(c, "C:\\Users\\O'Neil\\PicAnnotate.exe", {"--helper-connect"}) == "& 'C:\\Users\\O''Neil\\PicAnnotate.exe' --helper-connect");
+
+    // The key's way there: no shell on the way, here or there, may find anything in it to change.
+    c.user = "anna";
+    const QString allow = RemoteComputers::byHand(c, true).section(QStringLiteral("anna@workstation "), 1);
+    const QString encoded = allow.section(QLatin1Char(' '), -1);
+    CHECK(allow.startsWith("powershell ") && allow.contains(" -EncodedCommand ") && !allow.contains('$') && !allow.contains('"') && !allow.contains('\'') && !allow.contains('%') && !allow.contains('|') && allow.size() < 8000);
+    const QByteArray wide = QByteArray::fromBase64(encoded.toLatin1());
+    const QString text = QString::fromUtf16(reinterpret_cast<const char16_t *>(wide.constData()), wide.size() / 2);
+    CHECK(text.contains("$HOME+'\\.ssh\\authorized_keys'") && text.contains("administrators_authorized_keys") && text.contains("*S-1-5-32-544:F") && text.contains("[Console]::In"));
+    c.system = "linux";
+    CHECK(RemoteComputers::byHand(c, true).contains("cat >> ~/.ssh/authorized_keys"));
+    c.system = "windows";
 
     QString code;
     const auto explained = [&](const char *said) { RemoteLink::explain(said, c, &code); return code; };
@@ -525,6 +540,72 @@ static void testFiles(const QString &root)
         std::printf("     %s\n", qPrintable(error));
     std::printf("     the rest at %.0f MB/s\n", 14.0 * 1000 / std::max<qint64>(1, clock.elapsed()));
     CHECK(contentOf(link->about()["folder"].toString() + "/store/" + sha.left(2) + "/" + sha) == bytes);
+}
+
+// What was connected once may come back: a laptop that wakes up does not know the name yet, and a
+// computer that starts again refuses at first. One that nobody has seen has a wrong name.
+static void testComingBack(const QString &root)
+{
+    Part part("a computer that comes back");
+    // As ssh fails: something is said, and it ends.
+    const auto failing = [](const QString &said) {
+#ifdef Q_OS_WIN
+        return QStringList{QStringLiteral("cmd"), QStringLiteral("/c"), QStringLiteral("echo %1 1>&2").arg(said)};
+#else
+        return QStringList{QStringLiteral("sh"), QStringLiteral("-c"), QStringLiteral("echo '%1' >&2; exit 255").arg(said)};
+#endif
+    };
+    const auto instead = RemoteLink::s_instead;
+    const auto codeOf = [&](RemoteLink *link, const char *said) {
+        const QStringList command = failing(QLatin1String(said));
+        RemoteLink::s_instead = [command](const RemoteComputer &) { return command; };
+        if (link->state() != RemoteLink::State::Off)
+            link->disconnectNow();
+        CHECK(waitFor([&] { return link->state() == RemoteLink::State::Off; }, 5000));
+        RemoteAnswer answer;
+        away([&] { answer = link->call({{"op", "hello"}}); });
+        CHECK(!answer.ok);
+        return answer.code;
+    };
+    RemoteLink *link = theLink();
+    CHECK(!link->about().isEmpty());
+    CHECK(codeOf(link, "ssh: Could not resolve hostname workstation: Name or service not known") == "gone" && link->mayComeBack());
+    CHECK(codeOf(link, "ssh: connect to host workstation port 22: Connection refused") == "gone" && link->mayComeBack());
+    CHECK(codeOf(link, "anna@workstation: Permission denied (publickey).") == "refused" && !link->mayComeBack());
+    RemoteComputer sleeper;
+    sleeper.name = sleeper.host = "Sleeper";
+    sleeper.program = "/x";
+    sleeper = RemoteComputers::add(sleeper);
+    CHECK(codeOf(WorkPlace::linkTo(sleeper.id), "ssh: Could not resolve hostname sleeper: Name or service not known") == "refused");
+    RemoteComputers::remove(sleeper.id);
+
+    // A file waits for it, however often it is tried in vain, and goes on.
+    const QByteArray bytes = QByteArray("comes back ").repeated(1000);
+    write(root + "/waits.bin", bytes);
+    const QString sha = sha256OfFile(root + "/waits.bin");
+    auto left = std::make_shared<std::atomic_int>(6);
+    const QStringList command = failing(QStringLiteral("ssh: Could not resolve hostname workstation: Name or service not known"));
+    RemoteLink::s_instead = [left, command, instead](const RemoteComputer &there) { return --*left >= 0 ? command : instead(there); };
+    link->disconnectNow();
+    CHECK(waitFor([&] { return link->state() == RemoteLink::State::Off; }, 5000));
+    bool sent = false;
+    QString error;
+    away([&] { sent = sendRemoteFile(link, root + "/waits.bin", "store", QString(), sha, {}, &error); });
+    CHECK(sent && *left < 0);
+    RemoteLink::s_instead = instead;
+
+    // By the clock, and anew after something has arrived.
+    const int usual = std::exchange(RemotePatience::s_ms, 60);
+    RemoteAnswer gone, changed;
+    gone.code = "gone";
+    changed.code = "changed";
+    RemotePatience patience;
+    CHECK(patience.lasts(gone) && !patience.lasts(changed));
+    QThread::msleep(100);
+    CHECK(!patience.lasts(gone));
+    patience.arrived();
+    CHECK(patience.lasts(gone));
+    RemotePatience::s_ms = usual;
 }
 
 // How fast files travel; only when it is asked for: "test_remote speed".
@@ -1046,6 +1127,69 @@ static void testTraining(const QString &root)
         run.kill();
         CHECK(until(run) && run.state() == TrainRun::State::Stopped);
     }
+    // The answer to "begin" gets lost: it is found again, by this window or the next one.
+    const auto stage = [&output] { return RemoteTraining::recordIn(output)["stage"].toString(); };
+    const auto atWork = [&output] {
+        RemoteAnswer look;
+        away([&] { look = theLink()->call({{"op", "train.look"}, {"job", RemoteTraining::recordIn(output)["job"]}, {"log", 0}}); });
+        return look.ok && look.data["running"].toBool();
+    };
+    {
+        setup.arguments = QStringList{"--steps", "300"};
+        RemoteTraining::s_loseAnswer = true;
+        auto run = std::make_unique<TrainRun>();
+        CHECK(run->start(setup, &error) && waitFor([&] { return run->progress().step >= 1; }, 60000) && stage() == "running");
+        RemoteTraining::s_loseAnswer = false;
+        run.reset();
+        // Nor is it disturbed by one that begins the same anew: the data that it reads stays.
+        const QJsonObject record = RemoteTraining::recordIn(output);
+        QJsonObject forgotten = record;
+        forgotten["stage"] = "stopped";
+        write(output + "/train_run.json", QJsonDocument(forgotten).toJson());
+        TrainRun second;
+        CHECK(second.start(setup, &error) && until(second) && second.state() == TrainRun::State::Failed && second.error().contains("at work"));
+        CHECK(atWork() && stage() == "running" && RemoteTraining::recordIn(output)["begun"] == record["begun"]);
+        TrainRun third;
+        CHECK(third.attach(output) && third.isActive() && waitFor([&] { return third.progress().step >= 2; }, 60000));
+        third.kill();
+        CHECK(until(third) && !atWork());
+    }
+    // It never got there: that is said, and what was made there before is not taken for its result.
+    {
+        QJsonObject record = RemoteTraining::recordIn(output);
+        record["stage"] = "starting";
+        record["begun"] = "never";
+        record.remove("asked");
+        write(output + "/train_run.json", QJsonDocument(record).toJson());
+        TrainRun run;
+        CHECK(run.attach(output) && until(run) && run.error().contains("Start it again") && stage() == "sending");
+    }
+    // Stopped while it begins: nothing goes on there unseen.
+    {
+        setup.arguments = QStringList{"--steps", "400"};
+        TrainRun run;
+        CHECK(run.start(setup, &error) && waitFor([&] { return stage() == "starting" || stage() == "running"; }, 60000));
+        run.kill();
+        CHECK(until(run));
+        CHECK(waitFor([&] { return !atWork(); }, 30000));
+        QTest::qWait(500);
+        CHECK(!atWork());
+    }
+#ifdef Q_OS_WIN
+    // The model cannot take the place of one that is in use: that is said, and it is fetched later.
+    {
+        setup.arguments = QStringList{"--steps", "1"};
+        write(output + "/model.onnx", "the old one");
+        QFile inUse(output + "/model.onnx");
+        CHECK(inUse.open(QIODevice::ReadOnly));
+        TrainRun run;
+        CHECK(run.start(setup, &error) && until(run) && run.state() == TrainRun::State::Failed && run.error().contains("model.onnx") && stage() == "running");
+        inUse.close();
+        CHECK(contentOf(output + "/model.onnx") == "the old one");
+        TrainRun again;
+        CHECK(again.attach(output) && until(again) && again.state() == TrainRun::State::Done && stage() == "fetched" && contentOf(output + "/model.onnx").startsWith("modelmodel"));
+    }
+#endif
     // The making of a Python there, without installing anything.
     {
         RemoteAnswer made, look;
@@ -1317,6 +1461,27 @@ static void testWindow()
         dialog.grab().save(shots + "/computers.png");
     list->setCurrentRow(1);
     CHECK(dialog.findChild<QLineEdit *>("computerHost")->text() == "192.168.1.30");
+    // Before it was ever connected nobody knows its system: that is asked, as the way of the key
+    // depends on it, and is not taken for known.
+    QStringList terminals;
+    ComputersDialog::s_terminal = [&terminals](const RemoteComputer &computer, bool allowKey, QString *) { terminals << computer.system + (allowKey ? " key" : ""); return true; };
+    for (const char *wanted : {"Windows", "Linux or macOS", "Cancel"}) {
+        QTimer answer;
+        QObject::connect(&answer, &QTimer::timeout, &answer, [&answer, wanted] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (!box || box->objectName() != "whichSystem")
+                return;
+            answer.stop();
+            for (QAbstractButton *button : box->buttons()) {
+                if (button->text().remove('&') == QLatin1String(wanted))
+                    button->click();
+            }
+        });
+        answer.start(20);
+        dialog.findChild<QPushButton *>("computerAllow")->click();
+    }
+    CHECK(terminals == QStringList({"windows key", "linux key"}) && RemoteComputers::byId(other.id).system.isEmpty());
+    ComputersDialog::s_terminal = nullptr;
     // An address that cannot be one is not tried.
     dialog.findChild<QPushButton *>("computersAdd")->click();
     CHECK(!dialog.findChild<QLabel *>("computerFacts")->isVisible());     // nothing is known of it yet
@@ -1433,6 +1598,30 @@ static void testMainWindow(const QString &root)
     write(native + "/labels (2).json", "worked on over there");
     CHECK(save() && waitFor([&] { return QFile::exists(native + "/labels (3).json"); }, 20000) && contentOf(native + "/labels (2).json") == "worked on over there");
     CHECK(waitFor([&] { return known().value(0) == there + "/labels (3).json"; }, 10000));
+
+    // The line breaks: another image is waited for on the canvas, not by the window.
+    const QString more = QFileInfo(root).canonicalFilePath() + "/more in the window";
+    QDir().mkpath(more);
+    for (int i = 0; i < 9; ++i)
+        CHECK(picture(i + 30).save(more + QStringLiteral("/m%1.jpg").arg(i), "JPG", 90));
+    McpAccess::setAllowedFolders({root, there, RemoteDisk::pathFor("computer-1", more)});
+    CHECK(!call("open_source", {{"path", RemoteDisk::pathFor("computer-1", more)}, {"discard_unsaved", true}})["isError"].toBool());
+    auto *canvas = w.findChild<AnnotationGraphicsView *>("graphicsView");
+    const auto waiting = [&w] { const auto *note = w.findChild<QLabel *>("imageIsComing"); return note && note->isVisible() && note->text().contains("Workstation"); };
+    CHECK(canvas && !canvas->displayedImage().isNull() && !waiting());
+    const auto instead = RemoteLink::s_instead;
+    RemoteLink::s_instead = [](const RemoteComputer &) { return QStringList{QStringLiteral("no-such-program")}; };
+    theLink()->disconnectNow();
+    CHECK(waitFor([&] { return theLink()->state() != RemoteLink::State::Ready; }, 5000));
+    QElapsedTimer clock;
+    clock.start();
+    call("go_to_frame", {{"frame", 7}});
+    CHECK(waiting() && canvas->displayedImage().isNull() && clock.elapsed() < 5000);
+    if (const QString shots = TestPaths::shots(); !shots.isEmpty())
+        w.grab().save(shots + "/remote_waiting.png");
+    RemoteLink::s_instead = instead;
+    theLink()->connectNow();
+    CHECK(waitFor([&] { return !waiting() && canvas->displayedImage().size() == QSize(640, 480); }, 30000));
     call("computers", {{"use", "this_computer"}});
     CHECK(!WorkPlace::isAway() && button->text().contains("This computer") && button->text().contains(ComputerFacts::name()));
 }
@@ -1628,6 +1817,7 @@ int main(int argc, char **argv)
     QProcess::execute(QCoreApplication::applicationFilePath(), {"--helper-forget"});    // of a run that was ended
     testConnection();
     testFiles(root);
+    testComingBack(root);
     if (only.contains("speed"))
         testSpeed(root);
     if (wanted("models")) {
@@ -1645,6 +1835,7 @@ int main(int argc, char **argv)
         testChooser(root);
         testProjectThere(root);
         testImagesThereModelHere(root);
+        testLateImages(root);
     }
     if (wanted("parts")) {
         testPartWords();

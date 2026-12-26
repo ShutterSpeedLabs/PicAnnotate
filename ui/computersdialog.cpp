@@ -53,6 +53,8 @@ QString megabytes(const QString &path)
 
 } // namespace
 
+std::function<bool(const RemoteComputer &, bool, QString *)> ComputersDialog::s_terminal;
+
 ComputersDialog::ComputersDialog(QWidget *parent)
     : QDialog(parent)
     , m_list(new QListWidget(this))
@@ -107,6 +109,7 @@ ComputersDialog::ComputersDialog(QWidget *parent)
     m_test->setToolTip(tr("Connects, and looks which system and graphics card there is"));
     m_setUp->setToolTip(tr("Puts this version of PicAnnotate there, into a folder of your account. Needs no administrator."));
     m_hand->setToolTip(tr("Opens a terminal that connects once. There you see the computer's fingerprint and say whether it is the right one."));
+    m_allow->setObjectName(QStringLiteral("computerAllow"));
     m_allow->setToolTip(tr("Opens a terminal that puts your public SSH key there. It asks for your password of that computer once; PicAnnotate never sees it."));
     m_parts->setObjectName(QStringLiteral("computerParts"));
     m_parts->setToolTip(tr("What that computer has and lacks: driver, CUDA, Python with PyTorch, Ollama. Installs what you tick."));
@@ -656,8 +659,21 @@ void ComputersDialog::byHand(bool allowKey)
 {
     if (!keep())
         return;
+    RemoteComputer there = m_current;
+    // Before the key is there, nobody could look. Which way the key takes depends on it.
+    if (allowKey && there.system.isEmpty()) {
+        QMessageBox ask(QMessageBox::Question, windowTitle(), tr("Which system does %1 have?").arg(there.name), QMessageBox::Cancel, this);
+        ask.setObjectName(QStringLiteral("whichSystem"));
+        ask.setInformativeText(tr("The key goes to another place on each."));
+        const QAbstractButton *windows = ask.addButton(tr("Windows"), QMessageBox::AcceptRole);
+        const QAbstractButton *others = ask.addButton(tr("Linux or macOS"), QMessageBox::AcceptRole);
+        ask.exec();
+        if (ask.clickedButton() != windows && ask.clickedButton() != others)
+            return;
+        there.system = ask.clickedButton() == windows ? QStringLiteral("windows") : QStringLiteral("linux");
+    }
     QString error;
-    if (RemoteComputers::openTerminal(m_current, allowKey, &error))
+    if (s_terminal ? s_terminal(there, allowKey, &error) : RemoteComputers::openTerminal(there, allowKey, &error))
         showState(tr("A terminal has been opened. When it says that it is done, press Test."), true);
     else
         showState(error, false);

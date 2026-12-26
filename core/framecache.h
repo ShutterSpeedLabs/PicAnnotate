@@ -7,6 +7,7 @@
 
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 
@@ -22,7 +23,9 @@ class QThread;
 // next ones, so stepping through a folder or a video does not wait on decoding.
 //
 // Every decode goes through one lock: a video source keeps a single reader
-// whose position is state, and two threads must never use it at once.
+// whose position is state, and two threads must never use it at once. Only an
+// image file of another computer goes without it: fetching one can take long,
+// and the window's thread must not stand behind that.
 class FrameCache
 {
 public:
@@ -38,6 +41,16 @@ public:
 
     // The frame, from the cache or decoded now. Thread-safe.
     QImage frame(int index);
+
+    // For the window, which must not stand still over an image of another computer:
+    // the frame if it is here within `waitMs`. Else none, and `coming` says that it
+    // is fetched in the background, over a line that is down as well, until it is
+    // here or another one is asked for. Then the function below is called, on the
+    // background thread. Meanwhile frame() gives the window's thread nothing for it.
+    QImage frameSoon(int index, int waitMs, bool *coming);
+    void setOnArrived(const std::function<void(int index)> &arrived);
+    // Whether the window waits for this one: it is not here yet, and may still come.
+    bool isAwaited(int index) const;
 
     // Decodes these frames in the background, in order, unless they are cached
     // already. Replaces any request not yet started.
@@ -66,6 +79,7 @@ private:
     QImage decode(const std::shared_ptr<FrameSource> &source, std::uint64_t generation, int index);
     void insert(std::uint64_t generation, int index, const QImage &image);
     void evictLocked();
+    void startWorkerLocked();
     void workerLoop();
 
     mutable std::mutex m_mutex;           // everything below except the decoder
@@ -83,6 +97,15 @@ private:
     bool m_stop = false;
     std::condition_variable m_wake;
     std::condition_variable m_idle;
+
+    // The frame that the window waits for, or -1.
+    int m_awaited = -1;
+    bool m_lineDown = false;              // the last try failed because of the connection
+    bool m_looking = false;               // frameSoon() is waiting at this moment
+    int m_cameIndex = -1;                 // it came: kept until the window takes it,
+    QImage m_came;                        // as a large one may be dropped above at once
+    std::condition_variable m_settled;
+    std::function<void(int)> m_arrived;
     // A QThread, not a std::thread: decoding uses Qt (QImageReader, QFile), which
     // ties data to the thread. With MinGW that data is already freed when a
     // std::thread ends, and Qt's own cleanup then reads a null pointer.

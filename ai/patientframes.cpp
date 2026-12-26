@@ -54,7 +54,9 @@ std::optional<QImage> PatientFrames::read(int frame)
     // the window would stand still behind it.
     if (!isDown() || m_project->frameCache().contains(frame)) {
         const QImage image = m_project->frameAt(frame);
-        if (!image.isNull() || !isDown()) {
+        // The window waits for this one as well: it is on its way, over a slow line.
+        const bool coming = image.isNull() && m_project->frameCache().isAwaited(frame);
+        if (!coming && (!image.isNull() || !isDown())) {
             m_waitedMs = 0;
             if (image.isNull())
                 leaveOut(frame);

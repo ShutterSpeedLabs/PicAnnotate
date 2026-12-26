@@ -4,9 +4,16 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRandomGenerator>
+#include <QSet>
 #include <QSettings>
+
+#include <algorithm>
 
 namespace {
 
@@ -21,6 +28,12 @@ constexpr Qt::CaseSensitivity kPathCase = Qt::CaseInsensitive;
 #else
 constexpr Qt::CaseSensitivity kPathCase = Qt::CaseSensitive;
 #endif
+
+// "//server/share" of a path in the network, as Windows writes them; empty for others.
+QString shareOf(const QString &clean)
+{
+    return clean.startsWith(QStringLiteral("//")) ? clean.section(QLatin1Char('/'), 0, 3).toLower() : QString();
+}
 
 } // namespace
 
@@ -67,6 +80,15 @@ bool keyMatches(const QByteArray &presented)
 QStringList allowedFolders() { return QSettings().value(kFolders).toStringList(); }
 void setAllowedFolders(const QStringList &folders) { QSettings().setValue(kFolders, folders); }
 
+bool isStrangeShare(const QString &path)
+{
+    const QString share = shareOf(QDir::cleanPath(QDir::fromNativeSeparators(path)));
+    if (share.isEmpty())
+        return false;
+    const QStringList folders = allowedFolders();
+    return std::none_of(folders.cbegin(), folders.cend(), [&share](const QString &folder) { return shareOf(QDir::cleanPath(QDir::fromNativeSeparators(folder))) == share; });
+}
+
 QString resolved(const QString &path)
 {
     if (path.isEmpty() || path.contains(QChar(0)) || path.startsWith(QLatin1Char(':'))
@@ -85,6 +107,8 @@ QString resolved(const QString &path)
         || clean.indexOf(QLatin1Char(':'), 2) >= 0)
         return {};
 #endif
+    if (isStrangeShare(clean))
+        return {};
     // The nearest part that exists decides where the path really leads.
     QString existing = clean;
     QString rest;
@@ -110,8 +134,9 @@ QString resolved(const QString &path)
 
 bool isAllowed(const QString &path, QString *error)
 {
-    const QString target = resolved(path);
-    if (target.isEmpty()) {
+    const bool strange = isStrangeShare(path);
+    const QString target = strange ? QString() : resolved(path);
+    if (target.isEmpty() && !strange) {
         if (error && RemoteDisk::isRemote(path))
             *error = QCoreApplication::translate("McpAccess", "\"%1\" is on another computer that cannot be reached now, or there is no such place.").arg(path);
         else if (error)
@@ -121,7 +146,7 @@ bool isAllowed(const QString &path, QString *error)
     }
     const QStringList folders = allowedFolders();
     const Qt::CaseSensitivity letters = RemoteDisk::isRemote(target) ? Qt::CaseSensitive : kPathCase;
-    for (const QString &folder : folders) {
+    for (const QString &folder : strange ? QStringList() : folders) {
         // Another computer need not be asked about a folder that is not on it.
         if (RemoteDisk::computerOf(folder) != RemoteDisk::computerOf(target))
             continue;
@@ -146,6 +171,73 @@ bool isAllowed(const QString &path, QString *error)
                   .arg(path, folders.join(QStringLiteral(", ")));
     }
     return false;
+}
+
+bool mayUse(const QString &source, const QStringList &names, QString *error)
+{
+    if (!isAllowed(source, error))
+        return false;
+    const QDir base(source);
+    QSet<QString> known;
+    for (const QString &name : names) {
+        // Nearly all of them, and there can be a hundred thousand.
+        if (!name.contains(QStringLiteral("..")) && !name.contains(QLatin1Char(':')) && !name.startsWith(QLatin1Char('/')) && !name.startsWith(QLatin1Char('\\')))
+            continue;
+        const QString target = QDir::cleanPath(base.absoluteFilePath(QDir::fromNativeSeparators(name)));
+        const QString folder = target.left(target.lastIndexOf(QLatin1Char('/')) + 1);
+        if (known.contains(folder))
+            continue;
+        known.insert(folder);
+        if (!isAllowed(folder, error))
+            return false;
+    }
+    return true;
+}
+
+bool mayOpenProject(const QString &file, const QString &source, QString *error)
+{
+    QFile in(file);
+    if (!in.open(QIODevice::ReadOnly))
+        return true;
+    const QJsonObject root = QJsonDocument::fromJson(in.readAll()).object();
+    const bool sound = root.contains(QStringLiteral("picannotate_sound"));
+    const QJsonObject said = root[QStringLiteral("source")].toObject();
+    if (!sound && said.isEmpty())
+        return true;
+    QStringList names;
+    for (const QJsonValue &one : sound ? root[QStringLiteral("files")].toArray() : said[QStringLiteral("files")].toArray())
+        names << (sound ? one[QStringLiteral("name")].toString() : one.toString());
+    if (!sound) {
+        for (const QJsonValue &one : said[QStringLiteral("missingFiles")].toArray())
+            names << one[1].toString();
+        names << root[QStringLiteral("orphanFrames")].toObject().keys();
+    }
+    QString where = source;
+    if (where.isEmpty()) {
+        // Beside the project first, as whoever opens it does.
+        const QString here = QFileInfo(file).absolutePath();
+        const QString relative = sound ? root[QStringLiteral("folder_from_here")].toString() : said[QStringLiteral("relativePath")].toString();
+        where = relative.isEmpty() && !sound ? QString() : QDir::cleanPath(QDir(here).absoluteFilePath(relative));
+        if (where.isEmpty() || (!isStrangeShare(where) && !QFileInfo::exists(where))) {
+            where = sound ? root[QStringLiteral("folder")].toString() : said[QStringLiteral("path")].toString();
+            // Written on another computer beside its images, it calls them as they are called there.
+            if (RemoteDisk::isRemote(here) && !RemoteDisk::isRemote(where))
+                where = RemoteDisk::pathFor(RemoteDisk::computerOf(here), where);
+            // Whoever opens it says that they are not there any more.
+            if (where.isEmpty() || (!isStrangeShare(where) && !QFileInfo::exists(where)))
+                return true;
+        }
+    }
+    return mayUse(where, names, error);
+}
+
+int levelsAbove(const QString &folder)
+{
+    QDir dir(folder);
+    int levels = 0;
+    while (levels < 3 && dir.cdUp() && isAllowed(dir.absolutePath()))
+        ++levels;
+    return levels;
 }
 
 } // namespace McpAccess

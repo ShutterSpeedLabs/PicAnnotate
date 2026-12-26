@@ -61,7 +61,8 @@ your user name there.
   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` (on Windows
   `ssh-keygen -lf C:\ProgramData\ssh\ssh_host_ed25519_key.pub`). When it is the same, answer *yes*.
 - **Allow My Key** opens a terminal that puts your *public* key there, so that no password is
-  needed after that. It asks for your password there once. You type it into SSH; PicAnnotate
+  needed after that. It asks which system that computer has, when it was never connected, and for
+  your password there once. You type it into SSH; PicAnnotate
   never sees it, and it reads no private key either. If you have no key yet, one is made. When
   you give the key a passphrase, load it into the key agent of your system (`ssh-add`), or
   PicAnnotate cannot use it.
@@ -109,11 +110,15 @@ want and press **Install** once. Nothing is installed without a tick.
   ready. You type your password there; PicAnnotate never sees it. Then press **Look Again**. This way
   is made for Ubuntu and systems like it. On another Linux install these two parts as usual there.
 - **The other computer downloads by itself.** When it has no internet, everything comes through this
-  computer and the SSH connection, as long as the window is open. This computer then only leads to
-  pypi.org, pytorch.org, github.com and ollama.com. Two things cannot come that way: NVIDIA's driver
-  and Ollama's models.
-- A download that breaks off, or stands still for half a minute, goes on from where it was.
-- You can close the window while it installs; it goes on there. **What Is There...** shows how far it is.
+  computer and the SSH connection. This computer leads only to pypi.org, pytorch.org, github.com and
+  ollama.com, only for an installation that you have begun, and only until that is over. After a break
+  of the connection it goes on by itself, when that is back within some minutes. PicAnnotate has to
+  stay open for it, and for a terminal its window **What Is There** too. Two things cannot come that
+  way: NVIDIA's driver and Ollama's models.
+- A download that breaks off, or stands still for half a minute, goes on from where it was. So does
+  a file on its way between the two computers, as long as the connection is back within a minute and
+  a half.
+- You can close the window while it installs; it goes on. **What Is There...** shows how far it is.
 
 When this PicAnnotate becomes newer, the window says **Update...**. A training that is at work
 there is never ended for that.
@@ -142,7 +147,9 @@ stands what is being done, such as "D-FINE, image 12 of 400". A click offers you
   connection. For a speech server or an image server a small button in the field for the address
   offers the other computers.
 - **When the connection breaks,** a run over many images waits up to a minute and a half and goes
-  on where it was. Drawing never waits.
+  on where it was. Drawing never waits. If you open an image that lies on the other computer, the
+  canvas says that it is still on its way and shows it when the connection is back; meanwhile you can
+  go on with others.
 
 Agents that use PicAnnotate ([MCP](AGENTS_MCP.md)) can choose between computers that you have set
 up (tool `computers`). They cannot add or change one.

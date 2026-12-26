@@ -164,6 +164,12 @@ double HelperParts::memoryGb()
 #endif
 }
 
+bool HelperParts::isModelName(const QString &name)
+{
+    static const QRegularExpression plain(QRegularExpression::anchoredPattern(QStringLiteral("[a-z0-9][a-z0-9._-]*(/[a-z0-9._-]+)?(:[A-Za-z0-9._-]+)?")));
+    return plain.match(name).hasMatch();
+}
+
 HelperParts::HelperParts(RemoteHelper *helper)
     : QObject(helper)
     , m_helper(helper)
@@ -175,11 +181,13 @@ HelperParts::HelperParts(RemoteHelper *helper)
     helper->handle(QStringLiteral("parts.look"), [this](const HelperCallPtr &call) { look(call); });
     helper->handle(QStringLiteral("parts.install"), [this](const HelperCallPtr &call) { install(call); });
     helper->handle(QStringLiteral("parts.state"), [this](const HelperCallPtr &call) {
-        call->answer({{"running", m_running}, {"part", m_part}, {"text", m_text}, {"share", m_share}, {"left", int(m_queue.size())}, {"results", m_results}});
+        // The window's computer says with it that it leads to the internet, also after a break.
+        const bool mine = call->head().contains(QStringLiteral("lead")) && m_web->lead(call->session(), call->text("lead"));
+        call->answer({{"through", m_running && m_through > 0}, {"led", m_web->isLed()}, {"mine", mine}, {"running", m_running}, {"part", m_part}, {"text", m_text}, {"share", m_share}, {"left", int(m_queue.size())}, {"results", m_results}});
     });
     // For a terminal of the person's: the installer that runs in it fetches things as well.
     helper->handle(QStringLiteral("parts.web"), [this](const HelperCallPtr &call) {
-        m_webKept = true;      // until that connection ends
+        m_webKept = true;      // until that connection ends, and does not come back for a while
         const quint16 port = m_web->open(call->session());
         // Or the port that leads to one place.
         QString error;
@@ -228,7 +236,7 @@ void HelperParts::look(const HelperCallPtr &call)
     const auto all = std::make_shared<Looking>();
     all->call = call;
     QDir().mkpath(RemoteHelper::folder());
-    all->out = {{"system", systemName()}, {"disk_free_gb", double(QStorageInfo(RemoteHelper::folder()).bytesAvailable()) / 1e9}, {"memory_gb", memoryGb()}, {"running", m_running}};
+    all->out = {{"system", systemName()}, {"disk_free_gb", double(QStorageInfo(RemoteHelper::folder()).bytesAvailable()) / 1e9}, {"memory_gb", memoryGb()}, {"running", m_running}, {"through", m_running && m_through > 0}, {"led", m_web->isLed()}};
 
     // Which of the places can be reached; any answer will do.
     for (const char *place : {"https://pypi.org/simple/pip/", "https://github.com/"}) {
@@ -354,9 +362,8 @@ void HelperParts::install(const HelperCallPtr &call)
         if (wanted.contains(one))
             m_queue << one;
     }
-    static const QRegularExpression plain(QStringLiteral("^[a-z0-9][a-z0-9._-]*(/[a-z0-9._-]+)?(:[A-Za-z0-9._-]+)?$"));
     m_model = call->text("model");
-    if (m_queue.isEmpty() || (m_queue.contains(QStringLiteral("model")) && !plain.match(m_model).hasMatch())) {
+    if (m_queue.isEmpty() || (m_queue.contains(QStringLiteral("model")) && !isModelName(m_model))) {
         m_queue.clear();
         call->refuse(QStringLiteral("what"), tr("There is nothing to install."));
         return;
