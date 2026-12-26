@@ -494,7 +494,7 @@ void ModelManagerDialog::refreshDetails()
     const QString part = manager.fetching(id);
     const bool downloading = !part.isEmpty();
     m_useButton->setEnabled(manager.isUsable(id)
-                            && manager.selectedModelId(spec->task) != id);
+                            && (manager.selectedModelId(spec->task) != id || !manager.isSelectionChosen(spec->task)));
     m_locateButton->setEnabled(!downloading);
     m_downloadButton->setEnabled(spec->isDownloadable() || downloading);
     m_downloadButton->setText(downloading ? QStringLiteral("Cancel Download")

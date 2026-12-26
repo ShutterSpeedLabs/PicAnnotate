@@ -836,6 +836,24 @@ static void testRegistry()
     QStandardPaths::setTestModeEnabled(false);
 }
 
+// The model that is chosen for a task stays that one, also when it was the one in use by itself.
+static void testChoice()
+{
+    std::printf("-- choosing a model that is in use already\n");
+    ModelManager &manager = ModelManager::instance();
+    const ModelTask task = ModelTask::Detection;
+    const QString before = manager.isSelectionChosen(task) ? manager.selectedModelId(task) : QString();
+    manager.setSelectedModelId(task, QString());
+    const QString byItself = manager.selectedModelId(task);
+    CHECK(!byItself.isEmpty() && !manager.isSelectionChosen(task));
+    int changes = 0;
+    const auto link = QObject::connect(&manager, &ModelManager::selectionChanged, &manager, [&changes] { ++changes; });
+    manager.setSelectedModelId(task, byItself);
+    CHECK(manager.isSelectionChosen(task) && manager.selectedModelId(task) == byItself && changes == 0);   // nothing is loaded anew
+    QObject::disconnect(link);
+    manager.setSelectedModelId(task, before);
+}
+
 // The trial as the other process does it, with the processor in the card's place.
 static void testTrialItself()
 {
@@ -934,6 +952,7 @@ int main(int argc, char **argv)
     if (want("cuda-setup")) testCudaSetup();
     if (want("trial")) testTrialItself();
     if (want("registry")) testRegistry();
+    if (want("choice")) testChoice();
     if (want("embed")) testEmbedding();
     if (want("yolo")) testYolo(frames);
     if (want("yolo-ort")) testYoloSame(frames, ExecutionProvider::Cpu);
