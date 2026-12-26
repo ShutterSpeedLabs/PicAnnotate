@@ -22,8 +22,9 @@ PatientFrames::PatientFrames(Project *project, QObject *parent)
     m_timer->setInterval(kStepMs);
     connect(m_timer, &QTimer::timeout, this, [this] {
         m_waitedMs += kStepMs;
-        if (m_again)
-            m_again();
+        // A copy: the run may end in it, which takes this one away.
+        if (const auto again = m_again)
+            again();
     });
 }
 
