@@ -103,6 +103,7 @@ private:
     QStringList m_chosen;
     QString m_selectAfter;       // a name to mark once the folder is there
     int m_asked = 0;             // which question to the disk is the newest
+    bool m_loading = false;      // it has no answer yet: m_folder is not the one that is wanted
     static QStringList s_copied; // paths, for putting down in another folder or on another computer
 
     QComboBox *m_place, *m_filter;

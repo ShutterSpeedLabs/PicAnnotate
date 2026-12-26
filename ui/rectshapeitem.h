@@ -32,8 +32,7 @@ public:
     void applyShape(const QRectF &rect, double rotation, const QColor &color, bool interpolated);
     bool isInteracting() const { return m_dragMode != DragMode::None; }
 
-    // Moves and resizes keep the box inside this rectangle (unrotated boxes
-    // only); empty means anywhere.
+    // Moves and resizes keep the box inside this rectangle; empty means anywhere.
     void setBounds(const QRectF &bounds) { m_bounds = bounds; }
 
     // A locked box can be selected but not moved, resized or rotated.
@@ -57,6 +56,10 @@ public:
     // follows a drag without any repositioning of its own.
     void setLabelText(const QString &text);
     void setLabelVisible(bool visible);
+
+    // The view's zoom changed, or the item has just come into it: grips and the handle are as
+    // large as before on the screen, so in the image they are not.
+    void viewScaleChanged();
 
     QRectF boundingRect() const override;
     QPainterPath shape() const override;
@@ -90,10 +93,20 @@ private:
     // carries the rotation, so all hit-testing stays in the upright frame.
     QPointF rotationHandlePos() const;
 
+    // The box after a drag by `delta`, a way in the scene; turned about its own middle again.
+    QRectF draggedRect(const QPointF &delta) const;
+    // What `rect` takes up in the scene when it is turned as this box is.
+    QRectF turnedExtent(const QRectF &rect) const;
+    // As much of the way `delta` as a turned box can go inside the bounds.
+    QPointF keptInside(const QPointF &delta) const;
+
     void updateLabelPos();
     void applyStyle(const QColor &color, bool interpolated);
 
     int m_shapeIndex;
+    // Pixels of the image for one of the screen. Kept rather than asked for, because
+    // boundingRect() depends on it and must not change without viewScaleChanged().
+    qreal m_scale = 1.0;
     QString m_shapeId;
     QRectF m_bounds;
     bool m_locked = false;
@@ -106,9 +119,10 @@ private:
     bool m_labelVisible = true;
     DragMode m_dragMode = DragMode::None;
     QRectF m_dragStartRect;
-    QPointF m_dragStartPos;
+    QPointF m_dragStartScene;
     double m_dragStartRotation = 0.0;
 
+    // In pixels of the screen.
     static constexpr qreal kHandleMargin = 6.0;
     static constexpr qreal kRotateHandleOffset = 22.0;
     static constexpr qreal kRotateHandleRadius = 5.0;

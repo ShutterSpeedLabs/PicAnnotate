@@ -8,11 +8,15 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLineEdit>
 #include <QListView>
 #include <QPainter>
+#include <QPersistentModelIndex>
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
+
+#include <functional>
 
 namespace {
 
@@ -411,13 +415,36 @@ bool FrameFilterProxy::filterAcceptsRow(int sourceRow, const QModelIndex &) cons
 
 // ---- FrameListPanel ----------------------------------------------------------------
 
+namespace {
+
+// Says when the keys have put the mark on another row. currentChanged() would also speak when
+// the program or a filter does so.
+class FrameList : public QListView
+{
+public:
+    using QListView::QListView;
+    std::function<void(const QModelIndex &)> movedByKeys;
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        const QPersistentModelIndex before(currentIndex());
+        QListView::keyPressEvent(event);
+        const QModelIndex now = currentIndex();
+        if (now.isValid() && now != before && movedByKeys)
+            movedByKeys(now);
+    }
+};
+
+} // namespace
+
 FrameListPanel::FrameListPanel(const Project *project, const PredictionStore *predictions,
                                QWidget *parent)
     : QWidget(parent)
     , m_project(project)
     , m_model(new FrameListModel(project, predictions, this))
     , m_proxy(new FrameFilterProxy(this))
-    , m_list(new QListView(this))
+    , m_list(new FrameList(this))
     , m_nameFilter(new QLineEdit(this))
     , m_statusFilter(new QComboBox(this))
     , m_classFilter(new QComboBox(this))
@@ -474,6 +501,14 @@ FrameListPanel::FrameListPanel(const Project *project, const PredictionStore *pr
         if (frame >= 0)
             emit frameActivated(frame);
     });
+    // The keys as well: the arrows go from image to image, and Enter to the one that is marked.
+    const auto go = [this](const QModelIndex &index) {
+        const int frame = frameAt(index);
+        if (frame >= 0 && frame != m_model->currentFrame())
+            emit frameActivated(frame);
+    };
+    static_cast<FrameList *>(m_list)->movedByKeys = go;
+    connect(m_list, &QListView::activated, this, go);
     connect(m_list, &QListView::customContextMenuRequested, this, [this](const QPoint &pos) {
         const int frame = frameAt(m_list->indexAt(pos));
         if (frame >= 0)

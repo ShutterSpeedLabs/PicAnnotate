@@ -62,6 +62,8 @@ ExplorerWindow::ExplorerWindow(const Project &project, const Host &host, QWidget
     , m_help(new QToolButton(this))
     , m_count(new QLabel(this))
     , m_clear(new QToolButton(this))
+    , m_oldRow(new QWidget(this))
+    , m_oldNote(new QLabel(m_oldRow))
     , m_pages(new QTabWidget(this))
     , m_images(new GalleryView(project, m_thumbnails, this))
     , m_objects(new GalleryView(project, m_thumbnails, this))
@@ -142,6 +144,7 @@ ExplorerWindow::ExplorerWindow(const Project &project, const Host &host, QWidget
     m_scores = new ScoresPage(m_project, scores, this);
     m_scores->setObjectName(QStringLiteral("explorerScores"));
     connect(m_scores, &ScoresPage::imagesWanted, this, &ExplorerWindow::showThese);
+    connect(m_scores, &ScoresPage::workedOut, this, &ExplorerWindow::showOld);
     m_pages->addTab(m_scores, tr("Scores"));
     if (m_host.vlm) {
         m_ai = new VlmCheckPage(m_project, m_host.vlm, m_thumbnails, [this] { return m_frames; },
@@ -188,8 +191,19 @@ ExplorerWindow::ExplorerWindow(const Project &project, const Host &host, QWidget
     actionRow->addStretch();
     actionRow->addWidget(m_only);
 
+    auto *countAgain = new QPushButton(tr("Count Again"), m_oldRow);
+    countAgain->setObjectName(QStringLiteral("explorerCountAgain"));
+    connect(countAgain, &QPushButton::clicked, this, &ExplorerWindow::countAgain);
+    auto *oldRow = new QHBoxLayout(m_oldRow);
+    oldRow->setContentsMargins(0, 0, 0, 0);
+    oldRow->addWidget(m_oldNote);
+    oldRow->addWidget(countAgain);
+    oldRow->addStretch();
+    m_oldRow->hide();
+
     auto *layout = new QVBoxLayout(this);
     layout->addLayout(top);
+    layout->addWidget(m_oldRow);
     layout->addWidget(m_pages, 1);
     layout->addWidget(m_actions);
     resize(1180, 760);
@@ -282,7 +296,11 @@ void ExplorerWindow::showEvent(QShowEvent *event)
 
 void ExplorerWindow::showPage(Page page)
 {
-    m_pages->setCurrentIndex(std::min(int(page), m_pages->count() - 1));
+    const int index = std::min(int(page), m_pages->count() - 1);
+    if (m_pages->currentIndex() == index)
+        countAgain();   // asked for once more: what is old there is counted anew
+    else
+        m_pages->setCurrentIndex(index);
 }
 
 void ExplorerWindow::setNote(const QString &text)
@@ -306,6 +324,7 @@ void ExplorerWindow::showThese(const QVector<int> &frames, const QString &title,
         m_order->setCurrentIndex(0);    // their order says something
     m_these = {frames, title};
     m_frames = QList<int>(frames.begin(), frames.end());
+    m_statisticsOld = true;             // they are of what was found
     m_foundOld = false;
     showFound();
     showPage(Images);
@@ -352,7 +371,9 @@ void ExplorerWindow::runSearch()
     context.like = m_like;
     m_frames = m_query.frames(m_project, context);
     m_foundOld = false;
+    m_statisticsOld = true;             // they are of what was found
     showFound();
+    showOld();
 }
 
 void ExplorerWindow::showFound()
@@ -786,7 +807,7 @@ QWidget *ExplorerWindow::buildStatistics()
 
 void ExplorerWindow::compute()
 {
-    if (!m_statisticsOld)
+    if (!m_statisticsOld || m_counting)
         return;
     // Of what the search found, when something was searched for.
     const bool all = m_frames.size() == m_project.frameCount();
@@ -796,12 +817,18 @@ void ExplorerWindow::compute()
         return;
     }
     const std::shared_ptr<void> still = m_host.holdStill();
+    DatasetStatistics::Result counted;
+    m_counting = true;
+    m_statisticsOld = false;   // now, so that a change while it counts is noticed
     ProgressRunner::run(this, tr("Statistics"), tr("Counting: image %1 of %2"), [&](const ProgressRunner::Progress &progress) {
-        m_statistics = DatasetStatistics::compute(m_project, frames, false, progress);
+        counted = DatasetStatistics::compute(m_project, frames, false, progress);
     });
-    if (!m_statistics.finished)
+    m_counting = false;
+    if (!counted.finished) {
+        m_statisticsOld = true;
         return;
-    m_statisticsOld = false;
+    }
+    m_statistics = counted;
     const DatasetStatistics::Result &r = m_statistics;
     m_summary->setText((all ? QString() : tr("<b>Only of what the search found.</b> "))
                        + tr("%1 images, %2 of them labelled and %3 marked as empty. %4 objects of %5 classes, %6 tracks. %7 images are left out.")
@@ -1197,12 +1224,34 @@ void ExplorerWindow::projectChanged()
 {
     m_statisticsOld = true;
     m_scores->projectChanged();
+    showOld();
     if (isVisible())
         m_later->start();
 }
 
+void ExplorerWindow::showOld()
+{
+    const int page = m_pages->currentIndex();
+    const bool nothingToCount = m_frames.isEmpty() && m_project.frameCount() > 0;
+    const bool old = (page == Statistics && m_statisticsOld && !nothingToCount) || (page == Scores && m_scores->isOld());
+    m_oldNote->setText(page == Statistics && !m_statistics.finished ? tr("This is not counted yet.")
+                                                                    : tr("The labels have changed since this was counted."));
+    m_oldRow->setVisible(old);
+}
+
+void ExplorerWindow::countAgain()
+{
+    if (m_pages->currentIndex() == Statistics)
+        compute();
+    else if (m_pages->currentIndex() == Scores)
+        m_scores->refresh();
+    showOld();
+}
+
 void ExplorerWindow::refreshPage()
 {
+    // Somebody opened the page. Otherwise the project has changed under it.
+    const bool opened = sender() != m_later;
     if (m_foundOld && isVisible())
         search();
     switch (m_pages->currentIndex()) {
@@ -1222,18 +1271,21 @@ void ExplorerWindow::refreshPage()
         colorMap();
         break;
     case Statistics:
-        compute();
+        if (opened)
+            compute();
         break;
     case Quality:
         m_findings->refresh();
         break;
     case Scores:
-        m_scores->refresh();
+        if (opened)
+            m_scores->refresh();
         break;
     default:
         if (m_ai)
             m_ai->findings()->refresh();
         break;
     }
+    showOld();
     updateActions();
 }

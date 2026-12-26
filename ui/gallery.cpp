@@ -191,6 +191,8 @@ private:
                 painter->drawPolygon(toPlace.map(QPolygonF(shape.rotatedRectCorners())));
             } else if (shape.type() == ShapeType::Polygon) {
                 painter->drawPolygon(toPlace.map(QPolygonF(shape.points())));
+            } else if (shape.type() == ShapeType::Ellipse) {
+                painter->drawPolygon(toPlace.map(QPolygonF(shape.outline())));
             } else if (shape.type() == ShapeType::Polyline) {
                 painter->drawPolyline(toPlace.map(QPolygonF(shape.points())));
             } else {

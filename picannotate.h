@@ -570,7 +570,7 @@ private:
     bool askWhatToFix();
     void goToNextToReview();
     void refreshFieldsPanel();
-    void onFieldChanged(const QString &field, const QVariant &value);
+    void onFieldChanged(int frame, const QStringList &shapes, const QString &field, const QVariant &value);
     // On a track it goes for the whole track, unless the field may change on it.
     void setShapeField(int frame, const QVector<int> &indices, const QString &field, const QVariant &value);
     ReviewBar *reviewBar = nullptr;
@@ -690,7 +690,6 @@ private:
 
     QTimer *autoSaveTimer;
     QTimer *exactFramesTimer = nullptr;
-    int shownFrame = 0;
     std::atomic<int> waitedFrame{-1};
 
     // Autosaves are written here, one at a time, off the UI thread.
@@ -704,6 +703,9 @@ private:
     // opened source, or relinked to a moved source. hasUnsavedChanges() has to
     // consider both.
     bool unsavedOutsideUndo = false;
+
+    // The frame that displayCurrentFrame() showed last, -1 for none of this source.
+    int shownFrame = -1;
 
     // Set while a tracking or batch-inference run owns the playhead. Autosave
     // skips its tick then: those runs write a keyframe per frame, and saving in

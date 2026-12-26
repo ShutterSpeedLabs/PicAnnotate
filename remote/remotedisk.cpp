@@ -280,6 +280,10 @@ bool download(const QString &path, qint64 size, QIODevice *to, const std::functi
         if (!answer.ok && (answer.code == QLatin1String("gone") || answer.code == QLatin1String("late")) && patience-- > 0) {
             ahead.clear();
             next = at;
+            if (progress && !progress(at)) {
+                *error = tr("Cancelled.");
+                return false;
+            }
             QThread::msleep(700);
             continue;
         }
@@ -619,12 +623,16 @@ bool RemoteDisk::isKept(const QString &path)
     return entry && QFileInfo(keptPath(tidy(path), *entry)).size() == entry->size && QFileInfo::exists(keptPath(tidy(path), *entry));
 }
 
-QString RemoteDisk::fetch(const QString &path, QString *error)
+QString RemoteDisk::fetch(const QString &path, QString *error, const std::function<bool(qint64 done)> &progress)
 {
     const QString plain = tidy(path);
     QString why;
+    bool stopped = false;
+    std::function<bool(qint64)> going;
+    if (progress)
+        going = [&progress, &stopped](qint64 done) { stopped = stopped || !progress(done); return !stopped; };
     // A second try for one that has changed since the folder was listed.
-    for (int tries = 0; tries < 2; ++tries) {
+    for (int tries = 0; tries < 2 && !stopped; ++tries) {
         const std::optional<Entry> entry = stat(plain, &why);
         if (!entry || entry->folder) {
             if (why.isEmpty())
@@ -657,7 +665,7 @@ QString RemoteDisk::fetch(const QString &path, QString *error)
         }
         QDir().mkpath(kept.absolutePath());
         QSaveFile file(here);
-        const bool ok = file.open(QIODevice::WriteOnly) && download(plain, entry->size, &file, {}, &why) && file.commit();
+        const bool ok = file.open(QIODevice::WriteOnly) && download(plain, entry->size, &file, going, &why) && file.commit();
         if (ok) {
             if ((s_fetched += entry->size) > (512ll << 20)) {
                 s_fetched = 0;

@@ -38,6 +38,7 @@
 #include "ui/classeditdialog.h"
 #include "ui/fieldspanel.h"
 #include "ui/fieldtable.h"
+#include "ui/filechooser.h"
 #include "ui/findtracksdialog.h"
 #include "ui/outlinedialog.h"
 #include "ui/reviewbar.h"
@@ -67,6 +68,10 @@
 #include <QTabWidget>
 #include <QPainter>
 #include <QPointer>
+#include <QProgressDialog>
+#include <QPushButton>
+#include <QThread>
+#include <atomic>
 #include "ui/branding.h"
 #include <QDockWidget>
 #include <QElapsedTimer>
@@ -408,6 +413,17 @@ static void testFramePanelAndShapeTable(PicAnnotate &w, const QString &tempDir)
     // The current frame's row is selected in the list.
     CHECK(list->currentIndex().data().toString() == w.project.frameLabel(4));
 
+    // The arrows go from image to image; Enter goes to the marked one, and only there.
+    QTest::keyClick(list, Qt::Key_Up);
+    CHECK(w.project.currentIndex() == 3 && list->currentIndex().data().toString() == w.project.frameLabel(3));
+    QTest::keyClick(list, Qt::Key_Down);
+    CHECK(w.project.currentIndex() == 4);
+    list->setCurrentIndex(list->model()->index(1, 0));
+    CHECK(w.project.currentIndex() == 4);
+    QTest::keyClick(list, Qt::Key_Return);
+    CHECK(w.project.currentIndex() == 1);
+    w.onFrameRequested(4);
+
     // Filters: by name, by status, by class.
     auto *name = w.framePanel->findChild<QLineEdit *>();
     QList<QComboBox *> combos = w.framePanel->findChildren<QComboBox *>();
@@ -507,6 +523,81 @@ static void testFramePanelAndShapeTable(PicAnnotate &w, const QString &tempDir)
     CHECK(lockedElsewhere);
     w.annotations->undoStack()->undo();
     CHECK(!w.project.tracks().track(trackId)->isLocked());
+}
+
+static void testFrameBox()
+{
+    std::printf("-- the box for the number of the frame goes there with Enter, not with every digit\n");
+    FrameNavigator navigator;
+    navigator.setFrameCount(2000);
+    navigator.setCurrentFrame(4);
+    navigator.show();
+    QSignalSpy asked(&navigator, &FrameNavigator::frameRequested);
+    auto *box = navigator.findChild<QSpinBox *>();
+    CHECK(box);
+    if (!box)
+        return;
+    box->selectAll();
+    QTest::keyClicks(box, QStringLiteral("1500"));
+    CHECK(asked.isEmpty());
+    QTest::keyClick(box, Qt::Key_Return);
+    CHECK(asked.size() == 1 && asked.value(0).value(0).toInt() == 1499);
+}
+
+static void testFileWindow(const QString &tmp)
+{
+    std::printf("-- the program's own file window: another path with Enter\n");
+    const QString one = QFileInfo(tmp).canonicalFilePath() + "/files/one", two = QFileInfo(tmp).canonicalFilePath() + "/files/two";
+    QDir().mkpath(one);
+    QDir().mkpath(two);
+    FileChooser save(nullptr, "Save", one + "/labels.json", "PicAnnotate Project (*.json)", FileChooser::Wanted::NewFile);
+    save.show();
+    auto *path = save.findChild<QLineEdit *>("filePath");
+    auto *ok = save.findChild<QPushButton *>("fileOk");
+    CHECK(path && ok);
+    if (!path || !ok)
+        return;
+    CHECK(QTest::qWaitFor([&] { return save.folder() == one && ok->isEnabled(); }, 10000));
+    path->setText(QDir::toNativeSeparators(two));
+    QTest::keyClick(path, Qt::Key_Return);
+    // The window stays, and nothing can be taken until the other folder is there.
+    CHECK(save.isVisible() && save.chosen().isEmpty() && !ok->isEnabled());
+    CHECK(QTest::qWaitFor([&] { return save.folder() == two; }, 10000) && ok->isEnabled());
+    ok->click();
+    CHECK(save.result() == QDialog::Accepted && save.chosen() == QStringList{two + "/labels.json"});
+    // One that is not there: the one before stays, and can be used.
+    FileChooser folder(nullptr, "Folder", one, {}, FileChooser::Wanted::Folder);
+    folder.show();
+    CHECK(QTest::qWaitFor([&] { return folder.folder() == one && !folder.m_loading; }, 10000));
+    folder.m_path->setText(one + "/nothing");
+    QTest::keyClick(folder.m_path, Qt::Key_Return);
+    CHECK(folder.isVisible() && !folder.m_ok->isEnabled());
+    CHECK(QTest::qWaitFor([&] { return !folder.m_loading; }, 10000) && folder.folder() == one && folder.m_ok->isEnabled() && !folder.m_state->text().isEmpty());
+
+    // Cancel: its window stays as long as something is still being done, and nothing comes of it.
+    std::atomic_bool stays{false};
+    QTimer look;
+    QObject::connect(&look, &QTimer::timeout, &look, [&stays] {
+        for (QWidget *window : QApplication::topLevelWidgets()) {
+            auto *dialog = qobject_cast<QProgressDialog *>(window);
+            if (!dialog || !dialog->isVisible())
+                continue;
+            if (dialog->labelText().startsWith("Stopping"))
+                stays = true;
+            else if (auto *cancel = dialog->labelText() == "Busy" ? dialog->findChild<QPushButton *>() : nullptr)
+                cancel->click();
+        }
+    });
+    look.start(20);
+    QString error = "not touched";
+    const bool done = FileChooser::runLong(nullptr, "Busy", [&stays](const RemoteDisk::Progress &progress, QString *) {
+        while (progress("Busy", -1))
+            QThread::msleep(5);
+        for (int i = 0; i < 1000 && !stays; ++i)
+            QThread::msleep(5);
+        return true;   // it was finished all the same
+    }, &error);
+    CHECK(!done && error.isEmpty() && stays);
 }
 
 static void testNavigation(PicAnnotate &w)
@@ -1095,6 +1186,7 @@ int main(int argc, char **argv)
     // The newest part alone, for when it is being worked on.
     if (app.arguments().contains(QStringLiteral("finds"))) {
         testFields(w, data.path());
+        testTypedText(w, data.path());
         testReview(w, data.path());
         testFindingWindows(w, data.path());
         if (!app.arguments().contains(QStringLiteral("quick")))
@@ -1175,6 +1267,7 @@ int main(int argc, char **argv)
             testAgentExplore(w, data.path());
         if (wanted("fields"))
             testFields(w, data.path());
+            testTypedText(w, data.path());
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
     }
@@ -1187,6 +1280,8 @@ int main(int argc, char **argv)
     testClassKeysAndClipboard(w);
     testFramePanelAndShapeTable(w, data.path());
     testNavigation(w);
+    testFrameBox();
+    testFileWindow(data.path());
     testImageAdjustPanel(w);
     testSaveAndExport(w, data.path());
     testTextPanel(w);
@@ -1204,6 +1299,7 @@ int main(int argc, char **argv)
     testTrainAndCompare(w, data.path());
     testAiTools(w, data.path());
     testFields(w, data.path());
+    testTypedText(w, data.path());
     testReview(w, data.path());
     testFindingWindows(w, data.path());
     testAgentFinds(w, data.path());

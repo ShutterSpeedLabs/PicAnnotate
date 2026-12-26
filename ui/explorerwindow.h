@@ -75,7 +75,9 @@ public:
     // Shows these images whatever the search says, until it is changed.
     void showThese(const QVector<int> &frames, const QString &title, const QHash<int, QString> &notes = {});
 
-    // Something in the project changed: painted anew now, counted anew when looked at.
+    // Something in the project changed: painted anew now. Numbers are only marked as old, and
+    // counted anew when their page is opened or somebody asks for it: counting reads the
+    // project on a thread, which must not happen while the main window is being worked in.
     void projectChanged();
 
     QList<int> foundFrames() const { return m_frames; }
@@ -101,6 +103,8 @@ private:
     void drawMap();
     void colorMap();
     void compute();
+    void countAgain();
+    void showOld();
     void connectFindings(FindingsView *view, bool ofModels);
     void changeChosen(DatasetChange change);
     int apply(const DatasetChange &change);
@@ -131,6 +135,7 @@ private:
     std::optional<QualityCheck::Result> m_quality;
     DatasetStatistics::Result m_statistics;
     bool m_statisticsOld = true;
+    bool m_counting = false;
     bool m_foundOld = true;
 
     QLineEdit *m_search;
@@ -138,6 +143,8 @@ private:
     QToolButton *m_help;
     QLabel *m_count;
     QToolButton *m_clear;
+    QWidget *m_oldRow;      // the numbers of this page are not of today's labels
+    QLabel *m_oldNote;
     QTabWidget *m_pages;
     GalleryView *m_images;
     GalleryView *m_objects;

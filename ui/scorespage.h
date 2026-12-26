@@ -48,8 +48,10 @@ public:
     void add(ModelRun run);
     void projectChanged();        // the labels are others now: worked out anew when asked
     void refresh();               // the page has come into sight
+    bool isOld() const { return m_old; }
 
 signals:
+    void workedOut();             // isOld() may be another now
     void imagesWanted(const QVector<int> &frames, const QString &title, const QHash<int, QString> &notes);
 
 private:

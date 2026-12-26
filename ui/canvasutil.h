@@ -3,8 +3,10 @@
 
 #include <QGraphicsItem>
 #include <QGraphicsScene>
+#include <QGraphicsSceneMouseEvent>
 #include <QGraphicsView>
 #include <QRectF>
+#include <QSignalBlocker>
 
 #include <algorithm>
 #include <cmath>
@@ -26,6 +28,24 @@ inline void selectOnPress(QGraphicsItem *item, Qt::KeyboardModifiers modifiers)
         if (QGraphicsScene *scene = item->scene())
             scene->clearSelection();
         item->setSelected(true);
+    }
+}
+
+// The release that belongs to it, also as in QGraphicsItem: a plain click, one that has moved
+// nothing, on one of several selected items leaves this one selected alone. Only at the
+// release, for a drag may be meant for the item that was pressed without giving up the rest.
+inline void selectOnRelease(QGraphicsItem *item, const QGraphicsSceneMouseEvent *event)
+{
+    QGraphicsScene *scene = item->scene();
+    if (!scene || !item->isSelected() || event->button() != Qt::LeftButton || event->modifiers().testFlag(Qt::ControlModifier)
+        || event->scenePos() != event->buttonDownScenePos(Qt::LeftButton))
+        return;
+    QList<QGraphicsItem *> others = scene->selectedItems();
+    others.removeOne(item);
+    for (qsizetype i = 0; i < others.size(); ++i) {
+        // Told once, with the last of them.
+        const QSignalBlocker quiet(i + 1 < others.size() ? scene : nullptr);
+        others.at(i)->setSelected(false);
     }
 }
 

@@ -28,17 +28,24 @@ public:
     // The project's classes, and those of the image shown. `available` false when
     // nothing is open.
     void setContents(bool available, const ImageClassSet &classes, const QVector<int> &chosen);
-    // The tags and fields of the image shown; `known` are the tags used in this project.
-    void setSorting(const FrameAnnotations &frame, const QStringList &known);
+    // The tags and fields of the image shown, which is number `index`; `known` are the tags
+    // used in this project. What was typed for the image before is told first.
+    void setSorting(int index, const FrameAnnotations &frame, const QStringList &known);
+
+    // What is still being typed counts as entered, for the image it was typed on.
+    void commitPending();
+    // Nothing that is still being typed is told any more: it belongs to another project.
+    void clear();
 
 signals:
     void classToggled(int classId);
     // Another list of classes. `removed` is the class taken off, or -1; images
     // that have it lose it.
     void classesEdited(const ImageClassSet &classes, int removed, const QString &undoText);
-    void tagsEdited(const QStringList &tags);
+    // `index`: the image it was entered for, which need not be the one that is shown by now.
+    void tagsEdited(int index, const QStringList &tags);
     // An invalid value takes the field's value away.
-    void fieldEdited(const QString &field, const QVariant &value);
+    void fieldEdited(int index, const QString &field, const QVariant &value);
 
 private:
     void addClass();
@@ -48,7 +55,10 @@ private:
     void editFields();
     int selectedClass() const;
 
+    void commitTags();
+
     ImageClassSet m_classes;
+    int m_index = -1;   // the image that the tags and fields belong to
     bool m_updating = false;
 
     QListWidget *m_list;

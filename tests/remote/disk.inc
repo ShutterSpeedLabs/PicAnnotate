@@ -427,4 +427,14 @@ static void testChooser(const QString &root)
     wrong.findChild<QPushButton *>("fileOk")->click();
     CHECK(wrong.isVisible() && wrong.findChild<QLabel *>("fileState")->text().contains("no file"));
     wrong.close();
+
+    // Fetching a film can be cancelled: it is not tried once more, and nothing of it is kept.
+    write(native + "/films/one.mp4", QByteArray(3 << 20, 'x'));
+    const QString film = there + "/films/one.mp4";
+    QString why;
+    int told = 0;
+    CHECK(RemoteDisk::fetch(film, &why, [&told](qint64) { return ++told < 2; }).isEmpty() && told == 2 && !RemoteDisk::isKept(film));
+    qint64 last = 0;
+    CHECK(!RemoteDisk::fetch(film, &why, [&last](qint64 done) { last = done; return true; }).isEmpty() && last == (3 << 20) && RemoteDisk::isKept(film));
+    CHECK(FileChooser::bringHere(nullptr, film) && FileChooser::connectTo(nullptr, film));
 }

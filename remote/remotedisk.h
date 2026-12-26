@@ -65,8 +65,9 @@ bool rename(const QString &from, const QString &to, QString *error, bool over = 
 bool remove(const QString &path, bool bin, bool withContent, QString *error);
 void forget(const QString &path);    // what is remembered of it, and of the folder it is in
 
-// The file as one of this computer; empty when it could not be fetched.
-QString fetch(const QString &path, QString *error);
+// The file as one of this computer; empty when it could not be fetched. `progress` gets the
+// bytes that are here; false ends it.
+QString fetch(const QString &path, QString *error, const std::function<bool(qint64 done)> &progress = {});
 bool isKept(const QString &path);    // whether it is here already
 // The first `most` bytes of it, without fetching the rest.
 QByteArray beginning(const QString &path, qint64 most);

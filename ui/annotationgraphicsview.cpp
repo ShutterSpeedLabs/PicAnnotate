@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 AnnotationGraphicsView::AnnotationGraphicsView(QWidget *parent)
     : QGraphicsView(parent)
@@ -64,8 +65,10 @@ AnnotationGraphicsView::AnnotationGraphicsView(QWidget *parent)
     connect(m_scene, &QGraphicsScene::selectionChanged, this,
             [this] { emit selectionChanged(selectedShapeIndices()); });
 
-    // Polygon hit areas are a few screen pixels wide, so they change with zoom.
+    // Grips and hit areas are a few screen pixels wide, so they change with zoom.
     connect(this, &AnnotationGraphicsView::zoomChanged, this, [this] {
+        for (RectShapeItem *item : std::as_const(m_rectShapeItems))
+            item->viewScaleChanged();
         for (MultiPointShapeItem *item : std::as_const(m_multiPointShapeItems))
             item->viewScaleChanged();
     });
@@ -102,6 +105,14 @@ QPointF AnnotationGraphicsView::clampToImage(const QPointF &scenePos) const
 }
 
 namespace {
+
+// A line of one pixel on the screen at any zoom.
+QPen screenPen(const QColor &color, Qt::PenStyle style)
+{
+    QPen pen(color, 1, style);
+    pen.setCosmetic(true);
+    return pen;
+}
 
 // Brightness, contrast and gamma as one 256-entry table applied per channel.
 QImage adjustedImage(const QImage &source, double brightness, double contrast, double gamma)
@@ -473,6 +484,7 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
                 connect(item, &RectShapeItem::geometryChanged, this, &AnnotationGraphicsView::shapeGeometryChanged);
                 connect(item, &RectShapeItem::rotationChanged, this, &AnnotationGraphicsView::shapeRotationChanged);
                 m_scene->addItem(item);
+                item->viewScaleChanged();
             }
             item->setShapeIndex(i);
             item->setEllipse(shape.type() == ShapeType::Ellipse);
@@ -520,6 +532,7 @@ void AnnotationGraphicsView::setShapes(const QVector<AnnoShape> &shapes, const L
             connect(item, &MultiPointShapeItem::visibilityChanged,
                     this, &AnnotationGraphicsView::shapeVisibilityChanged);
             m_scene->addItem(item);
+            item->viewScaleChanged();
         }
         item->setShapeIndex(i);
         item->setZValue(height);
@@ -773,15 +786,33 @@ void AnnotationGraphicsView::fitImageInView()
     }
 }
 
+bool AnnotationGraphicsView::cancelDrawing()
+{
+    const bool any = m_rubberBand || !m_pendingPoints.isEmpty() || !m_paintPath.isEmpty();
+    dropRubberBand();
+    cancelPendingShape();
+    cancelPaint();   // also the ellipse in the rubber band
+    m_samPressed = false;
+    return any;
+}
+
+void AnnotationGraphicsView::dropRubberBand()
+{
+    if (!m_rubberBand)
+        return;
+    m_scene->removeItem(m_rubberBand);
+    delete m_rubberBand;
+    m_rubberBand = nullptr;
+}
+
 void AnnotationGraphicsView::setDrawMode(DrawMode mode)
 {
-    cancelPendingShape();
+    cancelDrawing();
 
     // Leaving SAM mode throws away the half-built prompt: it means nothing to
     // any other tool, and leaving the markers on screen would be misleading.
     if (m_drawMode == DrawMode::Sam && mode != DrawMode::Sam)
         clearSamPrompt();
-    cancelPaint();
     hideBrushCursor();
 
     m_drawMode = mode;
@@ -790,12 +821,26 @@ void AnnotationGraphicsView::setDrawMode(DrawMode mode)
         restoreModeCursor();
 }
 
+bool AnnotationGraphicsView::isDrag(const QRectF &imageRect, double screenPixels) const
+{
+    // On the screen, where the hand is: in pixels of the image a click on a large photo that is
+    // zoomed out would be one, and a small object that is zoomed in would not.
+    const double least = std::max(1.0, screenPixels / std::max(zoomFactor(), 1e-6));
+    return imageRect.width() > least && imageRect.height() > least;
+}
+
 QRectF AnnotationGraphicsView::rubberBandRect(const QPointF &start, const QPointF &current) const
 {
     QRectF rect(start, clampToImage(current));
     if (m_drawMode == DrawMode::Square
         || (m_drawMode == DrawMode::Ellipse && QGuiApplication::keyboardModifiers().testFlag(Qt::ShiftModifier))) {
-        const qreal side = qMax(qAbs(rect.width()), qAbs(rect.height()));
+        qreal side = qMax(qAbs(rect.width()), qAbs(rect.height()));
+        // The shorter side grows to the longer one, but not over the edge of the image.
+        const QRectF bounds = editBounds();
+        if (!bounds.isEmpty()) {
+            side = qMin(side, qMin(rect.width() < 0 ? start.x() - bounds.left() : bounds.right() - start.x(),
+                                   rect.height() < 0 ? start.y() - bounds.top() : bounds.bottom() - start.y()));
+        }
         rect.setWidth(rect.width() < 0 ? -side : side);
         rect.setHeight(rect.height() < 0 ? -side : side);
     }
@@ -975,13 +1020,15 @@ bool AnnotationGraphicsView::handleSamPress(QMouseEvent *event)
     m_samPressWasNegative = event->button() == Qt::RightButton
                             || event->modifiers().testFlag(Qt::ShiftModifier);
     m_samDragging = false;
+    m_samPressed = true;
+    dropRubberBand();
 
     // Only a plain left press can grow into a box; the exclude gesture is always
     // a point, so there is nothing to rubber-band.
     if (event->button() == Qt::LeftButton && !m_samPressWasNegative) {
         m_rubberBandStart = m_samPressPos;
         m_rubberBand = new QGraphicsRectItem(QRectF(m_rubberBandStart, QSizeF(0, 0)));
-        m_rubberBand->setPen(QPen(QColor(0x4f, 0xc3, 0xf7), 1, Qt::DashLine));
+        m_rubberBand->setPen(screenPen(QColor(0x4f, 0xc3, 0xf7), Qt::DashLine));
         m_scene->addItem(m_rubberBand);
     }
     return true;
@@ -989,18 +1036,16 @@ bool AnnotationGraphicsView::handleSamPress(QMouseEvent *event)
 
 bool AnnotationGraphicsView::handleSamRelease(QMouseEvent *event)
 {
-    QRectF dragged;
-    if (m_rubberBand) {
-        dragged = m_rubberBand->rect();
-        m_scene->removeItem(m_rubberBand);
-        delete m_rubberBand;
-        m_rubberBand = nullptr;
-    }
+    const QRectF dragged = m_rubberBand ? m_rubberBand->rect() : QRectF();
+    dropRubberBand();
+    // The end of a double-click that took the mask over, or of a drag that Esc has cancelled.
+    if (!std::exchange(m_samPressed, false))
+        return true;
 
     const QPointF releasePos = mapToScene(event->pos());
 
     // A few pixels of travel is a click with a shaky hand, not a box.
-    const bool isBox = dragged.width() > 6.0 && dragged.height() > 6.0;
+    const bool isBox = isDrag(dragged, 6.0);
 
     if (isBox) {
         m_samBox = dragged;
@@ -1130,9 +1175,10 @@ void AnnotationGraphicsView::mousePressEvent(QMouseEvent *event)
         case DrawMode::Rect:
         case DrawMode::Square:
         case DrawMode::Ellipse:
+            dropRubberBand();
             m_rubberBandStart = clampToImage(mapToScene(event->pos()));
             m_rubberBand = new QGraphicsRectItem(QRectF(m_rubberBandStart, QSizeF(0, 0)));
-            m_rubberBand->setPen(QPen(Qt::yellow, 1, Qt::DashLine));
+            m_rubberBand->setPen(screenPen(Qt::yellow, Qt::DashLine));
             m_scene->addItem(m_rubberBand);
             return;
         case DrawMode::Polygon:
@@ -1284,12 +1330,10 @@ void AnnotationGraphicsView::mouseReleaseEvent(QMouseEvent *event)
 
     if (m_rubberBand) {
         const QRectF finalRect = m_rubberBand->rect();
-        m_scene->removeItem(m_rubberBand);
-        delete m_rubberBand;
-        m_rubberBand = nullptr;
+        dropRubberBand();
         cancelPaint();   // the ellipse in it
 
-        if (finalRect.width() > 3 && finalRect.height() > 3) {
+        if (isDrag(finalRect, 3.0)) {
             if (m_drawMode == DrawMode::Ellipse)
                 emit ellipseDrawn(finalRect);
             else
@@ -1302,21 +1346,29 @@ void AnnotationGraphicsView::mouseReleaseEvent(QMouseEvent *event)
 
 void AnnotationGraphicsView::mouseDoubleClickEvent(QMouseEvent *event)
 {
-    // Two dabs one after another are two dabs.
-    if (isPainting() && handlePaintPress(event))
-        return;
-    if (drawsOutline() && !m_pendingPoints.isEmpty()) {
-        finishPendingShape();
+    if (m_drawMode == DrawMode::None) {
+        QGraphicsView::mouseDoubleClickEvent(event);
         return;
     }
-    if (m_drawMode == DrawMode::Sam && m_samPreview.size() >= 3) {
+    // With a drawing tool it never goes to the shapes, which would take it as one for them:
+    // the one that the first half of it has just closed would get a curve or another point.
+    const bool pans = event->button() == Qt::MiddleButton || m_spaceHeld;
+    if (!pans && drawsOutline()) {
+        if (!m_pendingPoints.isEmpty())
+            finishPendingShape();
+        return;
+    }
+    if (!pans && m_drawMode == DrawMode::Sam && m_samPreview.size() >= 3) {
         // The press half of this double-click already added a point and asked
         // for a fresh mask; committing the preview we have is what the user
         // means by double-clicking an object.
         emit samCommitRequested();
         return;
     }
-    QGraphicsView::mouseDoubleClickEvent(event);
+    if (event->button() == Qt::LeftButton && (m_drawMode == DrawMode::Keypoint || m_drawMode == DrawMode::Skeleton))
+        return;   // one, not two in the same place
+    // Two dabs one after another are two dabs, and a box can begin right after a click.
+    mousePressEvent(event);
 }
 
 void AnnotationGraphicsView::updatePendingPathItem(const QPointF &cursorPos)
@@ -1326,7 +1378,7 @@ void AnnotationGraphicsView::updatePendingPathItem(const QPointF &cursorPos)
 
     if (!m_pendingPathItem) {
         m_pendingPathItem = new QGraphicsPathItem();
-        m_pendingPathItem->setPen(QPen(Qt::yellow, 1, Qt::DashLine));
+        m_pendingPathItem->setPen(screenPen(Qt::yellow, Qt::DashLine));
         m_scene->addItem(m_pendingPathItem);
     }
 
@@ -1481,6 +1533,10 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
         return;
     }
 
+    // What is half drawn first, whatever the tool; then the prompt, the selection, the tool.
+    if (event->key() == Qt::Key_Escape && cancelDrawing())
+        return;
+
     if (m_drawMode == DrawMode::Sam) {
         switch (event->key()) {
         case Qt::Key_Escape:
@@ -1526,11 +1582,7 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
             setBrushRadius(m_brushRadius * 1.15);
             return;
         case Qt::Key_Escape:
-            // The stroke first, then the outline that is being painted, then the tool.
-            if (!m_paintPath.isEmpty()) {
-                cancelPaint();
-                return;
-            }
+            // The outline that is being painted, then the tool.
             if (!m_scene->selectedItems().isEmpty()) {
                 m_scene->clearSelection();
                 return;
@@ -1542,10 +1594,6 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
     }
 
     if (!m_pendingPoints.isEmpty()) {
-        if (event->key() == Qt::Key_Escape) {
-            cancelPendingShape();
-            return;
-        }
         if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
             finishPendingShape();
             return;

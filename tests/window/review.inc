@@ -161,6 +161,82 @@ static void testFields(PicAnnotate &w, const QString &tmp)
     CHECK(w.phrasesToFind() == QStringList({"car", "pedestrian"}) || !w.predictionPanel->phrases().isEmpty());
 }
 
+static void testTypedText(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- what is being typed stays with its image and its shape\n");
+    makeFolder(tmp + "/typed", 4);
+    CHECK(openFolder(w, tmp + "/typed"));
+    w.project.setLabelSchema(LabelSchema());
+    const int car = w.project.labelSchema().addClass("car", Qt::red);
+    w.project.labelSchema().setClassFields(car, {ClassField{"plate", ClassField::Kind::Text, {}, false, {}}});
+    w.annotations->notifyLabelSchemaChanged();
+    ImageClassSet classes;
+    classes.fields = {ClassField{"place", ClassField::Kind::Text, {}, false, {}}};
+    w.onImageClassesEdited(classes, -1, "fields");
+    w.annotations->addShape(0, AnnoShape::makeRect(QRectF(10, 10, 60, 40), car));
+    w.annotations->addShape(0, AnnoShape::makeRect(QRectF(90, 10, 60, 40), car));
+    const auto stored = [&w](int frame) { return std::as_const(w.project).annotationsAt(frame); };
+    FrameAnnotations second = stored(1);
+    second.setTags({"night"});
+    w.annotations->setFrameAnnotations(1, second, "tags");
+    w.onFrameRequested(0);
+    // Typed, and the field is not left: the buttons of the toolbar take no focus.
+    const auto type = [](QLineEdit *edit, const QString &text) {
+        CHECK(edit);
+        if (edit) {
+            edit->setText(text);
+            edit->setModified(true);
+        }
+    };
+    auto *tags = w.imageClassPanel->findChild<QLineEdit *>("imageTags");
+    type(tags, "rain");
+    w.annotations->addShape(0, AnnoShape::makeRect(QRectF(10, 90, 60, 40), car));   // the same image is shown again
+    CHECK(tags->text() == "rain" && stored(0).tags().isEmpty());
+    w.on_actionNext_Frame_triggered();
+    CHECK(w.project.currentIndex() == 1 && stored(0).tags() == QStringList{"rain"});
+    CHECK(stored(1).tags() == QStringList{"night"} && tags->text() == "night");
+    auto *place = w.imageClassPanel->findChild<QLineEdit *>("field_place");
+    type(place, "bridge");
+    w.on_actionPrevious_Frame_triggered();
+    CHECK(w.project.currentIndex() == 0 && stored(1).fields().value("place") == "bridge" && !stored(0).fields().contains("place"));
+
+    // A field of a shape, then another image, or another shape.
+    const auto plateOf = [&stored](int shape) { return stored(0).shapes().at(shape).attributes().value("plate"); };
+    const auto plate = [&w] { return w.fieldsPanel->findChild<QLineEdit *>("field_plate"); };
+    w.ui->graphicsView->selectShapes({0});
+    type(plate(), "AB 1");
+    w.on_actionNext_Frame_triggered();
+    CHECK(plateOf(0) == "AB 1" && !plateOf(1).isValid());
+    w.onFrameRequested(0);
+    w.ui->graphicsView->selectShapes({0});
+    type(plate(), "AB 2");
+    w.ui->graphicsView->selectShapes({1});
+    CHECK(plate()->text().isEmpty());
+    QApplication::processEvents();
+    CHECK(plateOf(0) == "AB 2" && !plateOf(1).isValid() && w.ui->graphicsView->selectedShapeIndices() == QVector<int>{1});
+
+    // What is half drawn stays on its image as well: not after another one, but after an edit.
+    AnnotationGraphicsView *view = w.ui->graphicsView;
+    view->setDrawMode(AnnotationGraphicsView::DrawMode::Polygon);
+    QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, view->mapFromScene(QPointF(30, 30)));
+    w.displayCurrentFrame();
+    CHECK(view->cancelDrawing());
+    QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, view->mapFromScene(QPointF(30, 30)));
+    w.on_actionNext_Frame_triggered();
+    CHECK(!view->cancelDrawing());
+    view->setDrawMode(AnnotationGraphicsView::DrawMode::None);
+    w.onFrameRequested(0);
+    view->selectShapes({1});
+
+    // Saving counts it as well, and it does not go into another project.
+    type(tags, "fog");
+    type(plate(), "CD 3");
+    CHECK(w.saveProjectTo(tmp + "/typed.json") && stored(0).tags() == QStringList{"fog"} && plateOf(1) == "CD 3");
+    CHECK(!w.hasUnsavedChanges());
+    type(tags, "snow");
+    CHECK(openFolder(w, tmp + "/typed") && stored(0).tags() != QStringList{"snow"});
+}
+
 static void testReview(PicAnnotate &w, const QString &tmp)
 {
     std::printf("-- review\n");

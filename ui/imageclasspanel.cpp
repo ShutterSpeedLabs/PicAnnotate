@@ -86,16 +86,12 @@ ImageClassPanel::ImageClassPanel(QWidget *parent)
         m_tags->setText((comma < 0 ? QString() : m_tags->text().left(comma + 1) + QLatin1Char(' ')) + tag);
         m_tags->setModified(true);
     });
-    connect(m_tags, &QLineEdit::editingFinished, this, [this] {
-        if (!m_tags->isModified())
-            return;
-        m_tags->setModified(false);
-        emit tagsEdited(m_tags->text().split(QLatin1Char(','), Qt::SkipEmptyParts));
-    });
+    connect(m_tags, &QLineEdit::editingFinished, this, &ImageClassPanel::commitTags);
     m_editFields->setObjectName(QStringLiteral("editImageFields"));
     m_editFields->setToolTip(tr("What is said about every image besides its classes: a temperature, a place, yes or no"));
     connect(m_editFields, &QPushButton::clicked, this, &ImageClassPanel::editFields);
-    connect(m_fields, &FieldsPanel::valueChanged, this, &ImageClassPanel::fieldEdited);
+    connect(m_fields, &FieldsPanel::valueChanged, this,
+            [this](const QString &field, const QVariant &value) { emit fieldEdited(m_index, field, value); });
 
     connect(m_list, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
         if (m_updating)
@@ -151,12 +147,38 @@ void ImageClassPanel::setContents(bool available, const ImageClassSet &classes, 
         button->setEnabled(m_list->currentRow() >= 0);
 }
 
-void ImageClassPanel::setSorting(const FrameAnnotations &frame, const QStringList &known)
+void ImageClassPanel::commitTags()
 {
+    if (!m_tags->isModified())
+        return;
+    m_tags->setModified(false);
+    emit tagsEdited(m_index, m_tags->text().split(QLatin1Char(','), Qt::SkipEmptyParts));
+}
+
+void ImageClassPanel::commitPending()
+{
+    commitTags();
+    m_fields->commitPending();
+}
+
+void ImageClassPanel::clear()
+{
+    m_index = -1;
+    m_tags->setModified(false);
+    m_fields->clear();
+}
+
+void ImageClassPanel::setSorting(int index, const FrameAnnotations &frame, const QStringList &known)
+{
+    if (index != m_index) {
+        commitPending();   // still told for m_index
+        m_index = index;
+    }
     if (m_knownTags->stringList() != known)
         m_knownTags->setStringList(known);
-    // Somebody is writing in it: their text stays.
-    if (!m_tags->hasFocus() || !m_tags->isModified()) {
+    // Somebody is writing in it: their text stays. Also without the focus, which it does not
+    // have while another window is in front.
+    if (!m_tags->isModified()) {
         m_tags->setText(frame.tags().join(QStringLiteral(", ")));
         m_tags->setModified(false);
     }

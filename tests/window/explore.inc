@@ -206,6 +206,43 @@ static void testExplorer(PicAnnotate &w, const QString &tmp)
     CHECK(e->foundFrames() == QList<int>({0, 1, 2}) && e->m_pages->currentIndex() == ExplorerWindow::Images && e->m_count->text().contains("truck"));
     e->m_clear->click();
     CHECK(e->foundFrames().size() == 14);
+    // A label changes while the numbers are in sight: they are called old, and nothing is
+    // counted in the middle of the work. Asked for, or opened again, they are right.
+    e->showPage(ExplorerWindow::Statistics);
+    auto *again = e->findChild<QPushButton *>("explorerCountAgain");
+    CHECK(again && !again->isVisible());
+    w.annotations->addShape(5, AnnoShape::makeRect(QRectF(200, 200, 30, 30), car));
+    CHECK(QTest::qWaitFor([e] { return !e->m_later->isActive(); }, 5000));
+    QApplication::processEvents();
+    CHECK(again && again->isVisible() && e->m_statistics.objects == 13);
+    if (again)
+        again->click();
+    CHECK(again && !again->isVisible() && e->m_statistics.objects == 14);
+    w.annotations->undoStack()->undo();
+    e->showPage(ExplorerWindow::Images);
+    CHECK(again && !again->isVisible());
+    e->showPage(ExplorerWindow::Statistics);
+    CHECK(again && !again->isVisible() && e->m_statistics.objects == 13);
+
+    // An ellipse is drawn as one on the pictures, not as two dots.
+    e->setSearch("name = b11");
+    e->showPage(ExplorerWindow::Images);
+    CHECK(e->foundFrames() == QList<int>{11});
+    CHECK(QTest::qWaitFor([e] { return !e->m_thumbnails->get(11, QSize(e->m_images->gridSize().width() - 12, 150)).isNull(); }, 10000));
+    const auto pictures = [e] { return e->m_images->viewport()->grab().toImage(); };
+    const QImage plain = pictures();
+    w.annotations->addShape(11, AnnoShape::makeEllipse(QRectF(60, 50, 340, 250), truck));
+    QApplication::processEvents();
+    const QImage drawn = pictures();
+    int line = 0;
+    for (int y = 0; y < std::min(plain.height(), drawn.height()); ++y) {
+        for (int x = 0; x < std::min(plain.width(), drawn.width()); ++x)
+            line += plain.pixel(x, y) != drawn.pixel(x, y) ? 1 : 0;
+    }
+    std::printf("   the ellipse changes %d pixels\n", line);
+    CHECK(line > 120);
+    w.annotations->undoStack()->undo();
+    e->setSearch("");
 
     // Tags and fields in the panel.
     w.onFrameRequested(4);

@@ -104,6 +104,7 @@ public:
 
     void cycleVisibility(int index);
     void setShowPointNames(bool show);
+    bool showsPointNames() const { return m_config.showPointNames && !m_config.pointNames.isEmpty(); }
     void setLabelVisible(bool visible);
 
 signals:
@@ -126,6 +127,7 @@ private:
     void applyLabel();
     void rebuildHandles();
     void moveHandlesToPoints();
+    void measureNames();
 
     bool canEditPoints() const;
     int minimumPoints() const;
@@ -144,6 +146,10 @@ private:
     int curveHandleAt(const QPointF &pos) const;
 
     int m_shapeIndex;
+    // What boundingRect() adds, which must not change without prepareGeometryChange(): pixels
+    // of the image for one of the screen, and how far the names reach on the screen.
+    qreal m_scale = 1.0;
+    qreal m_namesReach = 0.0;
     QString m_shapeId;
     QGraphicsSimpleTextItem *m_labelItem = nullptr;
     QColor m_color;

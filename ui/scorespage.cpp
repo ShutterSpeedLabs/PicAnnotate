@@ -352,6 +352,7 @@ void ScoresPage::fromFile(bool folder)
 void ScoresPage::compute()
 {
     m_old = false;
+    emit workedOut();
     m_result.reset();
     m_other.reset();
     const QString id = m_runs->currentData().toString();

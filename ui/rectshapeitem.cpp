@@ -95,20 +95,24 @@ void RectShapeItem::applyShape(const QRectF &rect, double rotation, const QColor
 QPointF RectShapeItem::rotationHandlePos() const
 {
     const QRectF r = rect();
-    return QPointF(r.center().x(), r.top() - kRotateHandleOffset);
+    return QPointF(r.center().x(), r.top() - kRotateHandleOffset * m_scale);
+}
+
+void RectShapeItem::viewScaleChanged()
+{
+    prepareGeometryChange();
+    m_scale = CanvasUtil::scenePerPixel(this);
 }
 
 QRectF RectShapeItem::boundingRect() const
 {
     // Room for the rotation handle and its stem, which sit outside the box.
-    const qreal margin = kRotateHandleOffset + kRotateHandleRadius + 2.0;
+    const qreal margin = (kRotateHandleOffset + kRotateHandleRadius + 4.0) * m_scale;
     return QGraphicsRectItem::boundingRect().adjusted(-margin, -margin, margin, margin);
 }
 
 QPainterPath RectShapeItem::shape() const
 {
-    // Without the handle in the shape, clicks on it fall through to the scene and
-    // rotation becomes unreachable.
     QPainterPath path;
     // The corners of an ellipse are its handles, once it is selected.
     if (m_ellipse && !isSelected())
@@ -116,8 +120,14 @@ QPainterPath RectShapeItem::shape() const
     else
         path.addRect(rect());
 
-    const QPointF handle = rotationHandlePos();
-    path.addEllipse(handle, kRotateHandleRadius + 3.0, kRotateHandleRadius + 3.0);
+    // Without the handle in the shape, clicks on it fall through to the scene and
+    // rotation becomes unreachable. Only while it is shown: a click there on a box that is
+    // not selected is meant for the image, or for the box below.
+    if (isSelected()) {
+        const QPointF handle = rotationHandlePos();
+        const qreal radius = (kRotateHandleRadius + 3.0) * m_scale;
+        path.addEllipse(handle, radius, radius);
+    }
     return path;
 }
 
@@ -146,11 +156,14 @@ void RectShapeItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opt
     const QPointF handle = rotationHandlePos();
 
     painter->save();
-    painter->setPen(QPen(handleColor, 1, Qt::DotLine));
+    QPen line(handleColor, 1, Qt::DotLine);
+    line.setCosmetic(true);
+    painter->setPen(line);
     painter->drawLine(QPointF(rect().center().x(), rect().top()), handle);
-    painter->setPen(QPen(handleColor, 1));
+    line.setStyle(Qt::SolidLine);
+    painter->setPen(line);
     painter->setBrush(Qt::white);
-    painter->drawEllipse(handle, kRotateHandleRadius, kRotateHandleRadius);
+    painter->drawEllipse(handle, kRotateHandleRadius * m_scale, kRotateHandleRadius * m_scale);
     painter->restore();
 }
 
@@ -159,15 +172,18 @@ RectShapeItem::DragMode RectShapeItem::hitTest(const QPointF &pos) const
     // The rotation handle wins over everything, including the corner nearest it.
     if (isSelected()) {
         const QPointF toHandle = pos - rotationHandlePos();
-        if (std::hypot(toHandle.x(), toHandle.y()) <= kRotateHandleRadius + 4.0)
+        if (std::hypot(toHandle.x(), toHandle.y()) <= (kRotateHandleRadius + 4.0) * m_scale)
             return DragMode::Rotate;
     }
 
     const QRectF r = rect();
-    const bool nearLeft = qAbs(pos.x() - r.left()) <= kHandleMargin;
-    const bool nearRight = qAbs(pos.x() - r.right()) <= kHandleMargin;
-    const bool nearTop = qAbs(pos.y() - r.top()) <= kHandleMargin;
-    const bool nearBottom = qAbs(pos.y() - r.bottom()) <= kHandleMargin;
+    // At most a third of a side, so that a small box can be taken in the middle and moved.
+    const qreal gripX = std::min(kHandleMargin * m_scale, r.width() / 3.0);
+    const qreal gripY = std::min(kHandleMargin * m_scale, r.height() / 3.0);
+    const bool nearLeft = qAbs(pos.x() - r.left()) <= gripX;
+    const bool nearRight = qAbs(pos.x() - r.right()) <= gripX;
+    const bool nearTop = qAbs(pos.y() - r.top()) <= gripY;
+    const bool nearBottom = qAbs(pos.y() - r.bottom()) <= gripY;
 
     if (nearLeft && nearTop)
         return DragMode::ResizeTopLeft;
@@ -208,10 +224,13 @@ void RectShapeItem::mousePressEvent(QGraphicsSceneMouseEvent *event)
     }
     // Selection as the default handler does it: a plain click selects this box
     // alone, Ctrl+click toggles it.
+    const bool wasSelected = isSelected();
     CanvasUtil::selectOnPress(this, event->modifiers());
     m_dragMode = isSelected() && !m_locked ? hitTest(event->pos()) : DragMode::None;
+    if (m_dragMode == DragMode::Rotate && !wasSelected)
+        m_dragMode = DragMode::None;   // nobody could see the handle yet
     m_dragStartRect = rect();
-    m_dragStartPos = event->pos();
+    m_dragStartScene = event->scenePos();
     m_dragStartRotation = rotation();
     event->accept();
 }
@@ -244,31 +263,14 @@ void RectShapeItem::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
         return;
     }
 
-    const QPointF delta = event->pos() - m_dragStartPos;
-    QRectF newRect = m_dragStartRect;
-
-    switch (m_dragMode) {
-    case DragMode::Move:
-        newRect.translate(delta);
-        break;
-    case DragMode::ResizeTopLeft:
-        newRect.setTopLeft(m_dragStartRect.topLeft() + delta);
-        break;
-    case DragMode::ResizeTopRight:
-        newRect.setTopRight(m_dragStartRect.topRight() + delta);
-        break;
-    case DragMode::ResizeBottomLeft:
-        newRect.setBottomLeft(m_dragStartRect.bottomLeft() + delta);
-        break;
-    case DragMode::ResizeBottomRight:
-        newRect.setBottomRight(m_dragStartRect.bottomRight() + delta);
-        break;
-    default:
-        break;
-    }
-
-    newRect = newRect.normalized();
-    if (!m_bounds.isEmpty() && qFuzzyIsNull(rotation())) {
+    // In the scene as well: each step moves the middle that the box is turned about, and
+    // the item's own coordinates with it.
+    QPointF delta = event->scenePos() - m_dragStartScene;
+    const bool turned = !qFuzzyIsNull(rotation());
+    if (turned && !m_bounds.isEmpty())
+        delta = keptInside(delta);
+    QRectF newRect = draggedRect(delta);
+    if (!m_bounds.isEmpty() && !turned) {
         if (m_dragMode == DragMode::Move) {
             // Slide back inside rather than shrinking.
             const double maxLeft = std::max(m_bounds.left(), m_bounds.right() - newRect.width());
@@ -285,6 +287,73 @@ void RectShapeItem::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
     // Keep rotating about the box's own middle as it is resized.
     setTransformOriginPoint(rect().center());
     updateLabelPos();
+}
+
+QRectF RectShapeItem::draggedRect(const QPointF &delta) const
+{
+    if (m_dragMode == DragMode::Move)
+        return m_dragStartRect.translated(delta);
+
+    // The sides of a turned box lie across the way of the mouse, which is turned back for them.
+    const bool turned = !qFuzzyIsNull(rotation());
+    const QPointF way = turned ? QTransform().rotate(-rotation()).map(delta) : delta;
+    QRectF rect = m_dragStartRect;
+    switch (m_dragMode) {
+    case DragMode::ResizeTopLeft:
+        rect.setTopLeft(rect.topLeft() + way);
+        break;
+    case DragMode::ResizeTopRight:
+        rect.setTopRight(rect.topRight() + way);
+        break;
+    case DragMode::ResizeBottomLeft:
+        rect.setBottomLeft(rect.bottomLeft() + way);
+        break;
+    case DragMode::ResizeBottomRight:
+        rect.setBottomRight(rect.bottomRight() + way);
+        break;
+    default:
+        break;
+    }
+    rect = rect.normalized();
+    if (turned) {
+        // So far it is turned about its old middle. It will be about its own, and there the
+        // opposite corner stays where it is only when the new middle is put in its place.
+        const QPointF before = m_dragStartRect.center();
+        rect.moveCenter(before + QTransform().rotate(rotation()).map(rect.center() - before));
+    }
+    return rect;
+}
+
+QRectF RectShapeItem::turnedExtent(const QRectF &rect) const
+{
+    const double angle = rotation() * M_PI / 180.0;
+    const double c = std::abs(std::cos(angle)), s = std::abs(std::sin(angle));
+    const double w = rect.width() / 2.0, h = rect.height() / 2.0;
+    const QPointF reach = m_ellipse ? QPointF(std::hypot(w * c, h * s), std::hypot(w * s, h * c))
+                                    : QPointF(w * c + h * s, w * s + h * c);
+    return QRectF(rect.center() - reach, rect.center() + reach);
+}
+
+QPointF RectShapeItem::keptInside(const QPointF &delta) const
+{
+    const QRectF start = turnedExtent(m_dragStartRect);
+    if (m_dragMode == DragMode::Move) {
+        // A turned box cannot be cut off at the edge, so one may reach over it, as its object
+        // does. It is not pulled in then, but goes no further out.
+        return QPointF(std::clamp(delta.x(), std::min(0.0, m_bounds.left() - start.left()), std::max(0.0, m_bounds.right() - start.right())),
+                       std::clamp(delta.y(), std::min(0.0, m_bounds.top() - start.top()), std::max(0.0, m_bounds.bottom() - start.bottom())));
+    }
+    // A hair more, for what rounding does to a box that lies at the edge.
+    const QRectF room = m_bounds.adjusted(-1e-3, -1e-3, 1e-3, 1e-3);
+    if (!room.contains(start) || room.contains(turnedExtent(draggedRect(delta))))
+        return delta;
+    // As far on this way as all of it stays inside.
+    double inside = 0.0, outside = 1.0;
+    for (int i = 0; i < 24; ++i) {
+        const double half = (inside + outside) / 2.0;
+        (room.contains(turnedExtent(draggedRect(delta * half))) ? inside : outside) = half;
+    }
+    return delta * inside;
 }
 
 void RectShapeItem::setLabelText(const QString &text)
@@ -335,9 +404,9 @@ void RectShapeItem::updateLabelPos()
 
 void RectShapeItem::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
 {
-    Q_UNUSED(event);
     const DragMode finished = m_dragMode;
     m_dragMode = DragMode::None;
+    CanvasUtil::selectOnRelease(this, event);
 
     // Emitted last, and after m_dragMode is already cleared: the handler rebuilds
     // the scene, so nothing may touch this object afterwards.

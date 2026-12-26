@@ -37,6 +37,7 @@
 #include <QStorageInfo>
 #include <QStyle>
 #include <QThread>
+#include <QThreadPool>
 #include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -247,13 +248,25 @@ bool FileChooser::runLong(QWidget *parent, const QString &title, const std::func
     dialog.setAutoClose(false);
     dialog.setAutoReset(false);
     std::atomic_bool stop{false};
-    connect(&dialog, &QProgressDialog::canceled, &dialog, [&stop] { stop = true; });
+    connect(&dialog, &QProgressDialog::canceled, &dialog, [&dialog, &stop] {
+        stop = true;
+        // It hides itself then, and what was being done would go on unseen while the window
+        // behind it can be used again.
+        QMetaObject::invokeMethod(&dialog, [&dialog] {
+            dialog.setLabelText(tr("Stopping ..."));
+            if (auto *button = dialog.findChild<QPushButton *>())
+                button->setEnabled(false);
+            dialog.show();
+        }, Qt::QueuedConnection);
+    });
     bool ok = false;
     QString why;
     QEventLoop loop;
     const std::unique_ptr<QThread> thread(QThread::create([&] {
         ok = work([&](const QString &text, double share) {
-            QMetaObject::invokeMethod(&dialog, [&dialog, text, share] {
+            QMetaObject::invokeMethod(&dialog, [&dialog, &stop, text, share] {
+                if (stop)
+                    return;
                 dialog.setLabelText(text);
                 dialog.setRange(0, share < 0 ? 0 : 1000);
                 dialog.setValue(int(share * 1000));
@@ -266,6 +279,10 @@ bool FileChooser::runLong(QWidget *parent, const QString &title, const std::func
     thread->start();
     loop.exec();
     thread->wait();
+    if (stop) {
+        error->clear();     // who has cancelled needs no message, and wants nothing of it
+        return false;
+    }
     if (!ok)
         *error = why;
     return ok;
@@ -281,12 +298,29 @@ bool FileChooser::connectTo(QWidget *parent, const QString &path)
         return false;
     QString error;
     const QString name = link->computer().name;
-    const bool ok = runLong(parent, tr("Connecting to %1 ...").arg(name), [link](const RemoteDisk::Progress &, QString *why) {
-        const RemoteAnswer answer = link->call({{"op", "hello"}}, {}, 30000);
-        *why = answer.error;
-        return answer.ok;
+    const QString title = tr("Connecting to %1 ...").arg(name);
+    const bool ok = runLong(parent, title, [link, title](const RemoteDisk::Progress &progress, QString *why) {
+        // Up to a minute, in which the attempt cannot be broken off. Whoever cancels does not
+        // wait for it; it ends by itself, and a connection that comes of it is of use later.
+        struct Attempt
+        {
+            RemoteAnswer answer;
+            std::atomic_bool over{false};
+        };
+        const auto attempt = std::make_shared<Attempt>();
+        QThreadPool::globalInstance()->start([link, attempt] {
+            attempt->answer = link->call({{"op", "hello"}}, {}, 30000);
+            attempt->over = true;
+        });
+        while (!attempt->over) {
+            if (!progress(title, -1))
+                return false;
+            QThread::msleep(50);
+        }
+        *why = attempt->answer.error;
+        return attempt->answer.ok;
     }, &error);
-    if (!ok)
+    if (!ok && !error.isEmpty())
         QMessageBox::warning(parent, tr("No Connection"), tr("%1 cannot be reached, and what you want to open lies there.\n\n%2").arg(name, error));
     return ok;
 }
@@ -302,8 +336,12 @@ bool FileChooser::bringHere(QWidget *parent, const QString &path)
     const std::optional<RemoteDisk::Entry> entry = RemoteDisk::stat(path);
     QString error;
     const QString name = path.section(QLatin1Char('/'), -1), size = entry ? QLocale().formattedDataSize(entry->size, 1, QLocale::DataSizeSIFormat) : QString();
-    const bool ok = runLong(parent, tr("Fetching %1 (%2) ...").arg(name, size), [path](const RemoteDisk::Progress &, QString *why) { return !RemoteDisk::fetch(path, why).isEmpty(); }, &error);
-    if (!ok)
+    const QString title = tr("Fetching %1 (%2) ...").arg(name, size);
+    const double all = entry ? double(std::max<qint64>(1, entry->size)) : 0.0;
+    const bool ok = runLong(parent, title, [path, title, all](const RemoteDisk::Progress &progress, QString *why) {
+        return !RemoteDisk::fetch(path, why, [&](qint64 done) { return progress(title, all > 0.0 ? double(done) / all : -1.0); }).isEmpty();
+    }, &error);
+    if (!ok && !error.isEmpty())
         QMessageBox::warning(parent, tr("Open"), tr("%1 could not be fetched: %2").arg(name, error));
     return ok;
 }
@@ -540,9 +578,11 @@ void FileChooser::changePlace()
     }
     // The first time: the home folder there, which it has to be asked for.
     const int asked = ++m_asked;
+    m_loading = true;
     m_state->setStyleSheet(QString());
     m_state->setText(tr("Connecting to %1 ...").arg(m_place->currentText()));
     m_model->setEntries({});
+    updateButtons();
     QPointer<FileChooser> self(this);
     QThread *thread = QThread::create([self, id, asked] {
         QString error;
@@ -551,8 +591,10 @@ void FileChooser::changePlace()
             if (!self || self->m_asked != asked)
                 return;
             if (places.isEmpty()) {
+                self->m_loading = false;
                 self->m_state->setStyleSheet(QStringLiteral("color: #f0b95a;"));
                 self->m_state->setText(error);
+                self->updateButtons();
                 return;
             }
             self->enter(places.first().path);
@@ -629,6 +671,7 @@ void FileChooser::enter(const QString &folder, bool remember)
 {
     const bool remote = RemoteDisk::isRemote(folder);
     const int asked = ++m_asked;
+    m_loading = true;
     if (remember && !m_folder.isEmpty() && m_folder != folder) {
         m_back << m_folder;
         m_forward.clear();
@@ -663,6 +706,7 @@ void FileChooser::take(int asked, const QString &folder, const std::optional<QVe
 {
     if (asked != m_asked)
         return;     // another one was entered since
+    m_loading = false;
     if (!entries) {
         m_state->setStyleSheet(QStringLiteral("color: #f0b95a;"));
         m_state->setText(error);
@@ -730,13 +774,17 @@ void FileChooser::updateButtons()
     m_goOn->setEnabled(!m_forward.isEmpty());
     m_goUp->setEnabled(!m_folder.isEmpty() && above(m_folder) != m_folder);
     m_system->setVisible(!RemoteDisk::isRemote(m_folder));
-    m_ok->setEnabled(m_wanted == Wanted::Folder ? !m_folder.isEmpty() : !m_name->text().trimmed().isEmpty());
+    // Not while a folder is being read. Enter in the field for the path reads the one that was
+    // typed and is then passed on to this button, which would take the folder before it.
+    m_ok->setEnabled(!m_loading && (m_wanted == Wanted::Folder ? !m_folder.isEmpty() : !m_name->text().trimmed().isEmpty()));
     if (m_wanted == Wanted::Folder)
         m_ok->setText(m_name->text().trimmed().isEmpty() ? tr("Choose This Folder") : tr("Choose \"%1\"").arg(m_name->text().trimmed().left(30)));
 }
 
 void FileChooser::accept()
 {
+    if (m_loading)
+        return;     // see updateButtons()
     const QString typed = QDir::fromNativeSeparators(m_name->text().trimmed());
     const auto finish = [this](const QStringList &paths) {
         m_chosen = paths;
