@@ -91,6 +91,9 @@ public:
     // a different source is opened.
     void cancel();
 
+    // Takes the model out of the memory; the next run loads it again.
+    void release();
+
 signals:
     void statusChanged(const QString &text);
     void finished(int classified, int skipped, const QString &error);

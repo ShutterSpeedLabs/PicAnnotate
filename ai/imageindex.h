@@ -128,6 +128,8 @@ public:
     void cancel();
     // Another source was opened.
     void abort();
+    // Takes the model out of the memory; the next question loads it again.
+    void release();
     // How many images of the last run could not be read, in words; mostly empty.
     QString warning() const;
 

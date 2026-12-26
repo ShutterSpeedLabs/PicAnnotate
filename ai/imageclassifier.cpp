@@ -157,6 +157,11 @@ void ImageClassWorker::classifyFile(quint64 id, int frame, const QString &path)
     emit classified(id, frame, shares, error);
 }
 
+void ImageClassWorker::release()
+{
+    m_classifier.unload();
+}
+
 ImageClassRun::ImageClassRun(Project *project, QObject *parent)
     : QObject(parent)
     , m_project(project)
@@ -277,6 +282,12 @@ void ImageClassRun::abort()
     m_answers.clear();   // they are about other images
     if (m_running)
         stop(tr("Stopped: a different source was opened."));
+}
+
+void ImageClassRun::release()
+{
+    if (!m_running && m_worker)
+        QMetaObject::invokeMethod(m_worker, "release", Qt::QueuedConnection);
 }
 
 QString ImageClassRun::warning() const

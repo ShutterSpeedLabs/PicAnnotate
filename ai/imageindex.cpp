@@ -567,6 +567,14 @@ void SimilarImages::answer()
     stop(matches, QString());
 }
 
+void SimilarImages::release()
+{
+    if (m_running || !m_worker)
+        return;
+    m_loadedKey.clear();
+    QMetaObject::invokeMethod(m_worker, "release", Qt::QueuedConnection);
+}
+
 QString SimilarImages::warning() const
 {
     return m_frames->said();

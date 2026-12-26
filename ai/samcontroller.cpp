@@ -165,6 +165,16 @@ void SamController::reloadModels()
     setBusy();
 }
 
+void SamController::release()
+{
+    if (!m_worker || (m_configured && m_activeProvider == ExecutionProvider::Cpu))
+        return;
+    setActive(false);
+    reloadModels();
+    // Also those that are being loaded at this moment: the worker takes one thing after the other.
+    QMetaObject::invokeMethod(m_worker, "release", Qt::QueuedConnection);
+}
+
 void SamController::onConfigured(bool ok, const QString &error, int provider)
 {
     m_configuring = false;

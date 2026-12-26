@@ -4,9 +4,12 @@
 
 #include "ai/autoannotator.h"
 #include "ai/chatserver.h"
+#include "ai/clipcontroller.h"
 #include "ai/draftwriter.h"
 #include "ai/followrun.h"
 #include "ai/imageclassifier.h"
+#include "ai/imageindex.h"
+#include "ai/samcontroller.h"
 #include "core/annotationcontroller.h"
 #include "ui/classifydialog.h"
 #include "ui/detectortrainwindow.h"
@@ -68,8 +71,13 @@ void PicAnnotate::makeRoomForTraining(const std::function<void()> &then)
     // Drafts and a training do not fit on one card: what is being written ends, and the
     // chat model leaves its memory.
     draftWriter->stop();
+    draftWriter->release();
     autoAnnotator->release();
     followRun->release();
+    samController->release();
+    clipController->release();
+    similarImages->release();
+    imageClassRun->release();
     const ChatServer::Settings settings = ChatServer::Settings::saved();
     const QString host = QUrl(settings.url).host();
     // The card that is wanted is the one of the computer that trains.

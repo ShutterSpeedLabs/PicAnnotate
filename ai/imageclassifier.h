@@ -57,6 +57,7 @@ public slots:
     void configure(const ModelSpec &spec, const QString &path, const QStringList &names, int provider);
     void classify(quint64 id, int frame, const cv::Mat &image);
     void classifyFile(quint64 id, int frame, const QString &path);
+    void release();
 signals:
     void configured(const QStringList &names, const QString &error);
     void classified(quint64 id, int frame, const QVector<float> &shares, const QString &error);
@@ -82,6 +83,8 @@ public:
     bool start(const QList<int> &frames, QString *error);
     void cancel() { m_cancelled = true; }
     void abort();
+    // Takes the model out of the memory; every run loads its own.
+    void release();
     // How many images of the last run could not be read, in words; mostly empty.
     QString warning() const;
 

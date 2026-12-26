@@ -1,12 +1,15 @@
 // Training a detector: what is written for it, what its models say, and a real small
 // training of a model for classes of images.
 #include "ai/autoannotator.h"
+#include "ai/clipcontroller.h"
 #include "ai/detector.h"
 #include "ai/imageclassifier.h"
+#include "ai/imageindex.h"
 #include "ai/modelmanager.h"
 #include "ai/predictioncontroller.h"
 #include "ai/predictionstore.h"
 #include "ai/rfdetrdetector.h"
+#include "ai/samcontroller.h"
 #include "ai/yolodetector.h"
 #include "io/detectordataset.h"
 #include "io/imageobjects.h"
@@ -373,6 +376,27 @@ static void testTrainedModels(const QString &root)
     CHECK(shares.size() == 3 && shares[0] > 0.9f);
     CHECK(!classifier.load(spec, data + "classes.onnx", {"one", "two"}, &error) && error.contains("3"));
     CHECK(!classifier.load(spec, data + "rfdetr_outlines.onnx", {}, &error) && !error.isEmpty());
+    // Before a training the models leave the card; what was never loaded is no problem either.
+    {
+        ImageClassWorker worker;
+        QVector<float> answer;
+        QObject::connect(&worker, &ImageClassWorker::classified, &worker, [&](quint64, int, const QVector<float> &all, const QString &why) { answer = all; error = why; });
+        worker.configure(spec, data + "classes.onnx", {"red", "green", "blue"}, int(ExecutionProvider::Cpu));
+        worker.classify(1, 0, cv::Mat(40, 60, CV_8UC3, cv::Scalar(20, 30, 220)));
+        CHECK(answer.size() == 3 && error.isEmpty());
+        worker.release();
+        worker.classify(2, 0, cv::Mat(40, 60, CV_8UC3, cv::Scalar(20, 30, 220)));
+        CHECK(answer.isEmpty() && !error.isEmpty());
+        SamController sam(&p);
+        ClipController clip(&p, &annotations);
+        SimilarImages similar(&p);
+        ImageClassRun classes(&p);
+        sam.release();
+        clip.release();
+        similar.release();
+        classes.release();
+        CHECK(!sam.isActive() && !sam.isBusy() && !clip.isBusy() && !similar.isRunning() && !classes.isRunning());
+    }
     const QVector<float> softened = ImageClassifier::asShares({2.0f, 1.0f, -3.0f}, true), several = ImageClassifier::asShares({2.0f, -2.0f}, false);
     CHECK(std::fabs(softened[0] - 0.727f) < 0.01f && std::fabs(several[0] - 0.881f) < 0.01f && std::fabs(several[1] - 0.119f) < 0.01f);
 }
