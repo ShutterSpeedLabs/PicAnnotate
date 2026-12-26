@@ -1047,6 +1047,54 @@ static void testTraining(const QString &root)
         run.kill();
         CHECK(until(run) && run.state() == TrainRun::State::Stopped);
     }
+    // The answer to "begin" gets lost: it is found again, by this window or the next one.
+    const auto stage = [&output] { return RemoteTraining::recordIn(output)["stage"].toString(); };
+    const auto atWork = [&output] {
+        RemoteAnswer look;
+        away([&] { look = theLink()->call({{"op", "train.look"}, {"job", RemoteTraining::recordIn(output)["job"]}, {"log", 0}}); });
+        return look.ok && look.data["running"].toBool();
+    };
+    {
+        setup.arguments = QStringList{"--steps", "300"};
+        RemoteTraining::s_loseAnswer = true;
+        auto run = std::make_unique<TrainRun>();
+        CHECK(run->start(setup, &error) && waitFor([&] { return run->progress().step >= 1; }, 60000) && stage() == "running");
+        RemoteTraining::s_loseAnswer = false;
+        run.reset();
+        // Nor is it disturbed by one that begins the same anew: the data that it reads stays.
+        const QJsonObject record = RemoteTraining::recordIn(output);
+        QJsonObject forgotten = record;
+        forgotten["stage"] = "stopped";
+        write(output + "/train_run.json", QJsonDocument(forgotten).toJson());
+        TrainRun second;
+        CHECK(second.start(setup, &error) && until(second) && second.state() == TrainRun::State::Failed && second.error().contains("at work"));
+        CHECK(atWork() && stage() == "running" && RemoteTraining::recordIn(output)["begun"] == record["begun"]);
+        TrainRun third;
+        CHECK(third.attach(output) && third.isActive() && waitFor([&] { return third.progress().step >= 2; }, 60000));
+        third.kill();
+        CHECK(until(third) && !atWork());
+    }
+    // It never got there: that is said, and what was made there before is not taken for its result.
+    {
+        QJsonObject record = RemoteTraining::recordIn(output);
+        record["stage"] = "starting";
+        record["begun"] = "never";
+        record.remove("asked");
+        write(output + "/train_run.json", QJsonDocument(record).toJson());
+        TrainRun run;
+        CHECK(run.attach(output) && until(run) && run.error().contains("Start it again") && stage() == "sending");
+    }
+    // Stopped while it begins: nothing goes on there unseen.
+    {
+        setup.arguments = QStringList{"--steps", "400"};
+        TrainRun run;
+        CHECK(run.start(setup, &error) && waitFor([&] { return stage() == "starting" || stage() == "running"; }, 60000));
+        run.kill();
+        CHECK(until(run));
+        CHECK(waitFor([&] { return !atWork(); }, 30000));
+        QTest::qWait(500);
+        CHECK(!atWork());
+    }
     // The making of a Python there, without installing anything.
     {
         RemoteAnswer made, look;

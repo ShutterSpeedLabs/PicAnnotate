@@ -57,6 +57,8 @@ public:
 
     // How often it is asked how far it is.
     static int s_askMs;
+    // For tests: the line breaks before the answer to "begin" is here.
+    static bool s_loseAnswer;
 
 signals:
     void changed();
@@ -77,6 +79,7 @@ private:
     QTimer *m_timer;
     std::shared_ptr<Shared> m_shared;
     bool m_running = false;
+    bool m_sending = false;         // the thread that begins it is still at work
     bool m_asking = false;
     qint64 m_read = 0;              // of the log there
     // From the line on that says it is over: that is told when the results are here.
