@@ -96,6 +96,8 @@ public:
     // Where a whole image, or some words, point in the space they share: vectors of
     // length 1. The words are averaged over promptTemplates().
     std::optional<QVector<float>> embedImage(const cv::Mat &bgrCrop, QString *error);
+    // In the size that it takes, made as for CLIP's training.
+    static cv::Mat fitted(const cv::Mat &bgrCrop);
     // Of a file on the computer where CLIP runs, made small as SimilarImages does it.
     std::optional<QVector<float>> embedFile(const QString &path, QString *error);
     std::optional<QVector<float>> embedClassName(const QString &name, QString *error);

@@ -32,9 +32,11 @@
 #include <QThread>
 
 #include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
 #include <opencv2/video/tracking.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -400,6 +402,22 @@ static void testSam(const QVector<Frame> &frames, ExecutionProvider provider)
                 int(ious.size()), median, ious.isEmpty() ? 0.0 : ious.first(),
                 encodeMs / std::max(1, images), decodeMs / std::max(1, int(ious.size())));
     CHECK(ious.size() >= 10 && median > 0.75);
+}
+
+// What CLIP gets to see of a large region: all of it, not a pixel here and there.
+static void testClipSees()
+{
+    std::printf("-- a large image as CLIP sees it\n");
+    cv::Mat lines(2240, 2240, CV_8UC3, cv::Scalar(0, 0, 0));
+    for (int x = 0; x < lines.cols; x += 10)
+        lines(cv::Rect(x, 0, 1, lines.rows)).setTo(cv::Scalar(255, 255, 255));   // a tenth of it is white
+    const cv::Mat seen = ClipClassifier::fitted(lines);
+    CHECK(seen.size() == cv::Size(224, 224) && std::fabs(cv::mean(seen)[0] - 25.5) < 3.0);
+    // Up to twice the size it is the training's own way, unchanged.
+    cv::Mat small(300, 448, CV_8UC3), plain;
+    cv::randu(small, 0, 255);
+    cv::resize(small, plain, cv::Size(224, 224), 0, 0, cv::INTER_CUBIC);
+    CHECK(cv::norm(ClipClassifier::fitted(small), plain, cv::NORM_INF) == 0.0);
 }
 
 static void testClip(const QVector<Frame> &frames, ExecutionProvider provider)
@@ -924,6 +942,7 @@ int main(int argc, char **argv)
     if (want("sam")) testSam(frames, ExecutionProvider::Cpu);
     if (want("sam-webgpu")) testSam(frames, ExecutionProvider::WebGpu);
     if (want("sam-cuda")) testSam(frames, ExecutionProvider::Cuda);
+    if (want("clip-sees")) testClipSees();
     if (want("clip")) testClip(frames, ExecutionProvider::Cpu);
     if (want("clip-webgpu")) testClip(frames, ExecutionProvider::WebGpu);
     if (want("clip-cuda")) testClip(frames, ExecutionProvider::Cuda);
