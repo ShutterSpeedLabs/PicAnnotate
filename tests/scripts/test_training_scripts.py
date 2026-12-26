@@ -196,4 +196,22 @@ check(tc.short_numbers(card(lambda including_emulation=True: True), 'cuda') == (
 check(tc.short_numbers(card(lambda including_emulation=True: including_emulation), 'cuda') == ('float16', True) and tc.short_numbers(card(lambda: False), 'cuda') == ('float16', True), 'classes on an older card')
 check(tc.short_numbers(card(lambda: True), 'cpu') == (None, False) and tc.short_numbers(card(lambda: True), 'mps') == (None, False), 'classes without an NVIDIA card')
 src = open(PROJECT + '/resources/detector/train_classes.py', encoding='utf-8').read(); check(0 < src.index('scaler.scale(loss).backward()') < src.index('scaler.unscale_(optimizer)') < src.index('clip_grad_norm_(') < src.index('scaler.step(optimizer)') < src.index('scaler.update()'), 'gradients are made larger, and small again before they are limited')
+# The PyTorch for another computer: one that its NVIDIA driver can run, or nothing at all.
+me = load('me', PROJECT + '/resources/remote/make_environment.py')
+def build(told, system='linux', there=('nvidia-smi',)):
+    def run(*_, **__):
+        if told is None: raise OSError('gone')
+        return types.SimpleNamespace(stdout=told)
+    real = me.shutil, me.subprocess, me.sys
+    me.shutil = types.SimpleNamespace(which=lambda name: name if name in there else None)
+    me.subprocess = types.SimpleNamespace(run=run, SubprocessError=real[1].SubprocessError)
+    me.sys = types.SimpleNamespace(platform=system, exit=sys.exit)
+    try: return me.card()
+    except SystemExit as why: return str(why)
+    finally: me.shutil, me.subprocess, me.sys = real
+check(build('580.65.06\n') == build('595.71\n595.71\n', 'win32') == 'cu132', 'a new driver')
+check(build('579.99\n') == build('535.183.01\n') == build('550.54.14\n550.54.14\n', 'win32') == 'cu128', 'an older driver gets an older CUDA')
+check('470' in build('470.256.02\n') and '580' in build('470.256.02\n'), 'a driver that is too old for any: ' + build('470.256.02\n'))
+check(build('NVIDIA-SMI has failed because it could not communicate with the NVIDIA driver.\n') == build('') == build(None) == 'cu132', 'a driver that does not say')
+check(build('580.65\n', 'darwin') == '' and build(None, there=('rocminfo',)) == 'rocm10.2' and build(None, 'win32', ()) == '', 'without an NVIDIA card')
 print(f'{checks} checks, {fails} failures'); sys.exit(1 if fails else 0)

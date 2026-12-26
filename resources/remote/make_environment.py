@@ -23,12 +23,26 @@ def say(event, **values):
     print("@@" + json.dumps({"event": event, **values}), flush=True)
 
 
+def driver():
+    """The first number of NVIDIA's driver, such as 580, or 0 when it does not say."""
+    try:
+        told = subprocess.run(["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"], capture_output=True, text=True, timeout=60, check=False)
+        return int(told.stdout.strip().split(".")[0])
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
+
+
 def card():
-    """Which of PyTorch's builds fits: its name, or nothing for the usual one."""
+    """Which of PyTorch's builds fits: its name, or nothing for the usual one. Ends here when none
+    does, before gigabytes are fetched that cannot use the card."""
     if sys.platform == "darwin":
         return ""
     if shutil.which("nvidia-smi"):
-        return "cu132"
+        version = driver()
+        if 0 < version < 525:
+            sys.exit(f"NVIDIA's driver {version} is too old for PyTorch. Install 580 or later on that computer, restart it, and try again.")
+        # CUDA 13 needs 580; every driver from 525 runs the builds for CUDA 12.
+        return "cu128" if 0 < version < 580 else "cu132"
     if sys.platform == "linux":
         if shutil.which("rocminfo") or Path("/dev/kfd").exists():
             return "rocm10.2"
@@ -51,7 +65,8 @@ def main():
     if sys.version_info < (3, 11) and args.kind == "detectors":
         sys.exit(f"RF-DETR needs Python 3.11 or newer; this is {platform.python_version()}. Install a newer one from python.org.")
 
-    say("begin", model=f"Python {platform.python_version()}", training=0, held_out=0, gpu=card())
+    index = card()
+    say("begin", model=f"Python {platform.python_version()}", training=0, held_out=0, gpu=index)
     steps = 4
     say("training", steps=steps, step=0)
     python = target / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
@@ -73,14 +88,13 @@ def main():
         subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "--progress-bar", "off", *what], stdout=sys.stderr, check=True)
 
     install("--upgrade", "pip")
-    index = card()
     install(*(["--force-reinstall"] if args.again else []), "torch", "torchvision", *(["--index-url", f"https://download.pytorch.org/whl/{index}"] if index else []))
     say("step", step=2, steps=steps, loss=0.0, seconds=0)
     packages = DETECTORS if args.kind == "detectors" else LANGUAGE
     if sys.platform == "darwin":
         packages = [one for one in packages if one != "bitsandbytes"]
     install(*packages)
-    if args.kind == "language" and index == "cu132" and not args.dry_run:
+    if args.kind == "language" and index.startswith("cu") and not args.dry_run:
         # Makes some models quick; training works without it.
         subprocess.run([str(python), "-m", "pip", "install", "flash-linear-attention"], stdout=sys.stderr, check=False)
     say("step", step=3, steps=steps, loss=0.0, seconds=0)
@@ -92,4 +106,5 @@ def main():
     say("done", scores=[])
 
 
-main()
+if __name__ == "__main__":
+    main()
