@@ -15,6 +15,7 @@
 
 #include <memory>
 
+class PatientFrames;
 class PredictionStore;
 class Project;
 class QThread;
@@ -84,7 +85,7 @@ public:
     QString runKey() const;
 
     // What a person should know about the last run although it went well; mostly empty.
-    QString warning() const { return m_warning; }
+    QString warning() const;
 
     // Replaces any predictions the frames already had. Both return false, with
     // a reason, when no usable model is selected.
@@ -104,7 +105,8 @@ signals:
     void started(int totalFrames);
     void progress(int done, int total, int detectionsSoFar);
 
-    // `error` is empty on a clean finish, and set when the run stopped early.
+    // `error` is empty on a clean finish, and set when the run stopped early. Images that
+    // could not be read are not among the processed ones; warning() speaks of them.
     void finished(int framesProcessed, int totalDetections, const QString &error);
 
 private slots:
@@ -124,6 +126,7 @@ private:
 
     Project *m_project;
     PredictionStore *m_store;
+    PatientFrames *m_frames;
 
     QThread *m_thread = nullptr;
     DetectionWorker *m_worker = nullptr;

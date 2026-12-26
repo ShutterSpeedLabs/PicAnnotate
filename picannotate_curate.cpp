@@ -88,8 +88,9 @@ void PicAnnotate::setupCurateCommands()
             return;
         }
         similarDialog->setMatches(matches);
-        similarDialog->setNote(matches.isEmpty() ? tr("There is nothing else here.")
-                                                 : tr("%n image(s). Click one to go to it.", nullptr, int(matches.size())));
+        similarDialog->setNote(((matches.isEmpty() ? tr("There is nothing else here.")
+                                                   : tr("%n image(s). Click one to go to it.", nullptr, int(matches.size())))
+                                + QLatin1Char(' ') + similarImages->warning()).trimmed());
     });
 }
 

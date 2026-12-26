@@ -54,12 +54,12 @@ void PicAnnotate::setupTrainCommands()
         displayCurrentFrame();
         if (!classifyDialog || runsForAgent)
             return;
-        if (!error.isEmpty()) {
-            classifyDialog->setNote(error);
-            return;
-        }
-        classifyDialog->setAnswers(answers);
-        classifyDialog->setNote(tr("%n image(s) looked at. Double-click a class to see its images, the least sure ones first.", nullptr, int(answers.size())));
+        // What was answered before a problem came up is worth as much as the rest.
+        if (error.isEmpty() || !answers.isEmpty())
+            classifyDialog->setAnswers(answers);
+        classifyDialog->setNote(!error.isEmpty() ? error
+                                                 : (tr("%n image(s) looked at. Double-click a class to see its images, the least sure ones first.", nullptr, int(answers.size()))
+                                                    + QLatin1Char(' ') + imageClassRun->warning()).trimmed());
     });
 }
 

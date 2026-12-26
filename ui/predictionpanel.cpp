@@ -411,7 +411,7 @@ void PredictionPanel::onRunProgress(int done, int total, int detectionsSoFar)
                           .arg(detectionsSoFar));
 }
 
-void PredictionPanel::onRunFinished(int framesProcessed, int totalDetections, const QString &error)
+void PredictionPanel::onRunFinished(int framesProcessed, int totalDetections, const QString &error, const QString &warning)
 {
     setBusy(false);
     m_progress->setVisible(false);
@@ -426,6 +426,8 @@ void PredictionPanel::onRunFinished(int framesProcessed, int totalDetections, co
                               .arg(framesProcessed)
                               .arg(error));
     }
+    if (!warning.isEmpty())
+        m_status->setText(m_status->text() + QLatin1Char('\n') + warning);
 
     refresh();
 }

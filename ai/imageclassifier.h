@@ -16,6 +16,7 @@
 #include <memory>
 
 class RemoteModel;
+class PatientFrames;
 class Project;
 class QThread;
 
@@ -81,6 +82,8 @@ public:
     bool start(const QList<int> &frames, QString *error);
     void cancel() { m_cancelled = true; }
     void abort();
+    // How many images of the last run could not be read, in words; mostly empty.
+    QString warning() const;
 
 signals:
     void started(int frames);
@@ -92,6 +95,7 @@ private:
     void stop(const QString &error);
 
     Project *m_project;
+    PatientFrames *m_wanted;
     QThread *m_thread = nullptr;
     ImageClassWorker *m_worker = nullptr;
     QList<int> m_frames;

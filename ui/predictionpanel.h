@@ -71,7 +71,8 @@ signals:
 public slots:
     void onRunStarted(int totalFrames);
     void onRunProgress(int done, int total, int detectionsSoFar);
-    void onRunFinished(int framesProcessed, int totalDetections, const QString &error);
+    // `warning`: what should be known although it went well, such as images that could not be read.
+    void onRunFinished(int framesProcessed, int totalDetections, const QString &error, const QString &warning = QString());
 
     // Another source has been opened: the last run's summary is about the old one.
     void clearStatus();

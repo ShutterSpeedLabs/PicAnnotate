@@ -438,3 +438,94 @@ static void testChooser(const QString &root)
     CHECK(!RemoteDisk::fetch(film, &why, [&last](qint64 done) { last = done; return true; }).isEmpty() && last == (3 << 20) && RemoteDisk::isKept(film));
     CHECK(FileChooser::bringHere(nullptr, film) && FileChooser::connectTo(nullptr, film));
 }
+
+// The images are there and the model is here: a line that breaks makes a run wait, and not skip them all.
+static void testImagesThereModelHere(const QString &root)
+{
+    const auto instead = RemoteLink::s_instead;
+    if (!instead)
+        return;     // a real other computer: its line cannot be broken from here
+    Part part("the line breaks during a run that needs the images here");
+    // Two folders: what was fetched from the first one is here from then on.
+    const QString native = QFileInfo(root).canonicalFilePath() + "/there/line", other = native + " two";
+    for (const QString &folder : {native, other}) {
+        QDir().mkpath(folder);
+        for (int i = 0; i < 8; ++i)
+            CHECK(picture(i + (folder == other ? 45 : 30)).save(folder + QStringLiteral("/f%1.jpg").arg(i), "JPG", 90));
+        write(folder + "/f1.jpg", "this is no image");
+    }
+    CHECK(reachIt());
+    Project project;
+    QString error;
+    CHECK(project.openFolder(RemoteDisk::pathFor("computer-1", native), &error) && project.frameCount() == 8);
+
+    ModelManager &manager = ModelManager::instance();
+    ModelSpec spec;
+    spec.id = "tiny-classes";
+    spec.displayName = "tiny-classes";
+    spec.family = "classes";
+    spec.task = ModelTask::Classification;
+    spec.runtime = ModelRuntime::OnnxRuntime;
+    spec.fileName = "tiny-classes.onnx";
+    CHECK(manager.registry().addUserModel(spec, &error));
+    manager.setUserPath(spec.id, TestPaths::data("detectors/classes.onnx"));
+    manager.use(spec.id);
+
+    static std::atomic_bool s_broken;     // the line is opened on another thread
+    s_broken = false;
+    RemoteLink::s_instead = [instead](const RemoteComputer &there) { return s_broken ? QStringList{QStringLiteral("no-such-program")} : instead(there); };
+    const auto breakLine = [] {
+        s_broken = true;
+        theLink()->disconnectNow();
+        for (int i = 0; i < 500 && theLink()->state() == RemoteLink::State::Ready; ++i)
+            QThread::msleep(10);
+    };
+
+    ImageClassRun run(&project);
+    int done = 0, breakAt = -1;
+    bool over = false;
+    QString problem;
+    QVector<ImageClassRun::Answer> answers;
+    QObject::connect(&run, &ImageClassRun::progress, &run, [&](int now) {
+        done = now;
+        if (now == breakAt)
+            breakLine();
+    });
+    QObject::connect(&run, &ImageClassRun::finished, &run, [&](const QVector<ImageClassRun::Answer> &all, const QString &why) {
+        answers = all;
+        problem = why;
+        over = true;
+    });
+    const QList<int> all{0, 1, 2, 3, 4, 5, 6, 7};
+
+    // Away and back: every image is looked at, but the one that is damaged.
+    breakLine();
+    CHECK(theLink()->state() != RemoteLink::State::Ready);
+    CHECK(run.start(all, &error));
+    CHECK(!waitFor([&] { return over; }, 1200) && done == 0);
+    s_broken = false;
+    CHECK(waitFor([&] { return over; }, 40000) && problem.isEmpty() && answers.size() == 7 && run.warning().contains('1'));
+
+    // Away for good, after some images: what was found is kept, and the end says why.
+    CHECK(reachIt());
+    CHECK(project.openFolder(RemoteDisk::pathFor("computer-1", other), &error));
+    const int patience = std::exchange(RemoteModel::s_patienceMs, 1000);
+    over = false;
+    breakAt = 3;
+    CHECK(run.start(all, &error));
+    CHECK(waitFor([&] { return over; }, 40000) && problem.contains("Workstation") && answers.size() >= 2 && answers.size() < 7);
+    std::printf("     %d answers: %s\n", int(answers.size()), qPrintable(problem));
+
+    // Cancel does not wait for the line.
+    over = false;
+    breakAt = -1;
+    RemoteModel::s_patienceMs = 90000;
+    CHECK(run.start({7, 6}, &error));
+    run.cancel();
+    CHECK(waitFor([&] { return over; }, 5000));
+
+    RemoteModel::s_patienceMs = patience;
+    s_broken = false;
+    CHECK(reachIt());     // from here on nothing opens the line, so this can be put back
+    RemoteLink::s_instead = instead;
+}

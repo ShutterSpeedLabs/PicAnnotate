@@ -3,6 +3,7 @@
 #include "imageblob.h"
 #include "modelmanager.h"
 #include "onnxmetadata.h"
+#include "patientframes.h"
 
 #include "../core/project.h"
 #include "../trackers/cvimageconvert.h"
@@ -159,6 +160,7 @@ void ImageClassWorker::classifyFile(quint64 id, int frame, const QString &path)
 ImageClassRun::ImageClassRun(Project *project, QObject *parent)
     : QObject(parent)
     , m_project(project)
+    , m_wanted(new PatientFrames(project, this))
 {
     qRegisterMetaType<cv::Mat>("cv::Mat");
     qRegisterMetaType<ModelSpec>("ModelSpec");
@@ -229,6 +231,7 @@ bool ImageClassRun::start(const QList<int> &frames, QString *error)
     m_done = 0;
     m_running = true;
     m_cancelled = false;
+    m_wanted->begin([this] { next(); });
     emit started(int(frames.size()));
     QMetaObject::invokeMethod(m_worker, "configure", Qt::QueuedConnection, Q_ARG(ModelSpec, *spec), Q_ARG(QString, manager.localPath(spec->id)),
                               Q_ARG(QStringList, manager.registry().classNamesFor(*spec)), Q_ARG(int, int(manager.preferredProvider())));
@@ -243,12 +246,18 @@ void ImageClassRun::next()
             QMetaObject::invokeMethod(m_worker, "classifyFile", Qt::QueuedConnection, Q_ARG(quint64, ++m_id), Q_ARG(int, frame), Q_ARG(QString, path));
             return;
         }
-        const QImage image = m_project->frameAt(frame);
-        if (image.isNull()) {
+        const std::optional<QImage> image = m_wanted->read(frame);
+        if (!image) {
+            // The computer that it is on does not answer; this comes again by itself.
+            if (!m_wanted->problem().isEmpty())
+                stop(m_wanted->problem());
+            return;
+        }
+        if (image->isNull()) {
             ++m_done;   // an image that cannot be read stops nothing
             continue;
         }
-        QMetaObject::invokeMethod(m_worker, "classify", Qt::QueuedConnection, Q_ARG(quint64, ++m_id), Q_ARG(int, frame), Q_ARG(cv::Mat, qImageToBgrMat(image)));
+        QMetaObject::invokeMethod(m_worker, "classify", Qt::QueuedConnection, Q_ARG(quint64, ++m_id), Q_ARG(int, frame), Q_ARG(cv::Mat, qImageToBgrMat(*image)));
         m_project->frameCache().prefetch(m_frames.mid(m_done + 1, 2));
         return;
     }
@@ -258,13 +267,20 @@ void ImageClassRun::next()
 
 void ImageClassRun::abort()
 {
+    m_answers.clear();   // they are about other images
     if (m_running)
         stop(tr("Stopped: a different source was opened."));
+}
+
+QString ImageClassRun::warning() const
+{
+    return m_wanted->said();
 }
 
 void ImageClassRun::stop(const QString &error)
 {
     m_running = false;
+    m_wanted->end();
     const QVector<Answer> answers = m_answers;
     m_answers.clear();
     emit finished(answers, error);

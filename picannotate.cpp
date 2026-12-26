@@ -2002,7 +2002,7 @@ void PicAnnotate::onPredictionRunFinished(int framesProcessed, int totalDetectio
                                           const QString &error)
 {
     setModelRunUiActive(false);
-    predictionPanel->onRunFinished(framesProcessed, totalDetections, error);
+    predictionPanel->onRunFinished(framesProcessed, totalDetections, error, autoAnnotator->warning());
 
     // The run may have left the decoder on a different frame than the one on
     // screen; put the display back in step and show whatever landed here.

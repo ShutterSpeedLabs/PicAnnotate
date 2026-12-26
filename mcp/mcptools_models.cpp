@@ -142,6 +142,8 @@ void McpTools::addModelTools()
             *links << connect(w->autoAnnotator, &AutoAnnotator::finished, this,
                               [this, job, list, accept, predictionsJson](int frames, int found, const QString &error) {
                 QJsonObject out{{"frames_processed", frames}, {"objects_found", found}};
+                if (!w->autoAnnotator->warning().isEmpty())
+                    out.insert("warning", w->autoAnnotator->warning());
                 if (error.isEmpty() || job->cancelled) {
                     if (accept) {
                         int taken = 0;

@@ -1,5 +1,7 @@
 #include "outlinerun.h"
 
+#include "patientframes.h"
+
 #include "../core/annotationcontroller.h"
 #include "../core/project.h"
 #include "../trackers/cvimageconvert.h"
@@ -36,6 +38,7 @@ OutlineRun::OutlineRun(Project *project, AnnotationController *annotations, QObj
     : QObject(parent)
     , m_project(project)
     , m_annotations(annotations)
+    , m_frames(new PatientFrames(project, this))
 {
     qRegisterMetaType<cv::Mat>("cv::Mat");
     qRegisterMetaType<SamSegmenter::Config>("SamSegmenter::Config");
@@ -107,6 +110,7 @@ bool OutlineRun::start(const Selection &selection, QString *error)
     m_results.clear();
     m_running = true;
     m_cancelled = false;
+    m_frames->begin([this] { sendNext(); });
     emit started(int(m_queue.size()));
 
     if (m_loadedKey == config.key()) {
@@ -134,7 +138,6 @@ void OutlineRun::sendNext()
 {
     while (!m_cancelled && m_done < m_queue.size()) {
         const int frame = m_queue.at(m_done);
-        const QImage image = m_project->frameAt(frame);
         m_boxes.clear();
         QVector<QRectF> rects;
         const FrameAnnotations &annotations = std::as_const(*m_project).annotationsAt(frame);
@@ -146,7 +149,14 @@ void OutlineRun::sendNext()
             m_boxes.append({id, annotations.shapes().at(index).rect()});
             rects.append(annotations.shapes().at(index).boundingRect());
         }
-        if (image.isNull() || rects.isEmpty()) {
+        const std::optional<QImage> image = rects.isEmpty() ? QImage() : m_frames->read(frame);
+        if (!image) {
+            // The computer that it is on does not answer; this comes again by itself.
+            if (!m_frames->problem().isEmpty())
+                stop(m_frames->problem());
+            return;
+        }
+        if (image->isNull()) {
             ++m_done;
             emit progress(m_done, int(m_queue.size()), m_outlined);
             if (!m_running)
@@ -155,7 +165,7 @@ void OutlineRun::sendNext()
         }
         m_requestId = m_nextRequestId++;
         QMetaObject::invokeMethod(m_worker, "trace", Qt::QueuedConnection, Q_ARG(quint64, m_requestId),
-                                  Q_ARG(cv::Mat, qImageToBgrMat(image)), Q_ARG(QVector<QRectF>, rects));
+                                  Q_ARG(cv::Mat, qImageToBgrMat(*image)), Q_ARG(QVector<QRectF>, rects));
         if (m_done + 1 < m_queue.size())
             m_project->frameCache().prefetch({m_queue.at(m_done + 1)});
         return;
@@ -183,6 +193,11 @@ void OutlineRun::onTraced(quint64 requestId, const QVector<TracedOutline> &outli
     emit progress(m_done, int(m_queue.size()), m_outlined);
     if (m_running)
         sendNext();
+}
+
+QString OutlineRun::warning() const
+{
+    return m_frames->said();
 }
 
 void OutlineRun::cancel()
@@ -237,6 +252,7 @@ void OutlineRun::stop(const QString &error)
         return;
     m_running = false;
     m_requestId = 0;
+    m_frames->end();
     const int changed = apply();
     m_results.clear();
     // The memory is wanted by others: a training, or the SAM tool with a model of its own.

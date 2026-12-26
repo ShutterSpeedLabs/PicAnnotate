@@ -64,6 +64,7 @@ SOURCES += \
     $$PWD/ai/onnxsession.cpp \
     $$PWD/ai/outlinerun.cpp \
     $$PWD/ai/paligemmamaskencoder.cpp \
+    $$PWD/ai/patientframes.cpp \
     $$PWD/ai/predictioncontroller.cpp \
     $$PWD/ai/predictionstore.cpp \
     $$PWD/ai/rfdetrdetector.cpp \
@@ -340,6 +341,7 @@ HEADERS += \
     $$PWD/ai/onnxsession.h \
     $$PWD/ai/outlinerun.h \
     $$PWD/ai/paligemmamaskencoder.h \
+    $$PWD/ai/patientframes.h \
     $$PWD/ai/predictioncontroller.h \
     $$PWD/ai/predictionstore.h \
     $$PWD/ai/rfdetrdetector.h \

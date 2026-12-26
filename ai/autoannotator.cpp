@@ -1,6 +1,7 @@
 #include "autoannotator.h"
 
 #include "modelmanager.h"
+#include "patientframes.h"
 #include "predictionstore.h"
 
 #include "../core/project.h"
@@ -70,6 +71,7 @@ AutoAnnotator::AutoAnnotator(Project *project, PredictionStore *store, QObject *
     : QObject(parent)
     , m_project(project)
     , m_store(store)
+    , m_frames(new PatientFrames(project, this))
 {
     // Queued connections copy their arguments through the metatype system, so
     // every type crossing the thread boundary has to be registered first.
@@ -165,6 +167,12 @@ QString AutoAnnotator::runKey() const
     return parts.join(QStringLiteral(" | "));
 }
 
+QString AutoAnnotator::warning() const
+{
+    const QString left = m_frames->said();
+    return m_warning.isEmpty() ? left : left.isEmpty() ? m_warning : m_warning + QLatin1Char(' ') + left;
+}
+
 bool AutoAnnotator::runOnFrame(int frameIndex, QString *error)
 {
     return runOnFrames({frameIndex}, error);
@@ -222,6 +230,7 @@ bool AutoAnnotator::runOnFrames(const QList<int> &frames, QString *error)
     m_running = true;
     m_cancelled = false;
     m_warning.clear();
+    m_frames->begin([this] { sendFrames(); });
 
     emit started(m_queue.size());
 
@@ -285,7 +294,14 @@ void AutoAnnotator::sendFrames()
                                       Q_ARG(DetectorOptions, m_options));
             continue;
         }
-        const QImage frame = m_project->frameAt(frameIndex);
+        const std::optional<QImage> read = m_frames->read(frameIndex);
+        if (!read) {
+            // The computer that it is on does not answer; this comes again by itself.
+            if (!m_frames->problem().isEmpty())
+                stop(m_frames->problem());
+            return;
+        }
+        const QImage &frame = *read;
         ++m_sent;
         if (frame.isNull()) {
             // A frame that will not decode is not a reason to abandon the run; skip
@@ -412,7 +428,8 @@ void AutoAnnotator::stop(const QString &error)
 
     m_running = false;
     m_awaitingConfigure = false;
-    const int processed = m_done;
+    m_frames->end();
+    const int processed = m_done - m_frames->leftOut();
     const int detections = m_detectionCount;
     m_queue.clear();
     m_inFlight.clear();   // whatever the worker still returns is dropped
