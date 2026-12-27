@@ -18,6 +18,7 @@ SOURCES += \
     $$PWD/picannotate_curate.cpp \
     $$PWD/picannotate_explore.cpp \
     $$PWD/picannotate_find.cpp \
+    $$PWD/picannotate_media.cpp \
     $$PWD/picannotate_paint.cpp \
     $$PWD/picannotate_remote.cpp \
     $$PWD/picannotate_review.cpp \
@@ -33,6 +34,11 @@ SOURCES += \
     $$PWD/ai/autoannotator.cpp \
     $$PWD/ai/autotrackrun.cpp \
     $$PWD/ai/bundledmodels.cpp \
+    $$PWD/ai/textquestions.cpp \
+    $$PWD/core/textproject.cpp \
+    $$PWD/io/textexport.cpp \
+    $$PWD/ui/textwindow.cpp \
+    $$PWD/ui/videosdialog.cpp \
     $$PWD/ai/chatserver.cpp \
     $$PWD/ai/clipclassifier.cpp \
     $$PWD/ai/clipcontroller.cpp \
@@ -196,6 +202,7 @@ SOURCES += \
     $$PWD/mcp/mcptools_screens.cpp \
     $$PWD/mcp/mcptools_shapes.cpp \
     $$PWD/mcp/mcptools_sound.cpp \
+    $$PWD/mcp/mcptools_texts.cpp \
     $$PWD/mcp/mcptools_versions.cpp \
     $$PWD/remote/codec.cpp \
     $$PWD/remote/computerfacts.cpp \
@@ -455,6 +462,11 @@ HEADERS += \
     $$PWD/io/splitplanner.h \
     $$PWD/core/seriesrule.h \
     $$PWD/io/customformat.h \
+    $$PWD/ai/textquestions.h \
+    $$PWD/core/textproject.h \
+    $$PWD/io/textexport.h \
+    $$PWD/ui/textwindow.h \
+    $$PWD/ui/videosdialog.h \
     $$PWD/io/datasetlayout.h \
     $$PWD/io/parquetfile.h \
     $$PWD/io/plaintree.h \

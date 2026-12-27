@@ -44,6 +44,9 @@ class AiFindDialog;
 class Dictation;
 class EditHistory;
 class SoundWindow;
+class TextWindow;
+class VideoList;
+class DatasetWizard;
 class ScreensDialog;
 class ScreenWindow;
 class VlmFindRun;
@@ -476,6 +479,16 @@ private:
     void setupSoundCommands();
     bool openSound();
     QPointer<SoundWindow> soundWindow;
+
+    // Folders of videos and of texts: picannotate_media.cpp.
+    void setupMediaCommands();
+    bool openTexts(const QString &folder);
+    bool openOtherMedia(const QString &folder);
+    bool openVideoOfFolder(const QString &path);
+    void createDatasetWith(DatasetWizard *wizard);
+    QPointer<TextWindow> textWindow;
+    VideoList *videoList = nullptr;
+    QDockWidget *videosDock = nullptr;
     Dictation *dictation = nullptr;
     QAction *videoSoundAction = nullptr;
 

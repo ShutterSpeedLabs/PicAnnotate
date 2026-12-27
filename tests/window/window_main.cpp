@@ -9,6 +9,7 @@
 #include <opencv2/core.hpp>
 #include <QNetworkAccessManager>
 #include <QThreadPool>
+#include <QRadioButton>
 #define private public
 #include "ui/trainingwordsdialog.h"
 #include "ui/datasetcheckdialog.h"
@@ -29,6 +30,11 @@
 #include "ui/exportdatasetdialog.h"
 #include "ui/customformatdialog.h"
 #include "ui/datasetsummarydialog.h"
+#include "ui/datasetwizard.h"
+#include "core/fileio.h"
+#include <opencv2/videoio.hpp>
+#include "ui/textwindow.h"
+#include "ui/videosdialog.h"
 #include "ui/importdatasetdialog.h"
 #include "ui/imageclasspanel.h"
 #include "ui/draftsdialog.h"
@@ -100,6 +106,7 @@
 #include <QPlainTextEdit>
 #include <QGroupBox>
 #include <QThreadPool>
+#include <QRadioButton>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QSignalSpy>
@@ -1284,6 +1291,7 @@ int main(int argc, char **argv)
         testDatasetsWindow(w, data.path());
         testLayoutsWindow(w, data.path());
         testCustomWindow(w, data.path());
+        testOtherMedia(w, data.path());
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
     }
@@ -1346,6 +1354,7 @@ int main(int argc, char **argv)
     testDatasetsWindow(w, data.path());
     testLayoutsWindow(w, data.path());
     testCustomWindow(w, data.path());
+    testOtherMedia(w, data.path());
     testDraftsWindow(w, data.path());
     testClipsPanel(w, data.path());
     testTrainAndCompare(w, data.path());

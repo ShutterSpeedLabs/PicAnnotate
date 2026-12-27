@@ -12,7 +12,11 @@
 #include "ai/keystore.h"
 #include "ai/serverdetector.h"
 #include "ai/modelmanager.h"
+#include "ai/textquestions.h"
 #include "ai/textreader.h"
+#include "core/textproject.h"
+#include "io/textexport.h"
+#include "ui/textwindow.h"
 #include "ai/vlmcheck.h"
 #include "ai/vlmfinder.h"
 #include "ai/predictionstore.h"
@@ -27,6 +31,8 @@
 
 #include <QApplication>
 #include <QBuffer>
+#include <QAction>
+#include <QPlainTextEdit>
 #include <QProcess>
 #include <QSemaphore>
 #include <QThread>
@@ -704,6 +710,8 @@ static void testReal()
 
 #include "services.inc"
 
+#include "texts.inc"
+
 int main(int argc, char **argv)
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -729,12 +737,16 @@ int main(int argc, char **argv)
         testModelServer();
         testImageMaker();
     }
+    if (wanted.isEmpty() || wanted.contains("texts"))
+        testTexts();
     if (wanted.isEmpty() || wanted.contains("reader"))
         testReader(ExecutionProvider::Cpu);
     if (wanted.contains("reader-webgpu"))
         testReader(ExecutionProvider::WebGpu);
     if (wanted.contains("reader-cuda"))
         testReader(ExecutionProvider::Cuda);
+    if (wanted.value(0) == "texts-real")
+        testTextsReal(wanted.value(1));
     if (wanted.contains("real"))
         testReal();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);

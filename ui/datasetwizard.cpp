@@ -372,6 +372,13 @@ void DatasetWizard::onAddVideos()
     refreshSourceList();
 }
 
+void DatasetWizard::addVideos(const QStringList &paths)
+{
+    for (const QString &path : paths)
+        addSource({IngestSource::Kind::Video, path});
+    refreshSourceList();
+}
+
 void DatasetWizard::onAddFolder()
 {
     const QString path = FileChooser::getExistingDirectory(this, QStringLiteral("Add image folder"),

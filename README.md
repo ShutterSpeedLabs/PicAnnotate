@@ -66,6 +66,8 @@ keyframes; and let models propose annotations for you to accept or correct.
   choosing the better of two answers ([how](docs/SCREENS.md)).
 - **Recordings:** label sound, write down speech with a model of your own, and speak instead of
   typing ([how](docs/SOUND.md)).
+- **Texts:** a language model suggests questions with answers about a folder of texts; you check
+  them, and export them to fine-tune a language model ([how](docs/TEXTS.md)).
 - **Training and comparing:** train a vision-language model from the window, stop and
   continue it, and see where its answers differ from the labels
   ([how](docs/TRAINING_DATA.md#train)).

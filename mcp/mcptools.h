@@ -64,6 +64,7 @@ private:
     void addCurateTools();   // wrong labels, similar images, outlines, following
     void addExploreTools();  // searching, statistics, quality, tags
     void addSoundTools();
+    void addTextTools();
     void addScreenTools();   // labelling screens and better answers
     void addVersionTools();  // versions, history, merging
     void addScoreTools();    // how good a model is, other labels, look-alikes

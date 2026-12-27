@@ -161,6 +161,41 @@ static void testCustomWindow(PicAnnotate &w, const QString &tmp)
     w.annotations->undoStack()->setClean(); w.unsavedOutsideUndo = false;
 }
 
+// A folder with nothing but videos, and one with nothing but texts.
+static void testOtherMedia(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- folders of videos and of texts\n"); const QString d = tmp + "/films"; QDir().mkpath(d + "/more"); const Project &p = w.project;
+    for (const char *name : {"/a1.avi", "/a2.avi", "/more/b.avi"}) { cv::VideoWriter out(FileIO::narrowPath(d + name), cv::VideoWriter::fourcc('M', 'J', 'P', 'G'), 10.0, cv::Size(160, 120)); for (int i = 0; i < 30; ++i) out.write(cv::Mat(120, 160, CV_8UC3, cv::Scalar(i * 8, 90, 200 - i * 5))); }
+    w.annotations->undoStack()->setClean(); w.unsavedOutsideUndo = false;
+    CHECK(VideosDialog::advice(3, 0).keep && VideosDialog::advice(20, 300).keep && !VideosDialog::advice(20, 4000).keep && !VideosDialog::advice(20, 0).keep);
+    int asked = 0; { QTimer t; QObject::connect(&t, &QTimer::timeout, &w, [&] { if (auto *v = qobject_cast<VideosDialog *>(QApplication::activeModalWidget()); v && !asked) { ++asked; CHECK(v->keepsVideos()); grab(v, "videos_dialog.png"); v->accept(); } }); t.start(30); w.openFolderPath(d); }
+    CHECK(asked == 1 && p.isVideoSource() && p.sourcePath().endsWith("a1.avi") && !w.videosDock->isHidden()); auto *list = w.videoList->findChild<QListWidget *>("videoList"); CHECK(list->count() == 3 && list->currentRow() == 0 && !list->item(0)->text().startsWith(QChar(0x2713)));
+    // Labelled and saved beside it: it has a tick, and the next one comes.
+    w.annotations->addShape(2, AnnoShape::makeRect(QRectF(10, 10, 40, 30), w.project.labelSchema().ensureClass("ball"))); CHECK(VideoList::projectNameFor(p.sourcePath()) == QFileInfo(d).absoluteFilePath() + "/a1.json" && w.saveProjectTo(VideoList::projectNameFor(p.sourcePath()))); CHECK(list->item(0)->text().startsWith(QChar(0x2713)) && VideoList::projectOf(d + "/a1.avi").endsWith("a1.json"));
+    w.videoList->findChild<QPushButton *>("videoNext")->click(); CHECK(p.sourcePath().endsWith("a2.avi") && p.totalShapeCount() == 0);
+    // Back to the first: with its labels.
+    emit list->itemActivated(list->item(0)); CHECK(p.sourcePath().endsWith("a1.avi") && p.totalShapeCount() == 1 && w.currentProjectPath.endsWith("a1.json"));
+    // Images instead: the wizard has the videos in it.
+    asked = 0; int wizard = 0; { QTimer t; QObject::connect(&t, &QTimer::timeout, &w, [&] { QWidget *now = QApplication::activeModalWidget(); if (auto *v = qobject_cast<VideosDialog *>(now); v && !asked) { ++asked; v->m_images->setChecked(true); v->accept(); } else if (auto *z = qobject_cast<DatasetWizard *>(now); z && !wizard) { ++wizard; CHECK(z->m_sources.size() == 3); z->reject(); } }); t.start(30); w.openFolderPath(d); } CHECK(asked == 1 && wizard == 1 && p.sourcePath().endsWith("a1.avi"));
+    w.videosDock->hide();
+
+    QDir().mkpath(tmp + "/words"); for (int i = 0; i < 3; ++i) { QFile f(tmp + QString("/words/t%1.txt").arg(i)); if (f.open(QIODevice::WriteOnly)) f.write("A page about ships and harbours.\n"); }
+    w.openFolderPath(tmp + "/words"); CHECK(w.textWindow && w.textWindow->isVisible() && w.textWindow->project().count() == 3 && p.sourcePath().endsWith("a1.avi")); if (w.textWindow) CHECK(w.textWindow->close());
+    QDir().mkpath(tmp + "/nothing"); bool said = false; whenAsked([&](QMessageBox *b) { said = b->text().contains("no images, videos or texts"); b->accept(); }); w.openFolderPath(tmp + "/nothing"); CHECK(said);
+    CHECK(w.findChild<QAction *>("actionTexts"));
+    // The same for agents.
+    { McpAccess::setAllowedFolders({tmp}); McpHost host(&w, false); int id = 0;
+      const auto call = [&](const QJsonObject &args) { QJsonObject out; bool answered = false; host.server()->handle({{"jsonrpc", "2.0"}, {"id", ++id}, {"method", "tools/call"}, {"params", QJsonObject{{"name", "texts"}, {"arguments", args}}}}, nullptr, [&](const McpServer::Reply &rep) { out = rep.message["result"].toObject(); answered = true; }); for (int i = 0; i < 300 && !answered; ++i) QTest::qWait(20); CHECK(answered); return out; };
+      host.server()->handle({{"jsonrpc", "2.0"}, {"id", 0}, {"method", "initialize"}, {"params", QJsonObject{{"protocolVersion", "2025-11-25"}, {"clientInfo", QJsonObject{{"name", "robot"}}}}}}, nullptr, [](const McpServer::Reply &) {});
+      const auto data = [](const QJsonObject &r) { return r["structuredContent"].toObject(); };
+      CHECK(data(call({{"action", "open"}, {"path", tmp + "/words"}, {"discard_changes", true}}))["texts"] == 3); CHECK(call({{"action", "open"}, {"path", QDir::rootPath()}})["isError"].toBool());
+      QJsonObject r = data(call({{"action", "get"}, {"text", "t1.txt"}})); CHECK(r["content"].toString().contains("harbours") && r["pairs"].toArray().isEmpty());
+      r = data(call({{"action", "add"}, {"text", "t1.txt"}, {"pairs", QJsonArray{QJsonObject{{"question", "What is it about?"}, {"answer", "Ships and harbours."}}, QJsonObject{{"question", "Who wrote it?"}, {"answer", "Nobody knows."}, {"written_by", "person"}}}}})); CHECK(r["pairs"].toArray().size() == 2 && !r["pairs"][0]["accepted"].toBool() && r["pairs"][1]["accepted"].toBool());
+      CHECK(call({{"action", "add"}, {"text", "t1.txt"}, {"pairs", QJsonArray{QJsonObject{{"question", "Alone?"}, {"answer", " "}}}}})["isError"].toBool()); r = data(call({{"action", "delete"}, {"text", "t1.txt"}, {"ids", QJsonArray{r["pairs"][1]["id"].toString()}}})); CHECK(r["pairs"].toArray().size() == 1);
+      CHECK(call({{"action", "export"}, {"output_folder", tmp + "/words_out"}})["isError"].toBool()); r = data(call({{"action", "export"}, {"output_folder", tmp + "/words_out"}, {"drafts", true}})); CHECK(r["files"].toArray().contains("train.jsonl")); CHECK(data(call({{"action", "save"}}))["file"].toString().endsWith("words questions.json") && !w.textWindow->hasUnsaved()); CHECK(w.textWindow->close()); McpAccess::setAllowedFolders({}); }
+    w.annotations->undoStack()->setClean(); w.unsavedOutsideUndo = false;
+}
+
 static void tryFolder(PicAnnotate &w, const QString &folder)
 {
     QElapsedTimer clock;

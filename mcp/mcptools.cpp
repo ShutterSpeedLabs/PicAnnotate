@@ -77,6 +77,7 @@ McpTools::McpTools(PicAnnotate *window, McpServer *server, bool headless, QObjec
     addVersionTools();
     addScreenTools();
     addSoundTools();
+    addTextTools();
     addDraftTools();
     addMediaTools();
     addWindowTools();

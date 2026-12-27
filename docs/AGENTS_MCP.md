@@ -73,6 +73,7 @@ let PicAnnotate through its firewall.
 | Texts by a local AI model | `list_ai_models`, `write_drafts`, `discard_drafts` |
 | Models | `run_detection`, `get_predictions`, `resolve_predictions`, `segment_object`, `boxes_to_outlines`, `classify_shapes`, `classify_images`, `find_alike`, `find_label_mistakes`, `find_similar_images`, `score_model`, `list_model_runs`, `least_sure_images`, `compare_labels`, `list_models`, `manage_model`, `computers`, `browse_folder`, `training_status`, `compare_model_answers` |
 | Screens and sound | `labelling_screens`, `better_answers`, `recordings` |
+| Texts | `texts` |
 | Window and settings | `control_window`, `see_window`, `get_settings`, `change_settings`, `list_commands`, `run_command`, `set_shortcut` |
 | Long work | `job_status`, `cancel_job` |
 
@@ -124,7 +125,8 @@ that a text is yours (`written_by: person`) or that you have checked it
 
 **Screens and recordings.** `labelling_screens` designs screens, reads and sets their answers;
 `better_answers` collects questions with several answers and saves the decided ones for TRL.
-`recordings` marks sound in time. [Screens](SCREENS.md), [Recordings](SOUND.md).
+`recordings` marks sound in time. `texts` writes questions with answers about texts; they stay
+suggestions until the user accepts them. [Texts](TEXTS.md), [Screens](SCREENS.md), [Recordings](SOUND.md).
 
 **AI services.** `list_ai_models` also lists the services. Agents cannot switch one on, see a key
 or unlock a project, and use a service on the internet only when you ticked that for it

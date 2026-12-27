@@ -249,6 +249,18 @@ the batch runner use.
 
 ### Building a dataset from raw media
 
+**A folder of videos.** *File > Open Folder* on a folder with nothing but videos asks what is to
+become of them, and suggests one of two:
+
+- **They stay videos.** Objects are followed through time. Each video has a project of its own beside
+  it (`clip.json` for `clip.mp4`), and the *Videos* list leads from one to the next. *Dataset > Merge*
+  puts the projects together for one export.
+- **Images are taken out of them**, with the window below.
+
+**A folder of texts** opens in [a window for questions with answers](TEXTS.md). **Images with sentences**
+beside them (`001.jpg`, `001.txt`) are shown with the sentences as captions first; you can choose another
+meaning ([a format of your own](DATASETS.md#a-format-of-your-own)).
+
 **File → Create Dataset from Videos/Folders...**
 
 Add any number of videos and image folders, choose how densely to sample them,

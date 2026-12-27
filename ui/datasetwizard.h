@@ -41,6 +41,9 @@ public:
     // Whether the user asked for a detection pass once the project is open.
     bool shouldAutoAnnotate() const;
 
+    // Files to begin with.
+    void addVideos(const QStringList &paths);
+
 protected:
     void done(int result) override;
 

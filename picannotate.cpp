@@ -39,6 +39,8 @@
 #include "ui/screenwindow.h"
 #include "ui/dictation.h"
 #include "ui/soundwindow.h"
+#include "ui/textwindow.h"
+#include "ui/videosdialog.h"
 #include "ui/historydialog.h"
 #include "ui/versionsdialog.h"
 #include "ui/annotationgraphicsview.h"
@@ -656,6 +658,7 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     setupRemoteCommands();
     setupScreenCommands();
     setupSoundCommands();
+    setupMediaCommands();
     setupReviewCommands();
 
     // After every action exists: registers icons and default shortcuts, then
@@ -1041,6 +1044,10 @@ void PicAnnotate::closeEvent(QCloseEvent *event)
         event->ignore();
         return;
     }
+    if (textWindow && !textWindow->close()) {
+        event->ignore();
+        return;
+    }
     if (!confirmDiscardChanges()) {
         event->ignore();
         return;
@@ -1116,6 +1123,8 @@ bool PicAnnotate::saveProjectTo(const QString &filePath)
 
     updateWindowModifiedState();
     keepSecondCopy(filePath);
+    if (project.isVideoSource())
+        videoList->refresh();
     return true;
 }
 
@@ -1123,6 +1132,7 @@ bool PicAnnotate::promptForPathAndSave()
 {
     const QString startPath = !currentProjectPath.isEmpty()                 ? currentProjectPath
                               : RemoteDisk::isRemote(project.sourcePath()) ? ownProjectPath()
+                              : project.isVideoSource()                     ? VideoList::projectNameFor(project.sourcePath())
                                                                             : RecentPaths::dir(RecentPaths::Projects);
     const QString filePath = FileChooser::getSaveFileName(
         this, "Save Project", startPath, "PicAnnotate Project (*.json)");
@@ -2424,9 +2434,11 @@ void PicAnnotate::openFolderPath(const QString &folder)
     const DatasetDetector::Result found = detectWithProgress(this, folder);
     if (!found.scan)
         return;   // cancelled
+    if (found.sources.isEmpty() && openOtherMedia(folder))
+        return;
     if (found.sources.isEmpty()) {
         QMessageBox::warning(this, tr("Open Folder"),
-                             tr("There are no images in %1 or the folders below it.")
+                             tr("There are no images, videos or texts in %1 or the folders below it.")
                                  .arg(RemoteDisk::shown(folder)));
         return;
     }
@@ -3390,6 +3402,12 @@ void PicAnnotate::on_actionModel_Manager_triggered()
 void PicAnnotate::on_actionCreate_Dataset_triggered()
 {
     DatasetWizard wizard(this);
+    createDatasetWith(&wizard);
+}
+
+void PicAnnotate::createDatasetWith(DatasetWizard *given)
+{
+    DatasetWizard &wizard = *given;
     if (wizard.exec() != QDialog::Accepted)
         return;
 
