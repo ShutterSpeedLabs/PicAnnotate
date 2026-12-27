@@ -164,13 +164,14 @@ static void testClipsPanel(PicAnnotate &w, const QString &tmp)
     QTest::qWait(50);
     const int low = w.mediaDock->height();
     press(m, "Clip Chat");
-    QTest::qWait(150);
     const auto inSight = [&w](const QWidget *field) {
         const auto *area = qobject_cast<QScrollArea *>(w.mediaDock->widget());
         const QRect place(field->mapTo(area->viewport(), QPoint(0, 0)), field->size());
         return area->viewport()->rect().intersected(place).height();
     };
     const auto *view = qobject_cast<QScrollArea *>(w.mediaDock->widget());
+    // A busy computer takes a moment to lay it out.
+    (void)QTest::qWaitFor([&] { return w.mediaDock->height() > low && inSight(m->m_turns) >= std::min(m->m_turns->height(), view->viewport()->height()) - 2; }, 5000);
     std::printf("   the panel was %d high and is %d; %d of the questions' %d are in sight, in %d\n", low, w.mediaDock->height(),
                 inSight(m->m_turns), m->m_turns->height(), view->viewport()->height());
     // All of it, or as much as the panel holds.

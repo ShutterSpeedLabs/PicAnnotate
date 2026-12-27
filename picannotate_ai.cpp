@@ -168,16 +168,21 @@ void PicAnnotate::makeRoomToType(QDockWidget *dock, QWidget *field)
         }
         resizeDocks(docks, heights, Qt::Vertical);
     }
-    // Once the panel has its new height and shows the fields of the new entry.
-    QTimer::singleShot(50, area, [area, field = QPointer<QWidget>(field)] {
-        if (!field || !area->widget()->isAncestorOf(field))
+    // Once the panel has its new height and shows the fields of the new entry. A busy computer
+    // takes longer for that, so it is looked at again, unless somebody has scrolled meanwhile.
+    const auto left = std::make_shared<int>(-1);    // where it was left; -1 before the first time
+    const auto show = [area, left, field = QPointer<QWidget>(field)] {
+        if (!field || !area->widget()->isAncestorOf(field) || (*left >= 0 && area->verticalScrollBar()->value() != *left))
             return;
         // ensureWidgetVisible() is content with the text cursor.
         QScrollBar *bar = area->verticalScrollBar();
         const int top = field->mapTo(area->widget(), QPoint(0, 0)).y();
         const int lowest = top + field->height() + 8 - area->viewport()->height();
         bar->setValue(std::min(top, std::max(bar->value(), lowest)));
-    });
+        *left = bar->value();
+    };
+    for (int ms : {50, 200, 600, 1500})
+        QTimer::singleShot(ms, area, show);
 }
 
 void PicAnnotate::acceptDraftsHere()
