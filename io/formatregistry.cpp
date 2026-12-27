@@ -92,20 +92,32 @@ const IDatasetFormat *formatById(const QString &id)
 void sayWhatIsNotHeld(const IDatasetFormat &format, const Project &project, const ExportOptions &options, IoReport *report)
 {
     static const QSet<QString> kHold{"classification", "labelme", "bdd100k", "cvat", "labelstudio", "supervisely", "labelbox", "hf_folder", "hf_parquet"};
-    if (!report->ok || kHold.contains(format.id()))
+    static const QSet<QString> kHoldTexts{"labelstudio", "hf_folder", "hf_parquet", "llava", "paligemma", "gemma4", "qwen", "internvl", "florence2"};
+    if (!report->ok)
         return;
-    int images = 0;
-    for (auto it = project.storedFrames().constBegin(); it != project.storedFrames().constEnd(); ++it)
-        images += !it->imageClasses().isEmpty() && !it->isLeftOut();
-    if (images == 0)
-        return;
-    QStringList others;
-    for (const char *id : {"classification", "hf_folder", "labelstudio"}) {
-        if (const IDatasetFormat *one = formatById(QLatin1String(id)))
-            others << one->displayName();
+    int classes = 0, texts = 0;
+    for (auto it = project.storedFrames().constBegin(); it != project.storedFrames().constEnd(); ++it) {
+        if (it->isLeftOut())
+            continue;
+        classes += !it->imageClasses().isEmpty();
+        texts += !it->texts().isEmpty();
     }
-    report->warn(QStringLiteral("%1 image(s) have classes of the whole image, which %2 has no place for. Formats that hold them are %3.")
-                     .arg(images).arg(format.displayName(), others.join(QStringLiteral(", "))));
+    const auto names = [](const QStringList &ids) {
+        QStringList out;
+        for (const QString &id : ids) {
+            if (const IDatasetFormat *one = formatById(id))
+                out << one->displayName();
+        }
+        return out.join(QStringLiteral(", "));
+    };
+    if (classes > 0 && !kHold.contains(format.id())) {
+        report->warn(QStringLiteral("%1 image(s) have classes of the whole image, which %2 has no place for. Formats that hold them are %3.")
+                         .arg(classes).arg(format.displayName(), names({"classification", "hf_folder", "labelstudio"})));
+    }
+    if (texts > 0 && !kHoldTexts.contains(format.id())) {
+        report->warn(QStringLiteral("%1 image(s) have captions or questions, which %2 has no place for. Formats that hold them are %3, and those for vision-language models.")
+                         .arg(texts).arg(format.displayName(), names({"llava", "hf_folder", "labelstudio"})));
+    }
 }
 
 } // namespace FormatRegistry
