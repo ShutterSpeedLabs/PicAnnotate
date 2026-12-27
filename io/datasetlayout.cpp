@@ -15,7 +15,7 @@
 
 namespace {
 
-constexpr int kVersion = 1;
+constexpr int kVersion = 2;    // 2: with a custom format
 constexpr qint64 kLargest = 4 << 20;    // of a file somebody sends
 const QString kEnding = QStringLiteral(".dataset.json");
 
@@ -99,13 +99,19 @@ QJsonObject DatasetLayout::toJson() const
     QJsonObject classes;
     for (auto it = classNames.constBegin(); it != classNames.constEnd(); ++it)
         classes.insert(it.key(), it.value());
-    QJsonObject json{{"picannotate_dataset", kVersion}, {"name", name},
+    QJsonObject json{{"picannotate_dataset", custom ? kVersion : 1}, {"name", name},
                      {"recognised_by", QJsonObject{{"format", format}, {"labels", labels}, {"image_versions", QJsonArray::fromStringList(versions)}}},
                      {"class_names", classes}, {"empty_label_file", emptyIsNothing ? "nothing on the image" : "not labelled yet"}};
     if (!version.isEmpty())
         json.insert("image_version", version);
     if (series != SeriesRule())
         json.insert("recordings", series.toJson());
+    if (custom)
+        json.insert("custom_format", custom->toJson());
+    if (atOnce)
+        json.insert("open_at_once", true);
+    if (!this->classes.isEmpty())
+        json.insert("classes_seen", QJsonArray::fromStringList(this->classes));
     return json;
 }
 
@@ -132,7 +138,12 @@ std::optional<DatasetLayout> DatasetLayout::fromJson(const QJsonObject &json, QS
     }
     layout.emptyIsNothing = json["empty_label_file"].toString().startsWith(QLatin1String("nothing"));
     layout.series = SeriesRule::fromJson(json["recordings"].toObject());
-    if (layout.name.isEmpty() || layout.format.isEmpty()) {
+    layout.atOnce = json["open_at_once"].toBool();
+    for (const QJsonValue &one : json["classes_seen"].toArray())
+        layout.classes.append(one.toString());
+    if (json.contains("custom_format"))
+        layout.custom = CustomFormat::fromJson(json["custom_format"].toObject());
+    if (layout.name.isEmpty() || layout.format.isEmpty() || (layout.format == CustomFormats::formatId() && !layout.custom)) {
         if (error)
             *error = tr("This file is no dataset configuration of PicAnnotate.");
         return std::nullopt;
@@ -143,7 +154,7 @@ std::optional<DatasetLayout> DatasetLayout::fromJson(const QJsonObject &json, QS
 bool DatasetLayout::operator==(const DatasetLayout &other) const
 {
     return name == other.name && format == other.format && labels == other.labels && versions == other.versions && version == other.version
-           && classNames == other.classNames && emptyIsNothing == other.emptyIsNothing && series == other.series;
+           && classNames == other.classNames && emptyIsNothing == other.emptyIsNothing && series == other.series && custom == other.custom && atOnce == other.atOnce && classes == other.classes;
 }
 
 namespace DatasetLayouts {
@@ -153,11 +164,13 @@ DatasetLayout describe(const DatasetDetector::Result &found, const DatasetSource
     DatasetLayout layout;
     layout.format = source.formatId;
     layout.versions = read.versions;
+    if (source.custom)
+        layout.custom = *source.custom;
 
     QStringList folders;
     QStringList names;
     QString ending;
-    for (const char *extension : {"txt", "xml", "json"}) {
+    for (const char *extension : {"txt", "xml", "json", "jsonl", "ndjson", "yaml", "yml", "csv", "tsv", "xlsx", "parquet"}) {
         const QMap<QString, QStringList> files = found.scan->files(QLatin1String(extension));
         for (const QString &one : source.files) {
             const auto in = files.constFind(one);
@@ -186,6 +199,12 @@ DatasetLayout describe(const DatasetDetector::Result &found, const DatasetSource
         root = tr("Dataset");
     root[0] = root.at(0).toUpper();
     layout.name = freeName(root);
+    for (const LabelClass &label : read.schema.classes())
+        layout.classes.append(label.name);
+    for (const LabelClass &label : read.imageClasses.schema.classes())
+        layout.classes.append(label.name);
+    layout.classes.removeDuplicates();
+    layout.classes.sort();
     return layout;
 }
 
@@ -193,6 +212,15 @@ bool isNumbered(const QString &className)
 {
     static const QRegularExpression number(QStringLiteral("^(class_)?\\d+$"));
     return number.match(className).hasMatch();
+}
+
+bool fitsExactly(const DatasetLayout &saved, const DatasetLayout &here, const ImportedDataset &read, const IoReport &report)
+{
+    if (!report.ok || read.imageFileNames.isEmpty() || !report.problems.isEmpty() || read.missingImages > 0 || fit(saved, here, read.schema) != Fit::Yes)
+        return false;
+    if (!saved.version.isEmpty() && saved.version != read.version)
+        return false;
+    return std::all_of(here.classes.cbegin(), here.classes.cend(), [&](const QString &name) { return saved.classes.contains(name) || saved.classNames.contains(name); });
 }
 
 bool leavesOpen(const ImportedDataset &read)
@@ -205,7 +233,10 @@ bool leavesOpen(const ImportedDataset &read)
 
 Fit fit(const DatasetLayout &saved, const DatasetLayout &here, const LabelSchema &classes)
 {
-    if (saved.format != here.format || !matches(saved.labels, here.labels))
+    if (saved.format != here.format || (!saved.custom && !matches(saved.labels, here.labels)))
+        return Fit::No;
+    // Of a custom format it is the fields that tell, wherever the files lie.
+    if (saved.custom && !(here.custom && *saved.custom == *here.custom))
         return Fit::No;
     if (!saved.version.isEmpty() && !here.versions.contains(saved.version))
         return Fit::No;
@@ -221,7 +252,7 @@ Fit fit(const DatasetLayout &saved, const DatasetLayout &here, const LabelSchema
     const int all = int(classes.classes().size());
     if (!saved.classNames.isEmpty() && all > 0 && known == 0)
         return Fit::No;
-    const bool telling = isTelling(saved.labels) || saved.versions.size() > 1;
+    const bool telling = isTelling(saved.labels) || saved.versions.size() > 1 || saved.custom;
     return telling && (saved.classNames.isEmpty() || known == all) ? Fit::Yes : Fit::Perhaps;
 }
 
@@ -387,6 +418,32 @@ QString freeName(const QString &wanted)
     for (int i = 2; taken.contains(name.toCaseFolded()); ++i)
         name = QStringLiteral("%1 %2").arg(wanted).arg(i);
     return name;
+}
+
+QString besideName(const QString &folder)
+{
+    const QDir dir(folder);
+    QDir above = dir;
+    if (dir.dirName().isEmpty() || !above.cdUp())
+        return {};
+    return above.absoluteFilePath(dir.dirName() + kEnding);
+}
+
+std::optional<DatasetLayout> besideOf(const QString &folder)
+{
+    QStringList files;
+    if (const QString beside = besideName(folder); !beside.isEmpty())
+        files << beside;
+    const QStringList inside = QDir(folder).entryList({QLatin1Char('*') + kEnding}, QDir::Files);
+    for (const QString &name : inside)
+        files << QDir(folder).absoluteFilePath(name);
+    for (const QString &file : std::as_const(files)) {
+        if (QFileInfo::exists(file)) {
+            if (const std::optional<DatasetLayout> layout = readFile(file, nullptr))
+                return layout;
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace DatasetLayouts

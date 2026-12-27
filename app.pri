@@ -162,7 +162,11 @@ SOURCES += \
     $$PWD/io/soundsamples.cpp \
     $$PWD/io/splitplanner.cpp \
     $$PWD/core/seriesrule.cpp \
+    $$PWD/io/customformat.cpp \
+    $$PWD/io/customsuggest.cpp \
     $$PWD/io/datasetlayout.cpp \
+    $$PWD/io/parquetfile.cpp \
+    $$PWD/io/plaintree.cpp \
     $$PWD/io/layoutadvice.cpp \
     $$PWD/ai/bytepieces.cpp \
     $$PWD/ai/smalltalker.cpp \
@@ -239,6 +243,7 @@ SOURCES += \
     $$PWD/ui/comparedialog.cpp \
     $$PWD/ui/computersdialog.cpp \
     $$PWD/ui/datasetcheckdialog.cpp \
+    $$PWD/ui/customformatdialog.cpp \
     $$PWD/ui/datasetsummarydialog.cpp \
     $$PWD/ui/datasetwizard.cpp \
     $$PWD/ui/detectortrainwindow.cpp \
@@ -449,7 +454,10 @@ HEADERS += \
     $$PWD/io/soundsamples.h \
     $$PWD/io/splitplanner.h \
     $$PWD/core/seriesrule.h \
+    $$PWD/io/customformat.h \
     $$PWD/io/datasetlayout.h \
+    $$PWD/io/parquetfile.h \
+    $$PWD/io/plaintree.h \
     $$PWD/io/layoutadvice.h \
     $$PWD/ai/bytepieces.h \
     $$PWD/ai/smalltalker.h \
@@ -518,6 +526,7 @@ HEADERS += \
     $$PWD/ui/comparedialog.h \
     $$PWD/ui/computersdialog.h \
     $$PWD/ui/datasetcheckdialog.h \
+    $$PWD/ui/customformatdialog.h \
     $$PWD/ui/datasetsummarydialog.h \
     $$PWD/ui/datasetwizard.h \
     $$PWD/ui/detectortrainwindow.h \

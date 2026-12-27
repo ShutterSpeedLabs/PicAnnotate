@@ -6,7 +6,10 @@
 #include "io/formatregistry.h"
 #include "io/maskpolygons.h"
 #include "io/splitplanner.h"
+#include "io/customformat.h"
 #include "io/datasetlayout.h"
+#include "io/parquetfile.h"
+#include "io/plaintree.h"
 #include "io/layoutadvice.h"
 #include "ai/smalltalker.h"
 #include <QStandardPaths>
@@ -24,6 +27,7 @@
 #include <QTemporaryDir>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 static int fails = 0, checks = 0;
 #define CHECK(c) do { ++checks; if (!(c)) { ++fails; std::printf("FAIL %d  %s\n", __LINE__, #c); } } while (0)
 static void img(const QString &p, int w = 64, int h = 48, QImage::Format f = QImage::Format_RGB32) { QDir().mkpath(QFileInfo(p).path()); QImage i(w, h, f); for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) i.setPixelColor(x, y, QColor((x * 4) % 256, (y * 5) % 256, (x * y) % 256)); i.save(p); }
@@ -304,5 +308,6 @@ blue</values></attribute>
 #include "public.inc"
 #include "faithful.inc"
 #include "layouts.inc"
+#include "customs.inc"
 
-int main(int c, char **v) { std::setvbuf(stdout, nullptr, _IONBF, 0); QCoreApplication app(c, v); QTemporaryDir t; const QString r = c > 1 ? QString::fromLocal8Bit(v[1]) : t.path(); testCoco(r + "/coco_"); testYolo(r + "/yolo_"); testLayouts(r + "/layouts_"); testAdvice(); testConfigurations(r + "/conf_"); testTalker(); testVoc(r + "/voc_"); testJsonKinds(r + "/j"); testMasks(r + "/m"); testClasses(r + "/k"); testExports(r + "/x"); testMotAndDota(r + "/t"); testMoreFormats(r + "/n"); testOthersFiles(r + "/o"); testStatedParts(r + "/y"); testRecipes(r + "/p"); testEvenSplit(r + "/q"); testMerge(r + "/s"); testPublicDatasets(r + "/u"); testFaithful(r + "/g"); std::printf("%d checks, %d failures\n", checks, fails); return fails ? 1 : 0; }
+int main(int c, char **v) { std::setvbuf(stdout, nullptr, _IONBF, 0); QCoreApplication app(c, v); QTemporaryDir t; if (c > 1 && !std::strcmp(v[1], "customs")) { testCustoms(t.path() + "/z"); testCustomMore(t.path() + "/zz"); testParquet(t.path() + "/zp"); testPlainTree(); std::printf("%d checks, %d failures\n", checks, fails); return fails ? 1 : 0; } const QString r = c > 1 ? QString::fromLocal8Bit(v[1]) : t.path(); testCustoms(r + "/z"); testCustomMore(r + "/zz"); testParquet(r + "/zp"); testPlainTree(); testCoco(r + "/coco_"); testYolo(r + "/yolo_"); testLayouts(r + "/layouts_"); testAdvice(); testConfigurations(r + "/conf_"); testTalker(); testVoc(r + "/voc_"); testJsonKinds(r + "/j"); testMasks(r + "/m"); testClasses(r + "/k"); testExports(r + "/x"); testMotAndDota(r + "/t"); testMoreFormats(r + "/n"); testOthersFiles(r + "/o"); testStatedParts(r + "/y"); testRecipes(r + "/p"); testEvenSplit(r + "/q"); testMerge(r + "/s"); testPublicDatasets(r + "/u"); testFaithful(r + "/g"); std::printf("%d checks, %d failures\n", checks, fails); return fails ? 1 : 0; }

@@ -366,8 +366,13 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
     }
 
     if (onlyThisDataset && report.shapes > 0) {
+        QSet<int> doubtful;    // some of their objects could not be read
+        for (const QString &name : dataset.doubtful)
+            doubtful.insert(frameNames->find(name));
         for (int frame : project.annotatedFrameIndices()) {
             if (project.resolvedShapes(frame).isEmpty())
+                continue;
+            if (doubtful.contains(frame))
                 continue;
             FrameAnnotations complete = std::as_const(project).annotationsAt(frame);
             complete.setBoxesComplete(true);

@@ -1,6 +1,7 @@
 #include "formatregistry.h"
 #include "classificationformat.h"
 #include "cocoformat.h"
+#include "customformat.h"
 #include "cvatformat.h"
 #include "dotaformat.h"
 #include "imagesonlyformat.h"
@@ -33,6 +34,7 @@ const QVector<std::shared_ptr<IDatasetFormat>> &registeredFormats()
         std::make_shared<CvatFormat>(),
         std::make_shared<LabelStudioFormat>(),
     } + MoreFormats::all() + QVector<std::shared_ptr<IDatasetFormat>>{
+        CustomFormats::format(),
         std::make_shared<ImagesOnlyFormat>(),
         std::make_shared<VlmFormat>(VlmFormat::Model::PaliGemma),
         std::make_shared<VlmFormat>(VlmFormat::Model::Gemma4),

@@ -33,6 +33,7 @@ public:
         std::optional<DatasetPart> part;       // when the dataset says so itself
         // It has a label file with nothing in it, not even something that could not be read.
         bool saysNothing = false;
+        bool doubtful = false;     // see ImportedDataset::doubtful
         FrameAnnotations content;
         QVector<int> tracksLeave;              // see ImportedDataset::tracksLeave
     };

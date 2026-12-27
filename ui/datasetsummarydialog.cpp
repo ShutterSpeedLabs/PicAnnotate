@@ -3,8 +3,10 @@
 #include "../ai/clipclassifier.h"
 #include "../ai/smalltalker.h"
 #include "../core/fileio.h"
+#include "../io/customformat.h"
 #include "../io/formatregistry.h"
 #include "../remote/remotedisk.h"
+#include "customformatdialog.h"
 #include "layoutsdialog.h"
 #include "progressrunner.h"
 #include "thumbnails.h"
@@ -104,6 +106,9 @@ DatasetSummaryDialog::DatasetSummaryDialog(const DatasetDetector::Result &found,
     , m_said(new QLabel(this))
     , m_remember(new QCheckBox(this))
     , m_name(new QLineEdit(this))
+    , m_beside(new QCheckBox(tr("Also keep it as a file beside the dataset's folder"), this))
+    , m_atOnce(new QCheckBox(tr("Next time, open such a folder at once when nothing in it is new"), this))
+    , m_format(new QPushButton(this))
     , m_sourceCombo(new QComboBox(this))
     , m_versionLabel(new QLabel(tr("Image version:"), this))
     , m_versionCombo(new QComboBox(this))
@@ -173,7 +178,10 @@ DatasetSummaryDialog::DatasetSummaryDialog(const DatasetDetector::Result &found,
     auto *form = m_form;
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     form->addRow(tr("Folder:"), folder);
-    form->addRow(tr("Type:"), m_sourceCombo);
+    auto *type = new QHBoxLayout;
+    type->addWidget(m_sourceCombo, 1);
+    type->addWidget(m_format);
+    form->addRow(tr("Type:"), type);
     form->addRow(tr("Configuration:"), layouts);
     form->addRow(m_versionLabel, m_versionCombo);
     form->addRow(tr("Images:"), m_images);
@@ -208,8 +216,18 @@ DatasetSummaryDialog::DatasetSummaryDialog(const DatasetDetector::Result &found,
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(scroll, 1);
     layout->addLayout(remember);
+    layout->addWidget(m_beside);
+    layout->addWidget(m_atOnce);
     layout->addWidget(buttons);
 
+    m_beside->setObjectName(QStringLiteral("besideFolder"));
+    m_atOnce->setObjectName(QStringLiteral("openAtOnce"));
+    m_format->setObjectName(QStringLiteral("customFormatButton"));
+    connect(m_format, &QPushButton::clicked, this, [this] { setUpFormat(); });
+    connect(m_remember, &QCheckBox::toggled, this, [this](bool on) {
+        m_beside->setEnabled(on);
+        m_atOnce->setEnabled(on);
+    });
     connect(manage, &QPushButton::clicked, this, [this] {
         LayoutsDialog dialog(this);
         dialog.exec();
@@ -271,11 +289,59 @@ QString DatasetSummaryDialog::sourceTitle(const DatasetSource &source)
     return title;
 }
 
+bool DatasetSummaryDialog::isKnown(const DatasetSource &source) const
+{
+    return source.custom && std::any_of(m_saved.cbegin(), m_saved.cend(), [&](const DatasetLayout &one) { return one.custom && *one.custom == *source.custom; });
+}
+
+bool DatasetSummaryDialog::opensAtOnce() const
+{
+    return m_used >= 0 && m_saved.at(m_used).atOnce && DatasetLayouts::fitsExactly(m_saved.at(m_used), m_here, m_dataset, m_report);
+}
+
+bool DatasetSummaryDialog::setUpFormat()
+{
+    const DatasetSource &now = m_found.sources.at(m_shown);
+    const bool own = now.formatId == CustomFormats::formatId();
+    CustomFormatDialog dialog(m_found.scan, own ? now : DatasetSource(), isVisible() ? this : parentWidget());
+    if (!dialog.readFirst() || dialog.exec() != QDialog::Accepted)
+        return false;
+    const DatasetSource chosen = dialog.source();
+    if (own) {
+        m_found.sources[m_shown] = chosen;
+    } else {
+        m_found.sources.prepend(chosen);
+        ++m_shown;
+        const QSignalBlocker blocker(m_sourceCombo);
+        m_sourceCombo->insertItem(0, sourceTitle(chosen));
+    }
+    const int at = own ? m_shown : 0;
+    if (!isVisible()) {
+        m_shown = at;
+        return true;
+    }
+    choose(at, QString());
+    useSaved(DatasetLayouts::best(m_saved, m_here, m_dataset.schema));
+    return true;
+}
+
 bool DatasetSummaryDialog::readFirst()
 {
+    m_saved = DatasetLayouts::all();
+    // One that came with the dataset counts as if it were saved here; it is offered to be.
+    if (const std::optional<DatasetLayout> beside = DatasetLayouts::besideOf(m_found.scan->root());
+        beside && std::none_of(m_saved.cbegin(), m_saved.cend(), [&](const DatasetLayout &one) { return one.custom == beside->custom && one.format == beside->format && one.classNames == beside->classNames; })) {
+        m_given = beside;
+        m_given->atOnce = false;    // this window comes first, once
+    }
+    // Label files of an unknown kind: first how they are to be read, with images to see it on.
+    const DatasetSource &first = m_found.sources.at(m_shown);
+    if (first.formatId == CustomFormats::formatId() && !isKnown(first) && !(m_given && m_given->custom && first.custom && *m_given->custom == *first.custom) && !setUpFormat())
+        return false;
     if (!read(m_shown, QString()))
         return false;
-    m_saved = DatasetLayouts::all();
+    if (m_given)
+        m_saved.append(*m_given);
     showChoice();
     useSaved(DatasetLayouts::best(m_saved, m_here, m_dataset.schema));
     // As large as what is to be seen, and the screen.
@@ -327,6 +393,8 @@ void DatasetSummaryDialog::choose(int source, const QString &version)
 void DatasetSummaryDialog::showChoice()
 {
     const QSignalBlocker sourceBlocker(m_sourceCombo);
+    m_format->setText(m_found.sources.at(m_shown).formatId == CustomFormats::formatId() ? tr("Fields...") : tr("Custom Format..."));
+    m_format->setToolTip(tr("When the type is wrong: say yourself what each field of the label files means"));
     m_sourceCombo->setCurrentIndex(m_shown);
     m_sourceCombo->setEnabled(m_sourceCombo->count() > 1);
 
@@ -426,6 +494,10 @@ void DatasetSummaryDialog::showChoice()
     m_classes->setText(classes.isEmpty() ? tr("None") : classes.join(QLatin1Char('\n')));
 
     QStringList notes = m_report.warnings;
+    for (const QString &one : m_report.problems.mid(0, 300))
+        notes << one;
+    if (m_report.problems.size() > 300)
+        notes << tr("... and %1 more files").arg(number(int(m_report.problems.size()) - 300));
     if (m_found.scan->isPartial())
         notes.prepend(tr("The labels were found beside the folder you opened."));
     if (m_report.shapes > 0 && !m_dataset.emptyLabels.isEmpty()) {
@@ -559,6 +631,12 @@ DatasetLayout DatasetSummaryDialog::layoutNow() const
                 layout.classNames.insert(it.key(), it.value());
         }
     }
+    if (m_used >= 0) {
+        layout.atOnce = m_saved.at(m_used).atOnce;
+        layout.classes = m_saved.at(m_used).classes + layout.classes;
+        layout.classes.removeDuplicates();
+        layout.classes.sort();
+    }
     layout.emptyIsNothing = m_emptyCombo->currentData().toBool();
     const int series = m_seriesCombo->currentData().toInt();
     layout.series = series >= 0 && series < m_series.size() ? m_series.at(series).rule : SeriesRule();
@@ -577,24 +655,32 @@ void DatasetSummaryDialog::showRemember()
 {
     const auto same = [](DatasetLayout a, const DatasetLayout &b) { a.name = b.name; return a == b; };
     const bool changed = !same(layoutNow(), m_start);
-    const bool isNew = m_used < 0 && DatasetLayouts::leavesOpen(m_dataset);
+    const bool given = m_used >= 0 && m_given && m_saved.at(m_used) == *m_given;
+    const bool isNew = given || (m_used < 0 && (m_here.custom || DatasetLayouts::leavesOpen(m_dataset)));
     const bool offered = m_report.ok && (isNew || changed);
     const int about = offered ? m_used + 1 : -1;
     if (offered && about != m_offered) {
         m_remember->setChecked(isNew);
+        m_beside->setChecked(m_here.custom.has_value());
+        m_atOnce->setChecked(m_used >= 0 && m_saved.at(m_used).atOnce);
         m_name->setText(m_used >= 0 ? m_saved.at(m_used).name : m_here.name);
     }
     m_offered = about;
-    m_remember->setText(m_used >= 0 ? tr("Keep the changes in the configuration") : tr("Remember this as a configuration:"));
+    m_remember->setText(m_used >= 0 && !given ? tr("Keep the changes in the configuration") : tr("Remember this as a configuration:"));
     m_remember->setToolTip(tr("The next folder that is laid out like this one is then read in the same way."));
     m_remember->setVisible(offered);
     m_name->setVisible(offered);
+    m_beside->setVisible(offered && m_here.custom && !given);
+    m_atOnce->setVisible(offered);
+    m_beside->setEnabled(m_remember->isChecked());
+    m_atOnce->setEnabled(m_remember->isChecked());
 }
 
 void DatasetSummaryDialog::accept()
 {
     if (m_offered >= 0 && m_remember->isChecked()) {
         DatasetLayout layout = layoutNow();
+        layout.atOnce = m_atOnce->isChecked();
         QString error;
         const bool other = m_used < 0 || layout.name.compare(m_saved.at(m_used).name, Qt::CaseInsensitive) != 0;
         const bool taken = other && std::any_of(m_saved.cbegin(), m_saved.cend(), [&](const DatasetLayout &one) { return one.name.compare(layout.name, Qt::CaseInsensitive) == 0; });
@@ -607,6 +693,11 @@ void DatasetSummaryDialog::accept()
             QMessageBox::warning(this, tr("Configuration"), error);
             m_name->setFocus();
             return;
+        }
+        // It is of use without the file beside the folder, which may be a place to read only.
+        const QString beside = m_beside->isVisibleTo(this) && m_beside->isChecked() ? DatasetLayouts::besideName(m_found.scan->root()) : QString();
+        if (!beside.isEmpty() && !DatasetLayouts::writeFile(layout, beside, &error)) {
+            QMessageBox::information(this, tr("Configuration"), tr("The format is remembered in PicAnnotate. The file %1 could not be written: %2").arg(RemoteDisk::shown(beside), error));
         }
     }
     QDialog::accept();

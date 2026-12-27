@@ -2437,7 +2437,7 @@ void PicAnnotate::openFolderPath(const QString &folder)
     }
 
     DatasetSummaryDialog summary(found, 0, tr("Open"), this);
-    if (!summary.readFirst() || summary.exec() != QDialog::Accepted)
+    if (!summary.readFirst() || (!summary.opensAtOnce() && summary.exec() != QDialog::Accepted))
         return;
     const IoReport report = openDataset(summary.dataset());
     if (!report.ok) {

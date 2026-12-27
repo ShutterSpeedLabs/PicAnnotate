@@ -1,6 +1,7 @@
 #ifndef DATASETLAYOUT_H
 #define DATASETLAYOUT_H
 
+#include "customformat.h"
 #include "datasetdetector.h"
 
 #include "../core/seriesrule.h"
@@ -29,6 +30,11 @@ struct DatasetLayout
     QMap<QString, QString> classNames;     // as found, "class_0" -> "pedestrian"
     bool emptyIsNothing = false;           // an empty label file: nothing is on the image
     SeriesRule series;
+    // How the label files are to be read, when they are of a kind of their own.
+    std::optional<CustomFormat> custom;
+    // Opens a folder that fits exactly without asking.
+    bool atOnce = false;
+    QStringList classes;     // that it has seen, as found; for telling a new one
 
     QJsonObject toJson() const;
     // Nothing, and `error` set, when it is no configuration.
@@ -47,6 +53,9 @@ DatasetLayout describe(const DatasetDetector::Result &found, const DatasetSource
 bool leavesOpen(const ImportedDataset &read);
 // "class_0", "3": what a reader calls a class that has only a number.
 bool isNumbered(const QString &className);
+// Whether the folder can be opened with it without asking: it fits, and there is nothing in the
+// folder that it does not know.
+bool fitsExactly(const DatasetLayout &saved, const DatasetLayout &here, const ImportedDataset &read, const IoReport &report);
 
 enum class Fit {
     No,
@@ -71,6 +80,12 @@ bool rename(const QString &from, const QString &to, QString *error);
 bool writeFile(const DatasetLayout &layout, const QString &path, QString *error);
 std::optional<DatasetLayout> readFile(const QString &path, QString *error);
 QString freeName(const QString &wanted);
+
+// A configuration can lie beside the dataset, so that the program knows the folder on any
+// computer: "city.dataset.json" beside the folder "city", never in it. One that somebody put
+// into the folder is found as well.
+QString besideName(const QString &folder);
+std::optional<DatasetLayout> besideOf(const QString &folder);
 
 } // namespace DatasetLayouts
 

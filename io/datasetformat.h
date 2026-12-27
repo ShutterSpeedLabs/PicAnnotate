@@ -20,6 +20,7 @@
 #include <QVector>
 
 class FolderScan;
+struct CustomFormat;
 
 // The annotation tasks the formats can carry. A format advertises which of
 // these it supports, and the export dialog only offers the intersection.
@@ -139,6 +140,7 @@ struct DatasetSource
     QStringList files;     // label files, or folders of them, relative to the scan's root
     int confidence = 0;    // the likeliest comes first
     int labelFileCount = 0;
+    std::shared_ptr<const CustomFormat> custom;    // how to read them, for a custom format
 };
 
 struct ImportOptions
@@ -173,6 +175,7 @@ struct IoReport
     QString error;
     QStringList warnings;   // may need something done
     QStringList notes;      // only good to know
+    QStringList problems;   // label files that could not be read, or only in part: "file: why"
     QString summary;        // what was done, where frames and shapes do not say it
     int frames = 0;
     int shapes = 0;
@@ -222,6 +225,9 @@ struct ImportedDataset
     QHash<QString, QSize> emptyLabels;
     // What belongs to one recording, when the names do not tell.
     SeriesRule series;
+
+    // Images with labels that could only be read in part: not every object has its box.
+    QSet<QString> doubtful;
 
     int missingImages = 0;   // labelled, but no such file
 

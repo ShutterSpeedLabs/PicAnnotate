@@ -6,6 +6,7 @@
 #include <QDialog>
 #include <QVector>
 
+class QCheckBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
@@ -35,6 +36,7 @@ private:
     QPushButton *m_rename;
     QPushButton *m_remove;
     QPushButton *m_save;
+    QCheckBox *m_atOnce;
 };
 
 #endif // LAYOUTSDIALOG_H

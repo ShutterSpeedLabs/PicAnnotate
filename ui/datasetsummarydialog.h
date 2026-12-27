@@ -41,6 +41,8 @@ public:
 
     // Reads the first source. False when the user cancelled that: nothing to show.
     bool readFirst();
+    // The configuration in use says that such a folder is opened at once, and nothing in it is new.
+    bool opensAtOnce() const;
 
     // The choice, already read.
     ImportedDataset dataset() const;
@@ -58,6 +60,9 @@ private:
     void useSaved(int index);
     DatasetLayout layoutNow() const;
     void showRemember();
+    // The window for a format of its own. False when it was cancelled.
+    bool setUpFormat();
+    bool isKnown(const DatasetSource &source) const;    // a format that was saved
 
     enum class Origin { Found, Typed, Text, Guess };
     void setNames(const QMap<int, QString> &byNumber, Origin origin, const QString &from);
@@ -80,6 +85,7 @@ private:
     IoReport m_report;
     DatasetLayout m_here;                          // how it is laid out
     QVector<DatasetLayout> m_saved;
+    std::optional<DatasetLayout> m_given;          // that came with the dataset; the last of m_saved
     int m_used = -1;                               // which of them is in use
     DatasetLayout m_start;                         // what the window showed at first, to see changes
     QVector<LayoutAdvice::SeriesChoice> m_series;
@@ -99,6 +105,9 @@ private:
     QLabel *m_said;
     QCheckBox *m_remember;
     QLineEdit *m_name;
+    QCheckBox *m_beside;                           // also keep it beside the folder
+    QCheckBox *m_atOnce;
+    QPushButton *m_format;
 
     QComboBox *m_sourceCombo;
     QLabel *m_versionLabel;

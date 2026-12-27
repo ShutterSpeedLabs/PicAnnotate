@@ -402,6 +402,8 @@ bool DatasetAssembler::finish(bool mayStayUnmatched)
             partsSeen.insert(int(*part));
         }
 
+        if (image.doubtful)
+            m_out->doubtful.insert(key);
         if (image.content.hasContent() || image.content.boxesComplete()) {
             FrameAnnotations &frame = m_out->byFileName[key];
             if (!frame.hasContent()) {

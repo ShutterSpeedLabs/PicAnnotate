@@ -1,5 +1,7 @@
 #include "datasetdetector.h"
 
+#include "customformat.h"
+#include "datasetlayout.h"
 #include "formatregistry.h"
 
 #include <algorithm>
@@ -14,6 +16,20 @@ QVector<DatasetSource> sourcesIn(const FolderScan &scan)
     QVector<DatasetSource> found;
     for (const IDatasetFormat *format : FormatRegistry::importFormats())
         found += format->detect(scan);
+    // Formats that the user has set up, or that came with the dataset. They were made for files
+    // that are read wrongly, or not at all, without them.
+    QVector<DatasetLayout> own = DatasetLayouts::all();
+    std::reverse(own.begin(), own.end());
+    if (const std::optional<DatasetLayout> beside = DatasetLayouts::besideOf(scan.root()))
+        own.prepend(*beside);
+    QVector<CustomFormat> tried;
+    for (const DatasetLayout &layout : std::as_const(own)) {
+        if (!layout.custom || tried.contains(*layout.custom))
+            continue;
+        tried.append(*layout.custom);
+        if (const std::optional<DatasetSource> source = CustomFormats::sourceFor(scan, *layout.custom, layout.name))
+            found.append(*source);
+    }
     std::stable_sort(found.begin(), found.end(), [](const DatasetSource &a, const DatasetSource &b) {
         return a.confidence > b.confidence;
     });
@@ -43,17 +59,27 @@ Result detect(const QString &folder, const FolderScan::Progress &progress, int l
         return result;
     result.scan = inside;
     result.sources = sourcesIn(*inside);
-    if (result.hasLabels() || inside->imageCount() == 0)
+    if (result.hasLabels())
         return result;
+    if (inside->imageCount() == 0) {
+        // Parquet has its images inside.
+        if (!inside->files(QStringLiteral("parquet")).isEmpty()) {
+            if (const std::optional<CustomFormats::Suggestion> own = CustomFormats::suggest(*inside, progress); own && own->isUsable())
+                result.sources.append(own->source);
+        }
+        return result;
+    }
 
     const std::shared_ptr<FolderScan> around = FolderScan::readWithLabelsBeside(folder, levels, progress);
-    if (!around)
-        return result;
-    const QVector<DatasetSource> sources = sourcesIn(*around);
+    const QVector<DatasetSource> sources = around ? sourcesIn(*around) : QVector<DatasetSource>();
     if (anyLikely(sources)) {
         result.scan = around;
         result.sources = sources;
+        return result;
     }
+    // Labels of a kind that nobody has told the program about yet.
+    if (const std::optional<CustomFormats::Suggestion> own = CustomFormats::suggest(*inside, progress); own && own->isUsable())
+        result.sources.insert(own->source.confidence >= kLikely ? 0 : result.sources.size(), own->source);
     return result;
 }
 

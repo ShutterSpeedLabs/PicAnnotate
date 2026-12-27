@@ -4,6 +4,7 @@
 #include "../core/naturalorder.h"
 #include "../io/formatregistry.h"
 
+#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QHBoxLayout>
@@ -25,6 +26,7 @@ LayoutsDialog::LayoutsDialog(QWidget *parent)
     , m_rename(new QPushButton(tr("Rename..."), this))
     , m_remove(new QPushButton(tr("Delete..."), this))
     , m_save(new QPushButton(tr("Save as File..."), this))
+    , m_atOnce(new QCheckBox(tr("Open such a folder at once when nothing in it is new"), this))
 {
     setWindowTitle(tr("Dataset Configurations"));
     auto *text = new QLabel(tr("How folders are read that do not say it themselves. PicAnnotate offers to remember one when you open such a folder, "
@@ -54,6 +56,7 @@ LayoutsDialog::LayoutsDialog(QWidget *parent)
     auto *layout = new QVBoxLayout(this);
     layout->addWidget(text);
     layout->addLayout(middle, 1);
+    layout->addWidget(m_atOnce);
     layout->addLayout(buttons);
     resize(720, 420);
 
@@ -64,6 +67,18 @@ LayoutsDialog::LayoutsDialog(QWidget *parent)
     connect(m_remove, &QPushButton::clicked, this, [this] { remove(); });
     connect(m_save, &QPushButton::clicked, this, [this] { saveAs(); });
     connect(open, &QPushButton::clicked, this, [this] { load(); });
+    m_atOnce->setObjectName(QStringLiteral("openAtOnce"));
+    connect(m_atOnce, &QCheckBox::clicked, this, [this](bool on) {
+        const int row = m_list->currentRow();
+        if (row < 0 || row >= m_layouts.size())
+            return;
+        DatasetLayout layout = m_layouts.at(row);
+        layout.atOnce = on;
+        QString error;
+        if (!DatasetLayouts::save(layout, &error))
+            QMessageBox::warning(this, windowTitle(), error);
+        refresh(layout.name);
+    });
     refresh();
 }
 
@@ -92,6 +107,12 @@ QString LayoutsDialog::described(const DatasetLayout &layout)
 {
     const IDatasetFormat *format = FormatRegistry::formatById(layout.format);
     QStringList lines{tr("Type: %1").arg(format ? format->displayName() : layout.format), tr("Label files like: %1").arg(layout.labels)};
+    if (layout.custom) {
+        lines << QString() << tr("Fields:");
+        for (const CustomFormat::Field &one : layout.custom->fields)
+            lines << QStringLiteral("  %1 = %2").arg(CustomFormat::shown(one.path), CustomFormat::meaningName(one.meaning).replace(QLatin1Char('_'), QLatin1Char(' ')));
+        lines << QString();
+    }
     if (!layout.version.isEmpty())
         lines << tr("Images: %1").arg(layout.version == QLatin1String(".") ? tr("the ones beside the labels") : layout.version);
     lines << tr("Empty label files: %1").arg(layout.emptyIsNothing ? tr("nothing is on the image") : tr("not labelled yet"));
@@ -122,6 +143,8 @@ void LayoutsDialog::showCurrent()
     m_about->setText(any ? described(m_layouts.at(row)) : tr("There is no configuration yet."));
     for (QPushButton *button : {m_rename, m_remove, m_save})
         button->setEnabled(any);
+    m_atOnce->setEnabled(any);
+    m_atOnce->setChecked(any && m_layouts.at(row).atOnce);
 }
 
 void LayoutsDialog::rename()
