@@ -27,6 +27,7 @@
 #include <QMap>
 #include <QResource>
 #include <QSettings>
+#include <QTimer>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QThread>
@@ -744,6 +745,25 @@ static void testGpuRules()
     CHECK(tryWith("crashes", 20000).state == State::Failed && manager.preferredProvider() == Cpu && changes == 2);
     const GpuTrial hung = tryWith("hangs", 1500);
     CHECK(hung.state == State::Failed && hung.reason.contains("answer") && !trials.isRunning());
+    // Whoever is told opens a large dataset at once, for longer than a trial may take. The limit
+    // of the trial that is over must not count any more: the program crashed.
+    {
+        trials.setCommand(QCoreApplication::applicationFilePath(), {"--stand-in", "works"}, 2500);
+        int ends = 0;
+        QEventLoop loop;
+        const auto told = QObject::connect(&trials, &GpuTrials::finished, &loop, [&] {
+            if (++ends > 1)
+                return;
+            QEventLoop opening;
+            QTimer::singleShot(4000, &opening, &QEventLoop::quit);
+            opening.exec();
+            loop.quit();
+        });
+        trials.start(ExecutionProvider::WebGpu);
+        loop.exec();
+        QObject::disconnect(told);
+        CHECK(ends == 1 && GpuTrials::result(ExecutionProvider::WebGpu).state == State::Works);
+    }
     // The program is closed during a trial: that says nothing about the card.
     const auto closeWith = [&trials](const GpuTrial &before) {
         if (before.state == State::NotTried)

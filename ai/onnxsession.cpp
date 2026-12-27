@@ -12,6 +12,8 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QLibrary>
+
+#include <atomic>
 #include <QMutex>
 #include <QObject>
 #include <QSettings>
@@ -97,6 +99,8 @@ void loadLibrariesBeside(const QString &part)
 }
 
 // The devices of `provider`, after loading its part of ONNX Runtime once. Empty with
+std::atomic<bool> aDriver{false};
+
 // `why` set when there is none.
 std::vector<Ort::ConstEpDevice> devicesOf(ExecutionProvider provider, QString *why)
 {
@@ -120,6 +124,7 @@ std::vector<Ort::ConstEpDevice> devicesOf(ExecutionProvider provider, QString *w
             failure = QString::fromUtf8(e.what()).section(QLatin1Char('\n'), 0, 0);
         }
         registered.insert(int(provider), failure);
+        aDriver = true;
     }
     *why = registered.value(int(provider));
     std::vector<Ort::ConstEpDevice> found;
@@ -580,6 +585,8 @@ void OnnxSession::forbidTelemetry()
     SetEnvironmentVariableW(L"ORT_DISABLE_TELEMETRY", L"1");
 #endif
 }
+
+bool OnnxSession::loadedADriver() { return aDriver; }
 
 QString OnnxSession::partPath(ExecutionProvider provider)
 {

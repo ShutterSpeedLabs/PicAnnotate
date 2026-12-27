@@ -37,6 +37,16 @@ licences() {   # what belongs to the libraries that go along
     cp "$PROJECT/docs/THIRD_PARTY.md" "$1/"
 }
 
+# The window offers these kinds of images. Qt keeps the parts that read them in a package of its
+# own, and without it everything builds, only these images stay empty.
+pictures_there() {   # pictures_there FOLDER
+    local kind
+    for kind in jpeg webp tiff; do
+        [ -n "$(find "$1" -type f \( -name "q$kind.*" -o -name "libq$kind.*" \) | head -1)" ] \
+            || { echo "The part of Qt that reads $kind images is not in the package"; exit 1; }
+    done
+}
+
 # The models that are too large to be compiled in lie in a folder of their own.
 models_beside() {   # models_beside FOLDER
     local from="$PROJECT/bundled-models/beside"
@@ -91,6 +101,7 @@ windows() {
     models_beside release/models
     microsoft_runtime release
     all_there release
+    pictures_there release
     # Object files lie in the same folder.
     rm -f release/*.o release/*.h release/*.cpp release/*.a
     # What else the build leaves there; the translations are inside the program.
@@ -133,6 +144,7 @@ linux() {
     # From here on only what was copied counts.
     unset LD_LIBRARY_PATH
     QT_QPA_PLATFORM=offscreen "$app/usr/bin/PicAnnotate" --version
+    pictures_there "$app/usr/plugins"
 
     ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream "$app" "$OUT/PicAnnotate-$VERSION-x86_64.AppImage" \
         > appimage.log 2>&1 || { tail -20 appimage.log; exit 1; }
@@ -208,6 +220,7 @@ mac() {
     codesign --force --deep --sign - "$app"
     codesign --verify --deep "$app"
     "$app/Contents/MacOS/PicAnnotate" --version
+    pictures_there "$app/Contents/PlugIns"
 
     local disk="$BUILD/dmg"
     rm -rf "$disk"

@@ -10,6 +10,7 @@
 #include "parallelfor.h"
 #include "parquetwriter.h"
 #include "splitplanner.h"
+#include "vlmdataset.h"
 #include "vlmrecords.h"
 
 #include "../core/fileio.h"
@@ -31,7 +32,6 @@
 #include <cmath>
 #include <cstring>
 #include <map>
-#include <random>
 
 namespace {
 
@@ -407,21 +407,23 @@ Parts llava()
         if (!mayHave(project, options, &frames, &report))
             return report;
         const QDir root(options.outputDir);
-        const LabelSchema &schema = project.labelSchema();
-        QVector<QVector<AnnoShape>> shapes;
-        for (int frame : std::as_const(frames))
-            shapes.append(project.plainShapes(frame));
-        const Vlm::DatasetClasses classes = Vlm::classesInUse(shapes, schema);
-        Vlm::Options wanted = options.vlm.records;
         // It was never taught lists of boxes, outlines or key points.
+        ExportOptions asked = options;
+        Vlm::Options &wanted = asked.vlm.records;
         wanted.detectAll = wanted.detectPerClass = wanted.segment = wanted.keypoints = false;
-        std::mt19937 random(17);
-        Vlm::LeftOut left;
+        asked.vlm.parts = 0;
+        VlmDataset dataset;
+        QString nothing;
+        if (!buildVlmDataset(project, asked, VlmModel::Qwen, &dataset, &nothing)) {
+            report.fail(nothing);
+            return report;
+        }
+        frames = dataset.frames;
+        std::sort(frames.begin(), frames.end());
         QMap<int, QJsonArray> lists;
         if (!ExportLoop::run(project, options, frames, &report, [](const Frame &) { return QStringLiteral("images"); }, [&](const Frame &frame) {
-                const Vlm::Frame one{frame.shapes, frame.stored->texts(), frame.size, frame.stored->boxesComplete()};
                 QJsonArray talk;
-                for (const Vlm::Record &record : Vlm::recordsForFrame(one, schema, classes, wanted, random, &left)) {
+                for (const Vlm::Record &record : dataset.records.value(frame.index)) {
                     QString asked, said;
                     switch (record.task) {
                     case Vlm::Task::Caption:
@@ -478,7 +480,7 @@ Parts llava()
         if (!ExportLoop::writeFile(root.filePath(QStringLiteral("dataset_info.json")), QJsonDocument(info).toJson(), &report))
             return report;
         report.outputs << QStringLiteral("dataset_info.json");
-        sayDrafts(left.unreviewedTexts, &report);
+        sayDrafts(dataset.leftOut.unreviewedTexts, &report);
         report.summary = QStringLiteral("%1 questions with answers").arg(report.shapes);
         report.ok = true;
         return report;
@@ -669,6 +671,7 @@ IoReport readDavis(const ImportOptions &given, ImportedDataset *out)
     const FolderScan &scan = *given.scan;
     DatasetAssembler assembler(given, out, &report);
     assembler.setLabelFolders(given.source.files);
+    assembler.namesArePaths();
 
     // meta.json says what the objects are, here and in YouTube-VOS; DAVIS itself does not.
     QJsonObject about;

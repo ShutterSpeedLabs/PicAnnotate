@@ -219,6 +219,10 @@ void GpuTrials::next()
         }
     });
     QTimer::singleShot(m_limitMs, m_process, [this, process = m_process] {
+        // A process that has ended is deleted only once the event loop comes back to where it was,
+        // and while a large dataset is opened it does not for minutes.
+        if (m_process != process)
+            return;
         process->disconnect(this);
         process->kill();
         process->waitForFinished(2000);

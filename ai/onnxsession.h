@@ -48,6 +48,9 @@ public:
     static void forbidTelemetry();
 
     // The library of that part; empty when there is none.
+    // Whether a part that goes through the graphics driver was loaded. Some drivers crash when they
+    // are unloaded at the end of a program.
+    static bool loadedADriver();
     static QString partPath(ExecutionProvider provider);
 
     bool isLoaded() const;

@@ -192,7 +192,9 @@ void serveStdio(McpServer *server, McpStdio *stdio)
     QObject::connect(stdio, &McpStdio::line, server, [server, stdio](const QByteArray &message) {
         dispatchLine(server, message, [stdio](const QByteArray &answer) { stdio->write(answer); });
     }, Qt::QueuedConnection);
-    QObject::connect(stdio, &McpStdio::closed, qApp, &QCoreApplication::quit, Qt::QueuedConnection);
+    // Not quit(): that asks the window first, which would ask about unsaved changes, and nobody is
+    // there to answer. The program would stay for ever.
+    QObject::connect(stdio, &McpStdio::closed, qApp, [] { QCoreApplication::exit(0); }, Qt::QueuedConnection);
     stdio->start();
 }
 

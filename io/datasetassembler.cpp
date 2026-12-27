@@ -103,6 +103,12 @@ QSize DatasetAssembler::sizeOf(int image) const
 void DatasetAssembler::chooseVersions()
 {
     const int n = count();
+    if (m_pathsGiven) {
+        m_paths.resize(n);
+        for (int i = 0; i < n; ++i)
+            m_paths[i] = m_images[i].name;
+        return;
+    }
     QVector<QVector<FolderScan::Match>> matches(n);
     QSet<QString> namedVersions;    // folders of images whose very path the labels give
     int several = 0;       // images there in more than one version

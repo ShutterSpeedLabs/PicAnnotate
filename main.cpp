@@ -19,6 +19,7 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QLocale>
+#include <QSettings>
 #include <QSplashScreen>
 #include <QTimer>
 #include <QTranslator>
@@ -26,6 +27,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 #include <opencv2/core/utils/logger.hpp>
 
@@ -125,6 +127,55 @@ int getModels(const QStringList &wanted)
     return 0;
 }
 
+// The last step, when everything is closed and saved.
+int leave(int code)
+{
+#ifdef Q_OS_LINUX
+    // Some drivers for graphics cards crash while they are unloaded, which the system would
+    // report as a crash of this program.
+    if (OnnxSession::loadedADriver()) {
+        QSettings().sync();
+        std::fflush(nullptr);
+        std::_Exit(code);
+    }
+#endif
+    return code;
+}
+
+// For an agent alone: no window that anybody sees.
+int serve()
+{
+    PicAnnotate w;
+    w.resize(1600, 1000);
+    w.show();   // onto nothing, but everything is laid out and can be drawn
+    ModelManager::instance().tryGraphicsCards();
+    McpHost host(&w, true);
+    McpStdio stdio;
+    serveStdio(host.server(), &stdio);
+    return QApplication::exec();
+}
+
+int show(QApplication &a)
+{
+    // The splash stays up while the main window is built, and at least long
+    // enough to be seen; a click dismisses it early.
+    QSplashScreen splash(Branding::splash(a.devicePixelRatio()));
+    splash.setAttribute(Qt::WA_TranslucentBackground);
+    splash.show();
+    QApplication::processEvents();
+    QElapsedTimer splashShown;
+    splashShown.start();
+
+    PicAnnotate w;
+    McpHost agents(&w, false);
+    w.setMcpHost(&agents);
+    w.show();
+    agents.apply();
+    const int remaining = std::max(0, 900 - int(splashShown.elapsed()));
+    QTimer::singleShot(remaining, &splash, [&splash, &w] { splash.finish(&w); });
+    return a.exec();
+}
+
 } // namespace
 
 /**
@@ -170,7 +221,7 @@ int main(int argc, char *argv[])
             QCoreApplication::setOrganizationName("ShutterSpeedLabs");
             QCoreApplication::setApplicationName("PicAnnotate");
             WorkPlace::stayHere();
-            return GpuTrials::run(executionProviderFromString(QString::fromLatin1(argv[i + 1])));
+            return leave(GpuTrials::run(executionProviderFromString(QString::fromLatin1(argv[i + 1]))));
         }
         // Before there is a window: a computer that is only reached through SSH has no screen.
         if (qstrcmp(argv[i], "--version") == 0) {
@@ -201,7 +252,7 @@ int main(int argc, char *argv[])
             if (wish == "--helper-forget")
                 return runHelperForget(app.arguments().contains(QStringLiteral("everything")));
             GpuTrials::instance().setCommand(QCoreApplication::applicationFilePath(), {}, 120000);
-            return runHelper();
+            return leave(runHelper());
         }
         if (qstrcmp(argv[i], "--get-model") == 0) {
             QCoreApplication app(argc, argv);
@@ -253,32 +304,5 @@ int main(int argc, char *argv[])
             break;
         }
     }
-    if (headless) {
-        PicAnnotate w;
-        w.resize(1600, 1000);
-        w.show();   // onto nothing, but everything is laid out and can be drawn
-        ModelManager::instance().tryGraphicsCards();
-        McpHost host(&w, true);
-        McpStdio stdio;
-        serveStdio(host.server(), &stdio);
-        return QApplication::exec();
-    }
-
-    // The splash stays up while the main window is built, and at least long
-    // enough to be seen; a click dismisses it early.
-    QSplashScreen splash(Branding::splash(a.devicePixelRatio()));
-    splash.setAttribute(Qt::WA_TranslucentBackground);
-    splash.show();
-    QApplication::processEvents();
-    QElapsedTimer splashShown;
-    splashShown.start();
-
-    PicAnnotate w;
-    McpHost agents(&w, false);
-    w.setMcpHost(&agents);
-    w.show();
-    agents.apply();
-    const int remaining = std::max(0, 900 - int(splashShown.elapsed()));
-    QTimer::singleShot(remaining, &splash, [&splash, &w] { splash.finish(&w); });
-    return a.exec();
+    return leave(headless ? serve() : show(a));
 }

@@ -120,13 +120,13 @@ jobs:
         id: kits
         with:
           path: ~/kits
-          key: kits-2-${{ matrix.system }}-${{ env.QT_VERSION }}-${{ hashFiles('tools/package/opencv.sh', 'tools/get_runtime.py') }}
+          key: kits-3-${{ matrix.system }}-${{ env.QT_VERSION }}-${{ hashFiles('tools/package/opencv.sh', 'tools/get_runtime.py') }}
 
       - name: Qt
         if: steps.kits.outputs.cache-hit != 'true'
         run: |
           python -m pip install --quiet "$AQT"
-          python -m aqt install-qt ${{ matrix.aqt_host }} desktop "$QT_VERSION" ${{ matrix.aqt_arch }} -m qtmultimedia -O "$KITS/Qt"
+          python -m aqt install-qt ${{ matrix.aqt_host }} desktop "$QT_VERSION" ${{ matrix.aqt_arch }} -m qtmultimedia qtimageformats -O "$KITS/Qt"
           if [ "$RUNNER_OS" = Windows ]; then
             python -m aqt install-tool windows desktop tools_mingw1310 qt.tools.win64_mingw1310 -O "$KITS/Qt"
           fi

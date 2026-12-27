@@ -70,6 +70,14 @@ Result detect(const QString &folder, const FolderScan::Progress &progress, int l
         return result;
     }
 
+    // Labels of a kind that nobody has told the program about yet. In the folder itself they come
+    // before known ones beside it, which may belong to another export of the same images.
+    const std::optional<CustomFormats::Suggestion> own = CustomFormats::suggest(*inside, progress);
+    if (own && own->isUsable() && own->source.confidence >= kLikely) {
+        result.sources.insert(0, own->source);
+        return result;
+    }
+
     const std::shared_ptr<FolderScan> around = FolderScan::readWithLabelsBeside(folder, levels, progress);
     const QVector<DatasetSource> sources = around ? sourcesIn(*around) : QVector<DatasetSource>();
     if (anyLikely(sources)) {
@@ -77,9 +85,8 @@ Result detect(const QString &folder, const FolderScan::Progress &progress, int l
         result.sources = sources;
         return result;
     }
-    // Labels of a kind that nobody has told the program about yet.
-    if (const std::optional<CustomFormats::Suggestion> own = CustomFormats::suggest(*inside, progress); own && own->isUsable())
-        result.sources.insert(own->source.confidence >= kLikely ? 0 : result.sources.size(), own->source);
+    if (own && own->isUsable())
+        result.sources.append(own->source);
     return result;
 }
 

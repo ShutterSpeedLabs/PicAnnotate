@@ -49,6 +49,23 @@ int levelsOf(const Path &path) { return int(std::count_if(path.cbegin(), path.ce
 
 bool leadsTo(const Path &container, const Path &deeper) { return container.size() <= deeper.size() && deeper.mid(0, container.size()) == container; }
 
+// The first value that stands at this way.
+QJsonValue firstAt(const QJsonValue &value, const Path &path, qsizetype step)
+{
+    if (step >= path.size())
+        return value;
+    if (path.at(step) == kTogether)
+        return firstAt(value[path.value(step + 1)].toArray().first(), path, step + 2);
+    if (path.at(step) != kEach)
+        return firstAt(value[path.at(step)], path, step + 1);
+    for (const QJsonValue &one : value.toArray()) {
+        const QJsonValue found = firstAt(one, path, step + 1);
+        if (!found.isUndefined() && !found.isNull())
+            return found;
+    }
+    return QJsonValue::Undefined;
+}
+
 // ---- values ------------------------------------------------------------------------------
 
 std::optional<double> numberOf(const QJsonValue &value)
@@ -1097,8 +1114,11 @@ public:
         QHash<QString, QByteArray> masks;
         int unusable = 0;
         int noImage = 0;
-        const auto classFor = [out](const QString &name, bool skeleton, const QStringList &pointNames, int points) {
-            const QString plain = name.isEmpty() ? QStringLiteral("object") : isNumber(name) ? QStringLiteral("class_") + name : name;
+        // Parquet knows numbers from text: a class that is called "7" there is called so.
+        const CustomFormat::Field *classField = format.field(Meaning::Class) ? format.field(Meaning::Class) : format.field(Meaning::ImageClass);
+        const bool namesAreText = format.kind == PlainTree::Kind::Parquet && classField && !all.isEmpty() && firstAt(all.first().root, classField->path, 0).isString();
+        const auto classFor = [out, namesAreText](const QString &name, bool skeleton, const QStringList &pointNames, int points) {
+            const QString plain = name.isEmpty() ? QStringLiteral("object") : isNumber(name) && !namesAreText ? QStringLiteral("class_") + name : name;
             if (!skeleton)
                 return out->schema.ensureClass(plain);
             QStringList names = pointNames;
@@ -1147,7 +1167,7 @@ public:
                 to.content.setTexts(image.texts);
                 QVector<int> classes;
                 for (const QString &text : image.classes)
-                    classes.append(DatasetReading::imageClass(out, isNumber(text) ? QStringLiteral("class_") + text : text));
+                    classes.append(DatasetReading::imageClass(out, isNumber(text) && !namesAreText ? QStringLiteral("class_") + text : text));
                 to.content.setImageClasses(classes);
                 lost += image.unusable;
                 for (const CustomImage::Object &object : image.objects) {

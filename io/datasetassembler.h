@@ -54,6 +54,10 @@ public:
     // dataset of those few.
     void alsoTakeAllFrames() { m_takeUnlabelled = m_takeAllFrames = true; }
 
+    // The names are the images' own paths in the scan: nothing has to be looked for, and folders
+    // with equal names, such as videos whose frames all begin at 0, are no versions of each other.
+    void namesArePaths() { m_pathsGiven = true; }
+
     // Folders that hold the labels themselves as pictures, never images to label.
     void setLabelFolders(const QStringList &folders) { m_labelFolders = folders; }
 
@@ -78,6 +82,7 @@ private:
     std::shared_ptr<const FolderScan> m_scan;
     std::deque<Image> m_images;
     bool m_takeUnlabelled = false;
+    bool m_pathsGiven = false;
     bool m_takeAllFrames = false;
     QStringList m_labelFolders;
     std::function<std::optional<DatasetPart>(const QString &)> m_stated;

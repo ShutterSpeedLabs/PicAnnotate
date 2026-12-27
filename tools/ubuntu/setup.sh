@@ -177,11 +177,11 @@ step_packages() {
 
 step_qt() {
     # With the part for sound, which older runs of this script did not fetch.
-    if { [ -x "$QT/bin/qmake6" ] || [ -x "$QT/bin/qmake" ]; } && [ -d "$QT/include/QtMultimedia" ]; then good "Qt $QT_VERSION is there"; return 0; fi
+    if { [ -x "$QT/bin/qmake6" ] || [ -x "$QT/bin/qmake" ]; } && [ -d "$QT/include/QtMultimedia" ] && [ -f "$QT/plugins/imageformats/libqwebp.so" ]; then good "Qt $QT_VERSION is there"; return 0; fi
     ask "Download Qt $QT_VERSION from download.qt.io (1.5 GB unpacked)?" || { bad "Qt is missing"; return 1; }
     [ -x "$HOME_DIR/tools-env/bin/python" ] || log qt python3 -m venv "$HOME_DIR/tools-env" || return 1
     log qt "$HOME_DIR/tools-env/bin/pip" install --upgrade pip aqtinstall || return 1
-    log qt "$HOME_DIR/tools-env/bin/python" -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qtmultimedia -O "$HOME_DIR/Qt" \
+    log qt "$HOME_DIR/tools-env/bin/python" -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qtmultimedia qtimageformats -O "$HOME_DIR/Qt" \
         && good "Qt $QT_VERSION" || { bad "Qt could not be installed"; return 1; }
 }
 
