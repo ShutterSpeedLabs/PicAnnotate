@@ -33,16 +33,19 @@ QByteArray bytesOf(const QString &path, QString *error);
 QString takenOutFolder(const QStringList &files);
 QJsonValue readParquet(const QString &path, const QString &folder, qint64 most, int *images, const std::function<bool(int, int)> &goOn, QString *error);
 
-// Images that go by a number: 12 is "000012.jpg" or "frame_12.png", when only one is.
-class ByNumber
+// Images that are not called by their name but by something in it: 12 is "000012.jpg" or
+// "frame_12.png", and dsezjGCE is "video-3-frame-0012-dsezjGCE.jpg"; when only one is.
+class ByPart
 {
 public:
-    explicit ByNumber(const FolderScan &scan) : m_scan(scan) {}
-    QString find(const QString &number, const QString &labelFile);
+    explicit ByPart(const FolderScan &scan) : m_scan(scan) {}
+    QString find(const QString &part, const QString &labelFile);
 
 private:
     const FolderScan &m_scan;
-    QHash<qint64, QStringList> m_all;
+    bool m_ready = false;
+    QHash<qint64, QStringList> m_byNumber;
+    QHash<QString, QString> m_byWord;    // empty for a word of several images
 };
 
 } // namespace CustomParts

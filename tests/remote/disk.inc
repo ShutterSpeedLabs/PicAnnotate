@@ -279,6 +279,31 @@ static void testProjectThere(const QString &root)
     RemoteDisk::forget(besides);
     // The type of a dataset is found out there as here.
     CHECK(DatasetDetector::detect(there).sources.size() == DatasetDetector::detect(native).sources.size());
+    // Label files of an unknown kind there, and the file that says how they are read beside the folder.
+    {
+        QJsonArray list;
+        for (int i = 0; i < 6; ++i) {
+            QImage(200, 100, QImage::Format_RGB32).save(native + QString("/own%1.png").arg(i));
+            list << QJsonObject{{"pic", QString("own%1.png").arg(i)}, {"parts", QJsonArray{QJsonObject{{"label", i % 2 ? "nut" : "bolt"}, {"bbox", QJsonArray{100 + i, 20, 60, 30}}}}}};
+        }
+        QDir().mkpath(native + "/ownset");
+        for (int i = 0; i < 6; ++i)
+            QFile::rename(native + QString("/own%1.png").arg(i), native + QString("/ownset/own%1.png").arg(i));
+        write(native + "/ownset/marks.json", QJsonDocument(list).toJson());
+        const DatasetDetector::Result found = DatasetDetector::detect(there + "/ownset");
+        ImportedDataset set;
+        CHECK(!found.sources.isEmpty() && found.sources.first().custom);
+        const IoReport read = found.sources.isEmpty() ? IoReport() : FormatRegistry::formatById(found.sources.first().formatId)->importDataset(DatasetDetector::optionsFor(found, found.sources.first()), &set);
+        CHECK(read.ok && read.shapes == 6 && set.imageFileNames.size() == 6 && set.schema.findClassByName("bolt"));
+        if (read.ok) {
+            DatasetLayout layout = DatasetLayouts::describe(found, found.sources.first(), set);
+            layout.name = "Parts there";
+            const QString beside = DatasetLayouts::besideName(there + "/ownset");
+            CHECK(RemoteDisk::isRemote(beside) && DatasetLayouts::writeFile(layout, beside, &error) && QFileInfo::exists(native + "/ownset.dataset.json"));
+            const DatasetDetector::Result again = DatasetDetector::detect(there + "/ownset");
+            CHECK(!again.sources.isEmpty() && again.sources.first().name == "Parts there");
+        }
+    }
 
     // Measured there, the numbers are those from here.
     away([&] {

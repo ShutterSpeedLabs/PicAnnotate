@@ -1,5 +1,7 @@
 #include "datasetlayout.h"
 
+#include "../remote/remotedisk.h"
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -8,7 +10,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QRegularExpression>
-#include <QSaveFile>
 #include <QStandardPaths>
 
 #include <algorithm>
@@ -390,7 +391,7 @@ bool rename(const QString &from, const QString &to, QString *error)
 
 bool writeFile(const DatasetLayout &layout, const QString &path, QString *error)
 {
-    QSaveFile file(path);
+    SaveFile file(path);    // also beside a folder on another computer
     if (file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(layout.toJson()).toJson()) > 0 && file.commit())
         return true;
     if (error)

@@ -537,7 +537,7 @@ void DatasetSummaryDialog::showLayout(const DatasetLayout &layout)
     m_said->hide();
 
     m_layoutCombo->clear();
-    m_layoutCombo->addItem(DatasetLayouts::leavesOpen(m_dataset) ? tr("None: this layout is new") : tr("None needed"), -1);
+    m_layoutCombo->addItem(m_here.custom ? tr("None: this format is new") : DatasetLayouts::leavesOpen(m_dataset) ? tr("None: this layout is new") : tr("None needed"), -1);
     for (int i = 0; i < m_saved.size(); ++i) {
         const DatasetLayouts::Fit fit = DatasetLayouts::fit(m_saved.at(i), m_here, m_dataset.schema);
         if (fit != DatasetLayouts::Fit::No || i == m_used)

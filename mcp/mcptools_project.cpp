@@ -88,6 +88,8 @@ QJsonArray McpTools::sourcesJson(const DatasetDetector::Result &found)
                         {"label_files", source.labelFileCount}};
         if (!source.name.isEmpty())
             one.insert("name", source.name);
+        if (source.custom)
+            one.insert("custom_format", source.custom->toJson());
         list.append(one);
     }
     return list;
@@ -101,16 +103,27 @@ void McpTools::openDataset(const DatasetDetector::Result &found, const QJsonObje
         done(McpResult::fail(QString("That folder holds %1 dataset(s); see inspect_folder.").arg(found.sources.size())));
         return;
     }
+    std::optional<DatasetSource> own;
+    if (choice.contains("custom_format")) {
+        const std::optional<CustomFormat> format = CustomFormat::fromJson(choice.value("custom_format").toObject());
+        const QString missing = format ? format->missing() : QString("It is not written like the one that inspect_folder gives.");
+        if (missing.isEmpty())
+            own = CustomFormats::sourceFor(*found.scan, *format, QString());
+        if (!own) {
+            done(McpResult::fail("custom_format: " + (missing.isEmpty() ? QString("It does not fit the label files in this folder.") : missing)));
+            return;
+        }
+    }
     const auto job = startJob("open", 0);
     answerWhenDone(job, waitSeconds(choice), done);
     job->cancel = [job] { job->cancelled = true; };
-    QTimer::singleShot(0, this, [this, job, found, choice, number] {
+    QTimer::singleShot(0, this, [this, job, found, choice, number, own] {
         ImportedDataset dataset;
         IoReport report;
         DatasetLayout layout;
         const QVector<DatasetLayout> saved = DatasetLayouts::all();
         QString used;
-        ImportOptions options = DatasetDetector::optionsFor(found, found.sources.at(number),
+        ImportOptions options = DatasetDetector::optionsFor(found, own.value_or(found.sources.value(number)),
                                                             choice.value("image_version").toString());
         ProgressRunner::run(w, tr("Open Folder"), tr("Reading %1 of %2..."),
                             [&](const ProgressRunner::Progress &progress) {
@@ -184,6 +197,10 @@ void McpTools::openDataset(const DatasetDetector::Result &found, const QJsonObje
         QJsonObject about{{"format", options.source.formatId}, {"number", number + 1},
                           {"images", int(dataset.imageFileNames.size())}, {"shapes", report.shapes},
                           {"notes", QJsonArray::fromStringList(report.warnings + opened.warnings)}};
+        if (options.source.custom)
+            about.insert("custom_format", options.source.custom->toJson());
+        if (!report.problems.isEmpty())
+            about.insert("broken_label_files", QJsonArray::fromStringList(report.problems.mid(0, 200)));
         if (!used.isEmpty())
             about.insert("configuration", used);
         if (!unnamed.isEmpty())
@@ -299,6 +316,8 @@ void McpTools::addProjectTools()
                                       "visible: which one, from inspect_folder. \".\" is the one beside the label files.")},
                 {"configuration", str("For a folder: a saved configuration by name, see dataset_configurations, or none. "
                                       "Default: the one that fits, if any.")},
+                {"custom_format", QJsonObject{{"type", "object"}, {"description", "For label files of a kind of their own: what each field means, written as inspect_folder "
+                                                                                 "suggests it. Pass it with corrections when the suggestion is wrong; look at some frames afterwards."}}},
                 {"class_names", QJsonObject{{"type", "object"}, {"description", "For labels that only number their classes: number to name, "
                                                                                 "such as {\"0\": \"pedestrian\"}."},
                                             {"additionalProperties", QJsonObject{{"type", "string"}}}}},

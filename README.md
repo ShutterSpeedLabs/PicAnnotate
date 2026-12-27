@@ -48,7 +48,9 @@ keyframes; and let models propose annotations for you to accept or correct.
   the image, and text per shape, in several languages.
 - **Datasets:** open a dataset folder and its type is found out by itself: COCO,
   YOLO, Pascal VOC, LabelMe, MOT, DOTA, CVAT, Label Studio, BDD100K, KITTI, Open Images,
-  TFRecord and more than ten others ([which and how](docs/DATASETS.md)). All can be exported
+  TFRecord and more than ten others ([which and how](docs/DATASETS.md)). Label files of a kind of your
+  own, in JSON, YAML, XML, CSV, Excel or Parquet, are worked out, shown on your images for you to
+  correct, and known the next time ([how](docs/DATASETS.md#a-format-of-your-own)). All can be exported
   too, also resized, cut into parts or with further changed images, as can fine-tuning sets for PaliGemma, Gemma 4, Qwen3-VL and newer, InternVL
   and Florence-2, with training scripts. Only
   images marked *boxes complete* teach a model that something is not there, and

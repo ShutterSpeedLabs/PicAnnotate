@@ -11,7 +11,7 @@ under *Type*. *Images only* opens the pictures without labels.
 A folder of plain images opens as it is, without a question.
 
 Your dataset is only read. What you change is kept in a PicAnnotate project when
-you save.
+you save. (A format of your own can be kept in a file *beside* the folder, when you tick that.)
 
 ## Types
 
@@ -41,6 +41,7 @@ you save.
 | MOTS | yes | yes | Tracks with outlines |
 | Instance masks | yes | yes | A PNG per image that numbers the objects: Cityscapes, KITTI |
 | COCO panoptic | yes | yes | A PNG per image with every object and area |
+| [A format of your own](#a-format-of-your-own) | yes | no | JSON, JSONL, YAML, XML, tables (CSV, TSV, text), Excel or Parquet with fields of any name |
 | PaliGemma, Gemma 4, Qwen3-VL and newer, InternVL, Florence-2 | no | yes | Fine-tuning samples with a training script ([more](TRAINING_DATA.md)) |
 
 **Where the images are does not matter much.** They are found by the path the
@@ -98,7 +99,45 @@ and the classes. Layouts that half of all datasets have (`images/12.jpg`, `label
 offered as *may fit*, because their classes may be others.
 
 **Dataset > Configurations** lists them, renames and deletes them, and saves one as a small file for
-somebody else. They are on this computer only; nothing is written into your datasets.
+somebody else. Nothing is written into your datasets. *Open such a folder at once* is set there for each.
+
+## A format of your own
+
+Many labels are kept in files that a script or a program of one's own has written. PicAnnotate opens
+these too. When a folder has label files that no known type fits, a window shows:
+
+- **Every field** in the files, some of its values, and what PicAnnotate takes it for: the image's file,
+  the class, the left side of a box.
+- **Your images with the labels drawn on them** as they are read now. Boxes that sit on their objects
+  mean that it is right. Otherwise change the meaning of a field, or what the four numbers of a box are,
+  and the image shows it at once.
+- **How well it fits**: how many images were found, and how many objects lie on their image. When the
+  numbers can be read in more than one way, it says so.
+
+What can be read: boxes in every usual way of writing them (corners, corner and size, middle and size;
+pixels, parts, percent or thousandths of the image), turned boxes, outlines, run-length masks, pictures
+of masks, key points, tracks, classes of objects and of whole images, captions, questions with
+answers, words on objects, and other properties, which stay with the object.
+
+The suggestion is made by rules: it tries the numbers on your images. Class names, and lists of
+images or classes that are kept apart from the objects, are found as well. When a type was recognised
+wrongly, **Custom Format...** beside *Type* opens the same window.
+
+**Remember it.** The format becomes part of a [configuration](#configurations). The next folder with
+such files is recognised by itself. *Next time, open such a folder at once* leaves out the window,
+as long as nothing is new: a class that was never seen, a broken file or a missing image brings it back.
+
+**A file beside the folder.** *Also keep it as a file beside the dataset's folder* writes
+`city.dataset.json` next to the folder `city`, never into it. With this file PicAnnotate on any other
+computer knows the format; there the window is shown once first.
+
+**Broken files** do not stop anything. The rest is opened, *Notes* lists each file with the reason, and
+images of which something could not be read do not count as *boxes complete*.
+
+**Parquet** as Hugging Face writes it has the images inside. They are taken out into a folder of
+PicAnnotate's own. Snappy, gzip and unpacked files can be read; Zstandard, Brotli and LZ4 cannot.
+
+Formats of your own are only read. Export to any known type.
 
 ## Things to know
 

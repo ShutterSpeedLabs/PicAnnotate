@@ -124,6 +124,7 @@ struct Suggestion
     double imagesFound = 0.0;
     double boxesFit = 1.0;
     int objects = 0;            // in the sample
+    bool isPart = false;        // the labels are for many more images than are here
     // What the files leave open, such as "the numbers of the boxes could also be ...".
     QStringList doubts;
     bool isUsable() const { return format.missing().isEmpty() && imagesFound > 0.0; }

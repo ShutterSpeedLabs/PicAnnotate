@@ -28,6 +28,7 @@
 #include "core/framesource.h"
 #include "core/project.h"
 #include "io/datasetdetector.h"
+#include "io/datasetlayout.h"
 #include "io/datasetrecipe.h"
 #include "io/formatregistry.h"
 #include "io/frameexporter.h"

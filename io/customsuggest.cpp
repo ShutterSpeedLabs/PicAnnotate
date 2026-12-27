@@ -1,6 +1,7 @@
 // Finds out how label files of an unknown kind are to be read: which fields there are, which of
 // them name images that exist, which numbers would be boxes that lie on those images. Rules
-// only; ai/smalltalker.h may add what a field's name means in words that are not known here.
+// only. The small language model (ai/smalltalker.h) was tried on names of fields and got 15 of 40
+// right, so it is not asked; the words of some more languages are listed here instead.
 #include "customformat.h"
 
 #include "customparts.h"
@@ -185,6 +186,12 @@ private:
                 leaf(path, Leaf::Kind::Numbers, thinned(values));
                 return;
             }
+            // "labels": ["car"]: a list that has one word in it, nearly always.
+            const auto single = std::count_if(values.cbegin(), values.cend(), [](const QJsonValue &one) { return one.isArray() && one.toArray().size() == 1 && one.toArray().first().isString(); });
+            if (values.size() > 5 && single * 20 >= values.size() * 19 && !path.isEmpty()) {
+                leaf(path, Leaf::Kind::Text, thinned(values));
+                return;
+            }
             QVector<QJsonValue> items;
             for (const QJsonValue &one : std::as_const(values)) {
                 if (one.isArray()) {
@@ -329,17 +336,17 @@ double called(const Leaf &leaf, const QStringList &words, bool alsoWithin = true
     return 0.0;
 }
 
-const QStringList kImageWords{"image", "imagename", "filename", "file", "imagepath", "path", "imagefile", "img", "imgname", "imgpath", "frame", "name", "picture", "photo", "bild", "datei", "url", "imageurl", "src", "source", "imageid", "externalid", "key"};
-const QStringList kClassWords{"class", "label", "category", "classname", "labelname", "categoryname", "type", "name", "tag", "object", "objectname", "objecttype", "classid", "categoryid", "labelid", "cls", "klasse", "clase", "classe", "categorie", "etiqueta", "kind", "species", "title", "defect", "objectclass", "cat", "catid", "clsid", "classindex", "labels", "classes", "categories"};
+const QStringList kImageWords{"image", "imagename", "filename", "file", "imagepath", "path", "imagefile", "img", "imgname", "imgpath", "frame", "name", "picture", "photo", "bild", "datei", "url", "imageurl", "src", "source", "imageid", "externalid", "key", "dateiname", "bilddatei", "fichier", "nomfichier", "archivo", "imagen", "immagine", "arquivo", "imagem", "bestand", "afbeelding"};
+const QStringList kClassWords{"class", "label", "category", "classname", "labelname", "categoryname", "type", "name", "tag", "object", "objectname", "objecttype", "classid", "categoryid", "labelid", "cls", "klasse", "clase", "classe", "categorie", "etiqueta", "kind", "species", "title", "espece", "tipo", "clase", "categoria", "categorie", "soort", "sorte", "art", "etichetta", "rotulo", "defect", "objectclass", "cat", "catid", "clsid", "classindex", "labels", "classes", "categories"};
 const QStringList kBoxWords{"bbox", "box", "boundingbox", "rect", "rectangle", "bndbox", "xyxy", "xywh", "roi", "region", "position", "bounds", "coordinates", "coords", "location", "boxes", "bboxes", "rahmen", "obb", "geometry", "ltwh", "ltrb", "cxcywh"};
 const QStringList kOutlineWords{"polygon", "segmentation", "outline", "contour", "mask", "points", "vertices", "poly", "segment", "polygons", "segments", "boundary", "coordinates", "shape", "geometry", "contours", "masks", "exterior", "umriss"};
 const QStringList kPointWords{"keypoints", "keypoint", "landmarks", "joints", "pose", "skeleton", "landmark", "kpts", "kps", "points"};
-const QStringList kScoreWords{"score", "confidence", "conf", "prob", "probability", "certainty"};
+const QStringList kScoreWords{"score", "confidence", "conf", "prob", "probability", "certainty", "sicherheit", "konfidenz", "confianza", "confiance", "certeza", "wahrscheinlichkeit", "fiducia", "confianca"};
 const QStringList kTrackWords{"track", "trackid", "tracking", "trackingid", "instanceid", "objectid", "trackletid", "personid", "targetid", "identity"};
 const QStringList kAngleWords{"angle", "rotation", "theta", "rot", "orientation", "winkel"};
-const QStringList kWordsWords{"text", "transcription", "ocr", "words", "plate", "utf8string", "transcript", "content", "string"};
+const QStringList kWordsWords{"text", "transcription", "ocr", "words", "plate", "utf8string", "transcript", "content", "string", "schriftzug", "texte", "texto", "testo", "kennzeichen"};
 const QStringList kPhraseWords{"phrase", "expression", "refexp", "description", "caption", "referring"};
-const QStringList kCaptionWords{"caption", "captions", "description", "text", "sentence", "sentences", "prompt", "summary", "alt", "beschreibung", "report"};
+const QStringList kCaptionWords{"caption", "captions", "description", "text", "sentence", "sentences", "prompt", "summary", "alt", "beschreibung", "report", "legende", "leyenda", "descripcion", "descrizione", "descricao", "bildunterschrift", "didascalia", "beschrijving", "legenda"};
 const QStringList kPartWords{"split", "subset", "set", "part", "partition", "fold", "usage"};
 const QStringList kImageClassWords{"class", "label", "category", "tag", "tags", "weather", "scene", "timeofday", "classname", "labels", "categories", "attributes", "condition", "klasse", "season", "diagnosis"};
 
@@ -352,12 +359,12 @@ std::optional<Meaning> sideOf(const Path &path)
             for (const QString &name : QString::fromLatin1(names).split(QLatin1Char(' ')))
                 all.insert(name, meaning);
         };
-        add(Meaning::Left, "x x1 x0 xmin minx left l xleft leftx xtopleft topleftx tlx bboxx boxx bboxx1 bboxleft x1min xtl startx xstart bboxxmin tl0 bbleft upperleftx rectx links");
-        add(Meaning::Top, "y y1 y0 ymin miny top t ytop topy ytopleft toplefty tly bboxy boxy bboxy1 bboxtop ytl starty ystart bboxymin bbtop upperlefty recty oben");
-        add(Meaning::Right, "x2 xmax maxx right r xright rightx xbottomright bottomrightx brx bboxx2 bboxright xbr endx xend bboxxmax lowerrightx rechts");
-        add(Meaning::Bottom, "y2 ymax maxy bottom b ybottom bottomy ybottomright bottomrighty bry bboxy2 bboxbottom ybr endy yend bboxymax lowerrighty unten");
-        add(Meaning::Width, "w width bboxw bboxwidth boxwidth boxw rectwidth bw dx wid bbwidth breite");
-        add(Meaning::Height, "h height bboxh bboxheight boxheight boxh rectheight bh dy hei bbheight hoehe");
+        add(Meaning::Left, "x x1 x0 xmin minx left l xleft leftx xtopleft topleftx tlx bboxx boxx bboxx1 bboxleft x1min xtl startx xstart bboxxmin tl0 bbleft upperleftx rectx links gauche izquierda sinistra esquerda");
+        add(Meaning::Top, "y y1 y0 ymin miny top t ytop topy ytopleft toplefty tly bboxy boxy bboxy1 bboxtop ytl starty ystart bboxymin bbtop upperlefty recty oben haut arriba alto superior boven");
+        add(Meaning::Right, "x2 xmax maxx right r xright rightx xbottomright bottomrightx brx bboxx2 bboxright xbr endx xend bboxxmax lowerrightx rechts droite derecha destra direita");
+        add(Meaning::Bottom, "y2 ymax maxy bottom b ybottom bottomy ybottomright bottomrighty bry bboxy2 bboxbottom ybr endy yend bboxymax lowerrighty unten bas abajo basso inferior onder");
+        add(Meaning::Width, "w width bboxw bboxwidth boxwidth boxw rectwidth bw dx wid bbwidth breite largeur ancho larghezza largura breedte");
+        add(Meaning::Height, "h height bboxh bboxheight boxheight boxh rectheight bh dy hei bbheight hoehe hauteur altura altezza hoogte");
         add(Meaning::MiddleX, "cx xc centerx xcenter centrex xcentre xmid midx middlex ctrx bboxcenterx xmitte");
         add(Meaning::MiddleY, "cy yc centery ycenter centrey ycentre ymid midy middley ctry bboxcentery ymitte");
         return all;
@@ -406,7 +413,7 @@ struct Fit
 class Judge
 {
 public:
-    Judge(const FolderScan &scan, const QVector<Sample> &samples) : m_scan(scan), m_samples(samples), m_byNumber(scan) {}
+    Judge(const FolderScan &scan, const QVector<Sample> &samples) : m_scan(scan), m_samples(samples), m_byPart(scan) {}
 
     QString imageFor(const QString &name, const QString &file, bool ownName)
     {
@@ -418,8 +425,8 @@ public:
         const QVector<FolderScan::Match> found = m_scan.findImages(name, file);
         if (!found.isEmpty())
             path = found.first().path;
-        else if (ownName && isNumber(name))
-            path = m_byNumber.find(name, file);
+        else if (ownName)
+            path = m_byPart.find(name, file);
         m_images.insert(key, path);
         return path;
     }
@@ -439,18 +446,17 @@ public:
     {
         Fit fit;
         for (const Sample &sample : m_samples) {
-            for (const CustomImage &image : readTree(format, sample.root, kSampleImages, strict)) {
+            for (const CustomImage &image : readTree(format, sample.root, m_most, strict)) {
                 ++fit.images;
                 const QString path = imageFor(image.name.isEmpty() ? DatasetPath::stemOf(sample.file) : image.name, sample.file, !image.name.isEmpty());
                 fit.unusable += image.unusable;
-                if (path.isEmpty()) {
-                    fit.objects += int(image.objects.size());
+                // Of an image that is not here, the size that the file gives has to do.
+                if (path.isEmpty() && image.size.isEmpty())
                     continue;
-                }
-                ++fit.found;
+                fit.found += !path.isEmpty();
                 if (image.objects.isEmpty())
                     continue;
-                QSize size = sizeOf(path);
+                QSize size = path.isEmpty() ? QSize() : sizeOf(path);
                 if (size.isEmpty())
                     size = image.size;
                 for (const CustomImage::Object &object : image.objects) {
@@ -474,6 +480,8 @@ public:
         return fit;
     }
 
+    void takeMore() { m_most = 1000; }
+
     // The images of the sample are at least this wide and high.
     int smallestSide()
     {
@@ -488,7 +496,8 @@ public:
 private:
     const FolderScan &m_scan;
     const QVector<Sample> &m_samples;
-    ByNumber m_byNumber;
+    ByPart m_byPart;
+    int m_most = kSampleImages;
     QHash<QString, QString> m_images;
     QHash<QString, QSize> m_sizes;
 };
@@ -560,11 +569,16 @@ private:
             const double share = seen ? double(found) / seen : 0.0;
             // Labels for images that are elsewhere still name them.
             const double score = share * 2 + name + 0.8 * whole / std::max(1, seen) + 0.3 * std::min(1.0, double(distinct.size()) / std::max(1, m_imageCount)) - 0.01 * double(leaf.path.size());
-            if ((share >= 0.4 || (whole * 10 >= seen * 9 && share > 0.0)) && score > most) {
+            // A part of the images with the labels of all of them.
+            const bool mostHere = share >= 0.05 && share * double(distinct.size()) >= 0.6 * m_imageCount && m_imageCount >= 10;
+            if ((share >= 0.4 || mostHere || (whole * 10 >= seen * 9 && share > 0.0)) && score > most) {
                 most = score;
                 best = &leaf;
+                m_isPart = share < 0.5 && mostHere;
             }
         }
+        if (m_isPart)
+            m_judge.takeMore();    // few of the first ones may be here
         if (best && perFile && best->distinct() < m_samples.size() / 2)
             best = nullptr;    // every file names the same one: a leftover
         if (!best)
@@ -1261,6 +1275,7 @@ private:
         out.imagesFound = fit.images ? double(fit.found) / fit.images : 0.0;
         out.boxesFit = fit.objects + fit.unusable ? fit.share() : 1.0;
         out.objects = fit.objects;
+        out.isPart = m_isPart;
         return out;
     }
 
@@ -1273,6 +1288,7 @@ private:
     Path m_image;
     std::optional<Path> m_objects;
     bool m_hasObjects = false;
+    bool m_isPart = false;
     QVector<Candidate> m_candidates;
     QStringList m_doubts;
 };
@@ -1475,7 +1491,7 @@ std::optional<Suggestion> suggest(const FolderScan &scan, const FolderScan::Prog
         if (score > most) {
             most = score;
             source.custom = std::make_shared<CustomFormat>(one->format);
-            source.confidence = one->isUsable() && one->imagesFound >= 0.5 && one->boxesFit >= 0.6 ? 40 : 5;
+            source.confidence = one->isUsable() && (one->imagesFound >= 0.5 || one->isPart) && one->boxesFit >= 0.6 ? 40 : 5;
             one->source = source;
             best = one;
         }

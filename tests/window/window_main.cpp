@@ -27,6 +27,7 @@
 #include "ui/predictionpanel.h"
 #include "ui/modelmanagerdialog.h"
 #include "ui/exportdatasetdialog.h"
+#include "ui/customformatdialog.h"
 #include "ui/datasetsummarydialog.h"
 #include "ui/importdatasetdialog.h"
 #include "ui/imageclasspanel.h"
@@ -1282,6 +1283,7 @@ int main(int argc, char **argv)
     if (app.arguments().contains(QStringLiteral("layouts"))) {
         testDatasetsWindow(w, data.path());
         testLayoutsWindow(w, data.path());
+        testCustomWindow(w, data.path());
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
     }
@@ -1343,6 +1345,7 @@ int main(int argc, char **argv)
     stage2(w, data.path());
     testDatasetsWindow(w, data.path());
     testLayoutsWindow(w, data.path());
+    testCustomWindow(w, data.path());
     testDraftsWindow(w, data.path());
     testClipsPanel(w, data.path());
     testTrainAndCompare(w, data.path());

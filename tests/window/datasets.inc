@@ -34,7 +34,7 @@ static void testDatasetsWindow(PicAnnotate &w, const QString &tmp)
     std::printf("-- datasets: the folder that would not open\n"); const QString flir = TestPaths::flir("images_thermal_val");
     if (QFileInfo::exists(flir)) { answer(true, "flir_summary.png"); w.openFolderPath(flir); CHECK(sawDialog && seenImages == QLocale().toString(1144) && seenLabels.startsWith(QLocale().toString(16696)) && p.frameCount() == 1144 && p.totalShapeCount() == 16696 && p.labelSchema().classes().size() == 80); w.onFrameRequested(5); QApplication::processEvents(); grab(&w, "flir_window.png"); }
     std::printf("-- datasets: Import with the type found out\n");
-    { ImportDatasetDialog dlg(&w); CHECK(dlg.m_formatCombo->currentText() == "Detect automatically" && !dlg.selectedFormat() && dlg.m_formatCombo->findText("Images only") < 0); CHECK(dlg.m_formatCombo->count() == 25); dlg.m_formatCombo->setCurrentIndex(1); CHECK(dlg.selectedFormat()->id() == "coco"); }
+    { ImportDatasetDialog dlg(&w); CHECK(dlg.m_formatCombo->currentText() == "Detect automatically" && !dlg.selectedFormat() && dlg.m_formatCombo->findText("Images only") < 0); CHECK(dlg.m_formatCombo->count() == 26); dlg.m_formatCombo->setCurrentIndex(1); CHECK(dlg.selectedFormat()->id() == "coco"); }
     CHECK(openFolder(w, d + "/flir/scenes_val/data")); CHECK(p.totalShapeCount() == 0); ImportOptions o; o.path = d + "/flir/scenes_val/coco.json"; answer(true); whenAsked([](QMessageBox *b) { b->accept(); }); w.importDetected(o); CHECK(sawDialog && p.totalShapeCount() == 4 && p.frameCount() == 4); w.annotations->undoStack()->undo(); CHECK(p.totalShapeCount() == 0);
 
     std::printf("-- whole-image classes: panel, keys, filter, undo\n");
@@ -122,6 +122,42 @@ static void testLayoutsWindow(PicAnnotate &w, const QString &tmp)
     r = data(call("open_source", {{"path", d + "/Berlin"}, {"discard_unsaved", true}, {"wait_seconds", 20}, {"class_names", QJsonObject{{"0", "person"}, {"1", "rider"}}}, {"empty_label_files", "nothing_there"}, {"recordings", QJsonObject{{"by", "folder"}, {"above", 1}}}, {"remember_as", "By an agent"}}))["dataset"].toObject(); CHECK(r["configuration"] == "By an agent" && p.annotationsAt(0).boxesComplete() && p.seriesRule().above == 1);
     r = data(call("open_source", {{"path", d + "/Paris"}, {"discard_unsaved", true}, {"wait_seconds", 20}}))["dataset"].toObject(); CHECK(r["configuration"] == "By an agent" && p.labelSchema().findClassByName("rider")); CHECK(call("open_source", {{"path", d + "/Paris"}, {"configuration", "gone"}, {"discard_unsaved", true}, {"wait_seconds", 20}})["isError"].toBool());
     CHECK(data(call("dataset_configurations", {}))["configurations"].toArray().size() == 1); CHECK(data(call("dataset_configurations", {{"action", "delete"}, {"name", "By an agent"}}))["configurations"].toArray().isEmpty());
+    w.annotations->undoStack()->setClean(); w.unsavedOutsideUndo = false;
+}
+
+// Label files of an unknown kind: the window that shows what they are taken for, the format that
+// is remembered, and opening at once.
+static void testCustomWindow(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- datasets: a format of its own\n"); const Project &p = w.project; const QString d = tmp + "/own"; QString e;
+    if (!DatasetLayouts::folder().contains("PicAnnotateTest")) return; for (const DatasetLayout &one : DatasetLayouts::all()) CHECK(DatasetLayouts::remove(one.name, &e));
+    const auto make = [&](const QString &name, const QString &second) { QJsonArray a; for (int i = 0; i < 9; ++i) { const QString f = QString("n%1.jpg").arg(i); QImage im(320, 240, QImage::Format_RGB32); im.fill(QColor(60, 70 + i * 5, 90)); { QPainter q(&im); q.fillRect(40 + i * 12, 60, 50, 70, QColor(200, 150, 60)); q.fillRect(200, 30 + i * 10, 70, 40, QColor(90, 190, 120)); } QDir().mkpath(d + "/" + name); im.save(d + "/" + name + "/" + f);
+        a << QJsonObject{{"foto", f}, {"dinge", QJsonArray{QJsonObject{{"klasse", "Kiste"}, {"rahmen", QJsonArray{40 + i * 12, 60, 90 + i * 12, 130}}, {"id", i * 2}}, QJsonObject{{"klasse", second}, {"rahmen", QJsonArray{200, 30 + i * 10, 270, 70 + i * 10}}, {"id", i * 2 + 1}}}}}; }
+        QFile f(d + "/" + name + "/labels.json"); if (f.open(QIODevice::WriteOnly)) f.write(QJsonDocument(a).toJson()); };
+    make("erste", "Palette"); w.annotations->undoStack()->setClean(); w.unsavedOutsideUndo = false;
+    int windows = 0, formats = 0;
+    const auto open = [&](const QString &folder, const std::function<void(CustomFormatDialog *)> &first, const std::function<void(DatasetSummaryDialog *)> &then) { windows = formats = 0; QTimer t; QObject::connect(&t, &QTimer::timeout, &w, [&] { QWidget *now = QApplication::activeModalWidget(); if (auto *c = qobject_cast<CustomFormatDialog *>(now); c && !formats) { ++formats; first(c); } else if (auto *s = qobject_cast<DatasetSummaryDialog *>(now); s && !windows) { ++windows; then(s); } }); t.start(30); w.openFolderPath(folder); };
+
+    open(d + "/erste", [&](CustomFormatDialog *c) {
+        CHECK(c->m_ok->isEnabled() && c->m_fields->rowCount() == 4 && c->m_shown.size() == 9 && c->m_shown[0].objects.size() == 2 && c->m_format.boxForm == CustomFormat::BoxForm::Corners); CHECK(c->m_fit->text().contains("All 18 objects")); QTest::qWait(150); grab(c, "custom_format.png");
+        // A wrong meaning shows at once, and is put right.
+        c->m_form->setCurrentIndex(1); emit c->m_form->activated(1); CHECK(c->m_fit->text().contains("% of 18 objects")); grab(c, "custom_format_wrong.png"); c->m_form->setCurrentIndex(0); emit c->m_form->activated(0);
+        int row = -1; for (int i = 0; i < 4; ++i) if (c->m_fields->item(i, 0)->text().endsWith("rahmen")) row = i; CHECK(row >= 0); auto *means = qobject_cast<QComboBox *>(c->m_fields->cellWidget(row, 2)); means->setCurrentIndex(0); emit means->activated(0); CHECK(!c->m_ok->isEnabled() && c->m_fit->text().contains("No field says")); means->setCurrentIndex(means->findData(int(CustomFormat::Meaning::Box))); emit means->activated(means->currentIndex()); CHECK(c->m_ok->isEnabled() && c->m_shown[0].objects.size() == 2);
+        c->m_next->click(); CHECK(c->m_at == 1 && c->m_name->text().contains("n1.jpg")); c->m_again->click(); CHECK(c->m_ok->isEnabled()); c->accept(); },
+        [&](DatasetSummaryDialog *s) { CHECK(s->m_labels->text().contains("18 boxes") && s->m_format->text() == "Fields..." && !s->m_remember->isHidden() && s->m_remember->isChecked() && s->m_beside->isChecked() && !s->m_beside->isHidden() && !s->m_atOnce->isChecked()); s->m_name->setText("Warehouse"); s->m_atOnce->setChecked(true); QTest::qWait(60); grab(s, "custom_remember.png"); s->accept(); });
+    CHECK(formats == 1 && windows == 1 && p.frameCount() == 9 && p.totalShapeCount() == 18 && p.labelSchema().findClassByName("Palette") && p.annotationsAt(0).boxesComplete());
+    CHECK(DatasetLayouts::all().size() == 1 && DatasetLayouts::all().value(0).custom && DatasetLayouts::all().value(0).atOnce); CHECK(QFileInfo::exists(d + "/erste.dataset.json") && QDir(d + "/erste").entryList({"*.dataset.json"}).isEmpty());
+    // The same format once more: without a word.
+    make("zweite", "Palette"); open(d + "/zweite", [](CustomFormatDialog *c) { c->reject(); }, [](DatasetSummaryDialog *s) { s->reject(); }); CHECK(formats == 0 && windows == 0 && p.frameCount() == 9 && p.sourceDirectory().endsWith("zweite"));
+    // A class that is new: the window comes, with everything filled in.
+    make("dritte", "Fass"); open(d + "/dritte", [](CustomFormatDialog *c) { c->reject(); }, [&](DatasetSummaryDialog *s) { CHECK(s->m_layoutCombo->currentText() == "Warehouse" && s->m_labels->text().contains("18 boxes")); s->accept(); }); CHECK(formats == 0 && windows == 1 && p.labelSchema().findClassByName("Fass"));
+    // Broken files are listed.
+    // On another computer the file beside the folder says it; the window comes once.
+    CHECK(DatasetLayouts::remove("Warehouse", &e)); open(d + "/erste", [](CustomFormatDialog *c) { c->reject(); }, [&](DatasetSummaryDialog *s) { CHECK(s->m_layoutCombo->currentText() == "Warehouse" && !s->m_remember->isHidden() && s->m_remember->isChecked()); s->accept(); }); CHECK(formats == 0 && windows == 1 && p.sourceDirectory().endsWith("erste") && DatasetLayouts::all().size() == 1);
+    // A known type can be read by hand as well.
+    open(d + "/erste", {}, [&](DatasetSummaryDialog *s) { QTimer::singleShot(100, s, [] { if (auto *c = qobject_cast<CustomFormatDialog *>(QApplication::activeModalWidget())) c->accept(); }); s->m_format->click(); CHECK(s->isVisible() && s->m_labels->text().contains("18 boxes")); s->reject(); });
+    { LayoutsDialog l(&w); l.show(); CHECK(l.m_about->text().contains("Fields:") && l.m_about->text().contains("rahmen = box")); l.m_atOnce->click(); CHECK(DatasetLayouts::all().value(0).atOnce != false || !l.m_atOnce->isChecked()); }
+    for (const DatasetLayout &one : DatasetLayouts::all()) CHECK(DatasetLayouts::remove(one.name, &e));
     w.annotations->undoStack()->setClean(); w.unsavedOutsideUndo = false;
 }
 

@@ -73,6 +73,8 @@ QString wordsOf(const QJsonValue &value)
         const double number = value.toDouble();
         return number == std::floor(number) && std::abs(number) < 1e15 ? QString::number(qint64(number)) : QString::number(number, 'g', 10);
     }
+    if (value.isArray() && !value.toArray().isEmpty() && value.toArray().first().isString())
+        return wordsOf(value.toArray().first());    // "labels": ["car"]
     return {};
 }
 
@@ -795,21 +797,29 @@ bool isNumber(const QString &text)
     return ok;
 }
 
-QString ByNumber::find(const QString &number, const QString &labelFile)
+QString ByPart::find(const QString &part, const QString &labelFile)
 {
-    if (!isNumber(number))
-        return {};
-    if (m_all.isEmpty()) {
-        static const QRegularExpression last(QStringLiteral("(\\d+)\\D*$"));
+    if (!m_ready) {
+        m_ready = true;
+        static const QRegularExpression last(QStringLiteral("(\\d+)\\D*$")), between(QStringLiteral("[-_. ]+"));
         for (auto it = m_scan.images().constBegin(); it != m_scan.images().constEnd(); ++it) {
             for (const QString &name : it.value()) {
-                const QRegularExpressionMatch match = last.match(DatasetPath::stemOf(name));
+                const QString path = DatasetPath::join(it.key(), name), stem = DatasetPath::stemOf(name);
+                const QRegularExpressionMatch match = last.match(stem);
                 if (match.hasMatch())
-                    m_all[match.captured(1).toLongLong()].append(DatasetPath::join(it.key(), name));
+                    m_byNumber[match.captured(1).toLongLong()].append(path);
+                for (const QString &word : stem.split(between, Qt::SkipEmptyParts)) {
+                    if (word.size() < 6 || word == stem)
+                        continue;
+                    const auto known = m_byWord.constFind(word);
+                    m_byWord.insert(word, known == m_byWord.constEnd() || known.value() == path ? path : QString());
+                }
             }
         }
     }
-    const QStringList found = m_all.value(number.toLongLong());
+    if (!isNumber(part))
+        return m_byWord.value(part);
+    const QStringList found = m_byNumber.value(part.toLongLong());
     if (found.size() == 1)
         return found.first();
     // Of several videos, the one that the label file lies with.
@@ -1080,7 +1090,7 @@ public:
         const bool ownNames = format.field(Meaning::Image);
         if (!ownNames)
             assembler.alsoTakeUnlabelledImages();
-        ByNumber byNumber(*options.scan);
+        ByPart byPart(*options.scan);
         QHash<QString, int> tracks;
         QHash<QString, QByteArray> masks;
         int unusable = 0;
@@ -1122,8 +1132,8 @@ public:
                     ++noImage;
                     continue;
                 }
-                if (isNumber(name)) {
-                    if (const QString found = options.scan->findImages(name, one.file).isEmpty() ? byNumber.find(name, one.file) : QString(); !found.isEmpty())
+                if (!image.name.isEmpty() && options.scan->findImages(name, one.file).isEmpty()) {
+                    if (const QString found = byPart.find(name, one.file); !found.isEmpty())
                         name = found;
                 }
                 DatasetAssembler::Image &to = assembler.add(name, one.file);

@@ -88,6 +88,8 @@ folder keeps the classes, as it does in the window.
 its labels; `inspect_folder` says beforehand which datasets are in it. A saved
 [configuration](DATASETS.md#configurations) that fits is used. Without one, `class_names`,
 `empty_label_files` and `recordings` say what the dataset leaves open, and `remember_as` keeps it.
+For label files of [a format of your own](DATASETS.md#a-format-of-your-own), `inspect_folder` gives the
+format that it suggests; pass it back as `custom_format`, corrected where it is wrong.
 [Datasets](DATASETS.md) lists the types.
 
 **Finding.** `run_detection` with `find: ["forklift", "yellow helmet"]` looks for anything that
