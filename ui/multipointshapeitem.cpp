@@ -154,11 +154,13 @@ void MultiPointShapeItem::applyLabel()
 void MultiPointShapeItem::applyShape(const QVector<QPointF> &points, const QVector<int> &visibility,
                                      const QColor &color, const Config &config)
 {
+    // Before anything that boundingRect() looks at, the curve among it: the scene finds the item
+    // by the room it had. Else it keeps it, and paints it after it was deleted.
+    prepareGeometryChange();
     m_color = color;
     m_config = config;
 
     if (!isInteracting()) {
-        prepareGeometryChange();
         m_points = points;
         if (m_handles.size() == m_points.size()) {
             moveHandlesToPoints();

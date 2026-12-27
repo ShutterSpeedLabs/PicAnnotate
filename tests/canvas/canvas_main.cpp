@@ -826,6 +826,32 @@ static void testPointVisibility()
     delete view;
 }
 
+// An outline that was curved and is straight again takes less room. The scene has to forget it
+// where it was: it painted a shape there that had been deleted since.
+static void testRoomOfCurves()
+{
+    std::printf("-- the scene forgets where a curve was\n");
+    QGraphicsScene scene(0, 0, 4000, 4000);
+    for (int i = 0; i < 40; ++i)
+        scene.addRect(i * 90, i * 90, 20, 20);    // enough for the scene to sort them by place
+    MultiPointShapeItem::Config straight, curved;
+    straight.type = curved.type = ShapeType::Polygon;
+    const QVector<QPointF> points{{100, 100}, {200, 100}, {200, 200}, {100, 200}};
+    curved.curve = {QPointF(0, 0), QPointF(3000, 3000), QPointF(0, 0), QPointF(0, 0), QPointF(0, 0), QPointF(0, 0), QPointF(0, 0), QPointF(0, 0)};
+    auto *item = new MultiPointShapeItem(points, {}, 0, Qt::red, curved);
+    scene.addItem(item);
+    const QRectF far(2500, 2500, 400, 400);
+    scene.items(far);                             // sorts them
+    QCoreApplication::processEvents();
+    item->applyShape(points, {}, Qt::red, straight);
+    scene.removeItem(item);
+    item->applyShape(points, {}, Qt::red, curved);    // reaches there again, but is in no scene any more
+    const QList<QGraphicsItem *> there = scene.items(far, Qt::IntersectsItemBoundingRect);
+    CHECK(!there.contains(item));
+    if (!there.contains(item))
+        delete item;                              // else painting it would end the program
+}
+
 static void testViewAdjustments()
 {
     std::printf("-- U12: brightness/contrast/gamma, fill opacity, instance colours, crosshair\n");
@@ -914,6 +940,7 @@ int main(int argc, char **argv)
     testScreenSizes();
     testRubberBand();
     testPointVisibility();
+    testRoomOfCurves();
     testViewAdjustments();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
