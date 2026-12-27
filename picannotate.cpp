@@ -442,16 +442,15 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     // Class colours and names are baked into the drawn shapes and the annotation
     // list, so both have to be rebuilt when the schema changes.
     connect(labelPanel, &LabelPanel::labelsChanged, this, &PicAnnotate::refreshShapes);
-    // Class edits do not go through the undo stack, so nothing else would say
+    // Adding a class does not go through the undo stack, so nothing else would say
     // that there is something to save.
     connect(labelPanel, &LabelPanel::labelsChanged, this, [this] {
         unsavedOutsideUndo = true;
         updateWindowModifiedState();
     });
-    // Editing a class may narrow the geometries it allows, so which tools are
-    // usable has to be recomputed on a schema change and not only on selection.
     connect(labelPanel, &LabelPanel::labelsChanged, this,
             [this] { updateDrawToolsForLabel(labelPanel->currentLabelId()); });
+    connect(labelPanel, &LabelPanel::editClassRequested, annotations, &AnnotationController::changeLabelClass);
     connect(labelPanel, &LabelPanel::removeClassRequested, this, &PicAnnotate::onRemoveClassRequested);
     connect(annotations, &AnnotationController::labelSchemaChanged, this, &PicAnnotate::onLabelSchemaChanged);
     connect(frameNavigator, &FrameNavigator::frameRequested, this, &PicAnnotate::onFrameRequested);
@@ -1867,6 +1866,8 @@ void PicAnnotate::onLabelSchemaChanged()
     // than assumed to already match it.
     labelPanel->refresh();
     ui->graphicsView->setActiveLabelId(labelPanel->currentLabelId());
+    // An edited class may allow other shapes than before.
+    updateDrawToolsForLabel(labelPanel->currentLabelId());
     refreshShapes();
     framePanel->refreshClasses();
     framePanel->allFramesChanged();

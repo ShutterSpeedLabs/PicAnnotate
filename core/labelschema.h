@@ -59,6 +59,9 @@ public:
     // also made and changed without a step, so only what the step itself changed becomes as
     // in `to`; the rest stays as it is here.
     LabelSchema afterStep(const LabelSchema &from, const LabelSchema &to) const;
+    // The same for one class that was edited from `from` to `to`. A name that another class
+    // has got since then is left alone. False when the class is not here.
+    bool stepClass(const LabelClass &from, const LabelClass &to);
     // Numbers that `other` has given to classes are not given again: undo, the history of an
     // image and earlier exports still know them.
     void keepNumbersOf(const LabelSchema &other);

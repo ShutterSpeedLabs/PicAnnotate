@@ -1283,6 +1283,7 @@ int main(int argc, char **argv)
     testVideoWithAnnotations(tmp.path() + "/t15");
     testJoinAndSwapWithGaps();
     testUndoKeepsClasses(tmp.path() + "/t15");
+    testClassEditsUndone();
     testHiddenStaysHidden(tmp.path() + "/t16");
     testTrackedBoxKeepsValues();
     testLinksFollowTracks(tmp.path() + "/t17");

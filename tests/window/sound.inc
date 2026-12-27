@@ -473,6 +473,19 @@ static void testSpeech(const QString &tmp)
     QTest::qWait(150);
     keepShot(window, "sound.png");
     CHECK(window.save(tmp + "/window-sound.json") && !window.isWindowModified());
+    // A class renamed: a step like the others.
+    const int noise = window.m_project.classes().addClass("noise", Qt::red);
+    LabelClass wanted = *window.m_project.classes().findClass(noise);
+    wanted.name = "bang";
+    wanted.color = QColor(Qt::blue);
+    window.changeClass(wanted);
+    CHECK(window.m_project.classes().findClass(noise)->name == "bang" && window.m_class->findText("bang") > 0 && window.isWindowModified());
+    window.m_undo->undo();
+    CHECK(window.m_project.classes().findClass(noise)->name == "noise" && window.m_project.classes().findClass(noise)->color == QColor(Qt::red)
+          && window.m_class->findText("bang") < 0 && !window.isWindowModified());
+    window.m_undo->redo();
+    CHECK(window.m_class->findText("bang") > 0);
+    window.m_undo->undo();
     window.goTo(1);
     CHECK(window.current() == 1 && window.m_marks->rowCount() == 0);
     CHECK(window.openProject(tmp + "/window-sound.json") && now().size() == 2);

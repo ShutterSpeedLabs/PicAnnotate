@@ -95,6 +95,10 @@ public:
     // removal will actually destroy before they confirm it.
     LabelUsage labelUsage(int labelId) const;
 
+    // Makes the class with `wanted`'s id as `wanted`, as one undo step. Nothing happens when
+    // there is no such class or it is so already.
+    void changeLabelClass(const LabelClass &wanted);
+
     // Removes a class along with every shape and track using it, as one undo step.
     void removeLabelClass(int labelId);
 

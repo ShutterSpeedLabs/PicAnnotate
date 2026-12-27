@@ -249,6 +249,45 @@ int LabelSchema::ensureClass(const QString &name, ShapeTypeFlags allowedTypes,
                     allowedTypes, keypointTemplateId);
 }
 
+namespace {
+
+// `now` with what differs between `from` and `to` as it is in `to`.
+LabelClass classAfterStep(const LabelClass &now, const LabelClass &from, const LabelClass &to)
+{
+    const QJsonObject before = from.toJson();
+    const QJsonObject after = to.toJson();
+    QJsonObject result = now.toJson();
+    const QStringList keys = before.keys() + after.keys();
+    for (const QString &key : keys) {
+        if (before.value(key) == after.value(key))
+            continue;
+        if (after.contains(key))
+            result.insert(key, after.value(key));
+        else
+            result.remove(key);
+    }
+    return LabelClass::fromJson(result);
+}
+
+} // namespace
+
+bool LabelSchema::stepClass(const LabelClass &from, const LabelClass &to)
+{
+    const int at = classIndex(to.id);
+    if (at < 0)
+        return false;
+    LabelClass result = classAfterStep(m_classes.at(at), from, to);
+    const bool taken = std::any_of(m_classes.cbegin(), m_classes.cend(), [&result](const LabelClass &other) {
+        return other.id != result.id && other.name.compare(result.name, Qt::CaseInsensitive) == 0;
+    });
+    if (taken)
+        result.name = m_classes.at(at).name;
+    if (result.parentId >= 0 && isKindOf(result.parentId, result.id))
+        result.parentId = m_classes.at(at).parentId;
+    m_classes[at] = result;
+    return true;
+}
+
 LabelSchema LabelSchema::afterStep(const LabelSchema &from, const LabelSchema &to) const
 {
     const auto templatesOf = [](const LabelSchema &schema) {
@@ -277,19 +316,7 @@ LabelSchema LabelSchema::afterStep(const LabelSchema &from, const LabelSchema &t
             result.insertClassAt(i, wanted);
         } else if (was && at >= 0) {
             // Its name may be the step's, and its colour somebody's choice since then.
-            const QJsonObject before = was->toJson();
-            const QJsonObject after = wanted.toJson();
-            QJsonObject now = result.m_classes.at(at).toJson();
-            const QStringList keys = before.keys() + after.keys();
-            for (const QString &key : keys) {
-                if (before.value(key) == after.value(key))
-                    continue;
-                if (after.contains(key))
-                    now.insert(key, after.value(key));
-                else
-                    now.remove(key);
-            }
-            result.m_classes[at] = LabelClass::fromJson(now);
+            result.m_classes[at] = classAfterStep(result.m_classes.at(at), *was, wanted);
         }
     }
     for (const KeypointTemplate &tmpl : to.m_keypointTemplates) {

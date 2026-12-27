@@ -257,6 +257,29 @@ void RemoveLabelClassCommand::undo()
     m_controller->notifyLabelSchemaChanged();
 }
 
+ChangeLabelClassCommand::ChangeLabelClassCommand(AnnotationController *controller, Project *project,
+                                                 const LabelClass &before, const LabelClass &after,
+                                                 const QString &text)
+    : QUndoCommand(text)
+    , m_controller(controller)
+    , m_project(project)
+    , m_before(before)
+    , m_after(after)
+{
+}
+
+void ChangeLabelClassCommand::redo()
+{
+    m_project->labelSchema().stepClass(m_before, m_after);
+    m_controller->notifyLabelSchemaChanged();
+}
+
+void ChangeLabelClassCommand::undo()
+{
+    m_project->labelSchema().stepClass(m_after, m_before);
+    m_controller->notifyLabelSchemaChanged();
+}
+
 namespace {
 
 // As LabelSchema::afterStep(), with what images can have besides classes.

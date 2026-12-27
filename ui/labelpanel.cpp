@@ -147,20 +147,17 @@ void LabelPanel::onEditClicked()
     if (dialog.exec() != QDialog::Accepted)
         return;
 
-    // Renaming or recolouring a class destroys no annotation data, so unlike
-    // removal these go straight through the schema rather than onto the undo
-    // stack — the same path addClass() has always taken. labelsChanged() is what
-    // rebuilds the canvas and drops CLIP's cached text embeddings.
-    m_schema->renameClass(id, dialog.className());
-    m_schema->setClassColor(id, dialog.color());
-    m_schema->setClassAllowedTypes(id, dialog.allowedTypes());
-    m_schema->setClassKeypointTemplate(id, dialog.keypointTemplateId());
-    m_schema->setClassFields(id, dialog.fields());
-    m_schema->setClassParent(id, dialog.parentClass());
+    LabelSchema edited = *m_schema;
+    edited.renameClass(id, dialog.className());
+    edited.setClassColor(id, dialog.color());
+    edited.setClassAllowedTypes(id, dialog.allowedTypes());
+    edited.setClassKeypointTemplate(id, dialog.keypointTemplateId());
+    edited.setClassFields(id, dialog.fields());
+    edited.setClassParent(id, dialog.parentClass());
 
-    refresh();
-    emit labelsChanged();
-    selectClass(id);
+    // An agent may have removed it while the dialog was open.
+    if (const LabelClass *wanted = edited.findClass(id))
+        emit editClassRequested(LabelClass(*wanted));
 }
 
 void LabelPanel::onRemoveClicked()

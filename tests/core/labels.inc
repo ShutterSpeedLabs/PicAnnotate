@@ -160,6 +160,76 @@ static void testUndoKeepsClasses(const QString &root)
     CHECK(labelOn(1) == "van" && p.labelSchema().findClass(late));
 }
 
+static void testClassEditsUndone()
+{
+    std::printf("-- undo takes back the name, the colour and the rest of a class\n");
+    Project p;
+    AnnotationController controller(&p);
+    LabelSchema &schema = p.labelSchema();
+    const int car = schema.addClass("car", Qt::red), vehicle = schema.addClass("vehicle", Qt::blue);
+    int told = 0;
+    QObject::connect(&controller, &AnnotationController::labelSchemaChanged, [&told] { ++told; });
+    QUndoStack *stack = controller.undoStack();
+    const auto now = [&] { return *std::as_const(p).labelSchema().findClass(car); };
+    const QJsonArray first = schema.toJson();
+
+    // The same again and a class that is not there are no steps.
+    controller.changeLabelClass(now());
+    LabelClass nobody = now();
+    nobody.id = 99;
+    nobody.name = "nobody";
+    controller.changeLabelClass(nobody);
+    CHECK(stack->count() == 0 && told == 0);
+
+    LabelClass wanted = now();
+    wanted.name = "auto";
+    controller.changeLabelClass(wanted);
+    CHECK(now().name == "auto" && stack->undoText() == "Rename class" && told == 1);
+    wanted.color = QColor("#35f5c5");
+    controller.changeLabelClass(wanted);
+    CHECK(now().color == QColor("#35f5c5") && stack->undoText() == "Change class color");
+    wanted.allowedTypes = RectShapeFlag;
+    wanted.parentId = vehicle;
+    wanted.fields = {ClassField{"doors", ClassField::Kind::Number, {}, false, {}}};
+    controller.changeLabelClass(wanted);
+    CHECK(now().parentId == vehicle && now().fields.size() == 1 && stack->undoText() == "Edit class" && stack->count() == 3);
+    const QJsonArray last = schema.toJson();
+
+    stack->undo();
+    CHECK(now().parentId == -1 && now().fields.isEmpty() && now().allowedTypes == AllShapeTypes && now().name == "auto");
+    stack->undo();
+    CHECK(now().color == QColor(Qt::red) && now().name == "auto");
+    stack->undo();
+    CHECK(schema.toJson() == first && told == 6);
+    while (stack->canRedo())
+        stack->redo();
+    CHECK(schema.toJson() == last);
+
+    // What came without a step stays: words for training, and a new class with the old name.
+    ClassWords words;
+    words.plural = "cars";
+    schema.setClassWords(car, words);
+    const int other = schema.addClass("Car", Qt::green);
+    while (stack->canUndo())
+        stack->undo();
+    CHECK(now().words == words && now().name == "auto" && now().color == QColor(Qt::red) && schema.findClass(other)->name == "Car");
+    while (stack->canRedo())
+        stack->redo();
+    CHECK(now().name == "auto" && now().color == QColor("#35f5c5") && now().words == words);
+
+    // Renamed, removed, and both taken back.
+    controller.clearHistory();
+    wanted = now();
+    wanted.name = "van";
+    controller.changeLabelClass(wanted);
+    controller.removeLabelClass(car);
+    CHECK(!schema.findClass(car));
+    stack->undo();
+    CHECK(schema.findClass(car) && now().name == "van");
+    stack->undo();
+    CHECK(now().name == "auto" && schema.classIndex(car) == 0);
+}
+
 static void testHiddenStaysHidden(const QString &root)
 {
     std::printf("-- \"partly hidden\" is not lost by moving, cutting or tracking a box\n");

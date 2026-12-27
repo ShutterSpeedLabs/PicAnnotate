@@ -4,6 +4,65 @@
 #include "io/datasetcheck.h"
 #include "io/frameexporter.h"
 
+// Edit Class, and Undo in the menu: the list, the picture, the tools and the star in the title follow.
+static void testClassEditWindow(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- a class edited in its window is one step\n");
+    makeFolder(tmp + "/class_edit", 2);
+    CHECK(openFolder(w, tmp + "/class_edit"));
+    LabelSchema &schema = w.project.labelSchema();
+    const int cat = schema.addClass("cat", Qt::red);
+    schema.addClass("dog", Qt::blue);
+    w.labelPanel->refresh();
+    w.annotations->addShape(0, AnnoShape::makeRect(QRectF(10, 10, 100, 60), cat));
+    w.annotations->undoStack()->setClean();
+    w.unsavedOutsideUndo = false;
+    w.updateWindowModifiedState();
+    w.labelPanel->setCurrentLabelId(cat);
+    const auto shown = [&w, cat] {
+        const QListWidget *list = w.labelPanel->m_listWidget;
+        for (int i = 0; i < list->count(); ++i) {
+            if (list->item(i)->data(Qt::UserRole).toInt() == cat)
+                return list->item(i)->text();
+        }
+        return QString();
+    };
+    const auto inDialog = [&w](const std::function<void(ClassEditDialog *)> &act) {
+        bool seen = false;
+        QTimer t;
+        QObject::connect(&t, &QTimer::timeout, &w, [&] {
+            if (auto *dialog = qobject_cast<ClassEditDialog *>(QApplication::activeModalWidget()); dialog && !seen) {
+                seen = true;
+                act(dialog);
+            }
+        });
+        t.start(20);
+        w.labelPanel->m_editButton->click();
+        return seen;
+    };
+    const int steps = w.annotations->undoStack()->count();
+    CHECK(shown() == "cat" && !w.isWindowModified() && w.ui->actionPolygone->isEnabled());
+    CHECK(inDialog([](ClassEditDialog *d) { d->accept(); }) && w.annotations->undoStack()->count() == steps && !w.isWindowModified());
+    CHECK(inDialog([](ClassEditDialog *d) {
+        d->m_nameEdit->setText("tiger");
+        d->m_color = QColor("#35f5c5");
+        for (int i = 0; i < d->m_typeChecks.size(); ++i)
+            d->m_typeChecks.at(i)->setChecked(i == int(ShapeType::Rect));
+        d->accept();
+    }));
+    CHECK(shown() == "tiger" && schema.findClass(cat)->color == QColor("#35f5c5") && w.annotations->undoStack()->count() == steps + 1);
+    CHECK(w.isWindowModified() && w.labelPanel->currentLabelId() == cat && !w.ui->actionPolygone->isEnabled());
+    CHECK(w.ui->graphicsView->m_schema.findClass(cat)->name == "tiger");
+    auto *undo = w.findChild<QAction *>("actionUndo");
+    undo->trigger();
+    CHECK(shown() == "cat" && schema.findClass(cat)->color == QColor(Qt::red) && !w.isWindowModified());
+    CHECK(w.labelPanel->currentLabelId() == cat && w.ui->actionPolygone->isEnabled());
+    CHECK(w.ui->graphicsView->m_schema.findClass(cat)->name == "cat");
+    w.annotations->undoStack()->redo();
+    CHECK(shown() == "tiger" && w.isWindowModified() && !w.ui->actionPolygone->isEnabled());
+    w.annotations->undoStack()->undo();
+}
+
 static void testFields(PicAnnotate &w, const QString &tmp)
 {
     std::printf("-- fields of a class\n");
@@ -472,6 +531,15 @@ static void testAgentFinds(PicAnnotate &w, const QString &tmp)
     CHECK(refused(r) && text(r).contains("red, blue"));
     r = data(call("edit_shapes", {{"frame", 1}, {"shapes", QJsonArray{QJsonObject{{"id", ball}, {"attributes", QJsonObject{{"rolls", "yes"}, {"colour", QJsonValue::Null}}}}}}}));
     CHECK(r["shapes"][0]["attributes"]["rolls"] == true && !r["shapes"][0]["attributes"].toObject().contains("colour"));
+
+    // A changed class is a step of its own; a refused change is none.
+    const int steps = w.annotations->undoStack()->count();
+    CHECK(refused(call("edit_class", {{"name", "ball"}, {"color", "#123456"}, {"new_name", " "}})) && w.annotations->undoStack()->count() == steps);
+    CHECK(!refused(call("edit_class", {{"name", "ball"}, {"new_name", "globe"}, {"color", "#123456"}, {"training_name", "round thing"}})));
+    CHECK(w.project.labelSchema().findClassByName("globe") && w.annotations->undoStack()->count() == steps + 1);
+    call("undo", {});
+    CHECK(!w.project.labelSchema().findClassByName("globe") && w.project.labelSchema().findClassByName("ball")
+          && w.project.labelSchema().findClassByName("ball")->color != QColor("#123456") && w.project.labelSchema().findClassByName("ball")->words.isEmpty());
 
     // Review.
     CHECK(!refused(call("set_frame_status", {{"frames", QJsonArray{1}}, {"status", "needs_fix"}, {"note", "the shadow is not the ball"}})));

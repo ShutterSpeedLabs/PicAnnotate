@@ -31,7 +31,10 @@ public:
     void showAllClasses() { m_hiddenClassIds.clear(); }
 
 signals:
+    // A class was added.
     void labelsChanged();
+    // An edit is a request as well: it goes through the undo stack.
+    void editClassRequested(const LabelClass &wanted);
     void hiddenClassesChanged(const QSet<int> &hiddenIds);
     void currentLabelChanged(int labelId);
 

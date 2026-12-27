@@ -469,6 +469,27 @@ AnnotationController::LabelUsage AnnotationController::labelUsage(int labelId) c
     return usage;
 }
 
+void AnnotationController::changeLabelClass(const LabelClass &wanted)
+{
+    const LabelClass *existing = std::as_const(*m_project).labelSchema().findClass(wanted.id);
+    if (!existing || existing->toJson() == wanted.toJson())
+        return;
+
+    const LabelClass before = *existing;
+    LabelClass only = before;
+    only.name = wanted.name;
+    QString text = QStringLiteral("Edit class");
+    if (only.toJson() == wanted.toJson()) {
+        text = QStringLiteral("Rename class");
+    } else {
+        only = before;
+        only.color = wanted.color;
+        if (only.toJson() == wanted.toJson())
+            text = QStringLiteral("Change class color");
+    }
+    m_undoStack->push(new ChangeLabelClassCommand(this, m_project, before, wanted, text));
+}
+
 void AnnotationController::removeLabelClass(int labelId)
 {
     if (!m_project->labelSchema().findClass(labelId))

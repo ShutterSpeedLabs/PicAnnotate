@@ -187,6 +187,24 @@ private:
     bool m_valid = false;
 };
 
+// Edits a class: its name, colour, shapes, fields and the like. Only what the edit
+// changed is taken back, as classes are also changed without a step of their own.
+class ChangeLabelClassCommand : public QUndoCommand
+{
+public:
+    ChangeLabelClassCommand(AnnotationController *controller, Project *project,
+                            const LabelClass &before, const LabelClass &after, const QString &text);
+
+    void undo() override;
+    void redo() override;
+
+private:
+    AnnotationController *m_controller;
+    Project *m_project;
+    LabelClass m_before;
+    LabelClass m_after;
+};
+
 // Swaps the whole annotation state of the project. Used for bulk changes made
 // outside the other commands (a dataset import merged into the open source), so
 // they are still one undo step. The change has already been made when the

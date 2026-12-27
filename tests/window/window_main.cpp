@@ -1209,6 +1209,7 @@ int main(int argc, char **argv)
     QTest::qWaitForWindowExposed(&w);
     // The newest part alone, for when it is being worked on.
     if (app.arguments().contains(QStringLiteral("finds"))) {
+        testClassEditWindow(w, data.path());
         testFields(w, data.path());
         testTypedText(w, data.path());
         testReview(w, data.path());
@@ -1359,6 +1360,7 @@ int main(int argc, char **argv)
     testClipsPanel(w, data.path());
     testTrainAndCompare(w, data.path());
     testAiTools(w, data.path());
+    testClassEditWindow(w, data.path());
     testFields(w, data.path());
     testTypedText(w, data.path());
     testReview(w, data.path());

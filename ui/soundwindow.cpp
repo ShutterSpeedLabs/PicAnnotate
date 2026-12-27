@@ -74,6 +74,25 @@ private:
     SoundFile m_after;
 };
 
+class ClassChange : public QUndoCommand
+{
+public:
+    ClassChange(const std::function<void(const LabelClass &, const LabelClass &)> &step, const LabelClass &before, const LabelClass &after, const QString &text)
+        : QUndoCommand(text)
+        , m_step(step)
+        , m_before(before)
+        , m_after(after)
+    {
+    }
+    void undo() override { m_step(m_after, m_before); }
+    void redo() override { m_step(m_before, m_after); }
+
+private:
+    std::function<void(const LabelClass &, const LabelClass &)> m_step;
+    LabelClass m_before;
+    LabelClass m_after;
+};
+
 } // namespace
 
 SoundWindow::SoundWindow(QWidget *parent)
@@ -763,6 +782,19 @@ void SoundWindow::changeAt(int index, const SoundFile &after, const QString &wha
         index, m_project.file(index), after, what));
 }
 
+void SoundWindow::changeClass(const LabelClass &wanted)
+{
+    const LabelClass *label = std::as_const(m_project).classes().findClass(wanted.id);
+    if (!label || label->toJson() == wanted.toJson())
+        return;
+    m_undo->push(new ClassChange(
+        [this](const LabelClass &from, const LabelClass &to) {
+            m_project.classes().stepClass(from, to);
+            refresh();
+        },
+        *label, wanted, tr("Change a class")));
+}
+
 void SoundWindow::change(const SoundFile &after, const QString &what)
 {
     changeAt(m_at, after, what);
@@ -1095,10 +1127,11 @@ void SoundWindow::editClasses()
         edit.setFields(label->fields);
         if (edit.exec() != QDialog::Accepted)
             return;
-        m_project.classes().renameClass(id, edit.className());
-        m_project.classes().setClassColor(id, edit.color());
-        m_project.classes().setClassFields(id, edit.fields());
-        m_classesChanged = true;
+        LabelClass wanted = *label;
+        wanted.name = edit.className();
+        wanted.color = edit.color();
+        wanted.fields = edit.fields();
+        changeClass(wanted);
         fill();
     });
     connect(remove, &QPushButton::clicked, &dialog, [&] {

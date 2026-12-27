@@ -1275,8 +1275,7 @@ void McpTools::addClassTools()
         return all;
     };
     // Checks everything before changing anything, so a refusal changes nothing.
-    const auto apply = [this, skeletons](int id, const QJsonObject &args, QString *error) {
-        LabelSchema &schema = w->project.labelSchema();
+    const auto apply = [skeletons](LabelSchema &schema, int id, const QJsonObject &args, QString *error) {
         const QColor chosen(args.value("color").toString());
         if (args.contains("color") && !chosen.isValid()) {
             *error = "The colour must look like #35f5c5.";
@@ -1377,7 +1376,7 @@ void McpTools::addClassTools()
                 return McpResult::fail(QString("There is already a class \"%1\".").arg(name));
             const int id = schema.addClass(name, LabelSchema::suggestedColorForIndex(int(schema.classes().size())));
             QString error;
-            if (!apply(id, args, &error)) {
+            if (!apply(schema, id, args, &error)) {
                 schema.removeClass(id);
                 return McpResult::fail(error);
             }
@@ -1386,19 +1385,19 @@ void McpTools::addClassTools()
         }));
 
     add("edit_class", "Change a class", "Renames or recolours a class, changes how it may be drawn, sets what training "
-        "data calls it, or which fields its objects have.",
+        "data calls it, or which fields its objects have. Undo takes it back.",
         object({{"name", str("The class.")}, {"new_name", str("New name.")}, color, canBe, skeleton, trainingName,
                 trainingPlural, otherWords, hindiName, hindiPlural, fieldsProp}, {"name"}),
         NeedBoth, false, false, Simple([this, apply](const QJsonObject &args) {
-            LabelSchema &schema = w->project.labelSchema();
+            LabelSchema schema = std::as_const(w->project).labelSchema();
             const LabelClass *label = schema.findClassByName(args.value("name").toString());
             if (!label)
                 return McpResult::fail("There is no such class.");
             const int id = label->id;
             QString error;
-            if (!apply(id, args, &error))
+            if (!apply(schema, id, args, &error))
                 return McpResult::fail(error);
-            classesChanged();
+            w->annotations->changeLabelClass(*schema.findClass(id));
             return McpResult::ok(classesJson());
         }));
 

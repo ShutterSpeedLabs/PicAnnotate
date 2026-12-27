@@ -64,6 +64,7 @@ private:
     void takeMark();
     void change(const SoundFile &after, const QString &what);
     void changeAt(int index, const SoundFile &after, const QString &what);
+    void changeClass(const LabelClass &wanted);
     void addMark(double from, double to, int lane);
     void removeMark();
     void selectMark(const QString &wanted);
