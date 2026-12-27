@@ -101,9 +101,9 @@ bool run(const Project &project, const ExportOptions &options, const QList<int> 
 bool writeFile(const QString &path, const QByteArray &content, IoReport *report)
 {
     FileIO::makePath(QFileInfo(path).absolutePath());
-    SaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(content) != content.size() || !file.commit()) {
-        report->fail(QStringLiteral("Could not write %1: %2").arg(path, file.errorString()));
+    QString error;
+    if (!FileIO::writeForExport(path, content, &error)) {
+        report->fail(QStringLiteral("Could not write %1: %2").arg(path, error));
         return false;
     }
     return true;

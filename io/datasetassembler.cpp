@@ -126,7 +126,8 @@ void DatasetAssembler::chooseVersions()
             const bool photo = folder == own && !m_images[i].labelFile.isEmpty()
                                && (type == QLatin1String("jpg") || type == QLatin1String("jpeg"));
             if (m_labelFolders.contains(folder)
-                || (!match.exact && !photo && DatasetPath::looksLikeMasks(DatasetPath::withoutPart(folder)))) {
+                || (!match.exact && !photo && DatasetPath::looksLikeMasks(DatasetPath::withoutPart(
+                       m_images[i].labelFile.isEmpty() || folder == own ? folder : DatasetPath::belowShared(folder, own))))) {
                 continue;
             }
             if (folder == own)

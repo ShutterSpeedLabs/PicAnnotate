@@ -7,6 +7,16 @@
 #include <QImageIOHandler>
 #include <QImageReader>
 
+#ifdef Q_OS_LINUX
+#include <QCoreApplication>
+
+#include <atomic>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#endif
+
 #ifdef Q_OS_WIN
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -57,6 +67,64 @@ bool copyFile(const QString &from, const QString &to)
     if (RemoteDisk::isRemote(from) || RemoteDisk::isRemote(to))
         return RemoteDisk::copyFile(from, to, false, nullptr);
     return QFile::copy(from, to);
+}
+
+#ifdef Q_OS_LINUX
+namespace {
+
+// Beside the file, under a name that nobody else has.
+QString besideFor(const QString &path)
+{
+    static std::atomic<quint64> number{0};
+    return path + QStringLiteral(".%1-%2.part").arg(QCoreApplication::applicationPid()).arg(++number);
+}
+
+} // namespace
+#endif
+
+bool copyForExport(const QString &from, const QString &to)
+{
+#ifdef Q_OS_LINUX
+    if (!RemoteDisk::isRemote(from) && !RemoteDisk::isRemote(to) && !from.startsWith(QLatin1Char(':'))) {
+        if (QFile::exists(to))
+            return false;
+        const QString part = besideFor(to);
+        std::error_code error;
+        std::filesystem::copy_file(QFile::encodeName(from).toStdString(), QFile::encodeName(part).toStdString(), error);
+        // rename() of the system, not Qt's: nothing to look up again for each of a hundred thousand.
+        if (!error && std::rename(QFile::encodeName(part).constData(), QFile::encodeName(to).constData()) == 0)
+            return true;
+        QFile::remove(part);
+        return false;
+    }
+#endif
+    return copyFile(from, to);
+}
+
+bool writeForExport(const QString &path, const QByteArray &content, QString *error)
+{
+#ifdef Q_OS_LINUX
+    if (!RemoteDisk::isRemote(path)) {
+        const QString part = besideFor(path);
+        QFile file(part);
+        const bool written = file.open(QIODevice::WriteOnly) && file.write(content) == content.size() && file.flush();
+        if (!written && error)
+            *error = file.errorString();
+        file.close();
+        if (written && std::rename(QFile::encodeName(part).constData(), QFile::encodeName(path).constData()) == 0)
+            return true;
+        if (written && error)
+            *error = QString::fromLocal8Bit(std::strerror(errno));
+        QFile::remove(part);
+        return false;
+    }
+#endif
+    SaveFile file(path);
+    if (file.open(QIODevice::WriteOnly) && file.write(content) == content.size() && file.commit())
+        return true;
+    if (error)
+        *error = file.errorString();
+    return false;
 }
 
 std::string narrowPath(const QString &path)

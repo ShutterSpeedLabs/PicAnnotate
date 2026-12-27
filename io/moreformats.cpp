@@ -1,4 +1,5 @@
 #include "moreformats.h"
+#include "takenout.h"
 
 #include "cocorle.h"
 #include "datasetassembler.h"
@@ -593,7 +594,8 @@ Parts createMl()
     f.fileFilter = QStringLiteral("Create ML labels (*.json)");
     f.detect = [](const FolderScan &scan) {
         return findFiles(scan, QStringLiteral("createml"), {QStringLiteral("json")}, 90, [](const QByteArray &head, const QString &) {
-            return head.trimmed().startsWith('[') && head.contains("\"coordinates\"") && head.contains("\"annotations\"") && head.contains("\"image");
+            // With many boxes on the first image, its name comes later than this.
+            return head.trimmed().startsWith('[') && head.contains("\"coordinates\"") && head.contains("\"annotation") && (head.contains("\"image") || head.size() >= 6000);
         });
     };
     f.read = [](const ImportOptions &options, ImportedDataset *out) {
@@ -2122,11 +2124,8 @@ Parts tfRecord()
         }
         // The images are inside of the file. They are taken out into a folder of the
         // program's own: nothing is written beside the dataset.
-        QCryptographicHash key(QCryptographicHash::Sha1);
-        for (const QString &file : std::as_const(files))
-            key.addData((QFileInfo(file).absoluteFilePath() + QString::number(QFileInfo(file).size())).toUtf8());
-        const QString folder = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/taken-out/") + QString::fromLatin1(key.result().toHex().left(16));
-        if (!FileIO::makePath(folder)) {
+        const QString folder = TakenOut::folderFor(files);
+        if (!TakenOut::make(folder, files)) {
             report.fail(QStringLiteral("Could not make the folder ") + folder);
             return report;
         }

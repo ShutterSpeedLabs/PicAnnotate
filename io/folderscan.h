@@ -134,6 +134,9 @@ QString describe(const QString &path);
 
 // Folders that hold pictures of labels rather than images to label.
 bool looksLikeMasks(const QString &folder);
+// The part of a folder that it does not share with another: the name of the whole dataset says
+// nothing about one folder in it.
+QString belowShared(const QString &folder, const QString &other);
 
 } // namespace DatasetPath
 

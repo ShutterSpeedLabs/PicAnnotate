@@ -31,7 +31,7 @@ const QStringList &maskSuffixes()
         "_gtFine_labelTrainIds", "_gtFine_labelIds", "_gtFine_color", "_gtFine_instanceIds",
         "_gtCoarse_labelTrainIds", "_gtCoarse_labelIds", "_gtCoarse_color", "_gtCoarse_instanceIds",
         "_labelTrainIds", "_labelIds", "_train_id", "_train_color", "_drivable_id", "_drivable_color",
-        "_segmentation", "_masks", "_mask", "_labels", "_label", "_seg", "_gt", "_GT", "_L"};
+        "_segmentation", "_masks", "_mask", "_labels", "_label", "_seg", "_gt", "_GT", "_L", "_P"};
     return list;
 }
 
@@ -229,7 +229,7 @@ Legend legendBeside(const FolderScan &scan, const QStringList &folders)
     }
     places.removeDuplicates();
     static const QStringList kNames{"labelmap.txt", "label_map.txt", "class_dict.csv", "class_dict_seg.csv",
-                                    "classes.csv", "label_colors.txt", "classes.txt", "labels.txt", "class_names.txt"};
+                                    "classes.csv", "label_colors.txt", "classes.txt", "codes.txt", "labels.txt", "class_names.txt"};
     for (const QString &place : std::as_const(places)) {
         for (const QString &wanted : kNames) {
             const QString extension = wanted.section(QLatin1Char('.'), -1);
@@ -309,12 +309,52 @@ QString MaskFormat::cityscapesName(int id)
 }
 
 // A source's files are "folder" + kEnding + suffix: one folder can hold several
-// masks per image, told apart by how their names end.
+// masks per image, told apart by how their names end. With kEach behind it every value is an
+// object, not a class.
 static const QLatin1String kEnding("|");
+static const QLatin1String kEach("|each");
+
+// Whether the values number the objects of each image: 1, 2, 3 without a gap, each mostly in one
+// piece, and more of them on some images than on others. Classes leave gaps, and three areas that
+// are on every image are classes, too.
+static bool numbersObjects(const FolderScan &scan, const QString &folder, const QStringList &names)
+{
+    int images = 0, most = 0, whole = 0, values = 0;
+    QSet<int> counts;
+    const int step = std::max(1, int(names.size()) / 24);
+    for (int i = 0; i < names.size(); i += step) {
+        const std::optional<MaskPixels> mask = readMask(scan.absolute(DatasetPath::join(folder, names.at(i))));
+        if (!mask)
+            return false;
+        int highest = 0, there = 0;
+        for (int value : mask->values) {
+            if (value < 0)
+                return false;    // colours
+            highest = std::max(highest, value);
+            there += value > 0 ? 1 : 0;
+        }
+        if (highest != there || highest > 60)
+            return false;
+        ++images;
+        counts.insert(highest);
+        most = std::max(most, highest);
+        for (int n = 0; n < mask->values.size(); ++n) {
+            if (mask->values.at(n) == 0)
+                continue;
+            QByteArray part(mask->index.size(), 0);
+            for (qsizetype p = 0; p < part.size(); ++p)
+                part[p] = uchar(mask->index.at(p)) == n ? 1 : 0;
+            ++values;
+            whole += MaskPolygons::ringsWithHoles(part, mask->width, mask->height, 12.0).size() <= 1 ? 1 : 0;
+        }
+    }
+    return images >= 4 && counts.size() >= 2 && most >= 3 && whole * 10 >= values * 7;
+}
 
 QVector<DatasetSource> MaskFormat::detect(const FolderScan &scan) const
 {
     QMap<QPair<QString, QString>, QStringList> sets;   // group, suffix -> files entries
+    QMap<QPair<QString, QString>, QStringList> each;   // those whose values number the objects
     QMap<QPair<QString, QString>, int> counts;
     for (auto it = scan.images().constBegin(); it != scan.images().constEnd(); ++it) {
         // Pictures whose values number the objects, not the classes.
@@ -350,6 +390,8 @@ QVector<DatasetSource> MaskFormat::detect(const FolderScan &scan) const
             const QPair<QString, QString> set{DatasetPath::withoutPart(it.key()), s.key()};
             sets[set].append(it.key() + kEnding + s.key());
             counts[set] += int(s->size());
+            if (!s.key().contains(QLatin1String("abel")) && !legendFor(scan, {it.key()}, s.key()).known && numbersObjects(scan, it.key(), *s))
+                each[set].append(it.key() + kEnding + s.key() + kEach);
         }
     }
     QVector<DatasetSource> found;
@@ -363,6 +405,15 @@ QVector<DatasetSource> MaskFormat::detect(const FolderScan &scan) const
         source.labelFileCount = counts.value(it.key());
         // Pictures of the colours show the same as the numbers, less exactly.
         source.confidence = source.name.contains(QLatin1String("color"), Qt::CaseInsensitive) ? 55 : 60;
+        // The likelier way first; the other one can be chosen.
+        if (each.value(it.key()).size() == it->size()) {
+            DatasetSource objects = source;
+            objects.name += QStringLiteral(" (each number an object)");
+            objects.files = each.value(it.key());
+            objects.confidence = source.confidence + 1;
+            found.append(objects);
+            source.name += QStringLiteral(" (each number a class)");
+        }
         found.append(source);
     }
     return found;
@@ -394,9 +445,11 @@ IoReport MaskFormat::importDataset(const ImportOptions &given, ImportedDataset *
     QVector<Item> items;
     QStringList folders;
     QString suffix;
+    bool each = false;
     for (const QString &entry : options->source.files) {
         const QString folder = entry.section(kEnding, 0, 0);
-        suffix = entry.section(kEnding, 1);
+        suffix = entry.section(kEnding, 1, 1);
+        each = entry.endsWith(kEach);
         folders.append(folder);
         for (const QString &name : scan.images().value(folder)) {
             if (suffixOf(DatasetPath::stemOf(name)) != suffix)
@@ -485,6 +538,8 @@ IoReport MaskFormat::importDataset(const ImportOptions &given, ImportedDataset *
         }
         if (binary || binaryColors)
             return (region.color & 0xffffff) != 0 || region.value > 0 ? QStringLiteral("object") : QString();
+        if (each)
+            return region.value > 0 ? QStringLiteral("object") : QString();
         if (region.value == 0 || region.value == 255 || (region.value < 0 && (region.color & 0xffffff) == 0))
             return QString();   // background, and the usual number for "do not care"
         return region.value >= 0 ? QStringLiteral("class_%1").arg(region.value)
@@ -519,8 +574,12 @@ IoReport MaskFormat::importDataset(const ImportOptions &given, ImportedDataset *
             if (name.isEmpty())
                 continue;
             const int labelId = out->schema.ensureClass(name);
-            for (const QVector<QPointF> &ring : region.rings)
-                image.content.addShape(AnnoShape::makePolygon(ring, labelId));
+            for (const QVector<QPointF> &ring : region.rings) {
+                AnnoShape shape = AnnoShape::makePolygon(ring, labelId);
+                if (each && region.rings.size() > 1)    // one object in several pieces
+                    shape.setAttribute(QLatin1String(ShapeAttribute::kObjectGroup), QString::number(region.value));
+                image.content.addShape(shape);
+            }
         }
     }
     if (assembler.count() == 0) {
@@ -529,9 +588,14 @@ IoReport MaskFormat::importDataset(const ImportOptions &given, ImportedDataset *
     }
     if (!assembler.finish())
         return report;
-    report.warn(QStringLiteral("Every separate region of the masks is a polygon of its own. Objects of "
-                               "one class that touch are one region, as masks do not tell them apart."));
-    if (!legend.known && !binary && !binaryColors) {
+    if (each) {
+        report.note(QStringLiteral("The values in the masks count 1, 2, 3 on each image, so each is taken for one object, all of one class. "
+                                   "If they are classes, choose the other way of reading these masks when you open the folder."));
+    } else {
+        report.warn(QStringLiteral("Every separate region of the masks is a polygon of its own. Objects of "
+                                   "one class that touch are one region, as masks do not tell them apart."));
+    }
+    if (!each && !legend.known && !binary && !binaryColors) {
         report.warn(QStringLiteral("The dataset does not say what the values in the masks mean, so the "
                                    "classes are named after them. Rename them in the Labels panel."));
     }

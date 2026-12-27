@@ -5,6 +5,7 @@
 #include "customformat.h"
 
 #include "customparts.h"
+#include "takenout.h"
 
 #include "../core/fileio.h"
 
@@ -1315,7 +1316,8 @@ QVector<Sample> samplesOf(const FolderScan &scan, const QStringList &files, Cust
         for (const QString &file : files)
             absolute << scan.absolute(file);
         int images = 0;
-        const QString folder = takenOutFolder(absolute);
+        const QString folder = TakenOut::folderFor(absolute);
+        TakenOut::make(folder, absolute);
         for (const QString &file : some.mid(0, 3)) {
             QString error;
             const QJsonValue root = readParquet(scan.absolute(file), folder, 40, &images, {}, &error);

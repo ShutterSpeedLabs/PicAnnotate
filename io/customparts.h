@@ -30,7 +30,6 @@ QString endingOf(const QString &file);
 bool isNoLabelFile(const QString &file);             // a readme, a list of classes ...
 QStringList filesOf(const FolderScan &scan, const DatasetSource &source);
 QByteArray bytesOf(const QString &path, QString *error);
-QString takenOutFolder(const QStringList &files);
 QJsonValue readParquet(const QString &path, const QString &folder, qint64 most, int *images, const std::function<bool(int, int)> &goOn, QString *error);
 
 // Images that are not called by their name but by something in it: 12 is "000012.jpg" or

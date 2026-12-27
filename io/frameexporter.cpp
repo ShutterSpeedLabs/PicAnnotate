@@ -222,7 +222,7 @@ bool writeFrameImage(const Project &project, int index, const QString &destPath,
         const bool together = RemoteDisk::computerOf(sourceFile) == RemoteDisk::computerOf(destPath);
         if (project.imagesAreTemporary() && together && QFile::rename(sourceFile, destPath))
             return true;
-        if (FileIO::copyFile(sourceFile, destPath))
+        if (FileIO::copyForExport(sourceFile, destPath))
             return true;
         if (error)
             *error = QStringLiteral("Could not copy %1").arg(sourceFile);

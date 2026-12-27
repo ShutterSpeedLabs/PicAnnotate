@@ -177,6 +177,7 @@ SOURCES += \
     $$PWD/io/datasetlayout.cpp \
     $$PWD/io/parquetfile.cpp \
     $$PWD/io/parquetwriter.cpp \
+    $$PWD/io/takenout.cpp \
     $$PWD/io/trainingformats.cpp \
     $$PWD/io/plaintree.cpp \
     $$PWD/io/layoutadvice.cpp \
@@ -479,6 +480,7 @@ HEADERS += \
     $$PWD/io/datasetlayout.h \
     $$PWD/io/parquetfile.h \
     $$PWD/io/parquetwriter.h \
+    $$PWD/io/takenout.h \
     $$PWD/io/trainingformats.h \
     $$PWD/io/plaintree.h \
     $$PWD/io/layoutadvice.h \

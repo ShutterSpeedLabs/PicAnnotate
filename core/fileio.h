@@ -40,6 +40,13 @@ bool makePath(const QString &folder);
 // QFile::copy() for every path, also from one computer to another. Nothing is written over.
 bool copyFile(const QString &from, const QString &to);
 
+// The same for the many files of an export. On Linux the usual way waits until each one is on the
+// disk, which on a hard disk takes a tenth of a second: hours for a large dataset. An export can be
+// made again, so here the system writes them out when it suits it. Each file is still whole or
+// not there when the program stops half-way.
+bool copyForExport(const QString &from, const QString &to);
+bool writeForExport(const QString &path, const QByteArray &content, QString *error);
+
 } // namespace FileIO
 
 #endif // FILEIO_H

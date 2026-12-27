@@ -608,6 +608,7 @@ void McpTools::addProjectTools()
             const QSet<DatasetTask> tasks = format->supportedTasks();
             const QString task = args.value("task").toString(
                 tasks.isEmpty() || tasks.contains(DatasetTask::Detection)      ? "detection"
+                : tasks.contains(DatasetTask::OrientedDetection)               ? "oriented_detection"
                 : tasks.contains(DatasetTask::Segmentation)                    ? "segmentation"
                                                                                : "classification");
             options->task = task == "oriented_detection" ? DatasetTask::OrientedDetection

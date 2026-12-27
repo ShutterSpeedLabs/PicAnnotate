@@ -907,27 +907,11 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
             labelsRelative + QLatin1Char('/') + QFileInfo(fileName).completeBaseName()
             + QStringLiteral(".txt"));
 
-        SaveFile labelFile(labelPath);
-        if (!labelFile.open(QIODevice::WriteOnly | QIODevice::Text)) {
-            report.fail(QStringLiteral("Could not write ") + labelPath);
-            return report;
-        }
-        {
-            QTextStream out(&labelFile);
-            for (const QString &row : rows)
-                out << row << '\n';
-            // The stream buffers, so its own status is the only thing that
-            // reports a write failure before commit() is asked to rename.
-            out.flush();
-            if (out.status() != QTextStream::Ok) {
-                report.fail(QStringLiteral("Could not write all of ") + labelPath);
-                labelFile.cancelWriting();
-                return report;
-            }
-        }
-        if (!labelFile.commit()) {
-            report.fail(QStringLiteral("Could not finish writing ") + labelPath
-                        + QStringLiteral(": ") + labelFile.errorString());
+        QByteArray content;
+        for (const QString &row : rows)
+            content += row.toUtf8() + '\n';
+        if (QString problem; !FileIO::writeForExport(labelPath, content, &problem)) {
+            report.fail(QStringLiteral("Could not write %1: %2").arg(labelPath, problem));
             return report;
         }
 
@@ -1139,6 +1123,64 @@ QStringList namesBeside(const FolderScan &scan, const QStringList &labelFolders)
 
 } // namespace
 
+// What the rows of a dataset without data.yaml tell about themselves.
+namespace {
+
+struct RowKind
+{
+    int points = 0;            // key points of each object; 0: none
+    int dims = 3;
+    bool allCorners = false;   // four corners in every row
+};
+
+RowKind kindOfRows(const QVector<DatasetReading::LabelFile> &files)
+{
+    RowKind kind;
+    int rows = 0;
+    qsizetype size = 0;
+    bool flags = true, inside = true;    // third values that are 0, 1 or 2; points inside the row's box
+    int marked = 0;
+    for (const DatasetReading::LabelFile &file : files) {
+        for (const QString &line : QString::fromUtf8(file.text).split(QLatin1Char('\n'))) {
+            int classIndex = 0;
+            QVector<double> v;
+            if (line.trimmed().isEmpty() || !parseRow(line, &classIndex, &v))
+                continue;
+            if (rows++ == 0)
+                size = v.size();
+            if (v.size() != size || size < 6)
+                return kind;
+            // The points of an outline mostly lie outside of the "box" that its first two would make.
+            // Three flags or more in every row are proof enough: a hidden foot may be outside.
+            const auto fits = [&](double x, double y) {
+                return (x == 0.0 && y == 0.0) || (std::abs(x - v.at(0)) <= v.at(2) * 0.75 + 0.02 && std::abs(y - v.at(1)) <= v.at(3) * 0.75 + 0.02);
+            };
+            if ((size - 4) % 3 == 0 && flags) {
+                for (qsizetype i = 4; i < size && flags; i += 3) {
+                    flags = (v.at(i + 2) == 0.0 || v.at(i + 2) == 1.0 || v.at(i + 2) == 2.0) && (size >= 13 || v.at(i + 2) == 0.0 || fits(v.at(i), v.at(i + 1)));
+                    marked += v.at(i + 2) > 0.0;
+                }
+            } else {
+                flags = false;
+            }
+            for (qsizetype i = 4; i + 1 < size && inside; i += 2)
+                inside = fits(v.at(i), v.at(i + 1));
+        }
+    }
+    if (flags && marked > 0) {
+        kind.points = int((size - 4) / 3);
+    } else if (rows >= 5 && size % 2 == 0 && size != 8 && inside) {
+        kind.points = int((size - 4) / 2);
+        kind.dims = 2;
+    }
+    if (kind.points > kMostKeypoints)
+        kind.points = 0;
+    kind.allCorners = rows > 0 && size == 8 && kind.points == 0;
+    return kind;
+}
+
+} // namespace
+
 QVector<DatasetSource> YoloFormat::detect(const FolderScan &scan) const
 {
     const QVector<FolderScan::LabelSet> sets =
@@ -1215,6 +1257,19 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
     }
     const bool namesKnown = !yaml.names.isEmpty();
 
+    // ---- the label files ----------------------------------------------------
+    const std::optional<QVector<DatasetReading::LabelFile>> files =
+        DatasetReading::readAll(reading, reading.source.files, QStringLiteral("txt"), &report);
+    if (!files)
+        return report;
+    // Public sets often come without their data.yaml. What it would say about the rows shows in them.
+    const RowKind rows = kindOfRows(*files);
+    const bool pointsFoundOut = yaml.keypointCount == 0 && rows.points > 0;
+    if (pointsFoundOut) {
+        yaml.keypointCount = rows.points;
+        yaml.keypointDims = rows.dims;
+    }
+
     QString templateId;
     if (yaml.keypointCount > 0) {
         QStringList pointNames;
@@ -1239,12 +1294,6 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
     ShapeTypeFlags allowed = RectShapeFlag | PolygonShapeFlag | EllipseShapeFlag;
     if (yaml.keypointCount > 0)
         allowed |= SkeletonShapeFlag;
-
-    // ---- the label files ----------------------------------------------------
-    const std::optional<QVector<DatasetReading::LabelFile>> files =
-        DatasetReading::readAll(reading, reading.source.files, QStringLiteral("txt"), &report);
-    if (!files)
-        return report;
 
     DatasetAssembler assembler(reading, out, &report);
     assembler.alsoTakeUnlabelledImages();
@@ -1375,15 +1424,41 @@ IoReport YoloFormat::importDataset(const ImportOptions &options, ImportedDataset
     if (!assembler.finish())
         return report;
     // Turned boxes are written as their corners. Whether these are square shows only in pixels.
-    int turned = 0;
+    int turned = 0, corners = 0, nearly = 0;
     for (FrameAnnotations &frame : out->byFileName) {
         for (int i = 0; i < frame.shapes().size(); ++i) {
             if (const std::optional<AnnoShape> box = ImageObject::asTurnedBox(frame.shapes().at(i))) {
                 frame.replaceShapeAt(i, *box);
                 ++turned;
+            } else {
+                const AnnoShape &outline = frame.shapes().at(i);
+                if (outline.type() != ShapeType::Polygon || outline.points().size() != 4)
+                    continue;
+                ++corners;
+                // Of its smallest box a kite fills half.
+                const QRectF around = ImageObject::boxAround(outline.points(), outline.labelId()).rect();
+                nearly += std::abs(IoGeometry::polygonArea(outline.points())) >= 0.8 * around.width() * around.height();
             }
         }
     }
+    // Where every row has four corners and most of them are boxes, the others are boxes too, only
+    // set less exactly. Training programs take them so.
+    if (corners > 0 && rows.allCorners && (turned + boxPolygons + nearly) * 10 >= (turned + boxPolygons + corners) * 9) {
+        for (FrameAnnotations &frame : out->byFileName) {
+            for (int i = 0; i < frame.shapes().size(); ++i) {
+                const AnnoShape outline = frame.shapes().at(i);
+                if (outline.type() != ShapeType::Polygon || outline.points().size() != 4)
+                    continue;
+                AnnoShape box = ImageObject::boxAround(outline.points(), outline.labelId());
+                box.setId(outline.id());
+                frame.replaceShapeAt(i, box);
+            }
+        }
+        report.note(QStringLiteral("%1 row(s) have corners that are not quite square; each was opened as the smallest turned box around them.").arg(corners));
+        turned += corners;
+    }
+    if (pointsFoundOut)
+        report.note(QStringLiteral("The dataset does not say how many key points an object has. Going by the rows it is %1.").arg(yaml.keypointCount));
     if (turned > 0)
         report.note(QStringLiteral("%1 row(s) are the corners of turned boxes and were opened as such.").arg(turned));
     if (!namesKnown) {

@@ -636,7 +636,26 @@ bool looksLikeMasks(const QString &folder)
         QStringLiteral("(^|[/_\\-. ])(masks?|segmentation(class|object)?|seg|colou?r_?maps?|"
                        "labels?|gt_?fine|gt_?coarse|ground_?truth|annot(ated|ations?)?)($|[/_\\-. ])"),
         QRegularExpression::CaseInsensitiveOption);
-    return pattern.match(folder).hasMatch();
+    // The deepest folder that says something counts: coco8-seg/images holds photographs.
+    static const QRegularExpression photographs(QStringLiteral("^(images?|imgs?|jpegimages|photos?|pictures|frames|rgb)$"),
+                                                QRegularExpression::CaseInsensitiveOption);
+    const QStringList parts = folder.split(QLatin1Char('/'));
+    for (qsizetype i = parts.size() - 1; i >= 0; --i) {
+        if (photographs.match(parts.at(i)).hasMatch())
+            return false;
+        if (pattern.match(parts.at(i)).hasMatch())
+            return true;
+    }
+    return false;
+}
+
+QString belowShared(const QString &folder, const QString &other)
+{
+    const QStringList a = folder.split(QLatin1Char('/')), b = other.split(QLatin1Char('/'));
+    qsizetype same = 0;
+    while (same < a.size() && same < b.size() && a.at(same) == b.at(same))
+        ++same;
+    return a.mid(same).join(QLatin1Char('/'));
 }
 
 } // namespace DatasetPath

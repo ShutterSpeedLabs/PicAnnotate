@@ -91,6 +91,35 @@ std::optional<AnnoShape> ImageObject::asTurnedBox(const AnnoShape &outline)
     return box;
 }
 
+AnnoShape ImageObject::boxAround(const QVector<QPointF> &corners, int labelId)
+{
+    // The first side says which way it points: a box turned by 90 degrees is not another
+    // box that stands upright.
+    const QPointF top = corners.at(1) - corners.at(0);
+    if (top.x() > 0.0 && std::abs(top.y()) < 0.1) {
+        if (const std::optional<QRectF> upright = AnnoShape::rectFromCorners(corners, 0.05))
+            return AnnoShape::makeRect(*upright, labelId);
+    }
+    std::vector<cv::Point2f> points;
+    for (const QPointF &p : corners)
+        points.emplace_back(float(p.x()), float(p.y()));
+    const cv::RotatedRect box = cv::minAreaRect(points);
+    double width = box.size.width, height = box.size.height, angle = box.angle;
+    // The way round that the corners were set in.
+    const double wanted = qRadiansToDegrees(std::atan2(top.y(), top.x()));
+    double turn = std::remainder(angle - wanted, 180.0);
+    if (std::abs(turn) > 45.0) {
+        std::swap(width, height);
+        angle += 90.0;
+    }
+    angle = std::remainder(angle, 360.0);
+    if (std::abs(std::remainder(angle - wanted, 360.0)) > 90.0)
+        angle = std::remainder(angle + 180.0, 360.0);
+    AnnoShape shape = AnnoShape::makeRect(QRectF(box.center.x - width / 2.0, box.center.y - height / 2.0, width, height), labelId);
+    shape.setRotation(angle);
+    return shape;
+}
+
 QString ImageObject::crowdNote(int crowds)
 {
     return QStringLiteral("%1 crowd(s) were left out: this format has no word for many objects under one outline, "

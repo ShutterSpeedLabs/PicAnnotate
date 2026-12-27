@@ -35,6 +35,10 @@ struct ImageObject
     // pixel is allowed. Nothing for any other shape.
     static std::optional<AnnoShape> asTurnedBox(const AnnoShape &outline);
 
+    // The box with an angle around four corners. Corners set by hand are not quite square: then it
+    // is the smallest one around them. The first side says which way it points.
+    static AnnoShape boxAround(const QVector<QPointF> &corners, int labelId);
+
     // For the report of a format that has no word for crowds.
     static QString crowdNote(int crowds);
 };

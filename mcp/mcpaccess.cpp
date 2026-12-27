@@ -1,5 +1,7 @@
 #include "mcpaccess.h"
 
+#include "../io/takenout.h"
+
 #include "../remote/remotedisk.h"
 
 #include <QCoreApplication>
@@ -159,6 +161,11 @@ bool isAllowed(const QString &path, QString *error)
             root += QLatin1Char('/');
         if (target.startsWith(root, letters))
             return true;
+    }
+    // Images that lay inside a dataset's files belong to whoever may use those files.
+    if (const QStringList origins = strange || RemoteDisk::isRemote(target) ? QStringList() : TakenOut::originsOf(target); !origins.isEmpty()
+        && std::all_of(origins.cbegin(), origins.cend(), [](const QString &file) { return isAllowed(file); })) {
+        return true;
     }
     if (error) {
         *error = folders.isEmpty()

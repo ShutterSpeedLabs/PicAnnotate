@@ -163,6 +163,15 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
         report.fail(QStringLiteral("Nothing to export: no annotated frames."));
         return report;
     }
+    if (options.task == DatasetTask::Keypoints && std::none_of(frameIndices.cbegin(), frameIndices.cend(), [&project](int frame) {
+            const QVector<AnnoShape> shapes = project.plainShapes(frame);
+            return std::any_of(shapes.cbegin(), shapes.cend(), [](const AnnoShape &shape) {
+                return shape.type() == ShapeType::Skeleton || shape.type() == ShapeType::Keypoint;
+            });
+        })) {
+        report.fail(QStringLiteral("There are no key points to export."));
+        return report;
+    }
 
     QDir outputRoot(options.outputDir);
     if (!outputRoot.mkpath(QStringLiteral("."))) {

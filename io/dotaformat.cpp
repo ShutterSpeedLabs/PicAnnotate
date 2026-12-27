@@ -12,8 +12,6 @@
 #include <QDir>
 #include <QFile>
 
-#include <opencv2/imgproc.hpp>
-
 namespace {
 
 struct Line
@@ -50,37 +48,6 @@ bool readLine(const QByteArray &text, Line *line)
     line->name.toDouble(&isNumber);
     line->difficult = parts.size() == 10 && parts.at(9).toInt() > 0;
     return !isNumber && !line->name.isEmpty();
-}
-
-// The four corners as a box with an angle. Corners set by hand are not quite square:
-// then it is the smallest box around them.
-AnnoShape turnedBox(const QVector<QPointF> &corners, int labelId)
-{
-    // The first side says which way it points: a box turned by 90 degrees is not another
-    // box that stands upright.
-    const QPointF top = corners.at(1) - corners.at(0);
-    if (top.x() > 0.0 && std::abs(top.y()) < 0.1) {
-        if (const std::optional<QRectF> upright = AnnoShape::rectFromCorners(corners, 0.05))
-            return AnnoShape::makeRect(*upright, labelId);
-    }
-    std::vector<cv::Point2f> points;
-    for (const QPointF &p : corners)
-        points.emplace_back(float(p.x()), float(p.y()));
-    const cv::RotatedRect box = cv::minAreaRect(points);
-    double width = box.size.width, height = box.size.height, angle = box.angle;
-    // The way round that the corners were set in.
-    const double wanted = qRadiansToDegrees(std::atan2(top.y(), top.x()));
-    double turn = std::remainder(angle - wanted, 180.0);
-    if (std::abs(turn) > 45.0) {
-        std::swap(width, height);
-        angle += 90.0;
-    }
-    angle = std::remainder(angle, 360.0);
-    if (std::abs(std::remainder(angle - wanted, 360.0)) > 90.0)
-        angle = std::remainder(angle + 180.0, 360.0);
-    AnnoShape shape = AnnoShape::makeRect(QRectF(box.center.x - width / 2.0, box.center.y - height / 2.0, width, height), labelId);
-    shape.setRotation(angle);
-    return shape;
 }
 
 QString folderFor(const ExportOptions &options, DatasetPart part, const char *folder)
@@ -142,7 +109,7 @@ IoReport DotaFormat::importDataset(const ImportOptions &given, ImportedDataset *
                 ++broken;
                 continue;
             }
-            AnnoShape shape = turnedBox(line.corners, out->schema.ensureClass(line.name));
+            AnnoShape shape = ImageObject::boxAround(line.corners, out->schema.ensureClass(line.name));
             if (shape.rect().width() <= 0.0 || shape.rect().height() <= 0.0) {
                 ++broken;
                 continue;

@@ -1,6 +1,7 @@
 #include "customformat.h"
 
 #include "customparts.h"
+#include "takenout.h"
 
 #include "cocorle.h"
 #include "datasetassembler.h"
@@ -911,16 +912,6 @@ QString pictureEnding(const QByteArray &bytes)
     return {};
 }
 
-// Where the images that lie in a file are put: a folder of the program's own, the same one for
-// the same file. Nothing is written beside the dataset.
-QString takenOutFolder(const QStringList &files)
-{
-    QCryptographicHash key(QCryptographicHash::Sha1);
-    for (const QString &file : files)
-        key.addData((QFileInfo(file).absoluteFilePath() + QString::number(QFileInfo(file).size())).toUtf8());
-    return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) + QStringLiteral("/taken-out/") + QString::fromLatin1(key.result().toHex().left(16));
-}
-
 // One Parquet file as a list of rows; its images go into `folder`.
 QJsonValue readParquet(const QString &path, const QString &folder, qint64 most, int *images, const std::function<bool(int, int)> &goOn, QString *error)
 {
@@ -1025,7 +1016,8 @@ public:
             QStringList absolute;
             for (const QString &file : files)
                 absolute << options.scan->absolute(file);
-            const QString folder = takenOutFolder(absolute);
+            const QString folder = TakenOut::folderFor(absolute);
+            TakenOut::make(folder, absolute);
             for (int i = 0; i < files.size(); ++i) {
                 QString error;
                 const QJsonValue root = readParquet(absolute.at(i), folder, -1, &images, [&](int group, int groups) { return options.keepGoing(i * 1000 + group * 1000 / std::max(1, groups), int(files.size()) * 1000); }, &error);
