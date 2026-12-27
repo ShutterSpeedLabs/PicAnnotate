@@ -122,6 +122,31 @@ static void testObjectsInPieces(const QString &r)
     CHECK(bytesOf(r + "/yolo/labels/train/a.txt").trimmed() == "0 0.4 0.25 0.6 0.25");
 }
 
+// WIDER Face says more about a face than where it is, and that goes in and out as it is.
+static void testMarksOfFaces(const QString &r)
+{
+    std::printf("-- WIDER Face: the marks of every face come back\n");
+    colourImage(r + "/in/WIDER_val/images/a/a.png", 1, 100, 80);
+    colourImage(r + "/in/WIDER_val/images/a/b.png", 2, 100, 80);
+    const QByteArray faces = "3\n10 10 20 20 1 0 0 0 0 0\n40 10 20 20 2 1 1 0 2 1\n70 40 20 20 0 0 1 1 1 0\n";
+    put(r + "/in/wider_face_split/wider_face_val_bbx_gt.txt", "a/a.png\n" + faces + "a/b.png\n0\n0 0 0 0 0 0 0 0 0 0\n");
+    auto l = load(r + "/in");
+    CHECK(l->format == "widerface" && l->p.frameCount() == 2);
+    const auto shapes = l->p.resolvedShapes(frame(l->p, "a.png"));
+    CHECK(shapes.size() == 3);
+    const QVariantMap second = shapes.value(1).attributes();
+    CHECK(second["blur"] == "heavy" && second["expression"] == "exaggerated" && second["illumination"] == "extreme" && second["pose"] == "atypical" && second["occlusion"] == "heavy");
+    CHECK(!shapes.value(0).attributes().contains("pose") && shapes.value(0).attributes()["blur"] == "some");
+    ExportOptions o;
+    o.outputDir = r + "/out";
+    o.emptyFrames = ExportOptions::EmptyFrames::All;
+    CHECK(FormatRegistry::formatById("widerface")->exportDataset(l->p, o).ok);
+    QByteArray all;
+    for (const char *part : {"train", "val", "test"})
+        all += bytesOf(r + "/out/wider_face_split/wider_face_" + part + "_bbx_gt.txt");
+    CHECK(all.contains("a.png\n" + faces) && all.contains("b.png\n0\n0 0 0 0 0 0 0 0 0 0\n"));
+}
+
 // COCO's person_keypoints: people whose points nobody marked, and boxes larger than the points.
 static void testPeopleOfPoseDatasets(const QString &r)
 {
@@ -668,6 +693,7 @@ static void testFaithful(const QString &r)
     testSequencesKeepOriginals(r + "/seq");
     testObjectsInPieces(r + "/pieces");
     testPeopleOfPoseDatasets(r + "/pose");
+    testMarksOfFaces(r + "/faces");
     testDataYaml(r + "/yaml");
     testIdsAndHostileFiles(r + "/ids");
     testObjectsThatReturn(r + "/away");

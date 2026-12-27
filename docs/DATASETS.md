@@ -166,7 +166,8 @@ Formats of your own are only read. Export to any known type.
   smallest turned box around them.
 - *Pascal VOC* holds upright boxes only, so outlines and rotated boxes are written
   as the box around them.
-- *WIDER Face* knows only faces, so all boxes are written as such. *KITTI*, *Open Images*,
+- *WIDER Face* knows only faces, so all boxes are written as such; its marks for blur,
+  expression, light, pose and how much is hidden go in and out. *KITTI*, *Open Images*,
   *CreateML*, *TFRecord* and *WIDER Face* hold upright boxes only.
 - An object in several pieces, such as a car behind a pole, gets one box around them all.
   A *crowd*, one mark for many objects, is left out where a format has no word for it (*YOLO*,

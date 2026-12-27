@@ -1191,6 +1191,41 @@ Parts labelbox()
 
 // ---- WIDER Face ---------------------------------------------------------------------------------------------------------------------
 
+// What it says about a face besides the box: the column, the attribute and the words for 1 and
+// 2; 0 is the usual and is not kept.
+struct FaceMark
+{
+    int column;
+    const char *attribute;
+    const char *one;
+    const char *two;
+};
+constexpr FaceMark kFaceMarks[] = {{4, "blur", "some", "heavy"},
+                                   {5, "expression", "exaggerated", nullptr},
+                                   {6, "illumination", "extreme", nullptr},
+                                   {9, "pose", "atypical", nullptr}};
+constexpr const char *kFaceOcclusion = "occlusion";   // "heavy", when it is more than partly hidden
+
+QByteArray faceRow(const Region &one)
+{
+    const QVariantMap attributes = one.shape->attributes();
+    QList<QByteArray> row{QByteArray::number(int(std::lround(one.box.x()))), QByteArray::number(int(std::lround(one.box.y()))),
+                          QByteArray::number(int(std::lround(one.box.width()))), QByteArray::number(int(std::lround(one.box.height()))),
+                          "0", "0", "0", "0", "0", "0"};
+    for (const FaceMark &mark : kFaceMarks) {
+        const QString said = attributes.value(QLatin1String(mark.attribute)).toString();
+        if (said == QLatin1String(mark.one))
+            row[mark.column] = "1";
+        else if (mark.two && said == QLatin1String(mark.two))
+            row[mark.column] = "2";
+    }
+    if (isSet(*one.shape, ShapeAttribute::kCrowd))
+        row[7] = "1";
+    if (isSet(*one.shape, kOccludedAttribute))
+        row[8] = attributes.value(QLatin1String(kFaceOcclusion)).toString() == QLatin1String("heavy") ? "2" : "1";
+    return row.join(' ') + '\n';
+}
+
 Parts widerFace()
 {
     Parts f;
@@ -1229,8 +1264,13 @@ Parts widerFace()
                         shape.setAttribute(QLatin1String(ShapeAttribute::kCrowd), 1);   // "invalid": counts neither way
                     if (n.value(8).toInt() > 0)
                         shape.setAttribute(QLatin1String(kOccludedAttribute), 1);
-                    if (n.value(4).toInt() > 0)
-                        shape.setAttribute(QStringLiteral("blur"), n.value(4).toInt() == 2 ? QStringLiteral("heavy") : QStringLiteral("some"));
+                    if (n.value(8).toInt() == 2)
+                        shape.setAttribute(QLatin1String(kFaceOcclusion), QStringLiteral("heavy"));
+                    for (const FaceMark &mark : kFaceMarks) {
+                        const int value = n.value(mark.column).toInt();
+                        if (value > 0)
+                            shape.setAttribute(QLatin1String(mark.attribute), QLatin1String(value == 2 && mark.two ? mark.two : mark.one));
+                    }
                     image.content.addShape(shape);
                 }
             }
@@ -1248,8 +1288,7 @@ Parts widerFace()
             QByteArray &text = rows.text[int(frame.part)];
             text += frame.fileName.toUtf8() + '\n' + QByteArray::number(regions.size()) + '\n';
             for (const Region &one : regions) {
-                text += QByteArray::number(int(std::lround(one.box.x()))) + ' ' + QByteArray::number(int(std::lround(one.box.y()))) + ' ' + QByteArray::number(int(std::lround(one.box.width()))) + ' '
-                        + QByteArray::number(int(std::lround(one.box.height()))) + " 0 0 0 " + (isSet(*one.shape, ShapeAttribute::kCrowd) ? "1 " : "0 ") + (isSet(*one.shape, kOccludedAttribute) ? "1" : "0") + " 0\n";
+                text += faceRow(one);
                 ++report->shapes;
             }
             if (regions.isEmpty())
