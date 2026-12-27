@@ -39,6 +39,9 @@
 #include "ui/screenwindow.h"
 #include "ui/dictation.h"
 #include "ui/soundwindow.h"
+#include "ai/classproposer.h"
+#include "ai/suggestrun.h"
+#include "ui/suggestdialog.h"
 #include "ui/textwindow.h"
 #include "ui/videosdialog.h"
 #include "ui/historydialog.h"
@@ -659,6 +662,7 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     setupScreenCommands();
     setupSoundCommands();
     setupMediaCommands();
+    setupSuggestCommands();
     setupReviewCommands();
 
     // After every action exists: registers icons and default shortcuts, then
@@ -1726,6 +1730,10 @@ void PicAnnotate::onSourceOpened(const ProjectPredictions &predictions)
     autoAnnotator->abort();
     outlineRun->abort();
     autoTrackRun->abort();
+    classProposer->stop();
+    suggestRun->abort();
+    if (suggestDialog)
+        suggestDialog->close();
     mistakeRun->abort();
     scoreRun->abort();
     imageClassRun->abort();

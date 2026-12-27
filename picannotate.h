@@ -45,6 +45,9 @@ class Dictation;
 class EditHistory;
 class SoundWindow;
 class TextWindow;
+class SuggestRun;
+class SuggestDialog;
+class ClassProposer;
 class VideoList;
 class DatasetWizard;
 class ScreensDialog;
@@ -487,6 +490,19 @@ private:
     bool openVideoOfFolder(const QString &path);
     void createDatasetWith(DatasetWizard *wizard);
     QPointer<TextWindow> textWindow;
+
+    // One window for everything that models can suggest: picannotate_suggest.cpp.
+    void setupSuggestCommands();
+    void openSuggest();
+    void startSuggesting(const QList<int> &frames);
+    void suggestEnded();
+    void acceptSuggestedImage();
+    void nextSuggested();
+    SuggestRun *suggestRun = nullptr;
+    ClassProposer *classProposer = nullptr;
+    QPointer<SuggestDialog> suggestDialog;
+    QList<int> suggestedFrames;
+    QString placeBeforeSuggest;
     VideoList *videoList = nullptr;
     QDockWidget *videosDock = nullptr;
     Dictation *dictation = nullptr;

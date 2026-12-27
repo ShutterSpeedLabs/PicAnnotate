@@ -34,7 +34,11 @@ SOURCES += \
     $$PWD/ai/autoannotator.cpp \
     $$PWD/ai/autotrackrun.cpp \
     $$PWD/ai/bundledmodels.cpp \
+    $$PWD/ai/classproposer.cpp \
+    $$PWD/ai/suggestrun.cpp \
     $$PWD/ai/textquestions.cpp \
+    $$PWD/ui/suggestdialog.cpp \
+    $$PWD/picannotate_suggest.cpp \
     $$PWD/core/textproject.cpp \
     $$PWD/io/textexport.cpp \
     $$PWD/ui/textwindow.cpp \
@@ -462,7 +466,10 @@ HEADERS += \
     $$PWD/io/splitplanner.h \
     $$PWD/core/seriesrule.h \
     $$PWD/io/customformat.h \
+    $$PWD/ai/classproposer.h \
+    $$PWD/ai/suggestrun.h \
     $$PWD/ai/textquestions.h \
+    $$PWD/ui/suggestdialog.h \
     $$PWD/core/textproject.h \
     $$PWD/io/textexport.h \
     $$PWD/ui/textwindow.h \

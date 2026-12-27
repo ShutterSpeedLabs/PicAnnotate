@@ -74,6 +74,9 @@ private:
     int acceptFrameInternal(int frame);
     // Puts it on the image and takes it out of the store. When not, whyLeft() knows why.
     bool take(int frame, const Prediction &prediction);
+    // All predictions of the same object on the frames of a video, as one track.
+    bool takeTrack(const Prediction &prediction);
+    void rejectTrack(const QString &track);
     // A class without key points gets those of the model. One with a different number of its
     // own keeps them: labels would be drawn and exported with other names. False then.
     bool pointsFit(const Prediction &prediction, int labelId);

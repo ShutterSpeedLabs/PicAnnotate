@@ -41,6 +41,10 @@ struct Prediction
 
     QString modelId;         // which model produced this
 
+    // Predictions with the same name here are one object on several frames of a video. They are
+    // accepted together, as a track, and rejected together. Empty for one that stands alone.
+    QString track;
+
     bool hasPolygon() const { return type == ShapeType::Polygon && points.size() >= 3; }
     bool isSkeleton() const { return type == ShapeType::Skeleton && !points.isEmpty(); }
     // Of a turned box the four corners, else nothing.

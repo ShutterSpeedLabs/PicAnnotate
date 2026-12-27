@@ -712,6 +712,43 @@ static void testAutoTracks()
     CHECK(run.start(settings, &error));
     CHECK(waitFor(&run, &AutoTrackRun::finished));
     CHECK(tracks == 0 && known == 0 && project.tracks().isEmpty());
+
+    // As suggestions, from every third frame: boxes on all of them, under the user's name.
+    settings.onlyClasses.clear();
+    settings.every = 3;
+    settings.suggestTo = &store;
+    CHECK(run.start(settings, &error));
+    CHECK(waitFor(&run, &AutoTrackRun::finished));
+    CHECK(tracks >= 1 && project.tracks().isEmpty() && project.totalShapeCount() == 0 && !annotations.undoStack()->canUndo());
+    Prediction moving;
+    for (const Prediction &one : store.allPredictions(5)) {
+        if (iou(one.box, ball.translated(60, 0)) > 0.75)
+            moving = one;
+    }
+    CHECK(!moving.track.isEmpty());
+    int together = 0;
+    for (int frame : store.frames()) {
+        for (const Prediction &one : store.allPredictions(frame))
+            together += one.track == moving.track;
+    }
+    CHECK(together >= 11);
+    // Kept in a project file with their name.
+    CHECK(Prediction::fromJson(moving.toJson()).track == moving.track);
+    // One accepted is the whole track; undo takes it back. Rejected goes the whole one as well.
+    const int all = store.totalCount();
+    CHECK(predictions.acceptOne(5, moving.id) && project.tracks().trackCount() == 1 && store.totalCount() == all - together);
+    CHECK(project.tracks().tracks().first().shapeAt(4) && iou(project.tracks().tracks().first().shapeAt(4)->boundingRect(), ball.translated(48, 0)) > 0.7);
+    annotations.undoStack()->undo();
+    CHECK(project.tracks().isEmpty());
+    store.clearAll();
+    CHECK(run.start(settings, &error) && waitFor(&run, &AutoTrackRun::finished));
+    const int again = predictions.acceptAll();
+    CHECK(again == tracks && project.tracks().trackCount() == tracks && store.isEmpty());
+    annotations.undoStack()->undo();
+    CHECK(project.tracks().isEmpty());
+    CHECK(run.start(settings, &error) && waitFor(&run, &AutoTrackRun::finished));
+    predictions.rejectFrame(5);
+    CHECK(store.allPredictions(6).size() <= store.allPredictions(5).size() + 1 && store.allPredictions(5).isEmpty());
 }
 
 // How good found tracks are, against the ones that people made for FLIR's videos. By name

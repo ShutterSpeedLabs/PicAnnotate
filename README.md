@@ -28,6 +28,9 @@ keyframes; and let models propose annotations for you to accept or correct.
   ([how](docs/GRAPHICS_CARDS.md)). [Finding objects](docs/FINDING_AND_REVIEW.md). The models can be compiled
   into the executable ([building](docs/BUILDING_MINGW.md)); others are added
   from AI > Model Manager.
+- **Suggest labels:** one window in which AI models propose the classes and then suggest boxes,
+  outlines, tracks, words, captions, questions and classes for a whole folder or video; a few images first, then
+  all, and nothing counts before you accept it ([how](docs/SUGGEST.md)).
 - **Fields and review:** say more about each object, such as its colour or whether it is
   damaged, and check what is done before it is exported ([how](docs/FINDING_AND_REVIEW.md#fields)).
 - **Better datasets:** [check the quality](docs/QUALITY.md) of images and labels by measuring and

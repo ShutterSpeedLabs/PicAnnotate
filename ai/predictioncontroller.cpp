@@ -6,8 +6,10 @@
 
 #include "../core/annotationcontroller.h"
 #include "../core/project.h"
+#include "../trackers/detectionlinker.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 PredictionController::PredictionController(Project *project, AnnotationController *annotations,
@@ -111,8 +113,59 @@ bool PredictionController::pointsFit(const Prediction &prediction, int labelId)
     return true;
 }
 
+bool PredictionController::takeTrack(const Prediction &prediction)
+{
+    const int labelId = resolveLabelId(prediction.modelClassName);
+    if (labelId < 0) {
+        noteLeft(tr("The class has no match in the label schema, and \"Create missing classes on accept\" is off."));
+        return false;
+    }
+    DetectionLinker::Object object;
+    object.className = prediction.modelClassName;
+    object.score = prediction.score;
+    QVector<QPair<int, QString>> taken;
+    for (int frame : m_store->frames()) {
+        for (const Prediction &one : m_store->allPredictions(frame)) {
+            if (one.track == prediction.track) {
+                object.steps.append({frame, one.box, one.score});
+                taken.append({frame, one.id});
+            }
+        }
+    }
+    const ProjectAnnotationState before = m_project->annotationState();
+    const int trackId = m_project->tracks().createTrack(labelId, ShapeType::Rect);
+    AnnoTrack *track = m_project->tracks().track(trackId);
+    const double rate = m_project->clipRate() > 0.0 ? m_project->clipRate() : 25.0;
+    for (const DetectionLinker::Keyframe &key : DetectionLinker::keyframes(object, 0.05, std::max(3, int(std::lround(rate / 3.0))))) {
+        AnnoShape shape = AnnoShape::makeRect(key.rect & QRectF(QPointF(0, 0), QSizeF(m_project->frameSize(key.frame))), labelId);
+        shape.setSource(ShapeSource::Tracked);
+        shape.setTrackId(trackId);
+        shape.setAttribute(QLatin1String(kConfidenceAttribute), std::round(double(object.score) * 1000.0) / 1000.0);
+        if (!prediction.modelId.isEmpty())
+            shape.setAttribute(QLatin1String(kModelAttribute), prediction.modelId);
+        track->setKeyframe(key.frame, shape, key.gone);
+    }
+    m_annotations->recordProjectStateChange(before, m_project->annotationState(), tr("Accept a track"));
+    m_annotations->notifyTracksChanged();
+    for (const auto &[frame, id] : std::as_const(taken))
+        m_store->remove(frame, id);
+    return true;
+}
+
+void PredictionController::rejectTrack(const QString &track)
+{
+    for (int frame : m_store->frames()) {
+        for (const Prediction &one : m_store->allPredictions(frame)) {
+            if (one.track == track)
+                m_store->remove(frame, one.id);
+        }
+    }
+}
+
 bool PredictionController::take(int frame, const Prediction &prediction)
 {
+    if (!prediction.track.isEmpty())
+        return takeTrack(prediction);
     const int labelId = resolveLabelId(prediction.modelClassName);
     if (labelId < 0) {
         noteLeft(tr("The class has no match in the label schema, and \"Create missing classes on accept\" is off."));
@@ -152,7 +205,8 @@ int PredictionController::acceptFrameInternal(int frame)
 {
     int taken = 0;
     for (const Prediction &prediction : m_store->visiblePredictions(frame))
-        taken += take(frame, prediction) ? 1 : 0;
+        taken += // gone meanwhile with the rest of its track: not once more
+            !m_store->prediction(frame, prediction.id) ? 0 : take(frame, prediction) ? 1 : 0;
     return taken;
 }
 
@@ -195,11 +249,22 @@ int PredictionController::acceptAll()
 
 void PredictionController::rejectOne(int frame, const QString &id)
 {
+    if (const Prediction *one = m_store->prediction(frame, id); one && !one->track.isEmpty()) {
+        rejectTrack(QString(one->track));
+        return;
+    }
     m_store->remove(frame, id);
 }
 
 void PredictionController::rejectFrame(int frame)
 {
+    QSet<QString> tracks;
+    for (const Prediction &one : m_store->allPredictions(frame)) {
+        if (!one.track.isEmpty())
+            tracks.insert(one.track);
+    }
+    for (const QString &track : std::as_const(tracks))
+        rejectTrack(track);
     m_store->clearFrame(frame);
 }
 

@@ -6,6 +6,13 @@
 #include "ai/aiservices.h"
 #include "ai/answerrun.h"
 #include "ai/chatserver.h"
+#include "ai/classproposer.h"
+#include "ai/predictioncontroller.h"
+#include "ai/suggestrun.h"
+#include "ui/suggestdialog.h"
+#include <QComboBox>
+#include <QListWidget>
+#include <QPushButton>
 #include "ai/draftprompts.h"
 #include "ai/draftwriter.h"
 #include "ai/imagemaker.h"
@@ -711,6 +718,7 @@ static void testReal()
 #include "services.inc"
 
 #include "texts.inc"
+#include "suggest.inc"
 
 int main(int argc, char **argv)
 {
@@ -745,6 +753,8 @@ int main(int argc, char **argv)
         testReader(ExecutionProvider::WebGpu);
     if (wanted.contains("reader-cuda"))
         testReader(ExecutionProvider::Cuda);
+    if (wanted.isEmpty() || wanted.contains("suggest"))
+        testSuggest();
     if (wanted.value(0) == "texts-real")
         testTextsReal(wanted.value(1));
     if (wanted.contains("real"))

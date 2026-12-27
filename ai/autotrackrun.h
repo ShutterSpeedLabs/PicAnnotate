@@ -4,6 +4,9 @@
 #include "modelspec.h"
 #include "predictionstore.h"
 
+#include "../trackers/detectionlinker.h"
+
+#include <QHash>
 #include <QObject>
 #include <QSet>
 #include <QStringList>
@@ -30,6 +33,10 @@ public:
         float score = 0.5f;                      // what counts as a sure box
         double leastSeconds = 0.3;               // shorter ones are left out
         double tolerance = 0.08;                 // of a keyframed box, as a part of its size
+        int every = 1;                           // looks at one frame in so many; what lies between is followed
+        // Set: the tracks go there as predictions, to be accepted, and not into the project.
+        PredictionStore *suggestTo = nullptr;
+        QHash<QString, QString> names;           // what the model calls something -> what it is to be called
     };
 
     AutoTrackRun(Project *project, AnnotationController *annotations, PredictionController *predictions,
@@ -50,6 +57,7 @@ signals:
 private:
     void onDetected(int frames, int boxes, const QString &error);
     int addTracks(int *known);
+    void suggestTrack(const DetectionLinker::Object &object, int number);
 
     Project *m_project;
     AnnotationController *m_annotations;

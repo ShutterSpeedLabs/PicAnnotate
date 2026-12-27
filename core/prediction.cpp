@@ -58,6 +58,8 @@ QJsonObject Prediction::toJson() const
         json["index"] = modelClassIndex;
     if (!modelId.isEmpty())
         json["model"] = modelId;
+    if (!track.isEmpty())
+        json["track"] = track;
     if (hasPolygon()) {
         QJsonArray outline;
         for (const QPointF &point : points) {
@@ -84,6 +86,7 @@ Prediction Prediction::fromJson(const QJsonObject &json)
     one.modelClassName = json["class"].toString();
     one.modelClassIndex = json["index"].toInt(-1);
     one.modelId = json["model"].toString();
+    one.track = json["track"].toString();
     one.score = float(json["score"].toDouble());
     const QJsonArray box = json["box"].toArray();
     one.box = QRectF(box.at(0).toDouble(), box.at(1).toDouble(), box.at(2).toDouble(), box.at(3).toDouble());
