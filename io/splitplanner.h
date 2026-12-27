@@ -39,4 +39,13 @@ SplitPlan planSplit(const Project &project, const QList<int> &frames, const Expo
 // How many recordings the names of images speak of; an image that belongs to none counts as one.
 int recordingsIn(const QStringList &names);
 
+// Which recording each of these frames belongs to, and where in it, both from 0. An image that
+// belongs to none is a recording of its own.
+struct RecordingPlace
+{
+    int recording = 0;
+    int position = 0;
+};
+QVector<RecordingPlace> recordingPlaces(const Project &project, const QList<int> &frames);
+
 #endif // SPLITPLANNER_H

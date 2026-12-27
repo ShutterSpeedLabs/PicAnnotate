@@ -104,12 +104,12 @@ SuggestRun::Advice SuggestRun::adviceFor(const QStringList &classes)
         known = manager.registry().classNamesFor(*spec);
     const QHash<QString, QString> named = knownAs(classes, known);
     if (!classes.isEmpty() && named.size() == classes.size())
-        return {Finder::Detector, tr("The detector knows all of these. It is the quickest and mostly the most exact.")};
+        return {Finder::Detector, tr("The detector knows all of these and is the quickest. On thermal and other unusual images a large model that sees often finds more.")};
     if (manager.isUsable(byText))
         return {Finder::ByText, tr("The detector does not know all of these. This model finds what is written.")};
     if (!named.isEmpty() && named.size() * 2 >= classes.size())
         return {Finder::Seeing, tr("The detector knows only %1 of these %2; the model that sees looks for all of them.").arg(named.size()).arg(classes.size())};
-    return {Finder::Seeing, tr("The detector does not know these. The model that sees looks for them; its boxes are less exact.")};
+    return {Finder::Seeing, tr("The detector does not know these. The model that sees looks for them. Large ones give good boxes, small ones often do not: try a few images.")};
 }
 
 bool SuggestRun::start(const QList<int> &frames, const Plan &plan, QString *error)

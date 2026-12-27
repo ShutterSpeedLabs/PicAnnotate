@@ -119,3 +119,76 @@ static void testSuggest()
     dialog.showSummary(summary, 0);
     CHECK(!dialog.allFrames().contains(0));
 }
+
+// "drafts suggest-real FOLDER" with PICANNOTATE_LLM_URL and PICANNOTATE_LLM_MODEL: what real models make of images.
+static void testSuggestReal(const QString &folder)
+{
+    ChatServer::Settings settings;
+    settings.url = qEnvironmentVariable("PICANNOTATE_LLM_URL");
+    settings.model = qEnvironmentVariable("PICANNOTATE_LLM_MODEL");
+    settings.atOnce = 1;
+    settings.longestSide = 1024;
+    Project project;
+    QString error;
+    CHECK(project.openFolder(folder, &error));
+    AnnotationController annotations(&project);
+    PredictionStore store;
+    PredictionController controller(&project, &annotations, &store);
+    const QString about = qEnvironmentVariable("PICANNOTATE_ABOUT");
+    QElapsedTimer clock;
+    clock.start();
+    ClassProposer proposer(&project);
+    ClassProposer::Proposal proposal;
+    QObject::connect(&proposer, &ClassProposer::finished, [&](const ClassProposer::Proposal &p) { proposal = p; });
+    CHECK(proposer.start(settings, about, 12, &error));
+    QTest::qWaitFor([&] { return !proposer.isRunning(); }, 90000);
+    std::printf("proposed from %d images in %.1f s: ", proposal.images, clock.elapsed() / 1000.0);
+    for (const auto &one : proposal.objects)
+        std::printf("%s %d, ", qPrintable(one.name), one.images);
+    std::printf("| ");
+    for (const auto &one : proposal.scenes)
+        std::printf("%s %d, ", qPrintable(one.name), one.images);
+    std::printf("%s\n", qPrintable(proposal.problems.join("; ")));
+    QStringList names;
+    for (const auto &one : proposal.objects.mid(0, 4))
+        names << one.name;
+    std::printf("advice for %s: %s\n", qPrintable(names.join(", ")), qPrintable(SuggestRun::adviceFor(names).why));
+    for (SuggestRun::Finder finder : {SuggestRun::Finder::Detector, SuggestRun::Finder::Seeing}) {
+        SuggestRun run(&project, &annotations, &store, &controller);
+        SuggestRun::Plan plan;
+        plan.server = settings;
+        plan.finder = finder;
+        plan.classes = names;
+        plan.about = about;
+        plan.captions = finder == SuggestRun::Finder::Detector;
+        if (finder == SuggestRun::Finder::Seeing) {
+            for (const auto &one : proposal.scenes.mid(0, 5))
+                plan.imageClasses << one.name;
+        }
+        store.clearAll();
+        clock.restart();
+        if (!run.start(ClassProposer::someFrames(project, 4), plan, &error)) {
+            std::printf("not started: %s\n", qPrintable(error));
+            continue;
+        }
+        QTest::qWaitFor([&] { return !run.isRunning(); }, 90000);
+        std::printf("%s: %d images, %d objects, %d texts, %d classified in %.1f s %s %s\n", finder == SuggestRun::Finder::Detector ? "detector and captions" : "the model that sees", run.summary().images, run.summary().objects, run.summary().texts, run.summary().classified, clock.elapsed() / 1000.0, qPrintable(run.summary().error), qPrintable(run.summary().problems.join("; ")));
+        for (int frame : store.frames()) {
+            QImage image = project.frameAt(frame).convertToFormat(QImage::Format_RGB32);
+            QPainter painter(&image);
+            for (const Prediction &one : store.allPredictions(frame)) {
+                painter.setPen(QPen(Qt::yellow, 2));
+                painter.drawRect(one.box);
+                painter.drawText(one.box.topLeft() + QPointF(2, -3), one.modelClassName);
+            }
+            painter.end();
+            image.save(TestPaths::shots() + QString("/real_%1_%2.png").arg(int(finder)).arg(frame));
+        }
+        for (auto it = run.imageClasses().constBegin(); it != run.imageClasses().constEnd(); ++it)
+            std::printf("  image %d: %s\n", it.key(), qPrintable(it.value().join(", ")));
+    }
+    for (int frame = 0; frame < project.frameCount(); ++frame) {
+        for (const ImageText &text : project.annotationsAt(frame).texts())
+            std::printf("  image %d: %s\n", frame, text.text.toUtf8().constData());
+    }
+}

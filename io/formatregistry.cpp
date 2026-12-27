@@ -11,6 +11,7 @@
 #include "moreformats.h"
 #include "motformat.h"
 #include "scalabelformat.h"
+#include "trainingformats.h"
 #include "vlmformat.h"
 #include "vocformat.h"
 #include "yoloformat.h"
@@ -33,7 +34,7 @@ const QVector<std::shared_ptr<IDatasetFormat>> &registeredFormats()
         std::make_shared<ScalabelFormat>(),
         std::make_shared<CvatFormat>(),
         std::make_shared<LabelStudioFormat>(),
-    } + MoreFormats::all() + QVector<std::shared_ptr<IDatasetFormat>>{
+    } + MoreFormats::all() + TrainingFormats::all() + QVector<std::shared_ptr<IDatasetFormat>>{
         CustomFormats::format(),
         std::make_shared<ImagesOnlyFormat>(),
         std::make_shared<VlmFormat>(VlmFormat::Model::PaliGemma),

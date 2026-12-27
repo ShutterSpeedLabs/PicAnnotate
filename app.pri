@@ -176,6 +176,8 @@ SOURCES += \
     $$PWD/io/customsuggest.cpp \
     $$PWD/io/datasetlayout.cpp \
     $$PWD/io/parquetfile.cpp \
+    $$PWD/io/parquetwriter.cpp \
+    $$PWD/io/trainingformats.cpp \
     $$PWD/io/plaintree.cpp \
     $$PWD/io/layoutadvice.cpp \
     $$PWD/ai/bytepieces.cpp \
@@ -476,6 +478,8 @@ HEADERS += \
     $$PWD/ui/videosdialog.h \
     $$PWD/io/datasetlayout.h \
     $$PWD/io/parquetfile.h \
+    $$PWD/io/parquetwriter.h \
+    $$PWD/io/trainingformats.h \
     $$PWD/io/plaintree.h \
     $$PWD/io/layoutadvice.h \
     $$PWD/ai/bytepieces.h \

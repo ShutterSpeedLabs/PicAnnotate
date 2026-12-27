@@ -28,11 +28,12 @@ You can also type the classes yourself. Those of the project stand there already
 
 **Finds objects.** PicAnnotate suggests one of three when it knows your classes:
 
-- the **detector**, when it knows all of them. It is the quickest and mostly the most exact. It also
-  understands other words for its classes: a *pedestrian* is found as a *person*, and called as you called it.
+- the **detector**, when it knows all of them. It is the quickest. On thermal and other unusual images
+  it misses much. It also understands other words for its classes: a *pedestrian* is found as a *person*, and called as you called it.
 - a model that **finds what is written**, Grounding DINO or SAM 3, when it is there
   ([Model Manager](AI_SETUP.md#2-model-files)).
-- **the model that sees**, for everything else. Its boxes are less exact.
+- **the model that sees**, for everything else, and worth a try on thermal images. A large one such as
+  Qwen with 35 billion parameters gives good boxes; small ones often put them beside the objects.
 
 **On which computer** objects, outlines and words are found is asked for every run, when you have
 [another computer](REMOTE.md). When its graphics card is nearly full, because a language model runs there,

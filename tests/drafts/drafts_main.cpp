@@ -755,6 +755,8 @@ int main(int argc, char **argv)
         testReader(ExecutionProvider::Cuda);
     if (wanted.isEmpty() || wanted.contains("suggest"))
         testSuggest();
+    if (wanted.value(0) == "suggest-real")
+        testSuggestReal(wanted.value(1));
     if (wanted.value(0) == "texts-real")
         testTextsReal(wanted.value(1));
     if (wanted.contains("real"))

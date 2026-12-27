@@ -1,0 +1,53 @@
+// The formats that training programs read: written, and looked at again.
+static QByteArray contentOf(const QString &path) { QFile f(path); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); }
+
+static void testTrainingFormats(const QString &r)
+{
+    std::printf("-- Hugging Face, LLaVA, grounding and DAVIS\n");
+    const auto t = things(24, 640, 480);
+    for (int i = 0; i < 24; ++i) img(r + "/src/" + nameOf(i) + (i % 4 ? ".jpg" : ".png"), 640, 480);
+    Project p; QString e; CHECK(p.openFolder(r + "/src", &e));
+    for (int i = 0; i < 24; ++i) {
+        FrameAnnotations f; f.setImageSize(QSize(640, 480)); f.setBoxesComplete(i % 5 != 0);
+        for (int k = 0; k < t[i].size(); ++k) {
+            AnnoShape s = k == 1 ? AnnoShape::makePolygon({t[i][k].box.topLeft(), t[i][k].box.topRight(), t[i][k].box.center() + QPointF(0, t[i][k].box.height() / 2)}, -1) : AnnoShape::makeRect(t[i][k].box, -1);
+            s.setLabelId(p.labelSchema().ensureClass(t[i][k].name));
+            if (k == 0) s.setText({ShapeText::Kind::Description, QString("the %1 number %2").arg(t[i][k].name).arg(i), "en", {}});
+            f.addShape(s);
+        }
+        ImageText caption; caption.text = QString("Street scene %1.").arg(i); ImageText asked; asked.kind = ImageText::Kind::Question; asked.text = "How many things?"; asked.answer = QString::number(t[i].size()); ImageText draft; draft.text = "Nobody has read this."; draft.origin = TextOrigin::fromModel("m");
+        f.setTexts({caption, asked, draft}); p.setAnnotations(i, f);
+    }
+    const auto write = [&](const char *id, const QString &to, double val = 0.25) { const IDatasetFormat *f = FormatRegistry::formatById(id); CHECK(f && f->supportsExport()); ExportOptions o; o.outputDir = r + "/" + to; o.valSplit = val; o.emptyFrames = ExportOptions::EmptyFrames::All; const IoReport report = f->exportDataset(p, o); if (!report.ok) std::printf("   %s: %s\n", id, qPrintable(report.error)); CHECK(report.ok && !report.outputs.isEmpty()); return report; };
+    const auto boxOf = [&](int i, int k) { return k == 1 ? QRectF(t[i][k].box) : t[i][k].box; };
+    const auto compare = [&](const Project &q, const char *what, bool byName = true) {
+        int right = 0; for (int i = 0; i < 24; ++i) { int f = -1; for (int n = 0; n < q.frameCount(); ++n) if (byName ? q.frameLabel(n).contains(nameOf(i)) : true) { f = n; if (byName) break; const auto s = q.resolvedShapes(n); if (s.size() == t[i].size() && near(s[0].boundingRect(), boxOf(i, 0), 0.7)) break; f = -1; }
+            if (f < 0) continue; const auto s = q.resolvedShapes(f); bool ok = s.size() == t[i].size(); for (int k = 0; k < t[i].size() && ok; ++k) ok = std::any_of(s.begin(), s.end(), [&](const AnnoShape &one) { return near(one.boundingRect(), boxOf(i, k), 0.7) && cls(q, one) == t[i][k].name; }); right += ok; }
+        if (right != 24) std::printf("   %s: %d of 24 images right\n", what, right); return right == 24; };
+
+    // ---- a folder of pictures: our own reader finds out how it is written
+    IoReport w = write("hf_folder", "folder"); CHECK(w.warnings.join(' ').contains("24 text(s)"));
+    { const QByteArray lines = contentOf(r + "/folder/train/metadata.jsonl"); const QJsonObject one = QJsonDocument::fromJson(lines.split('\n').value(0)).object(); CHECK(lines.count('\n') == 18 && one["file_name"].isString() && one["objects"]["bbox"].toArray().size() == one["objects"]["category"].toArray().size() && one["text"].toString().startsWith("Street") && one["captions"].toArray().size() == 1 && !lines.contains("Nobody")); }
+    CHECK(QFileInfo::exists(r + "/folder/validation/metadata.jsonl") && contentOf(r + "/folder/README.md").startsWith("---\n"));
+    auto l = load(r + "/folder"); CHECK(l->format == "custom" && l->opened.ok && compare(l->p, "picture folder"));
+
+    // ---- Parquet
+    write("hf_parquet", "parquet"); CHECK(!QDir(r + "/parquet/.passing-through").exists());
+    { ParquetFile f; QJsonArray rows; CHECK(f.open(r + "/parquet/data/train-00000-of-00001.parquet", &e) && f.rowCount() == 18 && f.readGroup(0, [](const QByteArray &b, qint64, const QString &) { return QString::number(b.size()); }, &rows, &e)); const QJsonValue one = rows.at(0); CHECK(one["image"]["bytes"].toString().toInt() > 100 && one["objects"]["category"].toArray().at(0).isString() && one["qa"]["question"].toArray().at(0).toString() == "How many things?" && one["complete"].isBool()); }
+    l = load(r + "/parquet"); CHECK(l->format == "custom" && l->opened.ok && l->p.frameCount() == 24 && compare(l->p, "Parquet", false));
+
+    // ---- chats
+    w = write("llava", "llava"); { const QJsonArray list = QJsonDocument::fromJson(contentOf(r + "/llava/train.json")).array(); CHECK(list.size() == 18); const QJsonArray talk = list.at(0)["conversations"].toArray(); QByteArray all = contentOf(r + "/llava/train.json"); CHECK(talk.size() >= 4 && talk.size() % 2 == 0 && talk[0]["from"].toString() == "human" && talk[0]["value"].toString().startsWith("<image>\n") && !talk[2]["value"].toString().contains("<image>") && all.contains("bounding box coordinate") && !all.contains("Nobody") && QFileInfo::exists(r + "/llava/" + list.at(0)["image"].toString()) && QFileInfo::exists(r + "/llava/dataset_info.json")); }
+
+    // ---- grounding
+    write("odvg", "odvg"); { const QByteArray lines = contentOf(r + "/odvg/train.jsonl"); CHECK(lines.count('\n') == 36); const QJsonObject one = QJsonDocument::fromJson(lines.split('\n').value(1)).object(); const QString said = one["grounding"]["caption"].toString(); CHECK(!said.isEmpty() && said.contains(one["grounding"]["regions"].toArray().at(0)["phrase"].toString())); CHECK(QJsonDocument::fromJson(contentOf(r + "/odvg/label_map.json")).object().size() == 3); }
+
+    // ---- videos of masks: two recordings, an object that leaves and comes back
+    for (const char *clip : {"park", "road"}) for (int i = 0; i < 6; ++i) img(r + QString("/clips/%1/%1_%2.jpg").arg(clip).arg(i, 4, 10, QChar('0')), 160, 120);
+    Project v; { QStringList names; for (const char *clip : {"park", "road"}) for (int i = 0; i < 6; ++i) names << QString("%1/%1_%2.jpg").arg(clip).arg(i, 4, 10, QChar('0')); CHECK(v.openImageList(r + "/clips", names, &e)); }
+    const int dog = v.labelSchema().ensureClass("dog"); for (int clip = 0; clip < 2; ++clip) { AnnoTrack track(clip + 1, dog, ShapeType::Polygon); for (int i = 0; i < 6; ++i) { AnnoShape s = AnnoShape::makePolygon({QPointF(10 + 10 * i, 20), QPointF(40 + 10 * i, 20), QPointF(40 + 10 * i, 60), QPointF(12 + 10 * i, 58)}, dog); s.setTrackId(clip + 1); track.setKeyframe(clip * 6 + i, s, i == 3); } if (clip == 0) track.setKeyframe(6, AnnoShape::makePolygon({QPointF(1, 1), QPointF(9, 1), QPointF(5, 9)}, dog), true); v.tracks().insertTrack(track); }
+    { const IDatasetFormat *f = FormatRegistry::formatById("davis"); ExportOptions o; o.outputDir = r + "/davis"; o.emptyFrames = ExportOptions::EmptyFrames::All; const IoReport report = f->exportDataset(v, o); if (!report.ok) std::printf("   %s\n", qPrintable(report.error)); CHECK(report.ok);
+      const QImage mask(r + "/davis/Annotations/480p/park/00002.png"); CHECK(mask.format() == QImage::Format_Indexed8 && mask.pixelIndex(45, 40) == 1 && mask.pixelIndex(5, 5) == 0); CHECK(QFileInfo::exists(r + "/davis/JPEGImages/480p/road/00005.jpg")); const QImage gone(r + "/davis/Annotations/480p/park/00003.png"); CHECK(!gone.isNull() && gone.pixelIndex(55, 40) == 0);
+      CHECK(contentOf(r + "/davis/ImageSets/2017/train.txt") == "park\nroad\n"); const QJsonObject meta = QJsonDocument::fromJson(contentOf(r + "/davis/meta.json")).object(); CHECK(meta["videos"]["road"]["objects"]["1"]["category"].toString() == "dog" && meta["videos"]["road"]["objects"]["1"]["frames"].toArray().size() == 5); }
+    { const IoReport none = FormatRegistry::formatById("davis")->exportDataset(l->p, [&] { ExportOptions o; o.outputDir = r + "/none"; return o; }()); CHECK(none.ok || none.error.contains("no outlines")); }
+}

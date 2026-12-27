@@ -659,3 +659,21 @@ int recordingsIn(const QStringList &names)
     QVector<int> photo;
     return int(findSeries(names, names, SeriesRule(), &photo).size());
 }
+
+QVector<RecordingPlace> recordingPlaces(const Project &project, const QList<int> &frames)
+{
+    QVector<int> photo;
+    const QVector<Series> all = findSeries(project, frames, &photo);
+    QVector<RecordingPlace> places(frames.size(), {-1, 0});
+    int next = 0;
+    for (const Series &series : all) {
+        for (int i = 0; i < series.members.size(); ++i)
+            places[series.members.at(i)] = {next, i};
+        next += series.members.isEmpty() ? 0 : 1;
+    }
+    for (RecordingPlace &place : places) {
+        if (place.recording < 0)
+            place = {next++, 0};
+    }
+    return places;
+}
