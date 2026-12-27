@@ -93,6 +93,9 @@ windows() {
     all_there release
     # Object files lie in the same folder.
     rm -f release/*.o release/*.h release/*.cpp release/*.a
+    # What else the build leaves there; the translations are inside the program.
+    rm -f release/*.moc release/object_script.* release/qmake_* release/*.qrc release/*.qm
+    rm -rf release/.qm
     ./release/PicAnnotate.exe --version
     iscc="$(command -v iscc || echo "/c/Program Files (x86)/Inno Setup 6/ISCC.exe")"
     MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DAppVersion=$VERSION" "/DSource=$(cygpath -w "$BUILD/release")" \

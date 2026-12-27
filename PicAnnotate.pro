@@ -1,4 +1,4 @@
-VERSION = 0.3.0
+VERSION = 0.4.0
 
 # The files, libraries and settings, which the tests share.
 include(app.pri)
