@@ -1,10 +1,13 @@
 #include "trainingformats.h"
 
+#include "datasetassembler.h"
 #include "exportloop.h"
 #include "frameexporter.h"
 #include "imageobjects.h"
 #include "iogeometry.h"
+#include "maskpolygons.h"
 #include "moreformats.h"
+#include "parallelfor.h"
 #include "parquetwriter.h"
 #include "splitplanner.h"
 #include "vlmrecords.h"
@@ -26,6 +29,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <random>
 
@@ -568,6 +572,240 @@ Parts grounding()
 
 // ---- videos of masks ----------------------------------------------------------------------------
 
+const QString kTrackGroup = QStringLiteral("track ");
+
+// The folder of frames for a folder of masks: Annotations/480p/bus belongs to JPEGImages/480p/bus.
+QString framesFor(const FolderScan &scan, const QString &masks)
+{
+    QStringList parts = masks.split(QLatin1Char('/'));
+    for (qsizetype i = parts.size() - 2; i >= 0; --i) {
+        if (parts.at(i).compare(QLatin1String("Annotations"), Qt::CaseInsensitive) != 0)
+            continue;
+        parts[i] = QStringLiteral("JPEGImages");
+        const QString frames = parts.join(QLatin1Char('/'));
+        return scan.images().contains(frames) ? frames : QString();
+    }
+    return {};
+}
+
+QVector<DatasetSource> findDavis(const FolderScan &scan)
+{
+    QMap<QString, QStringList> sets;    // by the folder that the videos are in
+    QMap<QString, int> counts;
+    for (auto it = scan.images().constBegin(); it != scan.images().constEnd(); ++it) {
+        if (it->isEmpty() || !it->first().endsWith(QLatin1String(".png"), Qt::CaseInsensitive) || framesFor(scan, it.key()).isEmpty())
+            continue;
+        const QString above = DatasetPath::folderOf(it.key());
+        sets[above].append(it.key());
+        counts[above] += int(it->size());
+    }
+    QVector<DatasetSource> found;
+    for (auto it = sets.constBegin(); it != sets.constEnd(); ++it) {
+        DatasetSource source;
+        source.formatId = QStringLiteral("davis");
+        source.name = DatasetPath::describe(it.key());
+        source.files = it.value();
+        source.labelFileCount = counts.value(it.key());
+        source.confidence = 92;
+        found.append(source);
+    }
+    return found;
+}
+
+// The number of the object at each point; -1 when it is a photograph.
+bool objectNumbers(const QString &path, const QList<QRgb> &colours, QByteArray *numbers, QSize *size)
+{
+    QImage image(path);
+    if (image.isNull())
+        return false;
+    *size = image.size();
+    numbers->resize(qsizetype(image.width()) * image.height());
+    if (image.format() == QImage::Format_Mono || image.format() == QImage::Format_MonoLSB)
+        image = image.convertToFormat(QImage::Format_Indexed8);
+    if (image.format() == QImage::Format_Indexed8 || image.format() == QImage::Format_Grayscale8) {
+        for (int y = 0; y < image.height(); ++y)
+            std::memcpy(numbers->data() + qsizetype(y) * image.width(), image.constScanLine(y), size_t(image.width()));
+    } else {
+        image = image.convertToFormat(QImage::Format_RGB32);
+        QHash<QRgb, int> known;
+        for (int i = 0; i < colours.size(); ++i)
+            known.insert(colours.at(i) | 0xff000000, i);
+        for (int y = 0; y < image.height(); ++y) {
+            const auto *row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+            for (int x = 0; x < image.width(); ++x) {
+                const auto it = known.constFind(row[x] | 0xff000000);
+                if (it == known.constEnd())
+                    return false;
+                (*numbers)[qsizetype(y) * image.width() + x] = char(it.value());
+            }
+        }
+    }
+    return true;
+}
+
+// The colours of DAVIS, by the bits of the number; programs go by the numbers.
+QList<QRgb> davisColours()
+{
+    QList<QRgb> colours;
+    for (int i = 0; i < 256; ++i) {
+        int r = 0, g = 0, b = 0;
+        for (int k = 0, c = i; k < 8; ++k, c >>= 3) {
+            r |= (c & 1) << (7 - k);
+            g |= (c >> 1 & 1) << (7 - k);
+            b |= (c >> 2 & 1) << (7 - k);
+        }
+        colours.append(qRgb(r, g, b));
+    }
+    return colours;
+}
+
+IoReport readDavis(const ImportOptions &given, ImportedDataset *out)
+{
+    IoReport report;
+    if (!given.scan) {
+        report.fail(QStringLiteral("Open the folder with File > Open Folder: the videos are found in it."));
+        return report;
+    }
+    const FolderScan &scan = *given.scan;
+    DatasetAssembler assembler(given, out, &report);
+    assembler.setLabelFolders(given.source.files);
+
+    // meta.json says what the objects are, here and in YouTube-VOS; DAVIS itself does not.
+    QJsonObject about;
+    const QString first = given.source.files.value(0);
+    for (QString folder = first;; folder = DatasetPath::folderOf(folder)) {
+        QFile meta(scan.absolute(DatasetPath::join(folder, QStringLiteral("meta.json"))));
+        if (meta.open(QIODevice::ReadOnly)) {
+            about = QJsonDocument::fromJson(meta.readAll()).object()[QStringLiteral("videos")].toObject();
+            break;
+        }
+        if (folder.isEmpty())
+            break;
+    }
+    // ImageSets/2017/train.txt has the names of its videos.
+    auto parts = std::make_shared<QHash<QString, DatasetPart>>();
+    const QMap<QString, QStringList> lists = scan.files(QStringLiteral("txt"));
+    for (auto it = lists.constBegin(); it != lists.constEnd(); ++it) {
+        if (!it.key().contains(QLatin1String("ImageSets"), Qt::CaseInsensitive))
+            continue;
+        for (const QString &name : it.value()) {
+            const std::optional<DatasetPart> part = DatasetPath::partOf(DatasetPath::stemOf(name));
+            QFile list(scan.absolute(DatasetPath::join(it.key(), name)));
+            if (!part || !list.open(QIODevice::ReadOnly))
+                continue;
+            for (const QByteArray &line : list.readAll().split('\n')) {
+                if (!line.trimmed().isEmpty() && !line.contains(' '))
+                    parts->insert(QString::fromUtf8(line.trimmed()), *part);
+            }
+        }
+    }
+    if (!parts->isEmpty()) {
+        assembler.setStatedParts([parts](const QString &image) -> std::optional<DatasetPart> {
+            const auto it = parts->constFind(DatasetPath::folderOf(image).section(QLatin1Char('/'), -1));
+            return it == parts->constEnd() ? std::optional<DatasetPart>() : *it;
+        });
+    }
+
+    struct Item
+    {
+        QString mask, image;
+        int video = 0;
+        QHash<int, int> labels;
+        QVector<AnnoShape> shapes;
+        QSize size;
+        bool read = false;
+    };
+    QVector<Item> items;
+    const int object = out->schema.ensureClass(QStringLiteral("object"));
+    bool named = !about.isEmpty();
+    for (int video = 0; video < given.source.files.size(); ++video) {
+        const QString &folder = given.source.files.at(video);
+        const QString frames = framesFor(scan, folder);
+        QHash<int, int> labels;
+        const QJsonObject objects = about[folder.section(QLatin1Char('/'), -1)][QStringLiteral("objects")].toObject();
+        for (auto it = objects.constBegin(); it != objects.constEnd(); ++it) {
+            if (const QString name = it.value()[QStringLiteral("category")].toString(); !name.isEmpty())
+                labels.insert(it.key().toInt(), out->schema.ensureClass(name));
+        }
+        QHash<QString, QString> masks;
+        for (const QString &name : scan.images().value(folder))
+            masks.insert(DatasetPath::stemOf(name), name);
+        // The frames without a mask belong to the video as well: YouTube-VOS has one in five labelled.
+        for (const QString &name : scan.images().value(frames)) {
+            const QString mask = masks.value(DatasetPath::stemOf(name));
+            items.append({mask.isEmpty() ? QString() : DatasetPath::join(folder, mask), DatasetPath::join(frames, name), video, labels, {}, {}, false});
+        }
+    }
+    const QList<QRgb> colours = davisColours();
+    Item *data = items.data();
+    const bool finished = parallelFor(int(items.size()), [&scan, &colours, data, object](int i) {
+        Item &item = data[i];
+        QByteArray numbers;
+        if (item.mask.isEmpty() || !objectNumbers(scan.absolute(item.mask), colours, &numbers, &item.size))
+            return;
+        item.read = true;
+        QMap<int, QByteArray> objects;
+        for (qsizetype p = 0; p < numbers.size(); ++p) {
+            const int number = uchar(numbers.at(p));
+            if (number == 0 || (number == 255 && !item.labels.contains(255) && objects.size() > 0 && !objects.contains(255)))
+                continue;    // 255 beside others: neither way
+            QByteArray &mask = objects[number];
+            if (mask.isEmpty())
+                mask.fill(0, numbers.size());
+            mask[p] = 1;
+        }
+        for (auto it = objects.constBegin(); it != objects.constEnd(); ++it) {
+            const int track = (item.video + 1) * 1000 + it.key();
+            const QVector<QVector<QPointF>> rings = MaskPolygons::ringsWithHoles(it.value(), item.size.width(), item.size.height(), 4.0);
+            for (const QVector<QPointF> &ring : rings) {
+                AnnoShape shape = AnnoShape::makePolygon(ring, item.labels.value(it.key(), object));
+                if (rings.size() == 1)
+                    shape.setTrackId(track);
+                else
+                    shape.setAttribute(QLatin1String(ShapeAttribute::kObjectGroup), kTrackGroup + QString::number(track));
+                item.shapes.append(shape);
+            }
+        }
+    }, given.progress);
+    if (!finished) {
+        report.fail(QStringLiteral("Cancelled."));
+        return report;
+    }
+    int unread = 0, pieces = 0;
+    // An object that a mask does not have is out of sight there, or in pieces: its track pauses.
+    QHash<int, QSet<int>> tracksOf;    // video -> its tracks
+    for (const Item &item : std::as_const(items)) {
+        for (const AnnoShape &shape : item.shapes) {
+            if (shape.trackId() >= 0)
+                tracksOf[item.video].insert(shape.trackId());
+        }
+    }
+    for (const Item &item : std::as_const(items)) {
+        DatasetAssembler::Image &image = assembler.add(item.image, DatasetPath::join(DatasetPath::folderOf(item.mask), QString()));
+        unread += !item.mask.isEmpty() && !item.read;
+        if (!item.read)
+            continue;
+        image.declaredSize = item.size;
+        QSet<int> away = tracksOf.value(item.video);
+        for (const AnnoShape &shape : item.shapes) {
+            away.remove(shape.trackId());
+            pieces += shape.trackId() < 0;
+            named = named && shape.labelId() != object;
+            image.content.addShape(shape);
+        }
+        image.tracksLeave = QVector<int>(away.cbegin(), away.cend());
+    }
+    if (!assembler.finish())
+        return report;
+    if (!named)
+        report.note(QStringLiteral("The dataset numbers its objects and does not say what they are, so the class is called \"object\"."));
+    if (pieces > 0)
+        report.note(QStringLiteral("%1 outline(s) are pieces of an object that something hides in part. On those frames the object belongs together, but is not part of a track.").arg(pieces));
+    if (unread > 0)
+        report.warn(QStringLiteral("%1 mask(s) could not be read.").arg(unread));
+    return report;
+}
+
 Parts davis()
 {
     Parts f;
@@ -575,6 +813,8 @@ Parts davis()
     f.name = QStringLiteral("DAVIS (videos of masks)");
     f.description = QStringLiteral("A folder of frames and one of masks for each video, where every object keeps its number, with meta.json and lists of the videos. To fine-tune SAM 2 and other models that follow objects.");
     f.tasks = {DatasetTask::Segmentation};
+    f.detect = findDavis;
+    f.read = readDavis;
     f.made = {{QStringLiteral("ImageSets/2017"), {QStringLiteral("*.txt")}}};
     f.write = [](const Project &project, const ExportOptions &options) {
         IoReport report;
@@ -638,14 +878,22 @@ Parts davis()
                 const RecordingPlace place = places.at(ordinalOf.value(frame.index));
                 Video &video = videos[place.recording];
                 if (video.name.isEmpty()) {
-                    QString wanted = project.isVideoSource() ? QFileInfo(project.sourcePath()).completeBaseName() : frame.stem;
+                    QString wanted = project.isVideoSource() ? QFileInfo(project.sourcePath()).completeBaseName() : QFileInfo(project.framePath(frame.index)).completeBaseName();
                     wanted.replace(QLatin1Char(' '), QLatin1Char('_'));
                     // "clip_000012" is a frame of "clip".
                     static const QRegularExpression number(QStringLiteral("[-_.]?(?:frame)?[-_.]?\\d+$"), QRegularExpression::CaseInsensitiveOption);
-                    const QString bare = QString(wanted).remove(number);
-                    video.name = !project.isVideoSource() && bare.size() > 1 ? bare : wanted;
+                    if (!project.isVideoSource()) {
+                        const QString bare = QString(wanted).remove(number);
+                        // Frames that are only numbers: their folder has the name.
+                        const QString folder = QFileInfo(project.framePath(frame.index)).absoluteDir().dirName().replace(QLatin1Char(' '), QLatin1Char('_'));
+                        if (bare.size() > 1)
+                            wanted = bare;
+                        else if (!folder.isEmpty())
+                            wanted = folder;
+                    }
+                    video.name = wanted;
                     for (int i = 2; names.contains(video.name.toLower()); ++i)
-                        video.name = QStringLiteral("%1_%2").arg(bare.size() > 1 ? bare : wanted).arg(i);
+                        video.name = QStringLiteral("%1_%2").arg(wanted).arg(i);
                     names.insert(video.name.toLower());
                     video.part = frame.part;
                 }
@@ -656,25 +904,17 @@ Parts davis()
                     return a.shape->order() != b.shape->order() ? a.shape->order() < b.shape->order() : a.box.width() * a.box.height() > b.box.width() * b.box.height();
                 });
                 QImage mask(frame.size, QImage::Format_Indexed8);
-                // The colours of DAVIS, by the bits of the number; programs go by the numbers.
-                QList<QRgb> colours;
-                for (int i = 0; i < 256; ++i) {
-                    int r = 0, g = 0, b = 0;
-                    for (int k = 0, c = i; k < 8; ++k, c >>= 3) {
-                        r |= (c & 1) << (7 - k);
-                        g |= (c >> 1 & 1) << (7 - k);
-                        b |= (c >> 2 & 1) << (7 - k);
-                    }
-                    colours.append(qRgb(r, g, b));
-                }
-                mask.setColorTable(colours);
+                mask.setColorTable(davisColours());
                 mask.fill(0);
                 for (const Thing &one : std::as_const(things)) {
                     if (one.outlines.isEmpty()) {
                         ++boxes;
                         continue;
                     }
-                    const int track = one.shape->trackId();
+                    int track = one.shape->trackId();
+                    // An object in several pieces has its number among its attributes.
+                    if (const QString group = one.shape->attributes().value(QLatin1String(ShapeAttribute::kObjectGroup)).toString(); track < 0 && group.startsWith(kTrackGroup))
+                        track = group.mid(kTrackGroup.size()).toInt();
                     // Without a track it is an object of this frame alone.
                     const int key = track >= 0 ? track : -1 - frame.index * 1000 - ++video.loose;
                     loose += track < 0;

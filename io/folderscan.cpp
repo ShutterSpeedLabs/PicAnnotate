@@ -149,7 +149,7 @@ JsonKind kindOf(const JsonShape &shape)
         return JsonKind::Other;
     }
     if (innerHas("annotations", "image_id")
-        && (innerHas("annotations", "category_id") || innerHas("annotations", "bbox"))) {
+        && (innerHas("annotations", "category_id") || innerHas("annotations", "bbox") || innerHas("annotations", "caption"))) {
         return JsonKind::Coco;
     }
     if (has("images") && has("annotations") && has("categories"))
@@ -556,6 +556,10 @@ QString commonFolder(const QStringList &paths)
 
 bool looksLikeSequences(const QStringList &folderNames)
 {
+    // ImageNet calls its classes n02102040, by the number of a word in WordNet.
+    static const QRegularExpression wordNet(QStringLiteral("^n\\d{8}$"));
+    if (!folderNames.isEmpty() && std::all_of(folderNames.cbegin(), folderNames.cend(), [](const QString &name) { return wordNet.match(name).hasMatch(); }))
+        return false;
     static const QRegularExpression numbered(QStringLiteral("^(.*?)(\\d+)$"));
     QHash<QString, int> prefixes;
     for (const QString &name : folderNames) {

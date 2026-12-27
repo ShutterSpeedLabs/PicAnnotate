@@ -4,6 +4,7 @@
 #include "datasetassembler.h"
 #include "exportloop.h"
 #include "frameexporter.h"
+#include "imageobjects.h"
 #include "../core/imagefoldersource.h"
 #include "../core/project.h"
 #include "maskpolygons.h"
@@ -267,7 +268,8 @@ IoReport ScalabelFormat::exportDataset(const Project &project, const ExportOptio
     const auto write = [&](const ExportLoop::Frame &frame) {
         QJsonArray labels;
         QHash<QString, int> tied;
-        for (const AnnoShape &shape : frame.shapes) {
+        const QVector<AnnoShape> shapesHere = SkeletonBox::asBoxes(frame.shapes, frame.size);
+        for (const AnnoShape &shape : shapesHere) {
             const LabelClass *label = project.labelSchema().findClass(shape.labelId());
             if (!label)
                 continue;

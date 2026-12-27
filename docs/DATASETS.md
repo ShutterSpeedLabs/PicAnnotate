@@ -45,7 +45,7 @@ you save. (A format of your own can be kept in a file *beside* the folder, when 
 | Hugging Face (Parquet) | as a format of your own | yes | The same with the images inside, `data/train-*.parquet`, as datasets on the hub are kept |
 | Chats with images (LLaVA) | no | yes | A chat about each image, for LLaVA, SmolVLM, Llama Vision and others with LLaMA-Factory, Unsloth or their own scripts |
 | Grounding (ODVG) | as a format of your own | yes | Boxes by class and by phrase, to fine-tune Grounding DINO |
-| DAVIS | no | yes | Videos of masks where every object keeps its number, to fine-tune SAM 2 |
+| DAVIS, YouTube-VOS | yes | yes | Videos of masks where every object keeps its number, which becomes its track; to fine-tune SAM 2 |
 | [A format of your own](#a-format-of-your-own) | yes | no | JSON, JSONL, YAML, XML, tables (CSV, TSV, text), Excel or Parquet with fields of any name |
 | PaliGemma, Gemma 4, Qwen3-VL and newer, InternVL, Florence-2 | no | yes | Fine-tuning samples with a training script ([more](TRAINING_DATA.md)) |
 

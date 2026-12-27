@@ -913,7 +913,7 @@ QString pictureEnding(const QByteArray &bytes)
 }
 
 // One Parquet file as a list of rows; its images go into `folder`.
-QJsonValue readParquet(const QString &path, const QString &folder, qint64 most, int *images, const std::function<bool(int, int)> &goOn, QString *error)
+QJsonValue readParquet(const QString &path, const QString &folder, qint64 most, QSet<QString> *taken, int *images, const std::function<bool(int, int)> &goOn, QString *error)
 {
     ParquetFile file;
     if (!file.open(path, error))
@@ -921,15 +921,24 @@ QJsonValue readParquet(const QString &path, const QString &folder, qint64 most, 
     QJsonArray rows;
     const QString stem = QFileInfo(path).completeBaseName();
     QString trouble;
-    const auto keep = [&](const QByteArray &bytes, qint64 row, const QString &column) {
+    const auto keep = [&](const QByteArray &bytes, qint64 row, const QString &column, const QString &path) {
         const QString ending = pictureEnding(bytes);
         if (ending.isEmpty() || !trouble.isEmpty())
             return QString();
         // Several pictures of one row are told apart by their column.
         const QString first = column.section(QLatin1Char('/'), 0, 0);
-        const QString name = QStringLiteral("%1_%2%3.%4").arg(stem).arg(row, 7, 10, QLatin1Char('0')).arg(first == QLatin1String("image") ? QString() : QLatin1Char('_') + first).arg(ending);
+        QString name = QStringLiteral("%1_%2%3.%4").arg(stem).arg(row, 7, 10, QLatin1Char('0')).arg(first == QLatin1String("image") ? QString() : QLatin1Char('_') + first).arg(ending);
+        // By its own name, if it has one that no other image has.
+        static const QRegularExpression odd(QStringLiteral("[<>:\"|?*\\x00-\\x1f]"));
+        const QString own = QString(path).replace(QLatin1Char('\\'), QLatin1Char('/')).section(QLatin1Char('/'), -1).replace(odd, QStringLiteral("_"));
+        if (DatasetPath::stemOf(own).size() > 0 && own.contains(QLatin1Char('.')) && !own.startsWith(QLatin1Char('.')) && own.size() < 200
+            && !taken->contains(DatasetPath::stemOf(own).toLower()))
+            name = own;
+        taken->insert(DatasetPath::stemOf(name).toLower());
         const QString target = folder + QLatin1Char('/') + name;
-        if (QFileInfo(target).size() != bytes.size()) {
+        QFile there(target);
+        if (there.size() != bytes.size() || !there.open(QIODevice::ReadOnly) || there.readAll() != bytes) {
+            there.close();
             QFile out(target);
             if (!FileIO::makePath(folder) || !out.open(QIODevice::WriteOnly) || out.write(bytes) != bytes.size()) {
                 trouble = tr("Could not write %1. Is the disk full?").arg(QDir::toNativeSeparators(target));
@@ -1016,11 +1025,12 @@ public:
             QStringList absolute;
             for (const QString &file : files)
                 absolute << options.scan->absolute(file);
+            QSet<QString> taken;
             const QString folder = TakenOut::folderFor(absolute);
             TakenOut::make(folder, absolute);
             for (int i = 0; i < files.size(); ++i) {
                 QString error;
-                const QJsonValue root = readParquet(absolute.at(i), folder, -1, &images, [&](int group, int groups) { return options.keepGoing(i * 1000 + group * 1000 / std::max(1, groups), int(files.size()) * 1000); }, &error);
+                const QJsonValue root = readParquet(absolute.at(i), folder, -1, &taken, &images, [&](int group, int groups) { return options.keepGoing(i * 1000 + group * 1000 / std::max(1, groups), int(files.size()) * 1000); }, &error);
                 if (error == tr("Cancelled.")) {
                     report.fail(QStringLiteral("Cancelled."));
                     return report;

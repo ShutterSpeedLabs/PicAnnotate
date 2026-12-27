@@ -639,6 +639,8 @@ struct CocoTally
     int runLength = 0;
     int boxPolygons = 0;
     int withoutLabels = 0;
+    int captions = 0;
+    int ofImages = 0;       // annotations that name the whole image
 };
 
 // Adds one annotation file to the dataset. False, with the report saying why,
@@ -740,10 +742,33 @@ bool readCocoFile(const QString &path, const QString &labelFile, int trackOffset
             continue;
         }
 
+        // captions_train2017.json: what is on the image, in a sentence.
+        if (const QString said = obj["caption"].toString().simplified(); !said.isEmpty()) {
+            ImageText caption;
+            caption.text = said;
+            QVector<ImageText> texts = image->content.texts();
+            texts.append(caption);
+            image->content.setTexts(texts);
+            ++tally->captions;
+            if (!obj.contains("bbox") && !obj.contains("segmentation"))
+                continue;
+        }
+
         const CocoCategory category = categories.value(DatasetPath::idOf(obj["category_id"]));
         if (category.labelId < 0) {
             report.warn(QStringLiteral("Annotation with unknown category_id skipped."));
             ++report.skipped;
+            continue;
+        }
+
+        // Only a category: that is what the whole image shows.
+        const auto without = [&obj](const char *key) { return obj[QLatin1String(key)].toArray().isEmpty() && obj[QLatin1String(key)].toObject().isEmpty(); };
+        if (without("bbox") && without("segmentation") && without("keypoints")) {
+            QVector<int> classes = image->content.imageClasses();
+            if (const int id = DatasetReading::imageClass(out, category.name); !classes.contains(id))
+                classes.append(id);
+            image->content.setImageClasses(classes);
+            ++tally->ofImages;
             continue;
         }
 
@@ -970,7 +995,11 @@ IoReport CocoFormat::importDataset(const ImportOptions &options, ImportedDataset
     }
     if (!assembler.finish(true))
         return report;
-    if (report.shapes == 0) {
+    if (tally.captions > 0)
+        report.note(QStringLiteral("%1 caption(s) were imported.").arg(tally.captions));
+    if (tally.ofImages > 0)
+        report.note(QStringLiteral("%1 annotation(s) have neither box nor outline and became classes of whole images.").arg(tally.ofImages));
+    if (report.shapes == 0 && tally.captions + tally.ofImages == 0) {
         report.fail(QStringLiteral("No annotations could be imported. Check that the file's "
                                    "categories and image entries are populated."));
         return report;

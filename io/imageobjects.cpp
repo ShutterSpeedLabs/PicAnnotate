@@ -25,8 +25,13 @@ QRectF ImageObject::box(const QSize &imageSize) const
     return all;
 }
 
-QVector<QPointF> ImageObject::turnedBox() const
+QVector<QPointF> ImageObject::turnedBox(const QSize &imageSize) const
 {
+    // Around a person is the box that belongs to the points, not one around the points alone.
+    if (first().type() == ShapeType::Skeleton) {
+        const QRectF b = box(imageSize);
+        return b.isEmpty() ? QVector<QPointF>() : QVector<QPointF>{b.topLeft(), b.topRight(), b.bottomRight(), b.bottomLeft()};
+    }
     if (pieces.size() == 1 && first().type() == ShapeType::Rect)
         return first().rotatedRectCorners();
     std::vector<cv::Point2f> outline;
@@ -199,4 +204,24 @@ bool SkeletonBox::isWithoutPoints(const AnnoShape &shape)
 bool SkeletonBox::isOwnAttribute(const QString &name)
 {
     return name == QLatin1String(kBoxAttribute) || name == QLatin1String(kNoPointsAttribute);
+}
+
+QVector<AnnoShape> SkeletonBox::asBoxes(const QVector<AnnoShape> &shapes, const QSize &imageSize)
+{
+    QVector<AnnoShape> out;
+    out.reserve(shapes.size());
+    for (const AnnoShape &shape : shapes) {
+        const QRectF box = shape.type() == ShapeType::Skeleton ? of(shape, imageSize) : QRectF();
+        if (box.isEmpty()) {
+            out.append(shape);
+            continue;
+        }
+        AnnoShape person = AnnoShape::makeRect(box, shape.labelId());
+        person.setId(shape.id());
+        person.setTrackId(shape.trackId());
+        person.setSource(shape.source());
+        person.setText(shape.text());
+        out.append(person);
+    }
+    return out;
 }

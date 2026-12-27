@@ -3,6 +3,7 @@
 #include "datasetassembler.h"
 #include "exportloop.h"
 #include "frameexporter.h"
+#include "imageobjects.h"
 #include "../core/imagefoldersource.h"
 #include "../core/project.h"
 #include "maskpolygons.h"
@@ -492,7 +493,8 @@ IoReport LabelStudioFormat::exportDataset(const Project &project, const ExportOp
                 out.append(QJsonArray{100.0 * p.x() / w, 100.0 * p.y() / h});
             return out;
         };
-        for (const AnnoShape &shape : project.resolvedShapes(frame.index)) {
+        const QVector<AnnoShape> shapesHere = SkeletonBox::asBoxes(project.resolvedShapes(frame.index), frame.size);
+        for (const AnnoShape &shape : shapesHere) {
             const LabelClass *label = schema.findClass(shape.labelId());
             if (!label)
                 continue;

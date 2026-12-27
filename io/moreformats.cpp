@@ -98,6 +98,22 @@ IoReport exportAll(const Project &project, const ExportOptions &options, const s
     return report;
 }
 
+// Masks need outlines. Without any, the files would hold nothing at all.
+bool hasOutlines(const Project &project, const ExportOptions &options, IoReport *report)
+{
+    bool shapes = false;
+    for (int frame : FrameExporter::framesToExport(project, options)) {
+        for (const AnnoShape &shape : project.plainShapes(frame)) {
+            if (shape.type() == ShapeType::Polygon)
+                return true;
+            shapes = true;
+        }
+    }
+    if (shapes)
+        report->fail(QStringLiteral("There are no outlines to export. AI > Boxes to Outlines makes them from boxes."));
+    return !shapes;
+}
+
 // Rows of one file for each part, or one file without parts.
 struct PerPart
 {
@@ -128,7 +144,8 @@ QVector<Region> regionsOf(const Project &project, const Frame &frame, IoReport *
         one.pieces = int(object.pieces.size());
         if (!one.label)
             continue;
-        if (shape.type() != ShapeType::Rect && shape.type() != ShapeType::Polygon) {
+        // An object with key points has a box, too.
+        if (shape.type() != ShapeType::Rect && shape.type() != ShapeType::Polygon && shape.type() != ShapeType::Skeleton) {
             ++report->skipped;
             continue;
         }
@@ -745,7 +762,8 @@ Parts vgg()
             };
             QJsonArray regions;
             // Ellipses are something it knows, so the shapes as they are.
-            for (const AnnoShape &shape : project.resolvedShapes(frame.index)) {
+            const QVector<AnnoShape> shapesHere = SkeletonBox::asBoxes(project.resolvedShapes(frame.index), frame.size);
+            for (const AnnoShape &shape : shapesHere) {
                 const LabelClass *label = project.labelSchema().findClass(shape.labelId());
                 if (!label)
                     continue;
@@ -796,7 +814,9 @@ Parts vott()
     f.fileFilter = QStringLiteral("VoTT export (*.json)");
     f.detect = [](const FolderScan &scan) {
         return findFiles(scan, QStringLiteral("vott"), {QStringLiteral("json")}, 90, [](const QByteArray &head, const QString &) {
-            return head.contains("\"assets\"") && (head.contains("\"tags\"") || head.contains("\"videoSettings\"")) && !head.contains("\"categories\"");
+            // With many or fine outlines the other words come after what is looked at here.
+            return head.contains("\"assets\"") && !head.contains("\"categories\"")
+                   && (head.contains("\"tags\"") || head.contains("\"videoSettings\"") || (head.size() >= 6000 && head.contains("\"regions\"") && head.contains("\"asset\"")));
         });
     };
     f.read = [](const ImportOptions &options, ImportedDataset *out) {
@@ -906,7 +926,8 @@ Parts supervisely()
                     out.append(QJsonArray{std::round(p.x()), std::round(p.y())});
                 return out;
             };
-            for (const AnnoShape &shape : frame.shapes) {
+            const QVector<AnnoShape> shapesHere = SkeletonBox::asBoxes(frame.shapes, frame.size);
+            for (const AnnoShape &shape : shapesHere) {
                 const LabelClass *label = project.labelSchema().findClass(shape.labelId());
                 if (!label)
                     continue;
@@ -1122,7 +1143,8 @@ Parts labelbox()
         return exportAll(project, options, [&](DatasetPart part) { return inPart(options, part, QStringLiteral("images")); }, [&](const Frame &frame, IoReport *report) {
             QByteArray &text = rows.text[int(frame.part)];
             const QJsonObject row{{"globalKey", frame.fileName}};
-            for (const AnnoShape &shape : frame.shapes) {
+            const QVector<AnnoShape> shapesHere = SkeletonBox::asBoxes(frame.shapes, frame.size);
+            for (const AnnoShape &shape : shapesHere) {
                 const LabelClass *label = project.labelSchema().findClass(shape.labelId());
                 if (!label)
                     continue;
@@ -1253,7 +1275,12 @@ bool icdarLine(QByteArray line, QVector<QPointF> *corners, QString *words, QStri
 {
     if (line.startsWith("\xEF\xBB\xBF"))
         line = line.mid(3);
-    const QStringList cells = QString::fromUtf8(line.trimmed()).split(QLatin1Char(','));
+    // The first sets for finding text have spaces: 38 43 920 215 "Tiredness"
+    static const QRegularExpression spaced(QStringLiteral("^(\\d+) (\\d+) (\\d+) (\\d+) (\".*\")$"));
+    QString row = QString::fromUtf8(line.trimmed());
+    if (const QRegularExpressionMatch match = spaced.match(row); match.hasMatch())
+        row = match.capturedTexts().mid(1).join(QLatin1Char(','));
+    const QStringList cells = row.split(QLatin1Char(','));
     corners->clear();
     int numbers = 0;
     while (numbers < cells.size() && numbers < 8) {
@@ -1514,7 +1541,7 @@ Parts instanceMasks()
     };
     f.made = {{QStringLiteral("instances"), {QStringLiteral("*.png")}}, {QStringLiteral("images"), {}}, {QString(), {QStringLiteral("classes.txt")}}};
     f.allowed = [](const Project &project, const ExportOptions &options, IoReport *report) {
-        return mayHoldLabels(project, options, {QStringLiteral("instances"), QStringLiteral("train/instances"), QStringLiteral("val/instances"), QStringLiteral("test/instances")}, report);
+        return hasOutlines(project, options, report) && mayHoldLabels(project, options, {QStringLiteral("instances"), QStringLiteral("train/instances"), QStringLiteral("val/instances"), QStringLiteral("test/instances")}, report);
     };
     f.write = [](const Project &project, const ExportOptions &options) {
         const QDir root(options.outputDir);
@@ -1686,7 +1713,7 @@ Parts mots()
     };
     f.made = {{QStringLiteral("gt"), {QStringLiteral("gt.txt"), QStringLiteral("labels.txt")}}, {QStringLiteral("img1"), {}}};
     f.allowed = [](const Project &project, const ExportOptions &options, IoReport *report) {
-        return !options.copyImages || motsImages(project, options, report).has_value();
+        return hasOutlines(project, options, report) && (!options.copyImages || motsImages(project, options, report).has_value());
     };
     f.write = [](const Project &project, const ExportOptions &options) {
         const QDir root(options.outputDir);
@@ -1846,7 +1873,7 @@ Parts panoptic()
               {QStringLiteral("annotations/panoptic_val"), {QStringLiteral("*.png")}}, {QStringLiteral("annotations/panoptic_test"), {QStringLiteral("*.png")}},
               {QStringLiteral("images"), {}}};
     f.allowed = [](const Project &project, const ExportOptions &options, IoReport *report) {
-        return mayHoldLabels(project, options, {QStringLiteral("annotations/panoptic_train"), QStringLiteral("annotations/panoptic_val"), QStringLiteral("annotations/panoptic_test")}, report);
+        return hasOutlines(project, options, report) && mayHoldLabels(project, options, {QStringLiteral("annotations/panoptic_train"), QStringLiteral("annotations/panoptic_val"), QStringLiteral("annotations/panoptic_test")}, report);
     };
     f.write = [](const Project &project, const ExportOptions &options) {
         const QDir root(options.outputDir);

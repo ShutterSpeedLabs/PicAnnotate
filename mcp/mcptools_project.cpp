@@ -687,6 +687,7 @@ void McpTools::addProjectTools()
                                                                   : DatasetTransform::exportWith(*format, w->project, *options, recipe);
                                     });
                 w->keepDatasetSplit(report);
+                FormatRegistry::sayWhatIsNotHeld(*format, w->project, *options, &report);
                 QJsonObject out = reportJson(report);
                 out.insert("folder", options->outputDir);
                 finishJob(job, out, report.ok ? QString() : report.error);

@@ -24,7 +24,7 @@ struct ImageObject
     QRectF box(const QSize &imageSize) const;
     // The corners of the smallest turned box around all pieces, clockwise. A single box
     // gives its own corners. Empty for what has no extent.
-    QVector<QPointF> turnedBox() const;
+    QVector<QPointF> turnedBox(const QSize &imageSize = QSize()) const;
 
     // In the order of the image, each object where its first piece is. Points and skeletons
     // always stand alone. Without `joined` every shape does.
@@ -56,6 +56,9 @@ void keep(AnnoShape *skeleton, const QRectF &box, const QSize &imageSize);
 // elsewhere, as in a mirrored or cut copy, it goes along with them. The box around the shape
 // for one without it, whatever kind it is.
 QRectF of(const AnnoShape &shape, const QSize &imageSize);
+
+// The shapes with the box of each skeleton in its place, for formats that have no skeletons.
+QVector<AnnoShape> asBoxes(const QVector<AnnoShape> &shapes, const QSize &imageSize);
 
 // A person whose points nobody marked is a box or an outline here. This says so, for pose
 // datasets to have it again: such a person is there, only without points.

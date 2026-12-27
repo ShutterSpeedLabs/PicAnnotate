@@ -169,7 +169,7 @@ IoReport DotaFormat::exportDataset(const Project &project, const ExportOptions &
                 continue;
             }
             around += shape.type() != ShapeType::Rect || object.pieces.size() > 1 ? 1 : 0;
-            QVector<QPointF> corners = object.turnedBox();
+            QVector<QPointF> corners = object.turnedBox(frame.size);
             corners = IoGeometry::clampPointsToImage(corners, frame.size);
             if (IoGeometry::polygonArea(corners) < 1.0) {
                 ++report.skipped;

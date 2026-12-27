@@ -283,7 +283,13 @@ private:
                 const QVector<qsizetype> own = lengths.value(lead);
                 const bool varies = std::any_of(own.cbegin(), own.cend(), [&](qsizetype n) { return n != own.first(); });
                 const bool leads = std::any_of(values.cbegin(), values.cend(), [&](const QJsonValue &one) { const QJsonArray list = one[lead].toArray(); return !list.isEmpty() && (list.first().isArray() || list.first().isObject()); });
-                if (group.size() >= 2 && (varies || (leads && own.size() == 1)) && (group.size() > together.size() || (group.size() == together.size() && leads)))
+                // A list of boxes says enough when all images have as many objects. Pairs do not: three
+                // points of an outline beside the three numbers of a colour.
+                const bool boxes = std::all_of(values.cbegin(), values.cend(), [&](const QJsonValue &one) {
+                    const QJsonArray list = one[lead].toArray();
+                    return std::all_of(list.begin(), list.end(), [](const QJsonValue &item) { const qsizetype n = item.toArray().size(); return n == 4 || n == 5; });
+                });
+                if (group.size() >= 2 && (varies || (leads && (boxes || own.size() == 1))) && (group.size() > together.size() || (group.size() == together.size() && leads)))
                     together = group;
             }
         }
@@ -796,7 +802,13 @@ private:
             if ((leaf.kind != Leaf::Kind::Numbers && leaf.kind != Leaf::Kind::Rle) || used(leaf))
                 continue;
             const Path container = containerOf(leaf.path);
-            const double name = called(leaf, kOutlineWords);
+            double name = called(leaf, kOutlineWords);
+            // XML has a list of <pt> or <point> in <polygon>.
+            if (static const QStringList kOne{"pt", "point", "vertex", "p"}; name == 0.0 && leaf.path.size() > 1 && kOne.contains(plainName(leaf.key()))) {
+                Leaf above = leaf;
+                above.path.removeLast();
+                name = called(above, kOutlineWords);
+            }
             const double keypoints = called(leaf, kPointWords.mid(0, 9));
             if (!reaches(container) || keypoints > name)
                 continue;
@@ -1049,6 +1061,9 @@ private:
             if (called(leaf, kTrackWords + kScoreWords) >= 1.0 || plainName(leaf.key()) == QLatin1String("id"))
                 continue;
             const bool own = container == *m_objects;
+            // A number about the whole image, such as its height, that nothing calls a class is none.
+            if (name == 0.0 && !own && leaf.kind == Leaf::Kind::Number)
+                continue;
             const bool flag = std::all_of(leaf.texts.cbegin(), leaf.texts.cend(), [](const QString &t) { return t == QLatin1String("true") || t == QLatin1String("false") || t.isEmpty(); });
             const bool isLong = std::any_of(leaf.texts.cbegin(), leaf.texts.cend(), [](const QString &t) { return t.count(QLatin1Char(' ')) > 7; });
             double score = name * 1.5 + 0.4 * few + (leaf.kind == Leaf::Kind::Text ? 0.45 : 0.0) + (own ? 0.4 : 0.0) - (flag ? 2.0 : 0.0) - (isLong ? 1.0 : 0.0);
@@ -1316,11 +1331,12 @@ QVector<Sample> samplesOf(const FolderScan &scan, const QStringList &files, Cust
         for (const QString &file : files)
             absolute << scan.absolute(file);
         int images = 0;
+        QSet<QString> names;
         const QString folder = TakenOut::folderFor(absolute);
         TakenOut::make(folder, absolute);
         for (const QString &file : some.mid(0, 3)) {
             QString error;
-            const QJsonValue root = readParquet(scan.absolute(file), folder, 40, &images, {}, &error);
+            const QJsonValue root = readParquet(scan.absolute(file), folder, 40, &names, &images, {}, &error);
             if (!root.isUndefined())
                 samples.append({file, root});
         }

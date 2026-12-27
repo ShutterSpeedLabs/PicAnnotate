@@ -2824,6 +2824,7 @@ void PicAnnotate::exportProject(Project &project, const QString &title)
                         });
     if (isOpenOne)
         keepDatasetSplit(report);
+    FormatRegistry::sayWhatIsNotHeld(*format, project, options, &report);
     showIoReport(QStringLiteral("Export %1").arg(format->displayName()), report);
     if (report.ok && trainWindow && dynamic_cast<const VlmFormat *>(format))
         trainWindow->setFolder(options.outputDir);

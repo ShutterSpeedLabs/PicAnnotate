@@ -748,7 +748,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
 
             } else if (options.task == DatasetTask::OrientedDetection) {
                 const bool single = shape.type() == ShapeType::Rect && object.pieces.size() == 1;
-                if (shape.type() != ShapeType::Rect && shape.type() != ShapeType::Polygon) {
+                if (shape.type() != ShapeType::Rect && shape.type() != ShapeType::Polygon && shape.type() != ShapeType::Skeleton) {
                     report.warn(QStringLiteral("%1 shapes were skipped for OBB export; only "
                                                "boxes and outlines have an angle.")
                                     .arg(shapeTypeToString(shape.type())));
@@ -766,7 +766,7 @@ IoReport YoloFormat::exportDataset(const Project &project, const ExportOptions &
                 // individually: a rotated box can poke past an edge at one corner
                 // while the others stay inside.
                 const QVector<QPointF> corners =
-                    IoGeometry::clampPointsToImage(object.turnedBox(), imageSize);
+                    IoGeometry::clampPointsToImage(object.turnedBox(imageSize), imageSize);
                 if (corners.size() != 4) {
                     ++report.skipped;
                     continue;
@@ -1065,7 +1065,13 @@ std::optional<bool> looksLikeLabels(const QString &path)
         return false;
     int rows = 0;
     while (!file.atEnd() && rows < 5) {
-        const QString line = QString::fromUtf8(file.readLine(4096)).trimmed();
+        QByteArray start = file.readLine(4096);
+        if (!start.endsWith('\n') && !file.atEnd()) {
+            // A fine outline is longer. The number that was cut and the rest are no row of their own.
+            start.truncate(std::max<qsizetype>(0, start.lastIndexOf(' ')));
+            while (!file.atEnd() && !file.readLine(65536).endsWith('\n')) { }
+        }
+        const QString line = QString::fromUtf8(start).trimmed();
         if (line.isEmpty())
             continue;
         int classIndex = 0;

@@ -140,7 +140,11 @@ QVector<DatasetSource> VocFormat::detect(const FolderScan &scan) const
 {
     const QVector<FolderScan::LabelSet> sets =
         scan.labelSets(QStringLiteral("xml"), [&scan](const QString &file) -> std::optional<bool> {
-            QXmlStreamReader xml(scan.head(file));
+            const QByteArray head = scan.head(file);
+            // The first LabelMe, on the web, wrote outlines under the same names.
+            if (head.contains("<polygon>") && !head.contains("<bndbox"))
+                return false;
+            QXmlStreamReader xml(head);
             return xml.readNextStartElement() && xml.name() == QLatin1String("annotation");
         });
     QVector<DatasetSource> found;

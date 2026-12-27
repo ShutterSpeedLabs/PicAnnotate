@@ -811,6 +811,14 @@ bool ParquetFile::Data::readLeaf(const Thrift &chunk, int leaf, const Bytes &byt
             numberWidth = from < end ? *from++ : 0;
         if (runsOfBits)
             from = std::min(end, from + 4);
+        const auto pathIn = [&](const Node *group, int its) {
+            const QVector<int> &fields = columns.at(its).children;
+            for (qsizetype k = 0; group && k < fields.size() && k < group->nodes.size(); ++k) {
+                if (columns.at(fields.at(k)).name == QLatin1String("path"))
+                    return group->nodes.at(k).value.toString();
+            }
+            return QString();
+        };
         Runs numbers(from, end, runsOfBits ? 1 : std::min(32, numberWidth));
         qint64 bit = 0;
 
@@ -855,14 +863,16 @@ bool ParquetFile::Data::readLeaf(const Thrift &chunk, int leaf, const Bytes &byt
             if (row < 0)
                 continue;
             // Down the way: each level says whether there is something.
-            Node *node = &(*rows)[row];
-            int parent = 0;
+            Node *node = &(*rows)[row], *holder = nullptr;
+            int parent = 0, above = 0;
             for (int step : std::as_const(way)) {
                 const Column &one = columns.at(step);
                 if (node->kind != Node::Kind::Group) {
                     node->kind = Node::Kind::Group;
                     node->nodes.resize(columns.at(parent).children.size());
                 }
+                holder = node;
+                above = parent;
                 node = &node->nodes[columns.at(parent).children.indexOf(step)];
                 parent = step;
                 if (one.repetition == 2) {
@@ -897,7 +907,7 @@ bool ParquetFile::Data::readLeaf(const Thrift &chunk, int leaf, const Bytes &byt
                 if (text)
                     node->value = QString::fromUtf8(content);
                 else
-                    node->value = bytes ? bytes(content, firstRow + row, path) : QString();
+                    node->value = bytes ? bytes(content, firstRow + row, path, pathIn(holder, above)) : QString();
             } else {
                 double number = raw.number;
                 for (int k = 0; k < column.scale; ++k)
@@ -972,7 +982,16 @@ bool ParquetFile::readGroup(int group, const Bytes &bytes, QJsonArray *rows, QSt
         *error = QStringLiteral("The columns of this Parquet file are not understood.");
         return false;
     }
-    for (int i = 0; i < chunks.size(); ++i) {
+    // Images last: by then it is known what they are called.
+    QVector<int> order;
+    for (const bool images : {false, true}) {
+        for (int i = 0; i < chunks.size(); ++i) {
+            const auto &column = d->columns.at(d->leaves.at(i));
+            if (images == (column.type == ByteArray && !column.isText))
+                order.append(i);
+        }
+    }
+    for (int i : std::as_const(order)) {
         if (!d->readLeaf(chunks.at(i), d->leaves.at(i), bytes, count, first, &nodes, error))
             return false;
     }

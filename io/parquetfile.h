@@ -18,8 +18,9 @@ class ParquetFile
 {
 public:
     // Bytes that are no text, such as an image. What it returns stands in the row instead, for
-    // example the name of the file that it was written to.
-    using Bytes = std::function<QString(const QByteArray &bytes, qint64 row, const QString &column)>;
+    // example the name of the file that it was written to. `path` is what the field of that name
+    // beside them says: Hugging Face keeps an image as its bytes and its path.
+    using Bytes = std::function<QString(const QByteArray &bytes, qint64 row, const QString &column, const QString &path)>;
 
     ParquetFile();
     ~ParquetFile();
