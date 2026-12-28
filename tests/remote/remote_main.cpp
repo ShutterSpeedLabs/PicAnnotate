@@ -1639,6 +1639,8 @@ static void testMainWindow(const QString &root)
     if (const QString shots = TestPaths::shots(); !shots.isEmpty())
         w.grab().save(shots + "/remote_waiting.png");
     RemoteLink::s_instead = instead;
+    // One that is just failing swallows the next.
+    CHECK(waitFor([] { return theLink()->state() != RemoteLink::State::Connecting; }, 10000));
     theLink()->connectNow();
     CHECK(waitFor([&] { return !waiting() && canvas->displayedImage().size() == QSize(640, 480); }, 30000));
     call("computers", {{"use", "this_computer"}});

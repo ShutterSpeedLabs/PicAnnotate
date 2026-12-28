@@ -307,7 +307,7 @@ QString McpTools::sourceProblem() const
         if (const QString computer = RemoteDisk::computerOf(w->project.sourcePath()); !computer.isEmpty()) {
             RemoteLink *link = WorkPlace::linkTo(computer);
             if (link && link->state() != RemoteLink::State::Ready) {
-                link->connectNow();
+                // Asking has begun a new connection already.
                 return QStringLiteral("What is open lies on %1, and the connection to it is broken at the moment. PicAnnotate is connecting again: "
                                       "try the same in some seconds. Nothing is lost.").arg(RemoteComputers::byId(computer).name);
             }
