@@ -157,7 +157,9 @@ Formats of your own are only read. Export to any known type.
 - *Mask images* need outlines. An object with only a box is marked 255 in the
   mask, which training code skips. Value 0 is the background; `classes.txt` lists
   the rest in order.
-- *MOT* holds tracks only; shapes without a track are left out. All frames are written, also
+- *MOT* holds tracks only; shapes without a track are left out. An object in several
+  pieces, such as a person behind a pole, keeps the number of its track on such frames, and gets one
+  box. MOTS, DAVIS, COCO and BDD100K keep that number as well. All frames are written, also
   those without objects, and named by their number. Class names go into `gt/labels.txt`, as
   CVAT does it. As the images get new names, *MOT* and *MOTS* are not written into the folder
   that your images are in, unless they are called so already. Boxes that a dataset marks as

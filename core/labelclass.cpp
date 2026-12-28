@@ -149,7 +149,7 @@ QVariant ClassField::accepted(const QVariant &value) const
 
 bool ClassField::isGoodName(const QString &name)
 {
-    static const QStringList kTaken{QLatin1String(ShapeAttribute::kObjectGroup), QLatin1String(ShapeAttribute::kCrowd),
+    static const QStringList kTaken{QLatin1String(ShapeAttribute::kObjectGroup), QLatin1String(ShapeAttribute::kCrowd), QLatin1String(ShapeAttribute::kTrackOfPieces),
                                     QLatin1String(kConfidenceAttribute), QLatin1String(kOccludedAttribute),
                                     QLatin1String(kModelAttribute), QLatin1String(kShapeTypeAttribute)};
     return !name.trimmed().isEmpty() && !kTaken.contains(name.trimmed(), Qt::CaseInsensitive);

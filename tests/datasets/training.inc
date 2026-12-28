@@ -1,6 +1,89 @@
 // The formats that training programs read: written, and looked at again.
 static QByteArray contentOf(const QString &path) { QFile f(path); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); }
 
+// An object behind a pole is in two pieces there, and still the same one.
+static void testTracksInPieces(const QString &r)
+{
+    std::printf("-- tracks of objects in pieces\n");
+    const QString masks = r + "/pieces/Annotations/480p/walk/";
+    QDir().mkpath(masks);
+    const auto paint = [](QImage *mask, const QRect &at, int number) {
+        for (int y = at.top(); y <= at.bottom(); ++y)
+            for (int x = at.left(); x <= at.right(); ++x)
+                mask->setPixel(x, y, uint(number));
+    };
+    for (int i = 0; i < 5; ++i) {
+        img(r + QString("/pieces/JPEGImages/480p/walk/%1.jpg").arg(i, 5, 10, QChar('0')), 160, 120);
+        QImage mask(160, 120, QImage::Format_Indexed8);
+        mask.setColorTable({qRgb(0, 0, 0), qRgb(128, 0, 0), qRgb(0, 128, 0)});
+        mask.fill(0);
+        if (i == 2) {        // the first one, once in two pieces
+            paint(&mask, QRect(20, 10, 12, 30), 1);
+            paint(&mask, QRect(44, 10, 12, 30), 1);
+        } else {
+            paint(&mask, QRect(20, 10, 36, 30), 1);
+        }
+        paint(&mask, QRect(90, 60, 14, 20), 2);      // the other one always
+        paint(&mask, QRect(116, 60, 14, 20), 2);
+        CHECK(mask.save(masks + QString("%1.png").arg(i, 5, 10, QChar('0'))));
+    }
+    // Every object of every frame, by the number of its track.
+    const auto objects = [](const Project &p) {
+        QMap<int, QVector<QRectF>> found;
+        for (int f = 0; f < p.frameCount(); ++f) {
+            for (const ImageObject &one : ImageObject::of(p.resolvedShapes(f)))
+                found[one.track()].append(one.box(QSize(160, 120)));
+        }
+        return found;
+    };
+    const auto right = [](const QMap<int, QVector<QRectF>> &found) {
+        if (found.size() != 2 || found.contains(-1))
+            return false;
+        const auto near = [](const QRectF &a, const QRectF &b) { return std::abs(a.left() - b.left()) < 2.5 && std::abs(a.right() - b.right()) < 2.5 && std::abs(a.top() - b.top()) < 2.5 && std::abs(a.bottom() - b.bottom()) < 2.5; };
+        int one = 0, other = 0;
+        for (const QVector<QRectF> &boxes : found) {
+            one += int(std::count_if(boxes.cbegin(), boxes.cend(), [&](const QRectF &b) { return near(b, QRectF(20, 10, 36, 30)); }));
+            other += int(std::count_if(boxes.cbegin(), boxes.cend(), [&](const QRectF &b) { return near(b, QRectF(90, 60, 40, 20)); }));
+            if (boxes.size() != 5)
+                return false;
+        }
+        return one == 5 && other == 5;
+    };
+    auto d = load(r + "/pieces");
+    CHECK(d->format == "davis" && d->opened.ok && d->p.frameCount() == 5 && right(objects(d->p)));
+    // The one that is whole now and then has a track, which pauses where it is in pieces.
+    CHECK(d->p.tracks().trackCount() == 1 && d->p.resolvedShapes(2).size() == 4 && d->p.resolvedShapes(1).size() == 3);
+    int most = -1;
+    for (int id : objects(d->p).keys())
+        most = std::max(most, id);
+    CHECK(d->p.nextTrackId() > most);
+    // The formats with tracks give each object one number on all frames.
+    for (const char *format : {"mot", "mots", "davis", "coco", "bdd100k"}) {
+        ExportOptions o;
+        o.outputDir = r + "/pieces_" + format;
+        o.emptyFrames = ExportOptions::EmptyFrames::All;
+        o.task = QLatin1String(format) == QLatin1String("coco") || QLatin1String(format) == QLatin1String("bdd100k") ? DatasetTask::Segmentation : o.task;
+        const IoReport report = FormatRegistry::formatById(format)->exportDataset(d->p, o);
+        CHECK(report.ok);
+        auto again = load(o.outputDir);
+        const bool good = right(objects(again->p));
+        CHECK(good);
+        if (!good) {
+            const auto found = objects(again->p);
+            std::printf("   %s as %s:", format, qPrintable(again->format));
+            for (auto it = found.cbegin(); it != found.cend(); ++it)
+                std::printf(" %d x%d", it.key(), int(it->size()));
+            std::printf("  %s\n", qPrintable(report.warnings.join(' ')));
+        }
+    }
+    CHECK(contentOf(r + "/pieces_mot/walk/gt/gt.txt").count('\n') == 10);
+    // Kept in a project file, and a new track gets another number.
+    QString error;
+    CHECK(d->p.save(r + "/pieces.json", &error));
+    Project kept;
+    CHECK(kept.load(r + "/pieces.json", &error) && right(objects(kept)) && kept.tracks().nextTrackId() > most);
+}
+
 static void testTrainingFormats(const QString &r)
 {
     std::printf("-- Hugging Face, LLaVA, grounding and DAVIS\n");

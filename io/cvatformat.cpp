@@ -305,7 +305,7 @@ private:
                 continue;
             }
             for (AnnoShape shape : shapes) {
-                shape.setTrackId(shapes.size() == 1 ? trackId : -1);
+                shape.setTrackId(trackId);
                 at.shapes.append(shape);
             }
             present = true;

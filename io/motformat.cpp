@@ -14,6 +14,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSet>
 #include <QSettings>
 
 #include <algorithm>
@@ -279,7 +280,11 @@ IoReport MotFormat::exportDataset(const Project &project, const ExportOptions &g
     IoReport report;
     if (!ExportLoop::ready(project, given, &report))
         return report;
-    if (project.tracks().isEmpty()) {
+    bool any = !project.tracks().isEmpty();
+    const QMap<int, FrameAnnotations> stored = any ? QMap<int, FrameAnnotations>() : project.storedFrames();
+    for (auto it = stored.cbegin(); !any && it != stored.cend(); ++it)
+        any = std::any_of(it->shapes().cbegin(), it->shapes().cend(), [](const AnnoShape &shape) { return ImageObject::trackOf(shape) >= 0; });
+    if (!any) {
         report.fail(QStringLiteral("Nothing to export: this format holds tracks, and there are none. Follow an object with "
                                    "Start Tracking, or find them all with AI › Find Tracks."));
         return report;
@@ -314,6 +319,7 @@ IoReport MotFormat::exportDataset(const Project &project, const ExportOptions &g
     QSize size;
     bool sizesDiffer = false;
     int loose = 0, bounds = 0, number = 0;
+    QSet<int> written;
     QString extension;
     const auto write = [&](const ExportLoop::Frame &frame) {
         // Trackers read 000001.jpg, 000002.jpg ... whatever the frames were called.
@@ -326,12 +332,15 @@ IoReport MotFormat::exportDataset(const Project &project, const ExportOptions &g
         if (!size.isValid())
             size = frame.size;
         extension = QLatin1Char('.') + QFileInfo(frame.fileName).suffix();
+        QSet<int> here;
         for (const ImageObject &object : ImageObject::of(frame.shapes)) {
             const AnnoShape &shape = object.first();
             const LabelClass *label = project.labelSchema().findClass(shape.labelId());
             if (!label)
                 continue;
-            if (shape.trackId() < 0) {
+            const int track = object.track();
+            // One row for each object of a frame: a copy of its pieces that somebody has made is none.
+            if (track < 0 || here.contains(track)) {
                 ++loose;
                 continue;
             }
@@ -343,9 +352,11 @@ IoReport MotFormat::exportDataset(const Project &project, const ExportOptions &g
             bounds += shape.type() != ShapeType::Rect || shape.isRotated() ? 1 : 0;
             const bool hidden = shape.attributes().value(QLatin1String(kOccludedAttribute)).toBool();
             const auto n = [](double value) { return QByteArray::number(std::round(value * 100.0) / 100.0, 'g', 10); };
-            rows += QByteArray::number(number) + ',' + QByteArray::number(shape.trackId() + 1) + ',' + n(box.x()) + ',' + n(box.y())
+            rows += QByteArray::number(number) + ',' + QByteArray::number(track + 1) + ',' + n(box.x()) + ',' + n(box.y())
                     + ',' + n(box.width()) + ',' + n(box.height()) + ",1," + QByteArray::number(label->exportIndex + 1)
                     + (hidden ? ",0\n" : ",1\n");
+            here.insert(track);
+            written.insert(track);
             ++report.shapes;
         }
         return true;
@@ -365,7 +376,7 @@ IoReport MotFormat::exportDataset(const Project &project, const ExportOptions &g
         || !ExportLoop::writeFile(root.filePath(sequence + QStringLiteral("/seqinfo.ini")), info, &report)) {
         return report;
     }
-    report.tracks = project.tracks().trackCount();
+    report.tracks = int(written.size());
     report.outputs << sequence + QStringLiteral("/gt/gt.txt") << sequence + QStringLiteral("/gt/labels.txt")
                    << sequence + QStringLiteral("/seqinfo.ini");
     if (given.copyImages)

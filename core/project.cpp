@@ -646,6 +646,8 @@ int Project::nextTrackId() const
         for (const AnnoShape &shape : it.value().shapes()) {
             if (shape.trackId() > maxId)
                 maxId = shape.trackId();
+            // One whose object is in pieces on every frame has no track of its own here.
+            maxId = std::max(maxId, shape.attributes().value(QLatin1String(ShapeAttribute::kTrackOfPieces), -1).toInt());
         }
     }
     return maxId + 1;
@@ -1251,6 +1253,9 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
     } else {
         m_orphanTracks = root["orphanTracks"].toArray();
     }
+
+    // No new track gets the number of an object in pieces.
+    m_tracks.reserveId(nextTrackId() - 1);
 
     // Files from before "boxes complete" was recorded: a frame marked done whose
     // shapes are all on tracks was as complete as one with shapes of its own.

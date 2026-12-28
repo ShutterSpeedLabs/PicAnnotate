@@ -508,11 +508,11 @@ IoReport CocoFormat::exportDataset(const Project &project, const ExportOptions &
             if (!emitted)
                 continue;
 
-            if (shape.trackId() >= 0) {
+            if (const int track = ImageObject::trackOf(shape); track >= 0) {
                 // Not part of the COCO spec, but every video-capable consumer
                 // looks for one of these two spellings.
-                annotation["track_id"] = shape.trackId();
-                annotation["attributes"] = QJsonObject{{"track_id", shape.trackId()}};
+                annotation["track_id"] = track;
+                annotation["attributes"] = QJsonObject{{"track_id", track}};
             }
             {
                 QJsonObject attributes = annotation["attributes"].toObject();

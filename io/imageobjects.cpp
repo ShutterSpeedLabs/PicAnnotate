@@ -17,6 +17,11 @@ bool ImageObject::isCrowd() const
     return value.toBool() || value.toInt() > 0;
 }
 
+int ImageObject::trackOf(const AnnoShape &shape)
+{
+    return shape.trackId() >= 0 ? shape.trackId() : shape.attributes().value(QLatin1String(ShapeAttribute::kTrackOfPieces), -1).toInt();
+}
+
 QRectF ImageObject::box(const QSize &imageSize) const
 {
     QRectF all;
@@ -203,7 +208,7 @@ bool SkeletonBox::isWithoutPoints(const AnnoShape &shape)
 
 bool SkeletonBox::isOwnAttribute(const QString &name)
 {
-    return name == QLatin1String(kBoxAttribute) || name == QLatin1String(kNoPointsAttribute);
+    return name == QLatin1String(kBoxAttribute) || name == QLatin1String(kNoPointsAttribute) || name == QLatin1String(ShapeAttribute::kTrackOfPieces);
 }
 
 QVector<AnnoShape> SkeletonBox::asBoxes(const QVector<AnnoShape> &shapes, const QSize &imageSize)

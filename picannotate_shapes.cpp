@@ -263,6 +263,7 @@ void PicAnnotate::cutAlong(const QVector<QPointF> &line)
                                                                : AnnoShape::makePolygon(both.at(1).points(), shape.labelId());
         QVariantMap attributes = shape.attributes();
         attributes.remove(QLatin1String(ShapeAttribute::kObjectGroup));   // it is an object of its own now
+        attributes.remove(QLatin1String(ShapeAttribute::kTrackOfPieces));
         second.setAttributes(attributes);
         second.setSource(shape.source());
         annotations->addShape(frame, second);

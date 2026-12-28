@@ -6,12 +6,20 @@
 
 #include <QFileInfo>
 #include <QHash>
+#include <QPair>
 #include <QSet>
+
+#include <algorithm>
 
 #include <cmath>
 #include <memory>
 
 namespace {
+
+QString groupOf(const AnnoShape &shape)
+{
+    return shape.attributes().value(QLatin1String(ShapeAttribute::kObjectGroup)).toString();
+}
 
 // How many images of a dataset are among the frames of the open source. A whole relative path
 // identifies an image; a bare file name does when only one frame has it, which is how labels
@@ -130,6 +138,7 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
     // allocated after the frame shapes are in place.
     QMap<int, FrameAnnotations> resolvedFrames;              // frame -> plain shapes
     QMap<int, QMap<int, AnnoShape>> pendingTracks;           // dataset track id -> frame -> shape
+    QSet<int> inPieces;                                      // dataset track ids
     int touchedFrames = 0;
 
     for (auto it = dataset.byFileName.constBegin(); it != dataset.byFileName.constEnd(); ++it) {
@@ -159,15 +168,29 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
         target.setBoxesComplete(it.value().boxesComplete());
         ++touchedFrames;
 
+        // Objects that are in several pieces here.
+        QHash<QPair<int, QString>, int> pieces;
+        for (const AnnoShape &shape : it.value().shapes()) {
+            if (shape.trackId() >= 0)
+                ++pieces[{shape.labelId(), groupOf(shape)}];
+        }
+
         for (AnnoShape shape : it.value().shapes()) {
             const auto mapped = labelIdMap.constFind(shape.labelId());
             if (mapped == labelIdMap.constEnd()) {
                 ++report.skipped;
                 continue;
             }
+            const bool isPiece = shape.trackId() >= 0 && !groupOf(shape).isEmpty() && pieces.value({shape.labelId(), groupOf(shape)}) > 1;
             shape.setLabelId(mapped.value());
+            shape.removeAttribute(QLatin1String(ShapeAttribute::kTrackOfPieces));
 
-            if (groupTracks && shape.trackId() >= 0) {
+            // A track has one shape on a frame. The pieces stay on theirs and say whose they are,
+            // for now with the number of the dataset; below zero, so that it is no other's.
+            if (groupTracks && isPiece) {
+                shape.setAttribute(QLatin1String(ShapeAttribute::kTrackOfPieces), -2 - shape.trackId());
+                inPieces.insert(shape.trackId());
+            } else if (groupTracks && shape.trackId() >= 0) {
                 QMap<int, AnnoShape> &frames = pendingTracks[shape.trackId()];
                 if (!frames.contains(targetIndex)) {
                     frames.insert(targetIndex, shape);
@@ -274,6 +297,7 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
     // Fresh ids, allocated after the frame shapes are stored so nextTrackId()
     // accounts for anything they still carry.
     int nextTrackId = project.nextTrackId();
+    QHash<int, int> numberOf;                                // dataset track id -> the project's
     for (auto it = pendingTracks.constBegin(); it != pendingTracks.constEnd(); ++it) {
         const QMap<int, AnnoShape> &frames = it.value();
         if (frames.isEmpty())
@@ -328,6 +352,7 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
             continue;
 
         project.tracks().insertTrack(track);
+        numberOf.insert(it.key(), nextTrackId);
         ++nextTrackId;
         ++report.tracks;
 
@@ -335,6 +360,31 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
         for (int frame : track.keyframeFrames()) {
             if (!resolvedFrames.contains(frame) || resolvedFrames.value(frame).shapes().isEmpty())
                 ++report.frames;
+        }
+    }
+
+    if (!inPieces.isEmpty()) {
+        QList<int> all(inPieces.cbegin(), inPieces.cend());
+        std::sort(all.begin(), all.end());
+        for (int id : std::as_const(all)) {
+            if (!numberOf.contains(id))
+                numberOf.insert(id, nextTrackId++);      // in pieces wherever it is
+        }
+        project.tracks().reserveId(nextTrackId - 1);
+        for (auto it = resolvedFrames.constBegin(); it != resolvedFrames.constEnd(); ++it) {
+            FrameAnnotations frame = project.annotationsAt(it.key());
+            bool changed = false;
+            for (int i = 0; i < frame.shapes().size(); ++i) {
+                AnnoShape shape = frame.shapes().at(i);
+                const int mark = shape.attributes().value(QLatin1String(ShapeAttribute::kTrackOfPieces), 0).toInt();
+                if (mark > -2)
+                    continue;
+                shape.setAttribute(QLatin1String(ShapeAttribute::kTrackOfPieces), numberOf.value(-2 - mark));
+                frame.replaceShapeAt(i, shape);
+                changed = true;
+            }
+            if (changed)
+                project.setAnnotations(it.key(), frame);
         }
     }
 

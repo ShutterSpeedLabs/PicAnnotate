@@ -706,6 +706,7 @@ QVector<DatasetTransform::Sample> DatasetTransform::samplesOf(const Project &pro
                 const QString was = shape.ref();
                 shape.setId(QUuid::createUuid().toString(QUuid::WithoutBraces));
                 shape.setTrackId(-1);
+                shape.removeAttribute(QLatin1String(ShapeAttribute::kTrackOfPieces));
                 names.insert(was, shape.ref());
             }
             follow(&one.links, names);
@@ -812,8 +813,10 @@ DatasetTransform::Result DatasetTransform::prepare(const Project &project, const
             for (AnnoShape shape : sample.shapes) {
                 const QString was = shape.ref();
                 shape.setLabelId(become.value(shape.labelId(), -1));
-                if (!tracks)
+                if (!tracks) {
                     shape.setTrackId(-1);
+                    shape.removeAttribute(QLatin1String(ShapeAttribute::kTrackOfPieces));
+                }
                 refs.insert(was, shape.ref());
                 labels.addShape(shape);
             }

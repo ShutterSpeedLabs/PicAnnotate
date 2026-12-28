@@ -6,6 +6,7 @@
 #include "formatregistry.h"
 #include "frameexporter.h"
 #include "imagelikeness.h"
+#include "imageobjects.h"
 #include "projectversions.h"
 
 #include "../core/project.h"
@@ -201,6 +202,10 @@ DatasetMerge::Result DatasetMerge::merge(const QVector<Source> &sources, const Q
                     if (!track.contains(shape.trackId()))
                         track.insert(shape.trackId(), nextTrack++);
                     shape.setTrackId(track.value(shape.trackId()));
+                } else if (const int whose = ImageObject::trackOf(shape); whose >= 0) {
+                    if (!track.contains(whose))
+                        track.insert(whose, nextTrack++);
+                    shape.setAttribute(QLatin1String(ShapeAttribute::kTrackOfPieces), track.value(whose));
                 }
                 // Parts of one object are tied by a word that another source may use too.
                 const QString tied = shape.attributes().value(QLatin1String(ShapeAttribute::kObjectGroup)).toString();
@@ -275,6 +280,7 @@ DatasetMerge::Result DatasetMerge::merge(const QVector<Source> &sources, const Q
                             })) {
                             AnnoShape taken = shape;
                             taken.setTrackId(-1);
+                            taken.removeAttribute(QLatin1String(ShapeAttribute::kTrackOfPieces));
                             first.addShape(taken);
                             ++result.objects;
                         }

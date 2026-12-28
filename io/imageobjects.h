@@ -20,6 +20,9 @@ struct ImageObject
     const AnnoShape &first() const { return *pieces.first(); }
     // A place with many objects of a class that nobody drew one by one.
     bool isCrowd() const;
+    // The number of its track, also where it is in pieces; -1 without one.
+    static int trackOf(const AnnoShape &shape);
+    int track() const { return trackOf(first()); }
     // Upright, around all pieces; it can reach beyond the image.
     QRectF box(const QSize &imageSize) const;
     // The corners of the smallest turned box around all pieces, clockwise. A single box
@@ -65,7 +68,8 @@ QVector<AnnoShape> asBoxes(const QVector<AnnoShape> &shapes, const QSize &imageS
 void markWithoutPoints(AnnoShape *shape);
 bool isWithoutPoints(const AnnoShape &shape);
 
-// Whether an attribute is one of these two, which no format needs to write out.
+// Whether an attribute is one of these two, or the track of an object in pieces: no format needs
+// to write them out as such.
 bool isOwnAttribute(const QString &name);
 
 } // namespace SkeletonBox

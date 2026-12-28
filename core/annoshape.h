@@ -22,6 +22,9 @@ namespace ShapeAttribute {
 inline constexpr const char *kObjectGroup = "coco_group";
 // 1 for a region covering a crowd of objects rather than one object.
 inline constexpr const char *kCrowd = "iscrowd";
+// The number of the track that an object belongs to on a frame where it is in several pieces.
+// A track itself has one shape on a frame, so the pieces stay shapes of that frame.
+inline constexpr const char *kTrackOfPieces = "track_of_pieces";
 }
 
 enum class ShapeType {
@@ -204,6 +207,7 @@ public:
     QVariantMap attributes() const { return m_attributes; }
     void setAttributes(const QVariantMap &attributes) { m_attributes = attributes; }
     void setAttribute(const QString &key, const QVariant &value) { m_attributes.insert(key, value); }
+    void removeAttribute(const QString &key) { m_attributes.remove(key); }
 
     // Axis-aligned bounds over every point, rotation-aware for rects. This is
     // what the COCO/YOLO writers use for `bbox`.

@@ -402,7 +402,7 @@ void addMask(FrameAnnotations *frame, const QByteArray &mask, int width, int hei
             all.insert(QLatin1String(ShapeAttribute::kObjectGroup), object);
         if (!all.isEmpty())
             shape.setAttributes(all);
-        shape.setTrackId(rings.size() == 1 ? track : -1);
+        shape.setTrackId(track);
         frame->addShape(shape);
     }
 }
@@ -1793,8 +1793,9 @@ Parts mots()
                 const int label = schema.exportIndex(shape.labelId()) + 1;
                 const bool crowd = isSet(shape, ShapeAttribute::kCrowd);
                 // One without a track is an object of this image alone.
-                const int track = label == 10 ? 1 + shape.trackId() % 999 : shape.trackId() % 1000;   // 10000 is taken
-                const int id = crowd ? 10000 : shape.trackId() >= 0 ? label * 1000 + track : 900000 + number * 100 + loose++;
+                const int whose = ImageObject::trackOf(shape);
+                const int track = label == 10 ? 1 + whose % 999 : whose % 1000;   // 10000 is taken
+                const int id = crowd ? 10000 : whose >= 0 ? label * 1000 + track : 900000 + number * 100 + loose++;
                 rows.text[int(frame.part)] += QByteArray::number(number) + ' ' + QByteArray::number(id) + ' ' + QByteArray::number(crowd ? 10 : label) + ' '
                                               + QByteArray::number(frame.size.height()) + ' ' + QByteArray::number(frame.size.width()) + ' '
                                               + CocoRle::encodeCompressed(CocoRle::fromMask(mask, frame.size.width(), frame.size.height())).toLatin1() + '\n';

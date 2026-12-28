@@ -283,6 +283,8 @@ void tieAnew(QVector<AnnoShape> *copies, const QVector<AnnoShape> &there)
             if (!anew.contains(tie))
                 anew.insert(tie, free++);
             const int number = anew.value(tie);
+            // Beside the one it was copied from, it is another object.
+            copy.removeAttribute(QLatin1String(ShapeAttribute::kTrackOfPieces));
             copy.setAttribute(key, name == kTogetherAttribute ? QVariant(number) : QVariant(QString::number(number)));
         }
     }

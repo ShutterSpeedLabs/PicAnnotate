@@ -762,9 +762,8 @@ IoReport readDavis(const ImportOptions &given, ImportedDataset *out)
             const QVector<QVector<QPointF>> rings = MaskPolygons::ringsWithHoles(it.value(), item.size.width(), item.size.height(), 4.0);
             for (const QVector<QPointF> &ring : rings) {
                 AnnoShape shape = AnnoShape::makePolygon(ring, item.labels.value(it.key(), object));
-                if (rings.size() == 1)
-                    shape.setTrackId(track);
-                else
+                shape.setTrackId(track);
+                if (rings.size() > 1)
                     shape.setAttribute(QLatin1String(ShapeAttribute::kObjectGroup), kTrackGroup + QString::number(track));
                 item.shapes.append(shape);
             }
@@ -776,10 +775,11 @@ IoReport readDavis(const ImportOptions &given, ImportedDataset *out)
     }
     int unread = 0, pieces = 0;
     // An object that a mask does not have is out of sight there, or in pieces: its track pauses.
+    const auto isPiece = [](const AnnoShape &shape) { return shape.attributes().contains(QLatin1String(ShapeAttribute::kObjectGroup)); };
     QHash<int, QSet<int>> tracksOf;    // video -> its tracks
     for (const Item &item : std::as_const(items)) {
         for (const AnnoShape &shape : item.shapes) {
-            if (shape.trackId() >= 0)
+            if (!isPiece(shape))
                 tracksOf[item.video].insert(shape.trackId());
         }
     }
@@ -791,8 +791,9 @@ IoReport readDavis(const ImportOptions &given, ImportedDataset *out)
         image.declaredSize = item.size;
         QSet<int> away = tracksOf.value(item.video);
         for (const AnnoShape &shape : item.shapes) {
-            away.remove(shape.trackId());
-            pieces += shape.trackId() < 0;
+            if (!isPiece(shape))
+                away.remove(shape.trackId());
+            pieces += isPiece(shape);
             named = named && shape.labelId() != object;
             image.content.addShape(shape);
         }
@@ -803,7 +804,7 @@ IoReport readDavis(const ImportOptions &given, ImportedDataset *out)
     if (!named)
         report.note(QStringLiteral("The dataset numbers its objects and does not say what they are, so the class is called \"object\"."));
     if (pieces > 0)
-        report.note(QStringLiteral("%1 outline(s) are pieces of an object that something hides in part. On those frames the object belongs together, but is not part of a track.").arg(pieces));
+        report.note(QStringLiteral("%1 outline(s) are pieces of an object that something hides in part. On those frames they are shapes of their own that belong together, and exports count them to the object's track.").arg(pieces));
     if (unread > 0)
         report.warn(QStringLiteral("%1 mask(s) could not be read.").arg(unread));
     return report;
@@ -914,8 +915,8 @@ Parts davis()
                         ++boxes;
                         continue;
                     }
-                    int track = one.shape->trackId();
-                    // An object in several pieces has its number among its attributes.
+                    int track = ImageObject::trackOf(*one.shape);
+                    // From a project of an earlier version, which kept the number of the dataset.
                     if (const QString group = one.shape->attributes().value(QLatin1String(ShapeAttribute::kObjectGroup)).toString(); track < 0 && group.startsWith(kTrackGroup))
                         track = group.mid(kTrackGroup.size()).toInt();
                     // Without a track it is an object of this frame alone.

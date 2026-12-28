@@ -209,7 +209,7 @@ IoReport ScalabelFormat::importDataset(const ImportOptions &options, ImportedDat
                                       QString::number(++nextGroup));
                 }
                 int track = -1;
-                if (!video.isEmpty() && shapes.size() == 1) {
+                if (!video.isEmpty()) {
                     const QString key = video + QLatin1Char('/') + label["id"].toVariant().toString();
                     if (!tracks.contains(key))
                         tracks.insert(key, nextTrack++);
@@ -305,7 +305,7 @@ IoReport ScalabelFormat::exportDataset(const Project &project, const ExportOptio
                 if (shape.attributes().contains(field.name))
                     attributes[field.name] = QJsonValue::fromVariant(shape.attributes().value(field.name));
             }
-            QJsonObject one{{"id", shape.trackId() >= 0 ? QStringLiteral("t%1").arg(shape.trackId()) : QString::number(next++)}, {"category", label->name}, {"attributes", attributes},
+            QJsonObject one{{"id", ImageObject::trackOf(shape) >= 0 ? QStringLiteral("t%1").arg(ImageObject::trackOf(shape)) : QString::number(next++)}, {"category", label->name}, {"attributes", attributes},
                             {"box2d", QJsonObject{{"x1", box.left()}, {"y1", box.top()}, {"x2", box.right()}, {"y2", box.bottom()}}}};
             if (!poly.isEmpty())
                 one["poly2d"] = QJsonArray{poly};
