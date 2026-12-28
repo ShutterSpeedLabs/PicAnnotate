@@ -82,22 +82,21 @@ static void testDraftsWindow(PicAnnotate &w, const QString &tmp)
     press(d, "Write Drafts");
     CHECK(QTest::qWaitFor([&w] { return !w.draftWriter->isRunning(); }, 15000));
     CHECK(w.draftWriter->summary().texts == 8 && d->m_state->text().contains("8 text"));
-    QTest::qWait(30);
-    CHECK(w.imagesWithDrafts == 4 && w.textPanel->m_drafts->isVisibleTo(w.textPanel) && w.textPanel->m_draftsText->text().contains("2 draft"));
+    CHECK(QTest::qWaitFor([&w] { return w.imagesWithDrafts == 4; }, 5000));
+    CHECK(w.textPanel->m_drafts->isVisibleTo(w.textPanel) && w.textPanel->m_draftsText->text().contains("2 draft"));
     grab(&w, "drafts_done.png");
     // Accept, go on, correct, discard, take back.
     const int first = w.project.currentIndex();
     action(w, "actionAccept_Drafts")->trigger();
-    QTest::qWait(30);
-    CHECK(DraftWriter::draftsOn(w.project, first) == 0 && w.imagesWithDrafts == 3);
+    CHECK(QTest::qWaitFor([&w] { return w.imagesWithDrafts == 3; }, 5000));
+    CHECK(DraftWriter::draftsOn(w.project, first) == 0);
     action(w, "actionNext_Draft")->trigger();
     CHECK(w.project.currentIndex() != first && DraftWriter::draftsOn(w.project, w.project.currentIndex()) == 2);
     press(w.textPanel, "Discard");
-    QTest::qWait(30);
-    CHECK(w.imagesWithDrafts == 2);
+    CHECK(QTest::qWaitFor([&w] { return w.imagesWithDrafts == 2; }, 5000));
     w.annotations->undoStack()->undo();
-    QTest::qWait(30);
-    CHECK(w.imagesWithDrafts == 3 && action(w, "actionNext_Draft")->shortcut() == QKeySequence(Qt::Key_N));
+    CHECK(QTest::qWaitFor([&w] { return w.imagesWithDrafts == 3; }, 5000));
+    CHECK(action(w, "actionNext_Draft")->shortcut() == QKeySequence(Qt::Key_N));
     // Shapes around text never get another class by themselves.
     const bool hadText = std::as_const(w.project).labelSchema().findClassByName("text") != nullptr;
     CHECK(!hadText && d->m_wordClass->currentText() == "text (new)" && !d->m_wordShapes->isEnabled());

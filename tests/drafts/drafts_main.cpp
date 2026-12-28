@@ -471,17 +471,15 @@ static void testTrouble()
         listed = true;
         CHECK(models == QStringList({"alpha", "zeta"}) && problem.isEmpty());
     });
-    QTest::qWait(300);
-    CHECK(listed);
+    CHECK(QTest::qWaitFor([&listed] { return listed; }, 10000));
     bool unloaded = false;
     server.answer = [&unloaded](const QString &path, const QJsonObject &body) -> FakeServer::Reply {
         unloaded = path == "/api/generate" && body["keep_alive"].toInt(-1) == 0 && body["model"].toString() == "seer";
-        return {200, "{}", 1};
+        return {200, "{}", 400};      // a busy computer takes its time
     };
     bool answered = false;
     client.unloadModel(settings, [&answered] { answered = true; });
-    QTest::qWait(300);
-    CHECK(unloaded && answered);
+    CHECK(QTest::qWaitFor([&answered] { return answered; }, 10000) && unloaded);
 }
 
 // The same question to two models, and the server goes away in the middle.
