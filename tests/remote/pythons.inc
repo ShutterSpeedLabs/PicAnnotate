@@ -162,6 +162,8 @@ static void testPythons()
         QTreeWidgetItem *test = rowOf("testenv");
         CHECK(test && tree->currentItem() == test && test->font(0).bold() && test->text(4) == "transformers, peft, accelerate" && install->isEnabled());
         CHECK(rowOf(".venv") && rowOf(".venv")->text(4) == "nothing" && rowOf("old one") && rowOf("old one")->text(4).contains("3.11"));
+        if (const QString shots = TestPaths::shots(); !shots.isEmpty())
+            window.grab().save(shots + "/pythons.png");
         tree->setCurrentItem(rowOf("old one"));
         CHECK(!use->isEnabled() && !install->isEnabled());
 #ifdef Q_OS_WIN
