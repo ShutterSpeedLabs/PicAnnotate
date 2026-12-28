@@ -31,7 +31,8 @@ static void testTracksInPieces(const QString &r)
     const auto objects = [](const Project &p) {
         QMap<int, QVector<QRectF>> found;
         for (int f = 0; f < p.frameCount(); ++f) {
-            for (const ImageObject &one : ImageObject::of(p.resolvedShapes(f)))
+            const QVector<AnnoShape> shapes = p.resolvedShapes(f);
+            for (const ImageObject &one : ImageObject::of(shapes))
                 found[one.track()].append(one.box(QSize(160, 120)));
         }
         return found;

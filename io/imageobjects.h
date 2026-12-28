@@ -32,6 +32,9 @@ struct ImageObject
     // In the order of the image, each object where its first piece is. Points and skeletons
     // always stand alone. Without `joined` every shape does.
     static QVector<ImageObject> of(const QVector<AnnoShape> &shapes, bool joined = true);
+    // Not for a list that is gone after the call: the pieces point into it.
+    static QVector<ImageObject> of(QVector<AnnoShape> &&shapes, bool joined = true) = delete;
+    static QVector<ImageObject> of(const QVector<AnnoShape> &&shapes, bool joined = true) = delete;
 
     // An outline of four corners that is a box, only turned, as such; its other properties
     // carry over. Some formats have no other way to write one. Files round, so that about a
