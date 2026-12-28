@@ -57,7 +57,7 @@ private:
     QTreeWidget *m_list;
     QLabel *m_intro, *m_about, *m_sum, *m_state;
     QProgressBar *m_progress;
-    QPushButton *m_install, *m_again, *m_stop, *m_close;
+    QPushButton *m_install, *m_again, *m_python, *m_stop, *m_close;
     QTimer *m_timer;
 };
 

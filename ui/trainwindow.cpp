@@ -291,14 +291,7 @@ TrainWindow::TrainWindow(const MakeRoom &makeRoom, QWidget *parent)
     });
     connect(m_quick, &QCheckBox::toggled, this, &TrainWindow::updateButtons);
     connect(m_python, &QLineEdit::editingFinished, this, &TrainWindow::examinePython);
-    connect(findPython, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getOpenFileName(this, tr("Choose the Python of the Training Environment"),
-                                                          QFileInfo(m_python->text()).absolutePath());
-        if (!path.isEmpty()) {
-            m_python->setText(path);
-            examinePython();
-        }
-    });
+    connect(findPython, &QPushButton::clicked, this, [this] { m_place->choose(this); });
     connect(m_startButton, &QPushButton::clicked, this, [this] { start(false); });
     connect(m_continueButton, &QPushButton::clicked, this, [this] { start(true); });
     connect(m_scoreButton, &QPushButton::clicked, this, [this] { start(false, true); });
@@ -511,7 +504,7 @@ void TrainWindow::examinePython()
         if (found.contains(QStringLiteral("error"))) {
             text = found[QStringLiteral("error")].toString();
         } else if (!names.isEmpty()) {
-            text = tr("Python %1 has no %2. Install what requirements.txt beside the dataset lists.")
+            text = tr("Python %1 has no %2. Press Choose to put it there, or install what requirements.txt beside the dataset lists.")
                        .arg(found[QStringLiteral("python")].toString(), names.join(QStringLiteral(", ")));
         } else {
             m_pythonGood = true;

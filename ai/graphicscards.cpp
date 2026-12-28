@@ -153,8 +153,19 @@ QString GraphicsCard::describe() const
 
 const QVector<GraphicsCard> &GraphicsCards::list()
 {
-    static const QVector<GraphicsCard> cards = systemList();
+    static const QVector<GraphicsCard> cards = withoutOldDrivers(systemList());
     return cards;
+}
+
+QVector<GraphicsCard> GraphicsCards::withoutOldDrivers(const QVector<GraphicsCard> &cards)
+{
+    QVector<GraphicsCard> kept = cards;
+    kept.removeIf([&cards](const GraphicsCard &card) {
+        return std::any_of(cards.cbegin(), cards.cend(), [&card](const GraphicsCard &other) {
+            return other.name == card.name && other.driver != card.driver && other.driverDate.isValid() && card.driverDate.isValid() && other.driverDate > card.driverDate;
+        });
+    });
+    return kept;
 }
 
 bool GraphicsCards::has(GraphicsCard::Maker maker)

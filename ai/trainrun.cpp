@@ -1,5 +1,7 @@
 #include "trainrun.h"
 
+#include "pythonfinder.h"
+
 #include "../core/activity.h"
 #include "../remote/remotetraining.h"
 #include "../remote/workplace.h"
@@ -171,8 +173,7 @@ bool TrainRun::start(const Setup &setup, QString *error)
     process.setWorkingDirectory(QFileInfo(setup.script).absolutePath());
     process.setStandardOutputFile(output.filePath(QLatin1String(kLogFile)));
     process.setStandardErrorFile(output.filePath(QLatin1String(kErrorFile)));
-    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
-    environment.insert(QStringLiteral("PYTHONUTF8"), QStringLiteral("1"));
+    QProcessEnvironment environment = PythonFinder::environment(setup.python);
     environment.insert(QStringLiteral("TOKENIZERS_PARALLELISM"), QStringLiteral("false"));
     // Leaves fewer gaps in the card's memory when images differ in size.
     environment.insert(QStringLiteral("PYTORCH_CUDA_ALLOC_CONF"), QStringLiteral("expandable_segments:True"));
@@ -456,16 +457,19 @@ QString TrainRun::findPython(bool forDetectors)
 {
     if (WorkPlace::isAway())
         return QStringLiteral("remote:") + WorkPlace::computerId();
+    return localPython(forDetectors);
+}
+
+QString TrainRun::chosenPython(bool forDetectors)
+{
     const QString chosen = QSettings().value(QLatin1String(forDetectors ? kDetectorPythonKey : kPythonKey)).toString();
-    if (!chosen.isEmpty() && QFileInfo::exists(chosen))
+    return !chosen.isEmpty() && QFileInfo::exists(chosen) ? chosen : QString();
+}
+
+QString TrainRun::localPython(bool forDetectors)
+{
+    if (const QString chosen = chosenPython(forDetectors); !chosen.isEmpty())
         return chosen;
-    const QString inside = QStringLiteral(
-#ifdef Q_OS_WIN
-        "Scripts/python.exe"
-#else
-        "bin/python"
-#endif
-    );
     const QString fromEnvironment = qEnvironmentVariable(forDetectors ? "PICANNOTATE_DETECTOR_PYTHON" : "PICANNOTATE_PYTHON");
     if (!fromEnvironment.isEmpty() && QFileInfo::exists(fromEnvironment))
         return fromEnvironment;
@@ -473,8 +477,8 @@ QString TrainRun::findPython(bool forDetectors)
     const QString own = forDetectors ? QStringLiteral("detector-env") : QStringLiteral("training-env");
     for (const QString &folder : {app + QLatin1Char('/') + own, app + QStringLiteral("/../") + own,
                                   homeFolder() + QLatin1Char('/') + own}) {
-        const QString python = QDir::cleanPath(folder + QLatin1Char('/') + inside);
-        if (QFileInfo::exists(python))
+        // Made by venv or by conda.
+        if (const QString python = PythonFinder::pythonIn(folder); !python.isEmpty())
             return python;
     }
     return QString();
@@ -549,6 +553,7 @@ print("@@" + json.dumps(out))
         finish(answer.isEmpty() ? QJsonObject{{"error", explain(QString::fromUtf8(process->readAllStandardError()))}} : answer);
     });
     QTimer::singleShot(90000, process, [process] { process->kill(); });
+    process->setProcessEnvironment(PythonFinder::environment(python));
     process->start(python, QStringList{QStringLiteral("-c"), QString::fromLatin1(kQuestions)} + wanted);
 }
 

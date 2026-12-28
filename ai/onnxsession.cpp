@@ -83,7 +83,8 @@ bool isPartFor(ExecutionProvider provider, const char *epName)
 void loadLibrariesBeside(const QString &part)
 {
     const QFileInfo info(part);
-    QStringList waiting;
+    // From an installed CUDA, where the part was fetched for that.
+    QStringList waiting = CudaSetup::borrowed(info.path());
     const QFileInfoList files = info.dir().entryInfoList(QDir::Files);
     for (const QFileInfo &file : files) {
         if (file != info && QLibrary::isLibrary(file.fileName()))
@@ -607,7 +608,7 @@ QString OnnxSession::partPath(ExecutionProvider provider)
                                   program + QStringLiteral("/../Frameworks/gpu"),
                                   QFileInfo(CudaSetup::folder()).path()}) {
         const QString path = folder + QLatin1Char('/') + name + QLatin1Char('/') + file;
-        if (!folder.isEmpty() && QFileInfo::exists(path))
+        if (!folder.isEmpty() && QFileInfo::exists(path) && CudaSetup::isWhole(folder + QLatin1Char('/') + name))
             return QFileInfo(path).absoluteFilePath();
     }
     return QString();

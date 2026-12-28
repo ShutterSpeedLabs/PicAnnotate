@@ -1,5 +1,7 @@
 #include "trainingplace.h"
 
+#include "pythondialog.h"
+
 #include "../ai/trainrun.h"
 #include "../remote/workplace.h"
 
@@ -41,10 +43,20 @@ void TrainingPlace::show()
     const bool away = WorkPlace::isAway();
     m_field->setEnabled(!away);
     m_field->setText(away ? tr("the one on %1").arg(WorkPlace::instance().name()) : TrainRun::findPython(m_detectors));
-    m_choose->setVisible(!away);
     m_make->hide();
     m_timer->stop();
     m_job.clear();
+}
+
+void TrainingPlace::choose(QWidget *window)
+{
+    PythonDialog dialog(WorkPlace::isAway() ? WorkPlace::computerId() : QString(), m_detectors, window);
+    dialog.exec();
+    if (!dialog.hasChanged())
+        return;
+    if (!WorkPlace::isAway())
+        m_field->setText(TrainRun::localPython(m_detectors));
+    emit changed();
 }
 
 bool TrainingPlace::isLacking(const QString &path, const QString &system)
@@ -54,7 +66,7 @@ bool TrainingPlace::isLacking(const QString &path, const QString &system)
     if (lacking && m_job.isEmpty()) {
         const QString name = WorkPlace::instance().name();
         m_state->setText(system.isEmpty() ? tr("%1 has no Python. Install Python 3.12 there (on Windows from python.org), then open this window again.").arg(name)
-                                          : tr("%1 has no Python for this yet. PicAnnotate can make one there: about 8 GB, once.").arg(name));
+                                          : tr("%1 has no Python for this yet. Choose one that is there, or PicAnnotate makes one there: about 8 GB, once.").arg(name));
     }
     return lacking;
 }

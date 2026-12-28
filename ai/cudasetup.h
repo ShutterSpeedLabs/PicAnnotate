@@ -5,20 +5,27 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVector>
 
 class QNetworkAccessManager;
 
 // Fetches what an NVIDIA card needs for CUDA: ONNX Runtime's part for it and NVIDIA's own
 // libraries, about 1 GB. They are too large for the installers and good for nothing on
-// other computers. Everything is compared with fixed checksums (resources/ai/cuda.json)
+// other computers. NVIDIA's own CUDA, where somebody has installed it, has most of these
+// libraries: they are used from there, and only the others are fetched. Everything is compared with fixed checksums (resources/ai/cuda.json)
 // and goes into a folder of the user, so no administrator is needed.
 class CudaSetup : public QObject
 {
     Q_OBJECT
 
 public:
-    struct Package { QString name, url, sha256; qint64 bytes = 0; };
+    struct Package
+    {
+        QString name, url, sha256;
+        qint64 bytes = 0;
+        QStringList gives;       // names of libraries that an installed CUDA has as well, "*" at most
+    };
 
     static CudaSetup &instance();
 
@@ -27,7 +34,24 @@ public:
     // The same with everything given, for tests: `driver` as GraphicsCards has it.
     static QString obstacle(bool hasNvidia, const QString &driver, bool isThere, const QVector<Package> &packages);
     static QVector<Package> packages();
+    // Those that nothing on this computer stands in for, and their size.
+    static QVector<Package> lacking();
     static qint64 downloadBytes();
+    // Where NVIDIA's CUDA of the same main version is installed, "" for nowhere, and its version.
+    static QString installedFolder();
+    static QString installedVersion();
+    // The libraries of `package` in one of `folders`, in the order to load them; empty when one is not there.
+    static QStringList standIns(const Package &package, const QStringList &folders);
+    // Folders that may hold them; tests give their own.
+    static QStringList libraryFolders();
+    static QStringList s_folders;
+
+    // What the fetched part in `folder` takes from an installed CUDA.
+    static QStringList borrowed(const QString &folder);
+    // False when what it takes from there has gone since, or did not work with it.
+    static bool isWhole(const QString &folder);
+    // The fetched part did not run with the installed CUDA: a whole set of its own is offered next.
+    static void distrustInstalled();
     // Where they go: .../gpu-SET/cuda. Every set of versions has a folder of its own, so
     // that a newer program never mixes them or replaces what is in use.
     static QString folder();
@@ -60,6 +84,7 @@ private:
     ModelDownload::Way m_way;
     ModelDownload *m_download = nullptr;
     bool m_running = false;
+    QVector<Package> m_fetched;       // now, while the others are taken from an installed CUDA
 };
 
 #endif // CUDASETUP_H

@@ -91,12 +91,28 @@ all_there() {   # all_there FOLDER
     echo "Every library that is needed is in the package."
 }
 
+# Agents start the program without a window and talk to it. An error box that nobody sees would
+# keep it waiting for ever.
+answers_without_window() {   # answers_without_window PROGRAM
+    local said limit=(timeout 60)
+    # A Mac has no such command, but Perl.
+    command -v timeout > /dev/null || limit=(perl -e 'alarm 60; exec @ARGV')
+    said="$( (echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"package","version":"1"}}}'; sleep 20) \
+             | "${limit[@]}" "$1" --mcp-headless 2>&1 | head -c 20000 || true)"
+    case "$said" in
+        *serverInfo*) echo "It answers without a window." ;;
+        *) echo "It does not answer without a window: $said"; exit 1 ;;
+    esac
+}
+
 windows() {
     PROJECT_NATIVE="$(cygpath -m "$PROJECT")"
     export PATH="$QT_DIR/bin:$PATH"
     compile mingw32-make "ONNXRUNTIME_DIR=$(cygpath -m "$DEPS_DIR/onnxruntime")" \
         "ONNXRUNTIME_WEBGPU_DIR=$(cygpath -m "$DEPS_DIR/gpu/webgpu")" "OPENCV_MINGW_DIR=$(cygpath -m "$OPENCV_DIR")"
     windeployqt --release --compiler-runtime --no-translations --no-system-d3d-compiler release/PicAnnotate.exe > deploy.log
+    # For agents that start it without a window; windeployqt takes only the part for windows.
+    cp "$QT_DIR/plugins/platforms/qoffscreen.dll" release/platforms/
     licences release/licences
     models_beside release/models
     microsoft_runtime release
@@ -108,6 +124,7 @@ windows() {
     rm -f release/*.moc release/object_script.* release/qmake_* release/*.qrc release/*.qm
     rm -rf release/.qm
     ./release/PicAnnotate.exe --version
+    answers_without_window ./release/PicAnnotate.exe
     iscc="$(command -v iscc || echo "/c/Program Files (x86)/Inno Setup 6/ISCC.exe")"
     MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DAppVersion=$VERSION" "/DSource=$(cygpath -w "$BUILD/release")" \
         "/O$(cygpath -w "$OUT")" "$(cygpath -w "$PROJECT/tools/windows/installer.iss")"
@@ -144,6 +161,7 @@ linux() {
     # From here on only what was copied counts.
     unset LD_LIBRARY_PATH
     QT_QPA_PLATFORM=offscreen "$app/usr/bin/PicAnnotate" --version
+    answers_without_window "$app/usr/bin/PicAnnotate"
     pictures_there "$app/usr/plugins"
 
     ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGETOOL" --no-appstream "$app" "$OUT/PicAnnotate-$VERSION-x86_64.AppImage" \
@@ -212,6 +230,8 @@ mac() {
     ls "$app/Contents/Frameworks"
     macdeployqt "$app" "-libpath=$OPENCV_DIR/lib" "-libpath=$DEPS_DIR/onnxruntime/lib" -verbose=1 > deploy.log 2>&1 \
         || { cat deploy.log; exit 1; }
+    # For agents that start it without a window; macdeployqt takes only the part for the screen.
+    cp "$QT_DIR/plugins/platforms/libqoffscreen.dylib" "$app/Contents/PlugIns/platforms/"
     # Signed by nobody in particular: enough for the chip to run it, not for Apple to
     # know it. From the inside out.
     find "$app/Contents" \( -name '*.dylib' -o -name '*.so' \) -type f -print0 | while IFS= read -r -d '' library; do
@@ -220,6 +240,7 @@ mac() {
     codesign --force --deep --sign - "$app"
     codesign --verify --deep "$app"
     "$app/Contents/MacOS/PicAnnotate" --version
+    answers_without_window "$app/Contents/MacOS/PicAnnotate"
     pictures_there "$app/Contents/PlugIns"
 
     local disk="$BUILD/dmg"

@@ -261,7 +261,8 @@ void HelperParts::look(const HelperCallPtr &call)
         }
         driverFits = driver >= CudaSetup::leastDriver();
         all->parts.insert(QStringLiteral("driver"), QJsonObject{{"state", driverFits ? "there" : driver > 0 ? "old" : "missing"}, {"version", driver}, {"least", CudaSetup::leastDriver()}, {"way", driverWay()}});
-        all->parts.insert(QStringLiteral("cuda"), QJsonObject{{"state", !OnnxSession::partPath(ExecutionProvider::Cuda).isEmpty() ? "there" : driverFits ? "missing" : "waits"}, {"bytes", CudaSetup::downloadBytes()}});
+        all->parts.insert(QStringLiteral("cuda"), QJsonObject{{"state", !OnnxSession::partPath(ExecutionProvider::Cuda).isEmpty() ? "there" : driverFits ? "missing" : "waits"}, {"bytes", CudaSetup::downloadBytes()},
+                                                                {"installed", CudaSetup::installedVersion()}, {"folder", CudaSetup::installedFolder()}, {"whole", CudaSetup::lacking().size() == CudaSetup::packages().size()}});
     }
 
     const bool pythonThere = HelperPython::isEnough(HelperPython::best());
@@ -278,7 +279,7 @@ void HelperParts::look(const HelperCallPtr &call)
         }
         ++all->waiting;
         const QStringList wanted = detectors ? QStringList{"torch", "torchvision", "rfdetr", "pytorch_lightning", "onnx"} : QStringList{"torch", "transformers", "peft", "accelerate"};
-        TrainRun::examine(path, this, [all, id, about, driverFits, path](const QJsonObject &found) mutable {
+        TrainRun::examine(path, this, [all, id, about, driverFits, path, chosen = TrainRun::chosenPython(detectors)](const QJsonObject &found) mutable {
             if (all->answered)
                 return;
             const bool whole = found[QStringLiteral("error")].toString().isEmpty() && found[QStringLiteral("missing")].toArray().isEmpty();
@@ -288,6 +289,11 @@ void HelperParts::look(const HelperCallPtr &call)
             about.insert(QStringLiteral("version"), found[QStringLiteral("torch")].toString());
             about.insert(QStringLiteral("card"), found[QStringLiteral("gpu_kind")].toString());
             about.insert(QStringLiteral("path"), path);
+            // One that the person has chosen is not PicAnnotate's to make anew.
+            if (path == chosen) {
+                about.insert(QStringLiteral("chosen"), true);
+                about.insert(QStringLiteral("lacks"), found[QStringLiteral("missing")]);
+            }
             all->parts.insert(id, about);
             all->done();
         }, wanted);

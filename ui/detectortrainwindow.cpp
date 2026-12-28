@@ -283,13 +283,7 @@ DetectorTrainWindow::DetectorTrainWindow(const Project &project, const Host &hos
         showRun();
     });
     connect(m_python, &QLineEdit::editingFinished, this, &DetectorTrainWindow::examinePython);
-    connect(choosePython, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getOpenFileName(this, tr("Choose the Python with RF-DETR"), QFileInfo(m_python->text()).absolutePath());
-        if (!path.isEmpty()) {
-            m_python->setText(path);
-            examinePython();
-        }
-    });
+    connect(choosePython, &QPushButton::clicked, this, [this] { m_place->choose(this); });
     connect(m_start, &QPushButton::clicked, this, [this] { start(false); });
     connect(m_continue, &QPushButton::clicked, this, [this] { start(true); });
     connect(m_stop, &QPushButton::clicked, this, [this] {
@@ -487,7 +481,7 @@ void DetectorTrainWindow::judgePython()
     if (m_found.contains(QStringLiteral("error"))) {
         text = m_found[QStringLiteral("error")].toString();
     } else if (!missing.isEmpty()) {
-        text = tr("Python %1 has no %2. Install: pip install \"rfdetr[train,onnx]\" onnxruntime").arg(version, missing.join(QStringLiteral(", ")));
+        text = tr("Python %1 has no %2. Press Choose to put it there, or install it: pip install \"rfdetr[train,onnx]\" onnxruntime").arg(version, missing.join(QStringLiteral(", ")));
     } else {
         m_pythonGood = true;
         TrainRun::rememberPython(m_place->python(), true);

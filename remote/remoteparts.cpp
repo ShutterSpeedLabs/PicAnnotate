@@ -51,6 +51,14 @@ QVector<RemoteParts::Part> RemoteParts::from(const QJsonObject &answer)
         part.state = part.there ? tr("there") : state == QLatin1String("waits") ? tr("needs the driver first") : tr("missing");
         part.way = state == QLatin1String("missing") ? Part::Way::Here : Part::Way::Not;
         part.about = tr("AI models of PicAnnotate run much faster with it. NVIDIA's libraries from pypi.org, under NVIDIA's own licence.");
+        // NVIDIA's own is there, but not what ONNX Runtime needs beside it.
+        if (const QString installed = one[QStringLiteral("installed")].toString(); !installed.isEmpty() && !part.there) {
+            const bool whole = one[QStringLiteral("whole")].toBool();
+            if (state == QLatin1String("missing"))
+                part.state = whole ? tr("CUDA %1 is there, but does not work with PicAnnotate").arg(installed) : tr("CUDA %1 is there, two parts are missing").arg(installed);
+            part.about = whole ? tr("PicAnnotate's models did not run with the CUDA in %1. This fetches a set of its own from github.com and pypi.org; yours stays as it is.").arg(one[QStringLiteral("folder")].toString())
+                               : tr("Uses your CUDA in %1. NVIDIA's installer does not bring ONNX Runtime's part for it, nor cuDNN: only these are fetched, from github.com and pypi.org.").arg(one[QStringLiteral("folder")].toString());
+        }
         part.bytes = one[QStringLiteral("bytes")].toDouble();
         part.advised = part.way == Part::Way::Here;
         parts << part;
@@ -71,7 +79,20 @@ QVector<RemoteParts::Part> RemoteParts::from(const QJsonObject &answer)
         part.about = detectors ? tr("Detectors, keypoints, turned boxes and classes of images. From pypi.org and pytorch.org.") : tr("PaliGemma, Gemma 4, Qwen, InternVL and Florence-2. From pypi.org and pytorch.org.");
         if (!one[QStringLiteral("python")].toBool() && !part.there)
             part.about += QLatin1Char(' ') + tr("That computer has no Python that is new enough; one is fetched with it, into your account only.");
-        part.bytes = one[QStringLiteral("bytes")].toDouble();
+        if (one[QStringLiteral("chosen")].toBool()) {
+            // Their own environment is changed in the list of Pythons, which first says what would change.
+            QStringList lacks;
+            for (const QJsonValue &each : one[QStringLiteral("lacks")].toArray())
+                lacks << each.toString();
+            part.again = false;
+            part.way = Part::Way::Not;
+            if (!lacks.isEmpty())
+                part.state = tr("the chosen one lacks %1").arg(lacks.join(QStringLiteral(", ")));
+            part.about = tr("Chosen: %1.").arg(one[QStringLiteral("path")].toString()) + (part.there ? QString() : QLatin1Char(' ') + tr("Press Choose Python to install what it lacks, or to take another one."));
+        } else if (!part.there) {
+            part.about += QLatin1Char(' ') + tr("If there is one already, press Choose Python.");
+        }
+        part.bytes = part.way == Part::Way::Not ? 0 : one[QStringLiteral("bytes")].toDouble();
         parts << part;
     }
     if (const QJsonObject one = all[QStringLiteral("ollama")].toObject(); !one.isEmpty()) {

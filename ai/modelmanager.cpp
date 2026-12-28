@@ -48,6 +48,11 @@ ModelManager::ModelManager()
         if (ok)
             GpuTrials::instance().start(ExecutionProvider::Cuda);
     });
+    // The parts do not work with the CUDA that is installed there: the whole set is offered next.
+    connect(&GpuTrials::instance(), &GpuTrials::finished, this, [](ExecutionProvider provider) {
+        if (provider == ExecutionProvider::Cuda && GpuTrials::result(provider).state == GpuTrial::State::Failed)
+            CudaSetup::distrustInstalled();
+    });
     // Models are loaded anew in the other place, and others are there.
     WorkPlace &place = WorkPlace::instance();
     connect(&place, &WorkPlace::changed, this, [this] {

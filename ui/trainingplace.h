@@ -25,6 +25,8 @@ public:
     QString python() const;
     // Shows it anew: another computer was chosen.
     void show();
+    // The list of Pythons, of this computer or of the one that does the work.
+    void choose(QWidget *window);
     // What came of asking the other computer. True when there is no Python for this, and the
     // label says so.
     bool isLacking(const QString &path, const QString &system);

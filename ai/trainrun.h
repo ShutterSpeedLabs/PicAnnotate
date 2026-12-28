@@ -107,6 +107,9 @@ public:
     // While work is done on another computer (see WorkPlace) it is "remote:" and the number
     // of that: start() and examine() then ask there for the Python it has.
     static QString findPython(bool forDetectors = false);
+    // The same for this computer, wherever work is done; and only the one that was chosen.
+    static QString localPython(bool forDetectors = false);
+    static QString chosenPython(bool forDetectors = false);
     // Where they are made: ~/picannotate, or $PICANNOTATE_HOME as for the setup script.
     static QString homeFolder();
     static void rememberPython(const QString &path, bool forDetectors = false);

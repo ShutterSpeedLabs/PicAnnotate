@@ -1,5 +1,6 @@
 #include "helperpython.h"
 
+#include "../ai/pythonfinder.h"
 #include "../ai/trainrun.h"
 
 #include <QDir>
@@ -28,7 +29,20 @@ QString HelperPython::system()
             return path;
     }
 #endif
-    return QString();
+    // One that is not in the path, but in a usual place: conda's, or one of uv.
+    QStringList installed;
+    QString conda;
+    for (const QString &path : PythonFinder::known(&installed)) {
+        const auto one = PythonFinder::look(path, installed.contains(path));
+        if (!one || !one->isNewEnough())
+            continue;
+        if (one->kind == PythonFinder::Found::Kind::Installed)
+            return path;
+        // conda's own, not an environment of somebody's.
+        if (one->kind == PythonFinder::Found::Kind::Conda && conda.isEmpty() && QFileInfo::exists(one->folder + QStringLiteral("/condabin")))
+            conda = path;
+    }
+    return conda;
 }
 
 QString HelperPython::ownFolder()

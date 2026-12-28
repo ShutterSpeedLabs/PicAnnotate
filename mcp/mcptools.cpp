@@ -10,6 +10,10 @@
 #include "../core/appsettings.h"
 #include "../io/datasetformat.h"
 #include "../picannotate.h"
+#include "../remote/remotecomputer.h"
+#include "../remote/remotedisk.h"
+#include "../remote/remotelink.h"
+#include "../remote/workplace.h"
 #include "../trackers/cvimageconvert.h"
 #include "../ui/annotationgraphicsview.h"
 #include "../ui/framelistpanel.h"
@@ -298,8 +302,18 @@ QString McpTools::sourceProblem() const
     // What the user opened may be anywhere; agents still only reach what they
     // were given.
     QString error;
-    if (!McpAccess::mayUse(w->project.sourcePath(), w->project.isVideoSource() ? QStringList() : w->project.fileNames(), &error))
+    if (!McpAccess::mayUse(w->project.sourcePath(), w->project.isVideoSource() ? QStringList() : w->project.fileNames(), &error)) {
+        // Nobody can be asked there whether it is in an allowed folder: that is no refusal.
+        if (const QString computer = RemoteDisk::computerOf(w->project.sourcePath()); !computer.isEmpty()) {
+            RemoteLink *link = WorkPlace::linkTo(computer);
+            if (link && link->state() != RemoteLink::State::Ready) {
+                link->connectNow();
+                return QStringLiteral("What is open lies on %1, and the connection to it is broken at the moment. PicAnnotate is connecting again: "
+                                      "try the same in some seconds. Nothing is lost.").arg(RemoteComputers::byId(computer).name);
+            }
+        }
         return QStringLiteral("The user has something open that agents may not use. ") + error;
+    }
     return {};
 }
 

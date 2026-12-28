@@ -1114,10 +1114,12 @@ public:
         QHash<QString, QByteArray> masks;
         int unusable = 0;
         int noImage = 0;
-        // Parquet knows numbers from text: a class that is called "7" there is called so.
+        // Parquet and JSON know numbers from text: a class that is called "7" there is called so.
+        const bool knowsText = format.kind == PlainTree::Kind::Parquet || format.kind == PlainTree::Kind::Json || format.kind == PlainTree::Kind::JsonLines;
         const CustomFormat::Field *classField = format.field(Meaning::Class) ? format.field(Meaning::Class) : format.field(Meaning::ImageClass);
-        const bool namesAreText = format.kind == PlainTree::Kind::Parquet && classField && !all.isEmpty() && firstAt(all.first().root, classField->path, 0).isString();
-        const auto classFor = [out, namesAreText](const QString &name, bool skeleton, const QStringList &pointNames, int points) {
+        // Known from the first class that is read, below.
+        bool namesAreText = false, isDecided = !knowsText || !classField;
+        const auto classFor = [out, &namesAreText](const QString &name, bool skeleton, const QStringList &pointNames, int points) {
             const QString plain = name.isEmpty() ? QStringLiteral("object") : isNumber(name) && !namesAreText ? QStringLiteral("class_") + name : name;
             if (!skeleton)
                 return out->schema.ensureClass(plain);
@@ -1147,6 +1149,11 @@ public:
                 trouble(one.file, error);
             if (one.root.isUndefined() && !empty)
                 continue;
+            if (!isDecided) {
+                const QJsonValue first = firstAt(one.root, classField->path, 0);
+                isDecided = !first.isUndefined() && !first.isNull();
+                namesAreText = first.isString();
+            }
             int lost = 0;
             for (const CustomImage &image : readTree(format, one.root, -1, false)) {
                 QString name = image.name.isEmpty() ? stem : image.name;

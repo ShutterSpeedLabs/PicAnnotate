@@ -22,6 +22,9 @@ struct GraphicsCard
 namespace GraphicsCards {
 
 const QVector<GraphicsCard> &list();
+// Windows keeps an entry of a card for every driver that it ever had. Of the same card with
+// several drivers only the newest is really there; two that are alike share one driver.
+QVector<GraphicsCard> withoutOldDrivers(const QVector<GraphicsCard> &cards);
 bool has(GraphicsCard::Maker maker);
 
 // Changes when a card or its driver does, so that what was found out about the old

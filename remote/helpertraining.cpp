@@ -3,6 +3,7 @@
 #include "helperfiles.h"
 #include "helperpython.h"
 
+#include "../ai/pythondesk.h"
 #include "../ai/trainrun.h"
 
 #include <QCoreApplication>
@@ -66,6 +67,18 @@ HelperTraining::HelperTraining(RemoteHelper *helper)
             run->kill();
         call->answer();
     });
+    for (const char *op : {"python.list", "python.search", "python.stop", "python.choose", "python.plan", "python.install"}) {
+        helper->handle(QLatin1String(op), [this](const HelperCallPtr &call) {
+            PythonDesk::instance().answer(call->head(), this, [call](const QJsonObject &answer, const QString &error) {
+                if (error.isEmpty())
+                    call->answer(answer);
+                else
+                    call->refuse(QStringLiteral("python"), error);
+            });
+        });
+    }
+    // A search or an installation goes on when the window there is closed.
+    connect(&PythonDesk::instance(), &PythonDesk::busyChanged, this, [this](bool busy) { m_helper->setBusy(QStringLiteral("python"), busy); });
     // Those that were at work before this helper was.
     for (const QFileInfo &one : QDir(jobsFolder()).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
         watch(one.fileName());

@@ -88,6 +88,8 @@ SOURCES += \
     $$PWD/ai/tensor.cpp \
     $$PWD/ai/textdetector.cpp \
     $$PWD/ai/textreader.cpp \
+    $$PWD/ai/pythondesk.cpp \
+    $$PWD/ai/pythonfinder.cpp \
     $$PWD/ai/trainrun.cpp \
     $$PWD/ai/transcriber.cpp \
     $$PWD/ai/vlmcheck.cpp \
@@ -290,6 +292,7 @@ SOURCES += \
     $$PWD/ui/multipointshapeitem.cpp \
     $$PWD/ui/outlinedialog.cpp \
     $$PWD/ui/partsdialog.cpp \
+    $$PWD/ui/pythondialog.cpp \
     $$PWD/ui/placechooser.cpp \
     $$PWD/ui/placestatus.cpp \
     $$PWD/ui/predictionpanel.cpp \
@@ -380,6 +383,8 @@ HEADERS += \
     $$PWD/ai/tensor.h \
     $$PWD/ai/textdetector.h \
     $$PWD/ai/textreader.h \
+    $$PWD/ai/pythondesk.h \
+    $$PWD/ai/pythonfinder.h \
     $$PWD/ai/trainrun.h \
     $$PWD/ai/transcriber.h \
     $$PWD/ai/vlmcheck.h \
@@ -585,6 +590,7 @@ HEADERS += \
     $$PWD/ui/multipointshapeitem.h \
     $$PWD/ui/outlinedialog.h \
     $$PWD/ui/partsdialog.h \
+    $$PWD/ui/pythondialog.h \
     $$PWD/ui/placechooser.h \
     $$PWD/ui/placestatus.h \
     $$PWD/ui/predictionpanel.h \

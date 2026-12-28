@@ -1,5 +1,6 @@
 #include "partsdialog.h"
 
+#include "pythondialog.h"
 #include "theme.h"
 
 #include "../remote/remoteweb.h"
@@ -41,6 +42,7 @@ PartsDialog::PartsDialog(const RemoteComputer &computer, const QJsonObject &know
     , m_progress(new QProgressBar(this))
     , m_install(new QPushButton(tr("Install"), this))
     , m_again(new QPushButton(tr("Look Again"), this))
+    , m_python(new QPushButton(tr("Choose Python..."), this))
     , m_stop(new QPushButton(tr("Stop"), this))
     , m_close(new QPushButton(tr("Close"), this))
     , m_timer(new QTimer(this))
@@ -68,6 +70,8 @@ PartsDialog::PartsDialog(const RemoteComputer &computer, const QJsonObject &know
     m_about->setMinimumHeight(3 * m_about->fontMetrics().lineSpacing());
     m_about->setAlignment(Qt::AlignTop | Qt::AlignLeft);
     m_state->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_python->setObjectName(QStringLiteral("partsPython"));
+    m_python->setToolTip(tr("The Pythons and environments of that computer, on all its drives, and which one trainings use"));
     m_install->setDefault(true);
 
     auto *working = new QHBoxLayout;
@@ -75,6 +79,7 @@ PartsDialog::PartsDialog(const RemoteComputer &computer, const QJsonObject &know
     working->addWidget(m_stop);
     auto *buttons = new QHBoxLayout;
     buttons->addWidget(m_again);
+    buttons->addWidget(m_python);
     buttons->addStretch();
     buttons->addWidget(m_install);
     buttons->addWidget(m_close);
@@ -91,6 +96,13 @@ PartsDialog::PartsDialog(const RemoteComputer &computer, const QJsonObject &know
     connect(m_list, &QTreeWidget::itemChanged, this, &PartsDialog::updateButtons);
     connect(m_list, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) { m_about->setText(item ? item->data(0, Qt::UserRole + 1).toString() : QString()); });
     connect(m_again, &QPushButton::clicked, this, &PartsDialog::look);
+    connect(m_python, &QPushButton::clicked, this, [this] {
+        const QTreeWidgetItem *item = m_list->currentItem();
+        PythonDialog dialog(m_computer.id, !item || item->data(0, Qt::UserRole).toString() != QLatin1String("language"), this);
+        dialog.exec();
+        if (dialog.hasChanged())
+            look();
+    });
     connect(m_install, &QPushButton::clicked, this, &PartsDialog::install);
     connect(m_close, &QPushButton::clicked, this, &QDialog::reject);
     connect(m_stop, &QPushButton::clicked, this, [this] {
@@ -212,6 +224,7 @@ void PartsDialog::updateButtons()
                         : tr("Ticked: about %1. Free on its disk: %2.").arg(sum > 0 ? sizeText(sum) : tr("nothing"), sizeText(free)));
     m_install->setEnabled(!ids.isEmpty() && !m_looking && !m_running);
     m_again->setEnabled(!m_looking && !m_running);
+    m_python->setEnabled(!m_looking && !m_running && !m_answer.isEmpty());
     m_list->setEnabled(!m_running);
     m_progress->setVisible(m_running || m_looking);
     if (m_looking)

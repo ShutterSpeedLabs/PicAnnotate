@@ -61,10 +61,16 @@
 #include "ui/computersdialog.h"
 #include "ui/filechooser.h"
 #include "ui/partsdialog.h"
+#include "ui/pythondialog.h"
+#include "ai/cudasetup.h"
+#include "ai/pythondesk.h"
+#include "ai/pythonfinder.h"
+#include "ai/graphicscards.h"
 #include "ui/placestatus.h"
 #include "ui/thumbnails.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDir>
@@ -1224,6 +1230,7 @@ static void testTraining(const QString &root)
 
 #include "disk.inc"
 #include "parts.inc"
+#include "pythons.inc"
 #include "downloads.inc"
 
 // ---- servers there ----------------------------------------------------------------------------------
@@ -1625,6 +1632,9 @@ static void testMainWindow(const QString &root)
     CHECK(QMetaObject::invokeMethod(&w, "onFrameRequested", Q_ARG(int, 7)));
     const qint64 took = clock.elapsed();
     CHECK(waiting() && canvas->displayedImage().isNull() && took < 5000);
+    // An agent hears what the matter is, and not that it may not use it.
+    const QJsonObject broken = call("get_annotations", {{"frames", QJsonArray{1}}});
+    CHECK(broken["isError"].toBool() && QJsonDocument(broken).toJson().contains("connecting again") && QJsonDocument(broken).toJson().contains("Workstation"));
     std::printf("     the window went on after %lld ms\n", took);
     if (const QString shots = TestPaths::shots(); !shots.isEmpty())
         w.grab().save(shots + "/remote_waiting.png");
@@ -1852,6 +1862,10 @@ int main(int argc, char **argv)
         testDownloads(root);
         testParts(root);
         testPartsWindow();
+    }
+    if (wanted("pythons")) {
+        testInstalledCuda();
+        testPythons();
     }
     if (wanted("window")) {
         testWindow();

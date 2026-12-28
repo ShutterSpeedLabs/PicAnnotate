@@ -26,6 +26,7 @@
 #include "../ui/framenavigator.h"
 #include "../ui/imageadjustpanel.h"
 #include "ui_picannotate.h"
+#include "../remote/remotecomputer.h"
 #include "../remote/workplace.h"
 
 #include <QActionGroup>
@@ -41,6 +42,9 @@ namespace {
 
 QJsonObject graphicsCardsJson()
 {
+    // The cards of this computer say nothing about where the models run then.
+    if (WorkPlace::isAway())
+        return {{"cards", QJsonArray{RemoteComputers::byId(WorkPlace::computerId()).card}}, {"note", "These are of the computer that runs the models now; see computers."}};
     QJsonArray cards, tried;
     for (const GraphicsCard &card : GraphicsCards::list())
         cards.append(card.describe());

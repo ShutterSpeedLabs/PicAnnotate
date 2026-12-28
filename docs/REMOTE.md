@@ -106,6 +106,9 @@ want and press **Install** once. Nothing is installed without a tick.
 - **By itself** means: into your account there, without an administrator. Downloads are compared with fixed
   fingerprints. Where there is no Python 3.11 or newer, one is fetched into `~/picannotate/python`
   (31 MB); the system's own is left alone.
+- **Your own CUDA is used** when CUDA 13 is installed there, on Windows and on Linux. NVIDIA's installer
+  does not bring ONNX Runtime's part for it nor cuDNN, so only these two are fetched: 560 MB on Windows,
+  0.7 GB on Linux. Should the models not run with it, the list offers a whole set beside it; yours is not changed.
 - **In a terminal** means: a terminal opens that is connected to that computer, with the command
   ready. You type your password there; PicAnnotate never sees it. Then press **Look Again**. This way
   is made for Ubuntu and systems like it. On another Linux install these two parts as usual there.
@@ -118,6 +121,13 @@ want and press **Install** once. Nothing is installed without a tick.
 - A download that breaks off, or stands still for half a minute, goes on from where it was. So does
   a file on its way between the two computers, as long as the connection is back within a minute and
   a half.
+- **Choose Python...** shows the Pythons and environments that are there already, made by venv or by conda, with
+  their version of PyTorch and what each lacks. Those of the usual places are there at once; **Search All
+  Drives** goes through every fixed drive, and what it finds is remembered. A tick also shows those inside
+  other programs, such as Blender's; better leave these alone. **Use This One** is for one kind of training,
+  so detectors and vision-language models can have different ones. **Install What It Lacks...** first says what
+  would be new and what would change, and keeps a list of what was there before. It does not replace PyTorch.
+  This needs the internet at that computer. The training windows have the same list, also for this computer.
 - You can close the window while it installs; it goes on. **What Is There...** shows how far it is.
 
 When this PicAnnotate becomes newer, the window says **Update...**. A training that is at work

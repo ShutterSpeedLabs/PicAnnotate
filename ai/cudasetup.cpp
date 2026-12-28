@@ -14,6 +14,8 @@
 #include <QNetworkAccessManager>
 #include <QNetworkProxy>
 #include <QProcess>
+#include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QTemporaryDir>
@@ -21,7 +23,12 @@
 
 #include <algorithm>
 
+QStringList CudaSetup::s_folders;
+
 namespace {
+
+const QString kOnlyOwn = QStringLiteral("ai/gpu/cudaOnlyOwn");
+const QString kBorrowed = QStringLiteral("borrowed.json");
 
 QJsonObject catalogue()
 {
@@ -74,7 +81,7 @@ QVector<CudaSetup::Package> CudaSetup::packages()
     for (const QJsonValue &value : catalogue().value(system).toArray()) {
         const QJsonObject o = value.toObject();
         found.append({o[QLatin1String("name")].toString(), o[QLatin1String("url")].toString(), o[QLatin1String("sha256")].toString(),
-                      qint64(o[QLatin1String("bytes")].toDouble())});
+                      qint64(o[QLatin1String("bytes")].toDouble()), o[QLatin1String("gives")].toVariant().toStringList()});
     }
     return found;
 }
@@ -82,9 +89,125 @@ QVector<CudaSetup::Package> CudaSetup::packages()
 qint64 CudaSetup::downloadBytes()
 {
     qint64 sum = 0;
-    for (const Package &package : packages())
+    for (const Package &package : lacking())
         sum += package.bytes;
     return sum;
+}
+
+QStringList CudaSetup::libraryFolders()
+{
+    if (!s_folders.isEmpty())
+        return s_folders;
+    const QString main = QString::number(catalogue().value(QLatin1String("cuda")).toInt());
+    QStringList bases;
+    // The variables that NVIDIA's installer sets; each version has one of its own beside them.
+    for (const char *name : {"CUDA_PATH", "CUDA_HOME", "CUDA_ROOT"})
+        bases << qEnvironmentVariable(name);
+#if defined(Q_OS_WIN)
+    const QDir all(qEnvironmentVariable("ProgramFiles", QStringLiteral("C:/Program Files")) + QStringLiteral("/NVIDIA GPU Computing Toolkit/CUDA"));
+    const QStringList filter{QStringLiteral("v%1.*").arg(main)};
+#else
+    const QDir all(QStringLiteral("/usr/local"));
+    const QStringList filter{QStringLiteral("cuda-%1*").arg(main)};
+#endif
+    QStringList versions = all.entryList(filter, QDir::Dirs | QDir::NoDotAndDotDot);
+    // 13.10 is newer than 13.3.
+    std::sort(versions.begin(), versions.end(), [](const QString &a, const QString &b) {
+        return a.section(QLatin1Char('.'), 1, 1).toInt() > b.section(QLatin1Char('.'), 1, 1).toInt();
+    });
+    for (const QString &version : std::as_const(versions))
+        bases << all.filePath(version);
+#if !defined(Q_OS_WIN)
+    bases << QStringLiteral("/usr/local/cuda") << QStringLiteral("/opt/cuda");
+#endif
+    QStringList folders;
+    for (const QString &base : std::as_const(bases)) {
+        if (base.isEmpty())
+            continue;
+#if defined(Q_OS_WIN)
+        for (const char *inside : {"bin/x64", "bin"})
+#else
+        for (const char *inside : {"lib64", "lib", "targets/x86_64-linux/lib"})
+#endif
+        {
+            const QString folder = QDir::cleanPath(QDir::fromNativeSeparators(base) + QLatin1Char('/') + QLatin1String(inside));
+            if (!folders.contains(folder) && QFileInfo(folder).isDir())
+                folders << folder;
+        }
+    }
+#if defined(Q_OS_LINUX)
+    folders << QStringLiteral("/usr/lib/x86_64-linux-gnu") << QStringLiteral("/usr/lib64");
+#endif
+    return folders;
+}
+
+QStringList CudaSetup::standIns(const Package &package, const QStringList &folders)
+{
+    if (package.gives.isEmpty())
+        return {};
+    for (const QString &folder : folders) {
+        QStringList files;
+        for (const QString &name : package.gives) {
+            // Links such as libcudart.so.13 are what programs ask for. Of several with a "*" the last is the newest.
+            const QStringList found = name.contains(QLatin1Char('*')) ? QDir(folder).entryList({name}, QDir::Files, QDir::Name)
+                                      : QFileInfo(folder + QLatin1Char('/') + name).isFile() ? QStringList{name} : QStringList();
+            if (found.isEmpty()) {
+                files.clear();
+                break;
+            }
+            files << folder + QLatin1Char('/') + found.last();
+        }
+        if (!files.isEmpty())
+            return files;
+    }
+    return {};
+}
+
+QVector<CudaSetup::Package> CudaSetup::lacking()
+{
+    QVector<Package> all = packages();
+    if (QSettings().value(kOnlyOwn).toBool())
+        return all;
+    const QStringList folders = libraryFolders();
+    all.removeIf([&folders](const Package &package) { return !standIns(package, folders).isEmpty(); });
+    return all;
+}
+
+QString CudaSetup::installedFolder()
+{
+    const QStringList folders = libraryFolders();
+    for (const Package &package : packages()) {
+        if (const QStringList files = standIns(package, folders); !files.isEmpty())
+            return QFileInfo(files.first()).path();
+    }
+    return QString();
+}
+
+QString CudaSetup::installedVersion()
+{
+    // ".../CUDA/v13.3/bin/x64", "/usr/local/cuda-13.3/lib64"; a link without a number leads to one.
+    static const QRegularExpression number(QStringLiteral("(?:/v|cuda-)(\\d+\\.\\d+)"));
+    const QString folder = installedFolder();
+    const QString found = number.match(folder).captured(1);
+    return found.isEmpty() ? number.match(QFileInfo(folder).canonicalFilePath()).captured(1) : found;
+}
+
+QStringList CudaSetup::borrowed(const QString &folder)
+{
+    QFile file(folder + QLatin1Char('/') + kBorrowed);
+    return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object().value(QLatin1String("files")).toVariant().toStringList() : QStringList();
+}
+
+bool CudaSetup::isWhole(const QString &folder)
+{
+    const QStringList files = borrowed(folder);
+    return files.isEmpty() || (!QSettings().value(kOnlyOwn).toBool() && std::all_of(files.cbegin(), files.cend(), [](const QString &path) { return QFileInfo::exists(path); }));
+}
+
+void CudaSetup::distrustInstalled()
+{
+    if (!borrowed(folder()).isEmpty())
+        QSettings().setValue(kOnlyOwn, true);
 }
 
 QString CudaSetup::folder()
@@ -140,7 +263,8 @@ void CudaSetup::start()
     if (m_running)
         return;
     m_running = true;
-    const QVector<Package> all = packages();
+    const QVector<Package> all = lacking();
+    m_fetched = all;
     const QString downloads = folder() + QStringLiteral(".new/downloads");
     QDir().mkpath(downloads);
     // The packages, and the same again unpacked.
@@ -192,15 +316,28 @@ void CudaSetup::unpackAll()
     emit unpacking();
     const QString place = folder();
     QStringList archives;
-    for (const Package &package : packages())
+    for (const Package &package : std::as_const(m_fetched))
         archives.append(place + QStringLiteral(".new/downloads/") + package.name);
+    // What is taken from the installed CUDA is written down beside it, so that the same is loaded later.
+    QStringList from;
+    const QStringList folders = libraryFolders();
+    for (const Package &package : packages()) {
+        if (std::none_of(m_fetched.cbegin(), m_fetched.cend(), [&package](const Package &one) { return one.name == package.name; }))
+            from << standIns(package, folders);
+    }
     // 2 GB: beside the window, not in it.
-    QThreadPool::globalInstance()->start([this, place, archives] {
+    QThreadPool::globalInstance()->start([this, place, archives, from] {
         QString error;
         const QString fresh = place + QStringLiteral(".new/cuda");
         bool ok = QDir().mkpath(fresh);
         for (const QString &archive : archives)
             ok = ok && unpack(archive, fresh, &error);
+        if (ok && !from.isEmpty()) {
+            QFile file(fresh + QLatin1Char('/') + kBorrowed);
+            ok = file.open(QIODevice::WriteOnly) && file.write(QJsonDocument(QJsonObject{{"files", QJsonArray::fromStringList(from)}}).toJson()) > 0;
+            if (!ok)
+                error = tr("Could not write %1.").arg(file.fileName());
+        }
         if (ok) {
             QDir(place).removeRecursively();
             ok = QDir().rename(fresh, place);

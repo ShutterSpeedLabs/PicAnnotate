@@ -101,8 +101,9 @@ void RunOnWidget::getCuda()
     const auto answer = QMessageBox::question(
         this, tr("Get CUDA"),
         tr("Models run faster on NVIDIA cards with CUDA. It is fetched from GitHub (Microsoft) and PyPI (NVIDIA): %1 GB, and "
-           "about twice as much on the disk.\n\nNVIDIA's libraries are under NVIDIA's own terms: "
-           "https://docs.nvidia.com/cuda/eula/\n\nFetch it now?").arg(double(CudaSetup::downloadBytes()) / 1e9, 0, 'f', 1));
+           "about twice as much on the disk.%2\n\nNVIDIA's libraries are under NVIDIA's own terms: "
+           "https://docs.nvidia.com/cuda/eula/\n\nFetch it now?").arg(double(CudaSetup::downloadBytes()) / 1e9, 0, 'f', 1)
+            .arg(CudaSetup::lacking().size() == CudaSetup::packages().size() ? QString() : QLatin1Char(' ') + tr("The rest is taken from the CUDA %1 that is installed here.").arg(CudaSetup::installedVersion())));
     if (answer == QMessageBox::Yes)
         cuda.start();
     showState();
