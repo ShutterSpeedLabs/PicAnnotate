@@ -175,14 +175,26 @@ step_packages() {
     sudo apt-get install -y "${wanted[@]}" && good "packages installed" || { bad "apt could not install the packages"; return 1; }
 }
 
+# Qt's part for TIFF was made with the library of Ubuntu 22.04. Newer ones bring the next version,
+# which has everything that it uses; only the name differs.
+older_tiff() {
+    local part="$QT/plugins/imageformats/libqtiff.so" now
+    [ -f "$part" ] && ldd "$part" | grep -q 'libtiff.so.5 => not found' || return 0
+    now="$(ldconfig -p | awk '/libtiff\.so\.6 .*x86-64/{print $NF; exit}')"
+    [ -n "$now" ] && ln -sf "$now" "$QT/lib/libtiff.so.5"
+    ldd "$part" | grep 'not found' && bad "TIFF images cannot be read: Qt's part for them lacks a library" || good "TIFF images, with the library of this Ubuntu"
+    return 0
+}
+
 step_qt() {
     # With the part for sound, which older runs of this script did not fetch.
-    if { [ -x "$QT/bin/qmake6" ] || [ -x "$QT/bin/qmake" ]; } && [ -d "$QT/include/QtMultimedia" ] && [ -f "$QT/plugins/imageformats/libqwebp.so" ]; then good "Qt $QT_VERSION is there"; return 0; fi
+    if { [ -x "$QT/bin/qmake6" ] || [ -x "$QT/bin/qmake" ]; } && [ -d "$QT/include/QtMultimedia" ] && [ -f "$QT/plugins/imageformats/libqwebp.so" ]; then good "Qt $QT_VERSION is there"; older_tiff; return 0; fi
     ask "Download Qt $QT_VERSION from download.qt.io (1.5 GB unpacked)?" || { bad "Qt is missing"; return 1; }
     [ -x "$HOME_DIR/tools-env/bin/python" ] || log qt python3 -m venv "$HOME_DIR/tools-env" || return 1
     log qt "$HOME_DIR/tools-env/bin/pip" install --upgrade pip aqtinstall || return 1
     log qt "$HOME_DIR/tools-env/bin/python" -m aqt install-qt linux desktop "$QT_VERSION" linux_gcc_64 -m qtmultimedia qtimageformats -O "$HOME_DIR/Qt" \
         && good "Qt $QT_VERSION" || { bad "Qt could not be installed"; return 1; }
+    older_tiff
 }
 
 step_opencv() {
