@@ -335,7 +335,13 @@ bool LiveTrackRun::gather(const QStringList &only, QString *error)
         const bool same = known != m_objects.cend() && !known->second.lost && known->second.shape.points() == shape.points()
                           && known->second.shape.rotation() == shape.rotation();
         const int number = known != m_objects.cend() ? known->first : m_nextObject++;
-        next[number] = {shape.trackId(), shape, false, same && known->second.unsure};
+        Object &object = next[number];
+        if (same)
+            object = known->second;
+        object.track = shape.trackId();
+        object.shape = shape;
+        object.lost = false;
+        object.unsure = same && object.unsure;
         if (same)
             continue;
         LiveAsk one;
@@ -521,6 +527,10 @@ void LiveTrackRun::onLooked(quint64 requestId, const QVector<SamVideo::Outcome> 
     const bool first = m_target == m_project->currentIndex() && (m_looked < 0 || m_looked == m_target);
     m_looked = m_target;
     if (first) {
+        for (int i = 0; i < m_asks.size(); ++i) {
+            if (const auto object = m_objects.find(m_asks.at(i).object); object != m_objects.end() && m_asks.at(i).fresh)
+                noteMargin(&object->second, outcomes.at(i));
+        }
         // The models know now what is where; the frame itself is as the user made it.
         setState(State::Running);
         m_shown.start();
@@ -535,8 +545,21 @@ void LiveTrackRun::onLooked(quint64 requestId, const QVector<SamVideo::Outcome> 
         afterFrame();
 }
 
-AnnoShape LiveTrackRun::moved(const AnnoShape &shape, const SamVideo::Outcome &outcome) const
+void LiveTrackRun::noteMargin(Object *object, const SamVideo::Outcome &seen)
 {
+    object->margin = QMarginsF();
+    object->size = 0.0;
+    const QRectF drawn = object->shape.boundingRect();
+    // Where the model sees something else than what was drawn, its box says nothing about it.
+    if (object->shape.type() != ShapeType::Rect || object->shape.isRotated() || !seen.visible || covered(drawn, seen.box) < 0.6)
+        return;
+    object->size = std::sqrt(std::max(1.0, seen.box.width() * seen.box.height()));
+    object->margin = QMarginsF(seen.box.left() - drawn.left(), seen.box.top() - drawn.top(), drawn.right() - seen.box.right(), drawn.bottom() - seen.box.bottom());
+}
+
+AnnoShape LiveTrackRun::moved(const Object &object, const SamVideo::Outcome &outcome) const
+{
+    const AnnoShape &shape = object.shape;
     AnnoShape next = shape;
     if (shape.type() == ShapeType::Polygon) {
         next = AnnoShape::makePolygon(outcome.outline, shape.labelId());
@@ -549,7 +572,18 @@ AnnoShape LiveTrackRun::moved(const AnnoShape &shape, const SamVideo::Outcome &o
         next = AnnoShape::makeRect(box, shape.labelId());
         next.setRotation(shape.rotation());
     } else {
-        next = AnnoShape::makeRect(outcome.box, shape.labelId());
+        QRectF box = outcome.box;
+        if (object.size > 0.0) {
+            // As much more or less as the object has grown or shrunk.
+            const double larger = std::sqrt(std::max(1.0, box.width() * box.height())) / object.size;
+            const QRectF wide = box.marginsAdded(object.margin * larger);
+            if (wide.width() >= 2.0 && wide.height() >= 2.0)
+                box = wide;
+            const QSizeF image(m_project->frameSize(m_target));
+            if (image.width() > 0.0)
+                box &= QRectF(QPointF(0, 0), image);
+        }
+        next = AnnoShape::makeRect(box, shape.labelId());
     }
     QVariantMap attributes = shape.attributes();
     attributes.remove(QLatin1String(kModelAttribute));
@@ -584,12 +618,13 @@ void LiveTrackRun::write(int frame, const QVector<SamVideo::Outcome> &outcomes)
             // The user's own: it stays, and the run goes on from it.
             object.shape = track->keyframe(frame).shape;
             object.lost = object.unsure = false;
+            noteMargin(&object, outcomes.at(i));
             continue;
         }
         const SamVideo::Outcome &outcome = outcomes.at(i);
         const bool visible = outcome.visible && (object.shape.type() != ShapeType::Polygon || outcome.outline.size() >= 3);
         if (visible) {
-            object.shape = moved(object.shape, outcome);
+            object.shape = moved(object, outcome);
             here.insert(frame, TrackKeyframe{object.shape, false, false});
             const bool guess = outcome.sure < kUnsure;
             if (guess && !object.unsure)

@@ -8,6 +8,7 @@
 #include "../trackers/objecttracker.h"
 
 #include <QElapsedTimer>
+#include <QMarginsF>
 #include <QMetaType>
 #include <QObject>
 #include <QStringList>
@@ -148,7 +149,13 @@ private:
         AnnoShape shape;        // where it was seen last
         bool lost = false;
         bool unsure = false;
+        // How much wider the user's box is than what the model sees of the object, on each side,
+        // and how large that was. A box with a margin keeps it: around something of ten pixels a
+        // tight box is another box.
+        QMarginsF margin;
+        double size = 0.0;
     };
+    static void noteMargin(Object *object, const SamVideo::Outcome &seen);
 
     void ensureWorker();
     bool gather(const QStringList &only, QString *error);
@@ -168,7 +175,7 @@ private:
     void closeStep();
     // The next frame with a decision of the user about one of the objects, or -1.
     int nextOwnFrame(int after) const;
-    AnnoShape moved(const AnnoShape &shape, const SamVideo::Outcome &outcome) const;
+    AnnoShape moved(const Object &object, const SamVideo::Outcome &outcome) const;
     QString nameOf(int trackId) const;
 
     Project *m_project;

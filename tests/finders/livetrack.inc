@@ -6,6 +6,7 @@
 #include "remote/remotelink.h"
 #include "remote/workplace.h"
 
+#include <QPainter>
 #include <QTest>
 
 static QStringList liveModelsHere()
@@ -88,6 +89,21 @@ static void testLiveTrack()
         CHECK(at(first, 3) == mine && tracks().track(first)->keyframe(3).shape.source() == ShapeSource::Manual);
         CHECK(iou(at(second, 5), Moving::redBox(5)) > 0.6 && tracks().track(second)->labelId() == ball && tracks().track(second)->firstFrame() == 3);
         CHECK(at(first, 5).width() < 90 && iou(at(first, 5), Moving::greenBox(5)) > 0.6);
+
+        // A box that was drawn with a margin keeps it, on every side as much.
+        if (!simple) {
+            Project loose;
+            CHECK(loose.openFolder(folder.path(), &error));
+            AnnotationController there(&loose);
+            there.addShape(0, AnnoShape::makeRect(Moving::greenBox(0).adjusted(-20, -10, 6, 14), loose.labelSchema().addClass("x", Qt::blue)));
+            LiveTrackRun wide(&loose, &there, &suggestions);
+            wide.setSettings(settings);
+            QObject::connect(&wide, &LiveTrackRun::frameAdvanced, [&wide](int frame) { if (frame == 4) wide.pause(); });
+            CHECK(wide.start({}, &error) && QTest::qWaitFor([&wide] { return !wide.isRunning(); }, 60000));
+            const QVector<AnnoShape> now = std::as_const(loose).resolvedShapes(4);
+            CHECK(now.size() == 1 && iou(now.value(0).boundingRect(), Moving::greenBox(4).adjusted(-20, -10, 6, 14)) > 0.85);
+            wide.stop();
+        }
 
         // To the end. The red one is behind the wall on two frames.
         pauseAt = -1;
@@ -306,6 +322,34 @@ static void liveReal(const QStringList &given)
         help();
     }
     run.stop();
+    // To see for oneself: green is what was known, red what tracking says.
+    if (!TestPaths::shots().isEmpty()) {
+        QImage sheet(3 * 640, 2 * 512, QImage::Format_RGB32);
+        sheet.fill(Qt::black);
+        QPainter painter(&sheet);
+        for (int i = 0; i < 6; ++i) {
+            const int f = i * last / 5;
+            QImage picture = project.frameAt(f).convertToFormat(QImage::Format_RGB32);
+            {
+                QPainter on(&picture);
+                const double wide = std::max(1.0, picture.width() / 640.0);
+                for (const QRectF &box : std::as_const(truth[f])) {
+                    on.setPen(QPen(QColor(60, 220, 90), wide));
+                    on.drawRect(box);
+                }
+                for (int id : std::as_const(trackOf)) {
+                    if (const auto shape = tracks().track(id) ? tracks().track(id)->shapeAt(f) : std::nullopt) {
+                        on.setPen(QPen(QColor(255, 60, 60), wide));
+                        on.drawRect(shape->boundingRect());
+                    }
+                }
+            }
+            picture = picture.scaled(640, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            painter.drawImage((i % 3) * 640, (i / 3) * 512, picture);
+        }
+        painter.end();
+        sheet.save(TestPaths::shots() + QString("/real_%1_%2.png").arg(QFileInfo(given.value(1)).completeBaseName(), given.value(0)));
+    }
     int all = 0, hits = 0, close = 0, extra = 0;
     for (int f = 0; f <= last; ++f) {
         for (auto it = truth[f].cbegin(); it != truth[f].cend(); ++it) {
