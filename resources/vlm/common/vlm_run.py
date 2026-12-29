@@ -8,6 +8,7 @@ there.
 """
 import json
 import os
+import random
 import time
 
 STOP_FILE = "STOP"
@@ -17,6 +18,8 @@ def add_arguments(p):
     p.add_argument("--resume", action="store_true", help="go on from the last checkpoint in --output")
     p.add_argument("--save-steps", type=int, default=0,
                    help="keep a checkpoint every so many steps (default: after each epoch)")
+    p.add_argument("--keep-last", action="store_true",
+                   help="keep the last version, and do not look for the best one on held-out samples")
     p.add_argument("--progress", action="store_true", help="also print progress for PicAnnotate's Train window")
 
 
@@ -101,6 +104,21 @@ class Run:
             return dict(save_strategy="epoch", save_total_limit=2)
         return dict(save_strategy="no")
 
+    def watching(self, held_out, most=64):
+        """Looks at samples that are not trained on whenever a checkpoint is kept, and ends with the
+        best of them: after some epochs a model gets better at what it has seen and worse at the rest.
+
+        Gives the arguments for TrainingArguments, and the samples for the Trainer (None: no looking)."""
+        saving = self.saving()
+        if saving["save_strategy"] == "no" or not held_out or getattr(self.args, "keep_last", False):
+            return saving, None
+        # A fixed random choice, so that the numbers can be compared with each other.
+        looked_at = random.Random(1).sample(held_out, min(most, len(held_out)))
+        steps = dict(eval_steps=saving["save_steps"]) if "save_steps" in saving else {}
+        return dict(saving, eval_strategy=saving["save_strategy"], **steps, per_device_eval_batch_size=1,
+                    prediction_loss_only=True, load_best_model_at_end=True, metric_for_best_model="eval_loss",
+                    greater_is_better=False), looked_at
+
     def checkpoint(self):
         """Where to go on from, for Trainer.train(); None to begin afresh."""
         if not self.args.resume:
@@ -133,8 +151,20 @@ class Run:
                         lr=logs.get("learning_rate"), epoch=round(state.epoch or 0.0, 3), gpu_gb=round(used, 2),
                         seconds=round(time.time() - run.started, 1))
 
+            def on_evaluate(self, args, state, control, metrics=None, **kwargs):
+                loss = (metrics or {}).get("eval_loss")
+                if loss is not None:
+                    run.say("measured", epoch=round(state.epoch or 0.0, 2), step=state.global_step, value=round(float(loss), 5), what="loss")
+
             def on_save(self, args, state, control, **kwargs):
                 run.say("saved", step=state.global_step)
+
+            def on_train_end(self, args, state, control, **kwargs):
+                best = state.best_model_checkpoint
+                if best and args.load_best_model_at_end and not run.stopped:
+                    step = int(str(best).rsplit("-", 1)[-1])
+                    print(f"The best version is that of step {step}, with a loss of {state.best_metric:.4f} on samples that it was not trained on. It is the one that is kept.")
+                    run.say("best", step=step, value=round(float(state.best_metric), 5))
 
         return Reports()
 

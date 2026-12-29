@@ -165,13 +165,14 @@ def main():
             enc["labels"] = labels["input_ids"].masked_fill(labels["attention_mask"] == 0, -100)
             return enc
 
+        saving, looked_at = run.watching(held_out)
         trainer = Trainer(
-            model=model, train_dataset=train, data_collator=collate,
+            model=model, train_dataset=train, eval_dataset=looked_at, data_collator=collate,
             args=TrainingArguments(
                 output_dir=args.output, num_train_epochs=args.epochs, max_steps=args.steps,
                 per_device_train_batch_size=args.batch, gradient_accumulation_steps=args.grad_accum,
                 learning_rate=args.lr, warmup_steps=0.03, lr_scheduler_type="cosine", weight_decay=0.0,
-                **card.precision(), logging_steps=min(10, max(1, args.steps // 5)) if args.steps > 0 else 10, **run.saving(),
+                **card.precision(), logging_steps=min(10, max(1, args.steps // 5)) if args.steps > 0 else 10, **saving,
                 remove_unused_columns=False, dataloader_pin_memory=False, report_to="none"),
             callbacks=[run.callback()])
         trainer.train(resume_from_checkpoint=run.checkpoint())

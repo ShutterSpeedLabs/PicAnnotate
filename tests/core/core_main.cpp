@@ -71,6 +71,40 @@ static bool hasRectOn(const Project &p, const QString &file, const QRectF &rect)
     return false;
 }
 
+// Renamed in the file manager: the labels find their images by what is in them.
+static void testRenamedImages(const QString &root)
+{
+    std::printf("-- images with other names than before\n");
+    const QString src = root + "/renamed";
+    QDir().mkpath(src);
+    for (int i = 0; i < 6; ++i) {
+        QImage image(40, 30, QImage::Format_RGB32);
+        image.fill(QColor(20 + 30 * i, 80, 200 - 20 * i));
+        image.save(src + QString("/p%1.png").arg(i));
+    }
+    QFile::copy(src + "/p5.png", src + "/p5 copy.png");
+    Project p;
+    QString error;
+    CHECK(p.openFolder(src, &error));
+    const int label = p.labelSchema().addClass("thing", Qt::red);
+    for (int i = 0; i < 6; ++i)
+        p.annotationsAt(indexOfFile(p, QString("p%1.png").arg(i))).addShape(AnnoShape::makeRect(QRectF(i, i, 10, 10), label));
+    const QString file = root + "/renamed.json";
+    CHECK(p.save(file, &error));
+    QDir dir(src);
+    CHECK(dir.rename("p1.png", "a new name.png") && dir.rename("p3.png", "z.png") && dir.rename("p5.png", "p5 other.png") && dir.remove("p2.png"));
+    Project q;
+    const ProjectLoadResult loaded = q.loadProject(file);
+    CHECK(loaded.ok && hasRectOn(q, "a new name.png", QRectF(1, 1, 10, 10)) && hasRectOn(q, "z.png", QRectF(3, 3, 10, 10)) && hasRectOn(q, "p0.png", QRectF(0, 0, 10, 10)));
+    CHECK(loaded.warnings.join(' ').contains("3 image(s) have other names"));
+    // Of one there was a copy, which is there under its own name as before, so the new name is it.
+    // The one that is gone waits.
+    CHECK(hasRectOn(q, "p5 other.png", QRectF(5, 5, 10, 10)) && !hasRectOn(q, "p5 copy.png", QRectF(5, 5, 10, 10)) && q.orphanedFrameCount() == 1);
+    CHECK(q.save(file, &error));
+    Project again;
+    CHECK(again.loadProject(file).ok && hasRectOn(again, "z.png", QRectF(3, 3, 10, 10)));
+}
+
 static void testNaturalOrderAndNameMapping(const QString &root)
 {
     std::printf("-- natural order, name mapping, orphans, relink\n");
@@ -1276,6 +1310,7 @@ int main(int argc, char **argv)
         return 2;
 
     testNaturalOrderAndNameMapping(tmp.path() + "/t1");
+    testRenamedImages(tmp.path() + "/t1");
     testLegacyV3Migration(tmp.path() + "/t2");
     testExplicitList(tmp.path() + "/t3");
     testExifOrientation(tmp.path() + "/t4");

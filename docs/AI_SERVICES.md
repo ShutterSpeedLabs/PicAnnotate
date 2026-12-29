@@ -72,3 +72,13 @@ Datasets* puts it together with yours. The images have the tag *AI-made* and are
 training**, never for validation or test, because a score on painted images says nothing.
 
 Image models know little about thermal images. Try colour images first.
+
+## What a run may cost
+
+Before anything is sent, a window says how many images go where and, if the service tells its
+prices, what it will cost. There you also say at what amount the run pauses and asks, 2 US dollars
+at first; 0 is no limit. At that point nothing more is sent until you choose: go on for as much
+again, or stop. What is done is kept.
+
+Only what the service tells can be counted. Some tell neither what an answer cost nor their
+prices; their own page does.

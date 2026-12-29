@@ -15,6 +15,7 @@
 #include <memory>
 #include <utility>
 
+#include "io/exportcheck.h"
 #include "ai/imageindex.h"
 #include "ai/labelcomparison.h"
 #include "ai/modelspec.h"
@@ -388,6 +389,7 @@ private:
     AutoTrackRun *autoTrackRun = nullptr;
     void followShapes();
     void askAboutCost(double spent, double limit);
+    void showExportCheck(const ExportCheck::Result &result, bool changed);
     LiveTrackRun *liveTrack = nullptr;
 
     // ---- picannotate_easier.cpp
@@ -701,7 +703,8 @@ private:
     // has just written the annotations itself and must not be second-guessed by
     // a stale recovery file.
     void offerRecoveryAfterOpen();
-    void showIoReport(const QString &title, const IoReport &report);
+    // `check`: reads an export back, offered beside the report.
+    void showIoReport(const QString &title, const IoReport &report, const std::function<void()> &check = {});
 
     // Opens a saved project with its source. When the source has moved, asks
     // the user to locate it and retries, so annotations are never stranded.

@@ -242,16 +242,17 @@ def main():
             enc["pixel_values"] = enc["pixel_values"].to(card.dtype)
             return enc
 
+        saving, looked_at = run.watching(held_out)
         training_args = TrainingArguments(
             output_dir=args.output, num_train_epochs=args.epochs, max_steps=args.steps,
             per_device_train_batch_size=args.batch, gradient_accumulation_steps=args.grad_accum,
             learning_rate=args.lr, warmup_steps=0.03, lr_scheduler_type="cosine",
             weight_decay=0.0, **card.precision(),
             logging_steps=min(10, max(1, args.steps // 5)) if args.steps > 0 else 10,
-            **run.saving(), gradient_checkpointing=True,
+            **saving, gradient_checkpointing=True,
             gradient_checkpointing_kwargs={"use_reentrant": False},
             remove_unused_columns=False, dataloader_pin_memory=False, report_to="none")
-        trainer = Trainer(model=model, args=training_args, train_dataset=train,
+        trainer = Trainer(model=model, args=training_args, train_dataset=train, eval_dataset=looked_at,
                           data_collator=collate, callbacks=[run.callback()])
         trainer.train(resume_from_checkpoint=run.checkpoint())
         model.save_pretrained(args.output)

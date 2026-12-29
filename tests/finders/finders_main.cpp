@@ -966,6 +966,7 @@ int main(int argc, char **argv)
     if (want("alike")) testAlike();
     if (want("sam3")) testSam3();
     if (wanted.value(0) == QLatin1String("follow-folder")) followFolder(wanted.value(1), wanted.value(2));
+    if (wanted.value(0) == QLatin1String("follow-long")) followLong(wanted.mid(1));
     if (wanted.value(0) == QLatin1String("live-real")) liveReal(wanted.mid(1));
     if (wanted.contains("flirtracks")) testFlirTracks();
     // On a graphics card only when asked for: an old driver may freeze the screen.

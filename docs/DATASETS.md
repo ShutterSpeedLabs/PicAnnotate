@@ -234,3 +234,18 @@ how things are now is kept as a version first.
 
 They are in a folder beside the project, `<name>.versions`, together with the
 [history](DRAWING.md#history) of the images. Move it along with the project.
+
+## Was it written rightly?
+
+After an export, **Read It Back** opens the folder as another program would and compares it with the
+project, class by class. What a format has no place for shows there.
+
+## Images with other names
+
+When you save a project, it notes what is in each labelled image. If images are renamed later in the
+same folder, their labels find them again. Two images that are exactly the same cannot be told apart.
+
+## What stays together
+
+*Keep together* in the export window says which images are one recording: by folder, by a number in
+the name, or none. A recording goes into one part, training or validation, never into both.

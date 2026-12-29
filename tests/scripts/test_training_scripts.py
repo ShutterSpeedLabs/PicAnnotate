@@ -189,6 +189,22 @@ for kind, bf16, dtype, precision, where, memory, used in (
     card, fake = pretend(kind, bf16)
     check((card.dtype, card.precision(), card.device_map, card.memory, card.used()) == (dtype, precision, where, memory, used), f'training on {kind}, bf16 {bf16}')
     check(card.device == {'none': 'cpu'}.get(kind, kind), f'the place for {kind}')
+# Looking at held-out samples while training: with every checkpoint, always the same ones, and the best is kept.
+def watching(held, **more):
+    import tempfile
+    told = types.SimpleNamespace(**{'output': tempfile.mkdtemp(), 'progress': False, 'save_steps': 0, 'steps': -1, 'resume': False, 'keep_last': False, **more})
+    run = vr.Run(told, None); return run.watching(held), run
+import vlm_run as vr
+(kept, looked), run = watching(list(range(500))); (_, again), _ = watching(list(range(500)))
+check(len(looked) == 64 and looked == again and kept['load_best_model_at_end'] and kept['eval_strategy'] == kept['save_strategy'] == 'epoch' and not kept['greater_is_better'], 'the best version is looked for')
+(kept, looked), _ = watching(list(range(5)), save_steps=20); check(len(looked) == 5 and kept['eval_steps'] == kept['save_steps'] == 20 and kept['eval_strategy'] == 'steps', 'every so many steps')
+for more in ({'steps': 10}, {'keep_last': True}): (kept, looked), _ = watching(list(range(50)), **more); check(looked is None and 'eval_strategy' not in kept, f'no looking with {more}')
+(kept, looked), _ = watching([]); check(looked is None and kept['save_strategy'] == 'epoch', 'nothing held out')
+if importlib.util.find_spec('transformers') is None: sys.modules['transformers'] = types.SimpleNamespace(TrainerCallback=object)
+said = []; run.say = lambda event, **values: said.append((event, values)); reports = run.callback()
+reports.on_evaluate(None, types.SimpleNamespace(epoch=1.0, global_step=30), None, metrics={'eval_loss': 0.51234567})
+reports.on_train_end(types.SimpleNamespace(load_best_model_at_end=True), types.SimpleNamespace(best_model_checkpoint='out/checkpoint-30', best_metric=0.5), None)
+check(said == [('measured', {'epoch': 1.0, 'step': 30, 'value': 0.51235, 'what': 'loss'}), ('best', {'step': 30, 'value': 0.5})], 'what is told: ' + str(said))
 # Classes of images: float16 loses small gradients unless they are made larger, bfloat16 does not.
 tc = load('tc', PROJECT + '/resources/detector/train_classes.py')
 def card(supported): return types.SimpleNamespace(cuda=types.SimpleNamespace(is_bf16_supported=supported), bfloat16='bfloat16', float16='float16')

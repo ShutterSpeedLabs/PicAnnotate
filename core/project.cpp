@@ -7,6 +7,7 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -886,6 +887,15 @@ ProjectSnapshot Project::snapshot(const QString &filePath) const
     }
     snap.split = m_datasetSplit;
     snap.series = m_seriesRule;
+    snap.prints = m_prints;
+    if (m_sourceKind == SourceKind::Folder && !RemoteDisk::isRemote(m_sourcePath) && !m_imagesAreTemporary) {
+        std::lock_guard<std::mutex> lock(m_prints->mutex);
+        for (auto it = m_annotations.cbegin(); it != m_annotations.cend(); ++it) {
+            const QString name = frameLabel(it.key());
+            if (it.value().isWorthKeeping() && !name.isEmpty() && !m_prints->known.contains(name))
+                snap.toPrint.insert(name, framePath(it.key()));
+        }
+    }
     snap.notes = m_notes;
     snap.screens = m_screens;
     return snap;
@@ -938,6 +948,23 @@ bool Project::writeSnapshot(const ProjectSnapshot &snap, const QString &filePath
         root["screens"] = snap.screens.toJson();
     if (!snap.predictions.isEmpty())
         root["predictions"] = snap.predictions.toJson();
+    if (snap.prints) {
+        // Not all at once in a large project: nobody waits minutes for a save. The next one goes on.
+        QElapsedTimer clock;
+        clock.start();
+        QHash<QString, QString> found;
+        for (auto it = snap.toPrint.cbegin(); it != snap.toPrint.cend() && clock.elapsed() < 1500; ++it) {
+            if (const QString print = FileIO::fingerprint(it.value()); !print.isEmpty())
+                found.insert(it.key(), print);
+        }
+        std::lock_guard<std::mutex> lock(snap.prints->mutex);
+        snap.prints->known.insert(found);
+        QJsonObject prints;
+        for (auto it = snap.prints->known.cbegin(); it != snap.prints->known.cend(); ++it)
+            prints.insert(it.key(), it.value());
+        if (!prints.isEmpty())
+            root["fingerprints"] = prints;
+    }
 
     // Projects from an older format are rewritten in the new one on first save;
     // keep the original once, so going back to an older build stays possible.
@@ -1131,6 +1158,55 @@ void Project::applyAnnotationsFromJson(const QJsonObject &root, QStringList *war
         indexByName.reserve(count);
         for (int i = 0; i < count; ++i)
             indexByName.insert(frameLabel(i), i);
+    }
+
+    // Images that are not there under their names, but under others: known by what is in them. Only
+    // looked for when labels would be without an image otherwise.
+    {
+        std::lock_guard<std::mutex> lock(m_prints->mutex);
+        m_prints->known.clear();
+        const QJsonObject prints = root["fingerprints"].toObject();
+        for (auto it = prints.constBegin(); it != prints.constEnd(); ++it)
+            m_prints->known.insert(it.key(), it.value().toString());
+    }
+    int renamed = 0;
+    if (m_sourceKind == SourceKind::Folder && !RemoteDisk::isRemote(m_sourcePath)) {
+        std::lock_guard<std::mutex> lock(m_prints->mutex);
+        QHash<QString, QString> gone;       // what is in it -> its name then
+        for (auto it = m_prints->known.cbegin(); it != m_prints->known.cend(); ++it) {
+            if (!indexByName.contains(it.key()))
+                gone.insert(it.value(), it.key());
+        }
+        // Of images that are all the same nobody knows which one a new name stands for.
+        QHash<QString, int> alike;
+        for (const QString &print : std::as_const(m_prints->known))
+            ++alike[print];
+        gone.removeIf([&alike](const auto &one) { return alike.value(one.key()) > 1; });
+        const QSet<QString> then(savedFiles.cbegin(), savedFiles.cend());
+        QHash<QString, int> back;           // the old name -> the image now
+        QSet<QString> twice;
+        for (int i = 0; i < count && !gone.isEmpty(); ++i) {
+            if (then.contains(frameLabel(i)))
+                continue;
+            const QString print = FileIO::fingerprint(framePath(i));
+            const QString before = gone.value(print);
+            if (before.isEmpty())
+                continue;
+            if (back.contains(before))
+                twice.insert(before);       // two that are the same: nobody knows which it was
+            back.insert(before, i);
+        }
+        for (auto it = back.cbegin(); it != back.cend(); ++it) {
+            if (twice.contains(it.key()))
+                continue;
+            indexByName.insert(it.key(), it.value());
+            m_prints->known.insert(frameLabel(it.value()), m_prints->known.take(it.key()));
+            ++renamed;
+        }
+    }
+    if (renamed > 0 && warnings) {
+        *warnings << QString("%1 image(s) have other names now. They were recognised by their content, and their labels are there. "
+                             "Save the project to keep it so.").arg(renamed);
     }
 
     const auto mapFrame = [&](int savedIndex) -> int {

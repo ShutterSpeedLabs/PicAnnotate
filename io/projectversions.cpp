@@ -98,21 +98,7 @@ QString ProjectVersions::folderFor(const QString &projectFile)
 
 QString ProjectVersions::fingerprint(const QString &path)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return QString();
-    constexpr qint64 kPart = 65536;
-    QCryptographicHash hash(QCryptographicHash::Sha1);
-    hash.addData(QByteArray::number(file.size()));
-    if (file.size() <= 3 * kPart) {
-        hash.addData(file.readAll());
-    } else {
-        for (qint64 at : {qint64(0), file.size() / 2, file.size() - kPart}) {
-            file.seek(at);
-            hash.addData(file.read(kPart));
-        }
-    }
-    return QString::fromLatin1(hash.result().toHex());
+    return FileIO::fingerprint(path);
 }
 
 QVector<ProjectVersion> ProjectVersions::list(const QString &projectFile)

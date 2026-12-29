@@ -3,6 +3,7 @@
 
 #include <QDialog>
 
+#include "../io/layoutadvice.h"
 #include "../io/datasetformat.h"
 #include "../io/datasetrecipe.h"
 
@@ -25,6 +26,8 @@ public:
 
     const IDatasetFormat *selectedFormat() const;
     ExportOptions options() const;
+    // What stays together when the images are divided; the project keeps it.
+    SeriesRule seriesRule() const;
 
     // What is changed on the way out, see DatasetRecipe.
     DatasetRecipe recipe() const;
@@ -66,6 +69,8 @@ private:
     QDoubleSpinBox *m_valSplitSpin;
     QDoubleSpinBox *m_testSplitSpin;
     QCheckBox *m_newSplitCheck;
+    QComboBox *m_series;
+    QVector<LayoutAdvice::SeriesChoice> m_seriesChoices;
     QCheckBox *m_onlyChecked;    // both only where images were reviewed
     QCheckBox *m_leaveOutNeedsFix;
     bool m_splitChosen = false;   // by the user, or by an earlier export

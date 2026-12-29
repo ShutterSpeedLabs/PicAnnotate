@@ -272,7 +272,7 @@ QString rightOnCardKey(const QString &path, ExecutionProvider provider)
 // means every output in `defaultOutputs`.
 bool runSession(Ort::Session &session, const QStringList &defaultOutputs,
                 const QVector<NamedTensor> &inputs, const QStringList &wantedOutputs,
-                QVector<Tensor> *outputs, QString *error)
+                QVector<Tensor> *outputs, QString *error, bool givesBack = false)
 {
     outputs->clear();
 
@@ -366,9 +366,25 @@ bool runSession(Ort::Session &session, const QStringList &defaultOutputs,
             outputNamePtrs.push_back(outputNameStore.back().c_str());
         }
 
-        std::vector<Ort::Value> results = session.Run(
-            Ort::RunOptions{nullptr}, inputNamePtrs.data(), inputValues.data(),
-            inputValues.size(), outputNamePtrs.data(), outputNamePtrs.size());
+        // A run option that this part of ONNX Runtime does not know would only fail the run.
+        static std::atomic<bool> canGiveBack{!qEnvironmentVariableIsSet("PICANNOTATE_TEST_KEEP_MEMORY")};
+        Ort::RunOptions how;
+        if (givesBack && canGiveBack)
+            how.AddConfigEntry("memory.enable_memory_arena_shrinkage", "gpu:0");
+        const auto run = [&](const Ort::RunOptions &options) {
+            return session.Run(options, inputNamePtrs.data(), inputValues.data(),
+                               inputValues.size(), outputNamePtrs.data(), outputNamePtrs.size());
+        };
+        std::vector<Ort::Value> results;
+        try {
+            results = run(how);
+        } catch (const Ort::Exception &e) {
+            if (!givesBack || !canGiveBack)
+                throw;
+            qWarning("The card's memory is not given back: %s", e.what());
+            canGiveBack = false;
+            results = run(Ort::RunOptions());
+        }
 
         outputs->reserve(static_cast<int>(results.size()));
         for (Ort::Value &value : results) {
@@ -447,6 +463,7 @@ struct OnnxSession::Private
     Patch patch;
     Comparison comparison;
     bool loaded = false;
+    QVector<QVector<qint64>> lastSizes;     // of the inputs of the last run
     // The card's first run has been compared with the CPU's (see run()).
     bool gpuChecked = false;
     // Why `active` differs from `requested`, when it does for a reason other
@@ -849,12 +866,20 @@ bool OnnxSession::run(const QVector<NamedTensor> &inputs, const QStringList &wan
             *error = QObject::tr("No output buffer was supplied.");
         return false;
     }
+    // CUDA keeps the memory of a run for the next one. Where the sizes change from run to run, as
+    // in what SAM remembers of a video, each new size gets blocks of its own while the old ones
+    // stay: one object filled a card of 8 GB. So they are given back after a run of another size.
+    QVector<QVector<qint64>> sizes;
+    for (const NamedTensor &input : inputs)
+        sizes.append(input.tensor.shape);
+    const bool givesBack = d->active == ExecutionProvider::Cuda && sizes != d->lastSizes;
+    d->lastSizes = sizes;
     if (d->active == ExecutionProvider::Cpu || d->gpuChecked)
-        return runSession(*d->session, d->outputNames, inputs, wantedOutputs, outputs, error);
+        return runSession(*d->session, d->outputNames, inputs, wantedOutputs, outputs, error, givesBack);
 
     // Known from an earlier time. If it fails now all the same, it is looked into below.
     const QString known = rightOnCardKey(d->path, d->active);
-    if (QSettings().value(known).toBool() && runSession(*d->session, d->outputNames, inputs, wantedOutputs, outputs, error)) {
+    if (QSettings().value(known).toBool() && runSession(*d->session, d->outputNames, inputs, wantedOutputs, outputs, error, givesBack)) {
         d->gpuChecked = true;
         return true;
     }

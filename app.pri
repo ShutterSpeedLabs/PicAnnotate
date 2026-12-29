@@ -148,6 +148,7 @@ SOURCES += \
     $$PWD/io/detectordataset.cpp \
     $$PWD/io/dotaformat.cpp \
     $$PWD/io/edgepath.cpp \
+    $$PWD/io/exportcheck.cpp \
     $$PWD/io/exportloop.cpp \
     $$PWD/io/folderscan.cpp \
     $$PWD/io/formatregistry.cpp \
@@ -450,6 +451,7 @@ HEADERS += \
     $$PWD/io/detectordataset.h \
     $$PWD/io/dotaformat.h \
     $$PWD/io/edgepath.h \
+    $$PWD/io/exportcheck.h \
     $$PWD/io/exportloop.h \
     $$PWD/io/folderscan.h \
     $$PWD/io/formatregistry.h \

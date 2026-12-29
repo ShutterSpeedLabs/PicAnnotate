@@ -324,14 +324,15 @@ def main(family, description, here):
             def _get_train_sampler(self, *rest):
                 return SameKind(train, args.batch) if mixed else super()._get_train_sampler(*rest)
 
+        saving, looked_at = run.watching(held_out)
         trainer = ByKind(
-            model=model, train_dataset=train,
+            model=model, train_dataset=train, eval_dataset=looked_at,
             data_collator=lambda batch: make_batch(processor, batch, args.data, family.template, options, args.clip_side),
             args=TrainingArguments(
                 output_dir=args.output, num_train_epochs=args.epochs, max_steps=args.steps,
                 per_device_train_batch_size=args.batch, gradient_accumulation_steps=args.grad_accum,
                 learning_rate=args.lr, warmup_steps=0.03, lr_scheduler_type="cosine", weight_decay=0.0,
-                **card.precision(), logging_steps=min(10, max(1, args.steps // 5)) if args.steps > 0 else 10, **run.saving(),
+                **card.precision(), logging_steps=min(10, max(1, args.steps // 5)) if args.steps > 0 else 10, **saving,
                 gradient_checkpointing=True, gradient_checkpointing_kwargs={"use_reentrant": False},
                 remove_unused_columns=False, dataloader_pin_memory=False, report_to="none"),
             callbacks=[run.callback()])

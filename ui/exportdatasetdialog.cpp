@@ -42,6 +42,7 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     , m_valSplitSpin(new QDoubleSpinBox(this))
     , m_testSplitSpin(new QDoubleSpinBox(this))
     , m_newSplitCheck(new QCheckBox(this))
+    , m_series(new QComboBox(this))
     , m_onlyChecked(new QCheckBox(this))
     , m_leaveOutNeedsFix(new QCheckBox(this))
     , m_changeCheck(new QCheckBox(tr("Change images and classes"), this))
@@ -141,6 +142,20 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     splitRow->addWidget(m_testSplitSpin, 1);
     form->addRow(QStringLiteral("Validation split:"), splitRow);
     form->addRow(QString(), m_newSplitCheck);
+    m_series->setObjectName(QStringLiteral("keepTogether"));
+    m_series->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_series->setMinimumContentsLength(24);
+    m_series->setToolTip(tr("Images of one recording are nearly the same. They go into one part together, or a model is examined on what it has learnt by heart."));
+    form->addRow(tr("Keep together:"), m_series);
+    // Only where images are divided now: a split that is kept stays as it is.
+    const auto showSeries = [this] {
+        const bool divides = m_valSplitSpin->value() + m_testSplitSpin->value() > 0.0 && (m_newSplitCheck->isHidden() || m_newSplitCheck->isChecked());
+        m_series->setEnabled(divides);
+    };
+    connect(m_valSplitSpin, &QDoubleSpinBox::valueChanged, this, showSeries);
+    connect(m_testSplitSpin, &QDoubleSpinBox::valueChanged, this, showSeries);
+    connect(m_newSplitCheck, &QCheckBox::toggled, this, showSeries);
+    showSeries();
     m_everyNth->setRange(1, 1000);
     m_everyNth->setSpecialValueText(QStringLiteral("All of them"));
     m_everyNth->setPrefix(QStringLiteral("One in "));
@@ -487,6 +502,28 @@ void ExportDatasetDialog::setProject(const Project &project)
     m_vlmUnreviewed->setText(QStringLiteral("Include %1 text(s) nobody has reviewed").arg(m_draftTexts));
     m_vlmUnreviewed->setVisible(m_draftTexts > 0);
 
+    m_series->clear();
+    m_seriesChoices.clear();
+    if (!project.isVideoSource()) {
+        ImportedDataset names;
+        for (int i = 0; i < project.frameCount(); ++i)
+            names.imageFileNames.append(project.frameLabel(i));
+        m_seriesChoices = LayoutAdvice::recordingChoices(names);
+    }
+    if (std::none_of(m_seriesChoices.cbegin(), m_seriesChoices.cend(), [&project](const auto &one) { return one.rule == project.seriesRule(); }))
+        m_seriesChoices.prepend({project.seriesRule(), 0, QString()});
+    for (const LayoutAdvice::SeriesChoice &one : std::as_const(m_seriesChoices)) {
+        const QString many = one.recordings > 0 ? tr(": %n group(s)", nullptr, one.recordings) : QString();
+        const QString text = one.rule.kind == SeriesRule::Kind::Folder ? tr("Each folder like \"%1\"").arg(one.example)
+                             : one.rule.kind == SeriesRule::Kind::Name ? tr("Names like \"%1\", # counts").arg(one.example)
+                             : one.rule.kind == SeriesRule::Kind::Alone ? tr("Nothing: every image for itself") : tr("What the names say");
+        m_series->addItem(one.rule.kind == SeriesRule::Kind::Alone ? text : text + many);
+        if (one.rule == project.seriesRule())
+            m_series->setCurrentIndex(m_series->count() - 1);
+    }
+    if (auto *form = m_series->parentWidget()->findChild<QFormLayout *>(); form && form->indexOf(m_series) >= 0)
+        form->setRowVisible(m_series, m_seriesChoices.size() > 1);
+
     m_hasMedia = !project.mediaTexts().conversations.isEmpty() || !project.mediaTexts().events.isEmpty();
     updateModelChoices();
     const DatasetSplit &split = project.datasetSplit();
@@ -688,6 +725,11 @@ void ExportDatasetDialog::accept()
     if (isVlmFormat())
         saveVlmChoices();
     QDialog::accept();
+}
+
+SeriesRule ExportDatasetDialog::seriesRule() const
+{
+    return m_seriesChoices.value(m_series->currentIndex()).rule;
 }
 
 ExportOptions ExportDatasetDialog::options() const

@@ -119,6 +119,42 @@ void DatasetMerge::suggestNames(QVector<Source> *sources)
     }
 }
 
+QStringList DatasetMerge::labelledInPart(const QVector<Source> &sources)
+{
+    QStringList order;
+    QMap<QString, QStringList> have;        // class -> the sources that label it
+    QMap<QString, QString> names;
+    QStringList labelled;                   // sources that have any label at all
+    for (const Source &one : sources) {
+        if (one.objects <= 0)
+            continue;
+        labelled.append(one.name);
+        for (const QString &label : one.classes) {
+            const QString name = one.rename.value(label, label).simplified();
+            const QString key = name.toCaseFolded();
+            if (name.isEmpty())
+                continue;
+            if (!names.contains(key)) {
+                names.insert(key, name);
+                order.append(key);
+            }
+            if (!have[key].contains(one.name))
+                have[key].append(one.name);
+        }
+    }
+    QStringList said;
+    for (const QString &key : std::as_const(order)) {
+        QStringList without;
+        for (const QString &one : std::as_const(labelled)) {
+            if (!have.value(key).contains(one))
+                without.append(one);
+        }
+        if (!without.isEmpty())
+            said.append(QCoreApplication::translate("DatasetMerge", "%1 is not labelled in %2").arg(names.value(key), without.join(QStringLiteral(", "))));
+    }
+    return said;
+}
+
 DatasetMerge::Result DatasetMerge::merge(const QVector<Source> &sources, const QString &folder, const Options &options, Project *out)
 {
     Result result;

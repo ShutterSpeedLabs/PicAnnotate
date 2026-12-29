@@ -9,7 +9,8 @@ Ways to let models do the first pass, and ways to put right what is wrong.
 | find anything that you can name | [Find by text](#find-by-text) |
 | have outlines instead of boxes | [Outlines](#outlines), or paint them: [the brush](#brush-eraser-and-magic-wand) |
 | find all tracks of a video | [Find tracks](#find-tracks) |
-| follow what you have marked | [Follow with SAM](#follow-with-sam) |
+| track what you have marked, and watch | [Track and correct](#track-and-correct) |
+| follow what you have marked, in one go | [Follow with SAM](#follow-with-sam) |
 | know what to label next, or sort images | [Similar images](#similar-images) |
 | find mistakes in the labels | [Label mistakes](#label-mistakes) |
 | check what others have done | [Review](#review) |
@@ -108,6 +109,35 @@ smallest detector, D-FINE S:
 So it is a first pass that wants checking, and on hard videos it finds next to nothing. The
 larger detectors have not been measured.
 
+## Track and correct
+
+Mark the objects on the first frame, with boxes or outlines, and choose **Track From Here** in the
+*Tracking* panel. The video goes on in the window, and every object keeps its class.
+
+1. **Pause** with Space, or a click on the image.
+2. **Correct** what is wrong, **draw** what is new, delete what should end here.
+3. **Go On** (Space): everything on this frame is followed from here, as it is now.
+
+- **Each frame follows from the one before**, so after a correction the next frames follow it.
+  What you drew or corrected on a later frame earlier on stays as it is: tracking goes on from it.
+  Only what tracking itself wrote is replaced.
+- **It pauses by itself** when an object is lost or the model is unsure, when a new object of your
+  classes is seen, and after so many frames. Each can be switched off.
+  - *Lost*: **It Has Left** ends the search for it; **Place It Here** puts its last box on this frame,
+    to be moved. Going on without either keeps looking.
+  - *New*: drawn dashed. Enter accepts all, a click one, Delete refuses them; those are not asked about
+    again. The detector has to know the class by its name.
+- **One frame in** 5 tracks every fifth frame; the boxes between are filled in.
+- **Show each for** keeps every frame on the screen for up to 5 seconds.
+- *Only the Selected Shapes* tracks what is selected.
+- Each stretch between two pauses is one step to undo.
+
+| Model | What it follows | Hidden objects |
+|---|---|---|
+| Automatic | EdgeTAM on a processor, SAM 2.1 on a graphics card or another computer | found again |
+| EdgeTAM, SAM 2.1, SAM 3 | boxes and outlines, several | found again |
+| Simple tracker | boxes, several; fast | mostly lost |
+
 ## Follow with SAM
 
 Select one or more boxes or outlines and choose **AI > Follow with SAM** (or the button in the
@@ -131,8 +161,6 @@ stays. All of it is one step to undo.
 Each further object adds about half of that. The window offers ten seconds of video at first,
 since a mistake in the middle spoils the rest.
 
-*Track Selected Shape* in the same panel is the old way: faster, one box at a time, and lost
-more easily.
 
 ## Brush, eraser and magic wand
 

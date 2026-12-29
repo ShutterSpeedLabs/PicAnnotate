@@ -84,6 +84,11 @@
 #include "ui/welcomeoverlay.h"
 #include "ui/filechooser.h"
 
+#include <QVBoxLayout>
+#include <QTableWidget>
+#include <QHeaderView>
+#include <QDialogButtonBox>
+#include <QDialog>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -2313,7 +2318,7 @@ void PicAnnotate::onRejectAllPredictionsRequested()
     predictionController->rejectAll();
 }
 
-void PicAnnotate::showIoReport(const QString &title, const IoReport &report)
+void PicAnnotate::showIoReport(const QString &title, const IoReport &report, const std::function<void()> &check)
 {
     QMessageBox box(this);
     box.setWindowTitle(title);
@@ -2334,8 +2339,17 @@ void PicAnnotate::showIoReport(const QString &title, const IoReport &report)
             box.setInformativeText(tr("%1 warnings are under the details.").arg(report.warnings.size()));
         box.setDetailedText(report.toText());
     }
+    QPushButton *readBack = nullptr;
+    if (report.ok && check) {
+        box.addButton(QMessageBox::Ok);
+        readBack = box.addButton(tr("Read It Back"), QMessageBox::ActionRole);
+        readBack->setObjectName(QStringLiteral("readExportBack"));
+        readBack->setToolTip(tr("Opens the export as another program would, and compares it with the project class by class"));
+    }
 
     box.exec();
+    if (readBack && box.clickedButton() == readBack)
+        check();
 }
 
 bool PicAnnotate::openProjectFile(const QString &filePath)
@@ -2856,6 +2870,13 @@ void PicAnnotate::exportProject(Project &project, const QString &title)
     if (!format)
         return;
 
+    if (dialog.seriesRule() != project.seriesRule()) {
+        project.setSeriesRule(dialog.seriesRule());
+        if (isOpenOne) {
+            unsavedOutsideUndo = true;
+            updateWindowModifiedState();
+        }
+    }
     ExportOptions options = dialog.options();
     if (maskEncoder) {
         options.vlm.maskTokenizer = [maskEncoder](const QImage &mask64) {
@@ -2893,9 +2914,64 @@ void PicAnnotate::exportProject(Project &project, const QString &title)
     if (isOpenOne)
         keepDatasetSplit(report);
     FormatRegistry::sayWhatIsNotHeld(*format, project, options, &report);
-    showIoReport(QStringLiteral("Export %1").arg(format->displayName()), report);
+    const auto check = [&, changed = !recipe.isEmpty()] {
+        ExportCheck::Result result;
+        ProgressRunner::run(this, tr("Read It Back"), tr("Looking at file %1 of %2"), [&](const ProgressRunner::Progress &progress) {
+            result = ExportCheck::look(project, *format, options, changed, progress);
+        });
+        showExportCheck(result, changed);
+    };
+    showIoReport(QStringLiteral("Export %1").arg(format->displayName()), report, format->supportsImport() ? std::function<void()>(check) : std::function<void()>());
     if (report.ok && trainWindow && dynamic_cast<const VlmFormat *>(format))
         trainWindow->setFolder(options.outputDir);
+}
+
+void PicAnnotate::showExportCheck(const ExportCheck::Result &result, bool changed)
+{
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("exportCheck"));
+    dialog.setWindowTitle(tr("What Was Written"));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *said = new QLabel(result.text(), &dialog);
+    said->setWordWrap(true);
+    layout->addWidget(said);
+    if (result.ok) {
+        auto *table = new QTableWidget(int(result.lines.size()), 4, &dialog);
+        table->setHorizontalHeaderLabels({tr("Class"), tr("In the project"), tr("In the files"), tr("Difference")});
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table->verticalHeader()->hide();
+        for (int row = 0; row < result.lines.size(); ++row) {
+            const ExportCheck::Line &line = result.lines.at(row);
+            const int more = line.written - line.project;
+            const QStringList cells{line.isWhole ? tr("%1 (whole images)").arg(line.name) : line.name.isEmpty() ? tr("no class") : line.name, QString::number(line.project),
+                                    QString::number(line.written), more == 0 ? tr("none") : more > 0 ? tr("%1 more").arg(more) : tr("%1 fewer").arg(-more)};
+            for (int column = 0; column < cells.size(); ++column) {
+                auto *item = new QTableWidgetItem(cells.at(column));
+                if (column > 0)
+                    item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                if (more != 0 && !changed && column == 3)
+                    item->setForeground(QColor(QStringLiteral("#f0b95a")));
+                table->setItem(row, column, item);
+            }
+        }
+        table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+        layout->addWidget(table);
+        QString why;
+        if (changed)
+            why = tr("This export changed classes, sizes or the number of images on the way, so the numbers may differ.");
+        else if (!result.isSame())
+            why = tr("What a format has no place for is left out; the report of the export says what. Formats for boxes write outlines as boxes, which counts as the same here.");
+        if (!why.isEmpty()) {
+            auto *note = new QLabel(why, &dialog);
+            note->setWordWrap(true);
+            layout->addWidget(note);
+        }
+        dialog.resize(560, 420);
+    }
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.exec();
 }
 
 std::shared_ptr<void> PicAnnotate::holdProjectStill()

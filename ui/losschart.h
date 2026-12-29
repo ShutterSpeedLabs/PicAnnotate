@@ -3,6 +3,7 @@
 
 #include "theme.h"
 
+#include <QPolygonF>
 #include <QPainter>
 #include <QPainterPath>
 #include <QWidget>
@@ -21,9 +22,11 @@ public:
                                "then more slowly. When it hardly moves, more epochs do not help."));
     }
 
-    void setLoss(const QVector<QPointF> &loss, int steps)
+    // `heldOut`: the same on samples that it is not trained on, where that is known.
+    void setLoss(const QVector<QPointF> &loss, int steps, const QVector<QPointF> &heldOut = {})
     {
         m_loss = loss;
+        m_heldOut = heldOut;
         m_steps = steps;
         update();
     }
@@ -43,7 +46,7 @@ protected:
             return;
         }
         double highest = 0.0;
-        for (const QPointF &one : std::as_const(m_loss))
+        for (const QPointF &one : m_loss + m_heldOut)
             highest = std::max(highest, one.y());
         highest = std::max(highest * 1.05, 1e-6);
         const double last = std::max<double>(m_steps, m_loss.last().x());
@@ -81,10 +84,33 @@ protected:
         p.drawPath(raw);
         p.setPen(QPen(Theme::Color::accent(), 2));
         p.drawPath(smooth);
+        if (m_heldOut.isEmpty())
+            return;
+        // Where this one turns up again, the model learns its samples by heart. A ring marks the
+        // best, which is the version that is kept.
+        const QColor other(0xf0, 0xb9, 0x5a);
+        const auto best = std::min_element(m_heldOut.cbegin(), m_heldOut.cend(), [](const QPointF &a, const QPointF &b) { return a.y() < b.y(); });
+        QPolygonF line;
+        for (const QPointF &one : std::as_const(m_heldOut))
+            line.append(place(one));
+        p.setPen(QPen(other, 2, Qt::DashLine));
+        p.drawPolyline(line);
+        p.setPen(QPen(other, 2));
+        for (const QPointF &at : std::as_const(line)) {
+            p.setBrush(other);
+            p.drawEllipse(at, 2.5, 2.5);
+        }
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(place(*best), 7, 7);
+        const QString trained = QObject::tr("trained on"), held = QObject::tr("held out, best at step %1").arg(int(best->x()));
+        const double right = area.right() - 4;
+        p.drawText(QRectF(area.left(), area.top(), right - area.left(), metrics.height()), Qt::AlignRight, held);
+        p.setPen(Theme::Color::accent());
+        p.drawText(QRectF(area.left(), area.top() + metrics.height(), right - area.left(), metrics.height()), Qt::AlignRight, trained);
     }
 
 private:
-    QVector<QPointF> m_loss;
+    QVector<QPointF> m_loss, m_heldOut;
     int m_steps = 0;
 };
 

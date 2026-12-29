@@ -1,4 +1,5 @@
 // Tracking while one watches: pause, correct, draw what is new, go on.
+#include "ai/gputrials.h"
 #include "ai/livetrack.h"
 
 #include "remote/remotecomputer.h"
@@ -201,12 +202,18 @@ static void liveReal(const QStringList &given)
         if (!ready)
             return;
     }
+    // A card of this computer that is known to work: it is not tried first.
+    if (const ExecutionProvider card = executionProviderFromString(qEnvironmentVariable("PICANNOTATE_TEST_PROVIDER")); card != ExecutionProvider::Cpu) {
+        GpuTrial works;
+        works.state = GpuTrial::State::Works;
+        GpuTrials::record(card, works);
+    }
     const int most = given.value(3, "60").toInt();
     Project project, known;
     QString error;
     QMap<int, QMap<int, QRectF>> truth;      // frame -> track -> box
     if (given.value(1).contains('/')) {
-        CHECK(project.openVideo(given.value(1), &error) && known.load(given.value(2), &error));
+        CHECK(project.openVideo(given.value(1), &error) && known.loadProject(given.value(2), given.value(1)).ok);
         for (const AnnoTrack &track : std::as_const(known).tracks().tracks()) {
             for (int f = 0; f < most; ++f) {
                 if (const auto shape = track.shapeAt(f))
@@ -316,4 +323,36 @@ static void liveReal(const QStringList &given)
     std::printf("   %s, %s, every %d: %d frames, %.0f ms each; %d objects drawn, %d corrected, %d let go, %d pauses\n      %.1f%% of %d boxes right (overlap 0.5), %.1f%% close (0.75); %d boxes where nothing is known\n",
                 qPrintable(given.value(0)), qPrintable(QFileInfo(given.value(1)).fileName()), settings.step, last + 1, double(ms) / std::max(1, last / settings.step), drawn, corrected, let, pauses,
                 100.0 * hits / std::max(1, all), all, 100.0 * close / std::max(1, all), extra);
+}
+
+// follow-long PROVIDER [FRAMES] [OBJECTS]: how long each frame takes on a card once the memory of the
+// objects has grown to its full size. The card's own memory is read beside it, with nvidia-smi.
+static void followLong(const QStringList &given)
+{
+    const ExecutionProvider provider = executionProviderFromString(given.value(0));
+    const int frames = given.value(1, "24").toInt(), objects = given.value(2, "3").toInt();
+    for (const QString &id : videoModelsHere()) {
+        SamVideo sam;
+        QString error;
+        if (!sam.load({id, ModelManager::instance().localPath(id), provider}, &error)) {
+            std::printf("   %s: %s\n", qPrintable(id), qPrintable(error));
+            continue;
+        }
+        sam.begin(frames);
+        QElapsedTimer clock;
+        for (int f = 0; f < frames; ++f) {
+            clock.restart();
+            bool ok = sam.look(Moving::frame(f % 6), &error);
+            for (int i = 0; i < objects && ok; ++i) {
+                SamVideo::Outcome one;
+                ok = f == 0 ? sam.add(i % 2 ? Moving::greenBox(0) : Moving::redBox(0), {}, &one, &error) : sam.follow(i, &one, &error);
+            }
+            std::printf("%s%lld", f == 0 ? qPrintable(QString("   %1 on %2: ms ").arg(id, executionProviderDisplayName(sam.activeProvider()))) : " ", (long long)clock.elapsed());
+            if (!ok) {
+                std::printf("   %s", qPrintable(error));
+                break;
+            }
+        }
+        std::printf("\n");
+    }
 }

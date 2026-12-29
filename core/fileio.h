@@ -21,6 +21,10 @@ namespace FileIO {
 // orientation every viewer and trainer shows.
 QImage readImage(const QString &path);
 
+// What tells a file from others whatever it is called: of its beginning, middle and end, and its
+// length. Quick for a hundred thousand of them. Empty when it cannot be read.
+QString fingerprint(const QString &path);
+
 // Size of an image as readImage() would return it, from the header only.
 QSize imageSize(const QString &path);
 

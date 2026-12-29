@@ -99,6 +99,19 @@ MergeDialog::MergeDialog(QWidget *parent)
             m_note->setText(QStringLiteral("<span style='color:#f0b95a'>%1</span>").arg(tr("%1 is not empty. Choose a new folder for the merged dataset.").arg(QDir::toNativeSeparators(root.path())).toHtmlEscaped()));
             return;
         }
+        takeNames();
+        if (const QStringList part = DatasetMerge::labelledInPart(m_sources); !part.isEmpty()) {
+            QMessageBox box(QMessageBox::Warning, windowTitle(), tr("Some classes are labelled in one part of the images only."), QMessageBox::Cancel, this);
+            box.setObjectName(QStringLiteral("labelledInPart"));
+            box.setInformativeText(part.mid(0, 6).join(QStringLiteral(".\n")) + QLatin1Char('.') + (part.size() > 6 ? QLatin1Char('\n') + tr("And %1 more.").arg(part.size() - 6) : QString())
+                                   + QStringLiteral("\n\n")
+                                   + tr("Where such objects are on the other images, a model learns that they are nothing. Label them there as well, for example with AI > Suggest Labels, "
+                                        "or leave the class out: empty its name in the list."));
+            QPushButton *all = box.addButton(tr("Merge All the Same"), QMessageBox::AcceptRole);
+            box.exec();
+            if (box.clickedButton() != all)
+                return;
+        }
         accept();
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);

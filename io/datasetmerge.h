@@ -60,6 +60,10 @@ bool look(const QString &path, Source *source, QString *error);
 // Suggests which classes are the same: "Car", "car" and "cars" become the first of them.
 void suggestNames(QVector<Source> *sources);
 
+// Classes that only some of the sources have, in words. Objects of such a class are most likely on
+// the images of the others too, without a label: a model would learn that they are nothing.
+QStringList labelledInPart(const QVector<Source> &sources);
+
 // Writes images/ into `folder`, which must be empty or not there, and fills `out`.
 Result merge(const QVector<Source> &sources, const QString &folder, const Options &options, Project *out);
 

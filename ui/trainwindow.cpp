@@ -600,7 +600,7 @@ void TrainWindow::showRun()
     m_progress->setVisible(m_run->isActive());
     m_progress->setRange(0, most);
     m_progress->setValue(value);
-    m_chart->setLoss(p.loss, p.steps);
+    m_chart->setLoss(p.loss, p.steps, p.measure == QLatin1String("loss") ? p.measured : QVector<QPointF>());
 
     m_scores->setRowCount(int(p.scores.size()));
     for (int row = 0; row < p.scores.size(); ++row) {

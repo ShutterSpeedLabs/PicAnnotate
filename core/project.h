@@ -22,6 +22,7 @@
 #include <QSize>
 #include <QStringList>
 #include <memory>
+#include <mutex>
 
 // The classes an image as a whole can have. Kept apart from the classes shapes
 // have: they are counted, exported and numbered separately. The schema only
@@ -84,6 +85,16 @@ struct ProjectSnapshot
     SeriesRule series;
     ProjectNotes notes;
     ScreenBook screens;
+    // Images that have labels, by name, and what tells them from others whatever they are called
+    // (FileIO::fingerprint). Those that are still to be looked at come with their paths; the saving
+    // does that, and hands what it found to the project for the next time.
+    struct Prints
+    {
+        std::mutex mutex;
+        QHash<QString, QString> known;
+    };
+    std::shared_ptr<Prints> prints;
+    QHash<QString, QString> toPrint;
     // What models found and nobody has accepted yet. The project itself does not have
     // them: whoever saves puts them in, and takes them from ProjectLoadResult.
     ProjectPredictions predictions;
@@ -331,6 +342,7 @@ private:
 
     // Frame JSON for images missing from the folder, keyed by file name.
     QJsonObject m_orphanFrames;
+    std::shared_ptr<ProjectSnapshot::Prints> m_prints = std::make_shared<ProjectSnapshot::Prints>();
     // Tracks with their keyframes on such images: "file" instead of "frame". Unless it is
     // a "whole" track without any others, they go when the track is deleted.
     QJsonArray m_orphanTracks;
