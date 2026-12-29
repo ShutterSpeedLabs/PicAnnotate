@@ -11,6 +11,7 @@ static void testEasier(PicAnnotate &w, const QString &tmp)
     std::printf("-- everyday helpers\n");
     AnnotationGraphicsView *view = w.ui->graphicsView;
     makeFolder(tmp + "/easy", 6);
+    w.currentProjectPath.clear();       // of the test before: this folder has no project
     CHECK(openFolder(w, tmp + "/easy"));
     w.project.setLabelSchema(LabelSchema());
     const int thing = w.project.labelSchema().addClass("thing", Qt::red);
