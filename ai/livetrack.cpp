@@ -19,7 +19,7 @@
 namespace {
 
 const char kGroup[] = "tracks/live/";
-constexpr float kUnsure = 0.5f;        // below this SAM or the simple tracker is guessing
+constexpr double kUnsure = 0.5;        // from this on nothing is a guess
 constexpr double kSameObject = 0.4;    // overlap from which a found box is a known object
 
 double overlap(const QRectF &a, const QRectF &b)
@@ -545,8 +545,21 @@ void LiveTrackRun::onLooked(quint64 requestId, const QVector<SamVideo::Outcome> 
         afterFrame();
 }
 
+bool LiveTrackRun::isGuess(double sure, bool before, double *usual)
+{
+    if (*usual <= 0.0)
+        *usual = sure;
+    const double limit = std::min(kUnsure, 0.5 * *usual);
+    const bool guess = sure < (before ? std::min(kUnsure, limit * 1.3) : limit);
+    if (!guess)
+        *usual = 0.9 * *usual + 0.1 * sure;
+    return guess;
+}
+
 void LiveTrackRun::noteMargin(Object *object, const SamVideo::Outcome &seen)
 {
+    if (seen.visible)
+        object->usual = double(seen.sure);
     object->margin = QMarginsF();
     object->size = 0.0;
     const QRectF drawn = object->shape.boundingRect();
@@ -626,7 +639,7 @@ void LiveTrackRun::write(int frame, const QVector<SamVideo::Outcome> &outcomes)
         if (visible) {
             object.shape = moved(object, outcome);
             here.insert(frame, TrackKeyframe{object.shape, false, false});
-            const bool guess = outcome.sure < kUnsure;
+            const bool guess = isGuess(double(outcome.sure), object.unsure, &object.usual);
             if (guess && !object.unsure)
                 unsure.append(nameOf(object.track));
             object.unsure = guess;

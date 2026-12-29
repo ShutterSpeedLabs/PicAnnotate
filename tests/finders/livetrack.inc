@@ -20,6 +20,28 @@ static QStringList liveModelsHere()
 static void testLiveTrack()
 {
     std::printf("-- tracking while one watches\n");
+    // Something tiny of which the model is never sure does not stop everything again and again;
+    // one that it was sure of does, once.
+    {
+        double tiny = 0.6;
+        int stops = 0;
+        bool guess = false;
+        for (double sure : {0.55, 0.48, 0.42, 0.52, 0.44, 0.40, 0.51, 0.38, 0.45, 0.41, 0.36, 0.47}) {
+            const bool now = LiveTrackRun::isGuess(sure, guess, &tiny);
+            stops += now && !guess;
+            guess = now;
+        }
+        CHECK(stops == 0 && tiny > 0.4 && tiny < 0.6);
+        double person = 0.9;
+        guess = false;
+        for (double sure : {0.92, 0.88, 0.44, 0.47, 0.40, 0.52, 0.9, 0.91}) {
+            const bool now = LiveTrackRun::isGuess(sure, guess, &person);
+            stops += now && !guess;
+            guess = now;
+        }
+        CHECK(stops == 1 && !guess && person > 0.85);
+        CHECK(LiveTrackRun::isGuess(0.1, false, &tiny));
+    }
     QTemporaryDir folder;
     for (int f = 0; f < Moving::kFrames; ++f)
         cv::imwrite(folder.filePath(QString("f%1.png").arg(f, 2, 10, QChar('0'))).toStdString(), Moving::frame(f));

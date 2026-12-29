@@ -154,8 +154,15 @@ private:
         // tight box is another box.
         QMarginsF margin;
         double size = 0.0;
+        // How sure the model usually is of this one: 0.9 of a person, 0.5 of a drone of ten pixels.
+        double usual = 0.0;
     };
     static void noteMargin(Object *object, const SamVideo::Outcome &seen);
+public:
+    // Whether the model guesses: below half of what is usual, and in any case below a half. Once it
+    // does, it has to be clearly surer before that is over. `usual` follows what was seen.
+    static bool isGuess(double sure, bool before, double *usual);
+private:
 
     void ensureWorker();
     bool gather(const QStringList &only, QString *error);
