@@ -139,6 +139,28 @@ private:
     bool m_valid = false;
 };
 
+// Keyframes of several tracks at once, as a run writes them for every frame. Only what changes is
+// kept: a snapshot of whole tracks for each of ten thousand frames would fill the memory.
+class ChangeKeyframesCommand : public QUndoCommand
+{
+public:
+    using Changes = QMap<int, QMap<int, std::optional<TrackKeyframe>>>;   // track -> frame
+
+    ChangeKeyframesCommand(AnnotationController *controller, Project *project, const Changes &changes, const QString &text);
+
+    bool isValid() const { return !m_after.isEmpty(); }
+
+    void undo() override { apply(m_before); }
+    void redo() override { apply(m_after); }
+
+private:
+    void apply(const Changes &changes);
+
+    AnnotationController *m_controller;
+    Project *m_project;
+    Changes m_before, m_after;
+};
+
 // Whole-track swap, for the infrequent structural edits — delete a keyframe,
 // truncate, toggle outside/occluded, relabel, delete the track. These are single
 // user actions rather than loops, so snapshotting the track keeps undo trivially

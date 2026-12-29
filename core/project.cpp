@@ -5,6 +5,7 @@
 #include "videoframesource.h"
 #include "../remote/remotedisk.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -18,6 +19,8 @@
 #include <QThread>
 
 #include <algorithm>
+#include <mutex>
+#include <optional>
 
 namespace {
 
@@ -743,15 +746,66 @@ int Project::formatVersionOf(const QString &filePath)
     return doc.isObject() ? doc.object()["version"].toInt(1) : 0;
 }
 
+// Opening a project asks first whether it is one, then where its images are, and then reads it.
+// A file of a gigabyte is not read three times for that: what was read last stays until it is
+// opened, as long as the file is the same.
+namespace {
+
+struct ReadFile
+{
+    QString path;
+    QDateTime changed;
+    qint64 size = -1;
+    QJsonObject root;
+};
+std::mutex s_readMutex;
+ReadFile s_read;
+
+// Nothing when it cannot be read, and then why.
+std::optional<QJsonObject> readRoot(const QString &filePath, bool keep, QString *error = nullptr)
+{
+    const QFileInfo info(filePath);
+    const QDateTime changed = info.lastModified();
+    const qint64 size = info.size();
+    {
+        std::lock_guard<std::mutex> lock(s_readMutex);
+        if (s_read.path == filePath && s_read.size == size && s_read.changed == changed && changed.isValid()) {
+            const QJsonObject root = s_read.root;
+            if (!keep)
+                s_read = ReadFile();
+            return root;
+        }
+    }
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        if (error)
+            *error = "Could not read file: " + filePath;
+        return std::nullopt;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+    if (doc.isNull() || !doc.isObject()) {
+        if (error)
+            *error = "Invalid project file: " + parseError.errorString();
+        return std::nullopt;
+    }
+    const QJsonObject root = doc.object();
+    // Only for a moment, and only where it takes time.
+    if (keep && size > (1 << 20)) {
+        std::lock_guard<std::mutex> lock(s_readMutex);
+        s_read = {filePath, changed, size, root};
+    }
+    return root;
+}
+
+} // namespace
+
 bool Project::isProjectFile(const QString &filePath)
 {
-    QFile file(filePath);
-    if (!file.open(QIODevice::ReadOnly))
+    const std::optional<QJsonObject> read = readRoot(filePath, true);
+    if (!read)
         return false;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    if (!doc.isObject())
-        return false;
-    const QJsonObject root = doc.object();
+    const QJsonObject &root = *read;
     return root["source"].isObject() && root["source"].toObject().contains("type")
            && root.contains("frames");
 }
@@ -927,10 +981,10 @@ bool Project::writeSnapshot(const ProjectSnapshot &snap, const QString &filePath
 
 QString Project::sourceIn(const QString &filePath, bool *video)
 {
-    QFile file(filePath);
-    if (!file.open(QIODevice::ReadOnly))
+    const std::optional<QJsonObject> read = readRoot(filePath, true);
+    if (!read)
         return QString();
-    const QJsonObject source = QJsonDocument::fromJson(file.readAll()).object()["source"].toObject();
+    const QJsonObject source = (*read)["source"].toObject();
     *video = source["type"].toString() == QLatin1String("video");
     const QString path = source["path"].toString();
     const QString computer = RemoteDisk::computerOf(filePath);
@@ -949,20 +1003,10 @@ ProjectLoadResult Project::loadProject(const QString &filePath, const QString &s
 {
     ProjectLoadResult result;
 
-    QFile file(filePath);
-    if (!file.open(QIODevice::ReadOnly)) {
-        result.error = "Could not read file: " + filePath;
+    const std::optional<QJsonObject> read = readRoot(filePath, false, &result.error);
+    if (!read)
         return result;
-    }
-
-    QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
-    if (doc.isNull() || !doc.isObject()) {
-        result.error = "Invalid project file: " + parseError.errorString();
-        return result;
-    }
-
-    const QJsonObject root = doc.object();
+    const QJsonObject &root = *read;
     result.formatVersion = root["version"].toInt(1);
     if (result.formatVersion > kProjectFormatVersion) {
         result.error = QString("Project was written by a newer version (format %1, this build reads %2).")

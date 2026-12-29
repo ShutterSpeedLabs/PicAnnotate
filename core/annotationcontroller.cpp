@@ -280,6 +280,16 @@ void AnnotationController::setTrackKeyframe(int trackId, int frameIndex, const A
     m_undoStack->push(command);
 }
 
+void AnnotationController::changeKeyframes(const KeyframeChanges &changes, const QString &commandText)
+{
+    auto *command = new ChangeKeyframesCommand(this, m_project, changes, commandText);
+    if (!command->isValid()) {
+        delete command;
+        return;
+    }
+    m_undoStack->push(command);
+}
+
 void AnnotationController::removeTrackKeyframe(int trackId, int frameIndex)
 {
     const AnnoTrack *existing = m_project->tracks().track(trackId);
@@ -317,6 +327,7 @@ void AnnotationController::setTrackOutside(int trackId, int frameIndex, bool out
         updated.setKeyframe(frameIndex, *resolved, false, existing->isOccludedAt(frameIndex));
     }
     updated.setOutside(frameIndex, outside);
+    updated.setOwn(frameIndex);
 
     pushTrackState(trackId, updated,
                    outside ? QStringLiteral("Mark track absent") : QStringLiteral("Mark track present"));
@@ -336,6 +347,7 @@ void AnnotationController::setTrackOccluded(int trackId, int frameIndex, bool oc
         updated.setKeyframe(frameIndex, *resolved);
     }
     updated.setOccluded(frameIndex, occluded);
+    updated.setOwn(frameIndex);
 
     pushTrackState(trackId, updated, QStringLiteral("Toggle occluded"));
 }

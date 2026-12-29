@@ -58,6 +58,10 @@ public:
 
     // ---- track operations ---------------------------------------------------
     int startTrack(int frameIndex, const AnnoShape &shape, ShapeType type);
+    // Several keyframes of several tracks at once: set, or taken away where there is nothing.
+    using KeyframeChanges = QMap<int, QMap<int, std::optional<TrackKeyframe>>>;   // track -> frame
+    void changeKeyframes(const KeyframeChanges &changes, const QString &commandText);
+
     void setTrackKeyframe(int trackId, int frameIndex, const AnnoShape &shape,
                           const QString &commandText = QString());
     void removeTrackKeyframe(int trackId, int frameIndex);

@@ -767,11 +767,23 @@ static void testTrackCoverage(const QString &root)
     const double mid = t->shapeAt(5)->rotation();
     CHECK(std::abs(std::remainder(mid, 360.0)) < 1e-6);
 
-    // A tracked keyframe stays tracked; an edited one becomes manual.
+    // A tracked keyframe stays tracked. One that is edited, or that a person says something about,
+    // such as that the object is back, becomes manual: tracking does not write over it.
     CHECK(t->shapeAt(20).has_value() == false);            // outside
     controller.setTrackOutside(id, 20, false);
     t = p.tracks().track(id);
-    CHECK(t->shapeAt(20)->source() == ShapeSource::Tracked);
+    CHECK(t->shapeAt(20)->source() == ShapeSource::Manual);
+    AnnoShape byTracking = *t->shapeAt(12);
+    byTracking.setSource(ShapeSource::Tracked);
+    const int steps = controller.undoStack()->count();
+    controller.changeKeyframes({{id, {{12, TrackKeyframe{byTracking, false, false}}, {20, std::nullopt}, {999, std::nullopt}}}, {12345, {{1, std::nullopt}}}}, "several");
+    t = p.tracks().track(id);
+    CHECK(t->keyframe(12).shape.source() == ShapeSource::Tracked && !t->hasKeyframeAt(20) && controller.undoStack()->count() == steps + 1);
+    controller.changeKeyframes({{id, {{999, std::nullopt}}}}, "nothing");
+    CHECK(controller.undoStack()->count() == steps + 1);
+    controller.undoStack()->undo();
+    t = p.tracks().track(id);
+    CHECK(!t->hasKeyframeAt(12) && t->hasKeyframeAt(20) && t->shapeAt(20)->source() == ShapeSource::Manual);
     controller.editShape(20, 0, *t->shapeAt(20));
     t = p.tracks().track(id);
     CHECK(t->shapeAt(20)->source() == ShapeSource::Manual);

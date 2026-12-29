@@ -3,13 +3,19 @@
 #include "../core/labelschema.h"
 #include "../core/tracktimeline.h"
 
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenu>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSignalBlocker>
+#include <QSpinBox>
+#include <QStyle>
 #include <QVBoxLayout>
 
 namespace {
@@ -18,7 +24,7 @@ constexpr int kTrackIdRole = Qt::UserRole + 1;
 
 TrackPanel::TrackPanel(QWidget *parent)
     : QWidget(parent)
-    , m_startButton(new QPushButton("Track Selected Shape", this))
+    , m_startButton(new QPushButton(tr("Only the Selected Shapes"), this))
     , m_stopButton(new QPushButton("Stop Tracking", this))
     , m_followButton(new QPushButton(tr("Follow with SAM..."), this))
     , m_statusLabel(new QLabel("Idle", this))
@@ -70,11 +76,15 @@ TrackPanel::TrackPanel(QWidget *parent)
     auto *content = new QWidget;
     auto *contentLayout = new QVBoxLayout(content);
     contentLayout->setContentsMargins(0, 0, 0, 0);
+    contentLayout->addWidget(makeLive());
+    m_startButton->setToolTip(tr("Tracks what is selected on this frame, and nothing else"));
     contentLayout->addWidget(m_startButton);
+    m_stopButton->hide();       // for a run that an agent has begun
     contentLayout->addWidget(m_stopButton);
     m_followButton->setToolTip(tr("Slower and much better than tracking a box: outlines, several objects at once, and hidden ones are found again"));
     contentLayout->addWidget(m_followButton);
-    contentLayout->addWidget(m_statusLabel);
+    m_statusLabel->setWordWrap(true);
+    m_statusLabel->setObjectName(QStringLiteral("trackStatus"));
     contentLayout->addWidget(new QLabel(QStringLiteral("Tracks"), content));
     contentLayout->addWidget(m_trackList, 1);
     contentLayout->addLayout(keyframeRow);
@@ -86,6 +96,8 @@ TrackPanel::TrackPanel(QWidget *parent)
     scrollArea->setWidgetResizable(true);
     scrollArea->setFrameShape(QFrame::NoFrame);
     scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // Only its height may be less than it needs: what is cut off at the side nobody finds.
+    scrollArea->setMinimumWidth(content->minimumSizeHint().width() + style()->pixelMetric(QStyle::PM_ScrollBarExtent));
 
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -117,6 +129,173 @@ void TrackPanel::setTrackingActive(bool active)
     m_startButton->setEnabled(!active);
     m_followButton->setEnabled(!active);
     m_stopButton->setEnabled(active);
+    m_stopButton->setVisible(active && m_liveState == LiveTrackRun::State::Idle);
+}
+
+QWidget *TrackPanel::makeLive()
+{
+    auto *box = new QWidget;
+    auto *layout = new QVBoxLayout(box);
+    layout->setContentsMargins(0, 0, 0, 0);
+    m_live = new QPushButton(box);
+    m_live->setObjectName(QStringLiteral("liveTrack"));
+    m_live->setDefault(true);
+    m_liveStop = new QPushButton(tr("Stop"), box);
+    m_liveStop->setObjectName(QStringLiteral("liveStop"));
+    auto *buttons = new QHBoxLayout;
+    buttons->addWidget(m_live, 1);
+    buttons->addWidget(m_liveStop);
+    layout->addLayout(buttons);
+    layout->addWidget(m_statusLabel);
+
+    // One that is not seen any more: has it left, or is it here all the same?
+    m_lostRow = new QWidget(box);
+    m_lost = new QComboBox(m_lostRow);
+    m_lost->setObjectName(QStringLiteral("liveLost"));
+    auto *left = new QPushButton(tr("It Has Left"), m_lostRow);
+    left->setObjectName(QStringLiteral("liveHasLeft"));
+    left->setToolTip(tr("It is not looked for any more"));
+    auto *here = new QPushButton(tr("Place It Here"), m_lostRow);
+    here->setObjectName(QStringLiteral("livePlaceHere"));
+    here->setToolTip(tr("Its last box comes back on this frame: move it to where the object is, and go on"));
+    auto *lostLayout = new QGridLayout(m_lostRow);
+    lostLayout->setContentsMargins(0, 0, 0, 0);
+    lostLayout->addWidget(m_lost, 0, 0, 1, 2);
+    lostLayout->addWidget(left, 1, 0);
+    lostLayout->addWidget(here, 1, 1);
+    layout->addWidget(m_lostRow);
+    connect(left, &QPushButton::clicked, this, [this] { emit lostHasLeft(chosenLost()); });
+    connect(here, &QPushButton::clicked, this, [this] { emit lostIsHere(chosenLost()); });
+
+    m_model = new QComboBox(box);
+    m_model->setObjectName(QStringLiteral("liveModel"));
+    m_model->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_model->setMinimumContentsLength(8);
+    m_model->setToolTip(tr("Automatic takes the small model on a processor and the better one on a graphics card"));
+    m_step = new QSpinBox(box);
+    m_step->setObjectName(QStringLiteral("liveStep"));
+    m_step->setRange(1, 1000);
+    m_step->setToolTip(tr("1: every frame. 5: every fifth one; the boxes on the frames between are filled in."));
+    m_waitSeconds = new QDoubleSpinBox(box);
+    m_waitSeconds->setObjectName(QStringLiteral("liveWait"));
+    m_waitSeconds->setRange(0.0, 5.0);
+    m_waitSeconds->setSingleStep(0.1);
+    m_waitSeconds->setDecimals(1);
+    m_waitSeconds->setSuffix(tr(" s"));
+    m_waitSeconds->setToolTip(tr("How long each frame stays to be seen at least. 0: as fast as the computer can."));
+    m_pauseLost = new QCheckBox(tr("lost or unsure"), box);
+    m_pauseLost->setObjectName(QStringLiteral("livePauseLost"));
+    m_pauseNew = new QCheckBox(tr("new object; look every"), box);
+    m_pauseNew->setObjectName(QStringLiteral("livePauseNew"));
+    m_pauseNew->setToolTip(tr("The detector looks for objects of your classes that have no label yet"));
+    m_newEvery = new QSpinBox(box);
+    m_newEvery->setObjectName(QStringLiteral("liveNewEvery"));
+    m_newEvery->setRange(1, 1000);
+    m_newEvery->setToolTip(tr("On one tracked frame in so many"));
+    m_pauseOften = new QCheckBox(tr("after frames:"), box);
+    m_pauseOften->setObjectName(QStringLiteral("livePauseOften"));
+    m_often = new QSpinBox(box);
+    m_often->setObjectName(QStringLiteral("liveOften"));
+    m_often->setRange(1, 100000);
+    auto *grid = new QGridLayout;
+    grid->addWidget(new QLabel(tr("Model:"), box), 0, 0);
+    grid->addWidget(m_model, 0, 1);
+    grid->addWidget(new QLabel(tr("One frame in:"), box), 1, 0);
+    grid->addWidget(m_step, 1, 1);
+    grid->addWidget(new QLabel(tr("Show each for:"), box), 2, 0);
+    grid->addWidget(m_waitSeconds, 2, 1);
+    grid->addWidget(new QLabel(tr("Pause by itself:"), box), 3, 0, 1, 2);
+    grid->addWidget(m_pauseLost, 4, 0, 1, 2);
+    grid->addWidget(m_pauseNew, 5, 0);
+    grid->addWidget(m_newEvery, 5, 1);
+    grid->addWidget(m_pauseOften, 6, 0);
+    grid->addWidget(m_often, 6, 1);
+    layout->addLayout(grid);
+
+    connect(m_live, &QPushButton::clicked, this, &TrackPanel::liveRequested);
+    connect(m_liveStop, &QPushButton::clicked, this, &TrackPanel::liveStopRequested);
+    const auto changed = [this] {
+        m_newEvery->setEnabled(m_pauseNew->isChecked());
+        m_often->setEnabled(m_pauseOften->isChecked());
+        emit liveSettingsChanged(liveSettings());
+    };
+    connect(m_model, &QComboBox::activated, this, [this, changed](int index) {
+        if (m_model->itemData(index).toString() == QLatin1String("more"))
+            emit moreModelsRequested();
+        else
+            changed();
+    });
+    for (QSpinBox *spin : {m_step, m_newEvery, m_often})
+        connect(spin, &QSpinBox::valueChanged, this, changed);
+    connect(m_waitSeconds, &QDoubleSpinBox::valueChanged, this, changed);
+    for (QCheckBox *tick : {m_pauseLost, m_pauseNew, m_pauseOften})
+        connect(tick, &QCheckBox::toggled, this, changed);
+    setLive(LiveTrackRun::State::Idle, {});
+    return box;
+}
+
+int TrackPanel::chosenLost() const
+{
+    return m_lost->currentData().toInt();
+}
+
+LiveTrackRun::Settings TrackPanel::liveSettings() const
+{
+    LiveTrackRun::Settings s;
+    s.model = m_model->currentData().toString();
+    s.step = m_step->value();
+    s.waitMs = qRound(m_waitSeconds->value() * 1000.0);
+    s.pauseWhenLost = m_pauseLost->isChecked();
+    s.pauseWhenNew = m_pauseNew->isChecked();
+    s.lookForNew = m_newEvery->value();
+    s.pauseEvery = m_pauseOften->isChecked() ? m_often->value() : 0;
+    return s;
+}
+
+void TrackPanel::setLiveSettings(const LiveTrackRun::Settings &settings)
+{
+    const QSignalBlocker still[] = {QSignalBlocker(m_step), QSignalBlocker(m_waitSeconds), QSignalBlocker(m_pauseLost), QSignalBlocker(m_pauseNew),
+                                    QSignalBlocker(m_newEvery), QSignalBlocker(m_pauseOften), QSignalBlocker(m_often)};
+    m_model->setCurrentIndex(std::max(0, m_model->findData(settings.model)));
+    m_step->setValue(settings.step);
+    m_waitSeconds->setValue(settings.waitMs / 1000.0);
+    m_pauseLost->setChecked(settings.pauseWhenLost);
+    m_pauseNew->setChecked(settings.pauseWhenNew);
+    m_newEvery->setValue(settings.lookForNew);
+    m_newEvery->setEnabled(settings.pauseWhenNew);
+    m_pauseOften->setChecked(settings.pauseEvery > 0);
+    m_often->setValue(settings.pauseEvery > 0 ? settings.pauseEvery : 100);
+    m_often->setEnabled(settings.pauseEvery > 0);
+}
+
+void TrackPanel::setLiveModels(const QVector<QPair<QString, QString>> &models, const QString &automatic)
+{
+    const QString chosen = m_model->currentData().toString();
+    m_model->clear();
+    m_model->addItem(automatic.isEmpty() ? tr("Automatic") : tr("Automatic (%1)").arg(automatic), QString());
+    for (const auto &[name, id] : models)
+        m_model->addItem(name, id);
+    m_model->addItem(tr("Simple tracker (boxes, fast)"), QLatin1String(LiveTrackRun::kSimple));
+    m_model->addItem(tr("Other models..."), QStringLiteral("more"));
+    m_model->setCurrentIndex(std::max(0, m_model->findData(chosen)));
+}
+
+void TrackPanel::setLive(LiveTrackRun::State state, const QVector<QPair<int, QString>> &lost)
+{
+    using State = LiveTrackRun::State;
+    m_liveState = state;
+    const bool running = state == State::Running || state == State::Loading;
+    m_live->setText(running ? tr("Pause") : state == State::Paused ? tr("Go On") : tr("Track From Here"));
+    m_live->setToolTip(running ? tr("After the frame that is being looked at (Space, or a click on the image)")
+                       : state == State::Paused ? tr("From this frame on, with everything on it as it is now (Space)")
+                                                : tr("Finds all boxes and outlines of this frame on the next ones, while you watch"));
+    m_liveStop->setEnabled(state != State::Idle);
+    const int before = chosenLost();
+    m_lost->clear();
+    for (const auto &[track, name] : lost)
+        m_lost->addItem(name, track);
+    m_lost->setCurrentIndex(std::max(0, m_lost->findData(before)));
+    m_lostRow->setVisible(state == State::Paused && !lost.isEmpty());
 }
 
 int TrackPanel::selectedTrackId() const

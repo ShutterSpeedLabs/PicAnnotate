@@ -7,6 +7,7 @@
 #include "ai/clipcontroller.h"
 #include "ai/draftwriter.h"
 #include "ai/followrun.h"
+#include "ai/livetrack.h"
 #include "ai/imageclassifier.h"
 #include "ai/imageindex.h"
 #include "ai/samcontroller.h"
@@ -74,6 +75,7 @@ void PicAnnotate::makeRoomForTraining(const std::function<void()> &then)
     draftWriter->release();
     autoAnnotator->release();
     followRun->release();
+    liveTrack->release();
     samController->release();
     clipController->release();
     similarImages->release();

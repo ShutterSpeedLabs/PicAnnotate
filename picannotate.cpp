@@ -649,6 +649,8 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     setupPanelsMenu();
     setupAiCommands();
     setupFindCommands();
+    setupLiveTracking();
+    setupEasier();
     setupCurateCommands();
     setupExploreCommands();
     setupPaintCommands();
@@ -731,6 +733,8 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     more("actionTurn_Left", viewKeys, {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Left)});
     more("actionTurn_By", viewKeys, {});
     more("actionTurn_Upright", viewKeys, {QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Up)});
+    more("actionFind_Command", tr("Help"), {QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_P)});
+    more("actionFirst_Steps", tr("Help"), {});
     more("actionExplore", datasetKeys, {QKeySequence(Qt::CTRL | Qt::Key_F)});
     more("actionDataset_Map", datasetKeys, {});
     more("actionStatistics", datasetKeys, {});
@@ -813,6 +817,7 @@ PicAnnotate::PicAnnotate(QWidget *parent)
     }
     applyAutoSaveSettings();
 
+    groupAiMenu();
     applyDisplaySettings();
     applyDetectorSettings();
     updateDrawToolsForLabel(labelPanel->currentLabelId());
@@ -838,6 +843,7 @@ void PicAnnotate::setMcpHost(McpHost *host)
     action->setObjectName(QStringLiteral("actionAgents"));
     action->setToolTip(tr("Let AI agents such as Claude use PicAnnotate"));
     ui->menuAI->addAction(action);
+    groupAiMenu();
     connect(action, &QAction::triggered, this, [this] {
         AgentsDialog dialog(mcpHost, this);
         dialog.exec();
@@ -1109,6 +1115,8 @@ bool PicAnnotate::saveProjectTo(const QString &filePath)
     const QString staleAutoSave = autoSavePath();
 
     currentProjectPath = filePath;
+    noteOpened(filePath);
+    keptAsOpened = filePath;    // saved by hand: that is the state to go back to
     QString historyError;
     if (!editHistory->projectSaved(filePath, &historyError))
         statusBar()->showMessage(historyError, 10000);
@@ -1168,6 +1176,7 @@ bool PicAnnotate::confirmDiscardChanges()
     // And what the tracker has found, which is one step that ends when it does.
     if (trackController->isTracking())
         trackController->stop();
+    liveTrack->stop();
     if (!hasUnsavedChanges())
         return true;
 
@@ -1261,37 +1270,76 @@ void PicAnnotate::onAutoSaveTimeout()
     if (runInProgress && !autoAnnotator->isRunning())
         return;
 
-    const QString path = autoSavePath();
+    // A project with a place of its own is saved there. What was never saved gets a recovery
+    // copy, and so does a project on another computer: the connection may be what breaks.
+    const bool inPlace = !currentProjectPath.isEmpty() && !RemoteDisk::isRemote(currentProjectPath);
+    const QString path = inPlace ? currentProjectPath : autoSavePath();
     if (path.isEmpty())
         return;
 
     if (!QDir().mkpath(QFileInfo(path).absolutePath()))
         return;
 
-    // Deliberately not saveProjectTo(): an autosave is a recovery copy, so it
-    // must not mark the undo stack clean or claim to be the project's location.
+    // Deliberately not saveProjectTo(): that waits, and speaks up with a window.
     //
     // The snapshot is taken here and written on a worker thread, so a large
     // project does not freeze the window every few minutes. One at a time: a
     // tick that finds the previous autosave still writing skips.
     if (autoSaveRunning)
         return;
+    saveBeside(path, inPlace, false);
+}
+
+void PicAnnotate::saveBeside(const QString &path, bool inPlace, bool byHand)
+{
     autoSaveRunning = true;
     const ProjectSnapshot snapshot = snapshotFor(path);
+    const int step = annotations->undoStack()->index();
+    if (inPlace) {
+        // Whatever changes from now on is not in the file that is being written.
+        unsavedOutsideUndo = false;
+        predictionStore->setSaved();
+    }
+    const bool keep = inPlace && !byHand && keptAsOpened != path;
+    keptAsOpened = inPlace ? path : keptAsOpened;
     QPointer<PicAnnotate> self(this);
-    autoSavePool->start([snapshot, path, self] {
+    autoSavePool->start([snapshot, path, self, inPlace, keep, step, byHand] {
         QString error;
+        if (keep) {
+            const QString opened = path + QStringLiteral(".as-opened.json");
+            QFile::remove(opened);
+            QFile::copy(path, opened);
+        }
         const bool ok = Project::writeSnapshot(snapshot, path, &error);
-        QMetaObject::invokeMethod(qApp, [self, ok, error] {
+        QMetaObject::invokeMethod(qApp, [self, ok, error, inPlace, path, step, byHand] {
             if (!self)
                 return;
             self->autoSaveRunning = false;
+            if (inPlace && self->currentProjectPath == path)
+                self->autoSaved(ok, step);
             if (ok)
-                self->statusBar()->showMessage(tr("Autosaved a recovery copy."), 3000);
+                self->statusBar()->showMessage(byHand ? tr("Saved.") : inPlace ? tr("Saved by itself.") : tr("Autosaved a recovery copy."), 3000);
+            else if (byHand)
+                QMessageBox::warning(self, tr("Save"), error);
             else
                 self->statusBar()->showMessage(tr("Autosave failed: %1").arg(error), 5000);
         });
     });
+}
+
+void PicAnnotate::autoSaved(bool ok, int step)
+{
+    if (!ok) {
+        unsavedOutsideUndo = true;
+    } else {
+        QString error;
+        editHistory->projectSaved(currentProjectPath, &error);
+        // Edited meanwhile: then the next one has to save again.
+        if (annotations->undoStack()->index() == step)
+            annotations->undoStack()->setClean();
+        keepSecondCopy(currentProjectPath);
+    }
+    updateWindowModifiedState();
 }
 
 void PicAnnotate::removeAutoSave()
@@ -1726,6 +1774,9 @@ void PicAnnotate::onSourceOpened(const ProjectPredictions &predictions)
     // frame N of a new folder is a different image.
     if (trackController->isTracking())
         trackController->stop();
+    noteOpened(currentProjectPath.isEmpty() ? project.sourcePath() : currentProjectPath);
+    keptAsOpened.clear();
+    liveTrack->abort();
     autoAnnotator->abort();
     outlineRun->abort();
     autoTrackRun->abort();
@@ -2035,6 +2086,8 @@ void PicAnnotate::onPredictionRunFinished(int framesProcessed, int totalDetectio
     // The window for look-alikes says it itself.
     if (!error.isEmpty() && !alikeRunning)
         QMessageBox::warning(this, "Run Model", error);
+    else if (const QList<int> unread = autoAnnotator->unreadFrames(); !unread.isEmpty() && !alikeRunning && !runsForAgent)
+        showUnread(unread);
 }
 
 void PicAnnotate::onPredictionsChangedForFrame(int frameIndex)
@@ -2393,7 +2446,11 @@ void PicAnnotate::on_actionOpen_Folder_triggered()
         return;
     }
     RecentPaths::remember(RecentPaths::Images, folderPath);
+    openFolderAsked(folderPath);
+}
 
+void PicAnnotate::openFolderAsked(const QString &folderPath)
+{
     // Save Directory writes annotations.json into the image folder; opening that
     // folder again should bring those annotations back rather than start empty.
     const QString savedProject = QDir(folderPath).filePath(QStringLiteral("annotations.json"));
@@ -2517,16 +2574,21 @@ void PicAnnotate::on_actionOpen_Image_triggered()
         return;
     }
     RecentPaths::remember(RecentPaths::Images, fileName);
+    openImageFile(fileName);
+}
 
+bool PicAnnotate::openImageFile(const QString &fileName)
+{
     QString error;
     if (!project.openImage(fileName, &error)) {
         QMessageBox::critical(this, "Error", error);
-        return;
+        return false;
     }
 
     currentProjectPath.clear();
     onSourceOpened();
     offerRecoveryAfterOpen();
+    return true;
 }
 
 void PicAnnotate::on_actionOpen_Video_triggered()
@@ -2542,19 +2604,24 @@ void PicAnnotate::on_actionOpen_Video_triggered()
         return;
     }
     RecentPaths::remember(RecentPaths::Videos, fileName);
+    openVideoFile(fileName);
+}
 
+bool PicAnnotate::openVideoFile(const QString &fileName)
+{
     QString error;
     // OpenCV reads files of this computer only.
     if (!FileChooser::bringHere(this, fileName))
-        return;
+        return false;
     if (!project.openVideo(fileName, &error)) {
         QMessageBox::critical(this, "Open Video", error);
-        return;
+        return false;
     }
 
     currentProjectPath.clear();
     onSourceOpened();
     offerRecoveryAfterOpen();
+    return true;
 }
 
 void PicAnnotate::on_actionOpen_Annotation_triggered()
@@ -2835,8 +2902,9 @@ std::shared_ptr<void> PicAnnotate::holdProjectStill()
 {
     if (frameNavigator->isPlaying())
         frameNavigator->togglePlayback();
-    if (trackController->isTracking()) {
+    if (trackController->isTracking() || liveTrack->isRunning()) {
         trackController->stop();
+        liveTrack->stop();
         statusBar()->showMessage(tr("Tracking has stopped here, because the labels are being read. It can go on from this image."), 8000);
     }
     clipController->cancel();
@@ -2962,12 +3030,30 @@ void PicAnnotate::editTrainingWords(QWidget *parent)
 
 void PicAnnotate::on_actionNext_Frame_triggered()
 {
+    if (stepInList(1))
+        return;
     if (project.next())
         displayCurrentFrame();
 }
 
+// With a filter above the list of frames, Next and Previous go through what it shows.
+bool PicAnnotate::stepInList(int step)
+{
+    if (!framePanel->isFiltering())
+        return false;
+    const int frame = framePanel->shownFrameFrom(project.currentIndex(), step);
+    if (frame >= 0)
+        onFrameRequested(frame);
+    else
+        statusBar()->showMessage(step > 0 ? tr("The list has no further image. The filter above it shows only some.")
+                                          : tr("The list has no earlier image. The filter above it shows only some."), 4000);
+    return true;
+}
+
 void PicAnnotate::on_actionPrevious_Frame_triggered()
 {
+    if (stepInList(-1))
+        return;
     if (project.previous())
         displayCurrentFrame();
 }
@@ -2976,7 +3062,7 @@ void PicAnnotate::onFrameRequested(int index)
 {
     // The tracker goes on from the image that is shown: from another one it would put its box on
     // images that it has never looked at.
-    if (trackController->isTracking() && index != project.currentIndex()) {
+    if ((trackController->isTracking() || liveTrack->isRunning()) && index != project.currentIndex()) {
         statusBar()->showMessage(tr("The tracker is going through the images. Stop it first to go to another one."), 5000);
         return;
     }
@@ -3078,6 +3164,15 @@ void PicAnnotate::on_actionSave_triggered()
 {
     // Ctrl+S saves, rather than reopening a dialog every time: the file chooser
     // only appears while the project has no location yet.
+    //
+    // A large one takes seconds to write: that is done beside the window, which goes on.
+    const bool large = project.storedFrames().size() > 5000 || predictionStore->totalCount() > 50000;
+    if (large && !currentProjectPath.isEmpty() && !RemoteDisk::isRemote(currentProjectPath) && project.hasSource() && !autoSaveRunning) {
+        textPanel->commitPending();
+        statusBar()->showMessage(tr("Saving ..."));
+        saveBeside(currentProjectPath, true, true);
+        return;
+    }
     saveProjectOrPromptForPath();
 }
 
@@ -3237,6 +3332,7 @@ void PicAnnotate::applyDetectorSettings()
         static_cast<float>(AppSettings::detectorConfidence());
     autoAnnotator->detectorOptions().nmsThreshold =
         static_cast<float>(AppSettings::detectorNmsThreshold());
+    autoAnnotator->detectorOptions().inParts = AppSettings::detectorInParts();
 }
 
 void PicAnnotate::on_actionAbout_triggered()
@@ -3536,6 +3632,9 @@ void PicAnnotate::onShapeGeometryChanged(int shapeIndex, const QRectF &imageRect
     const QVector<AnnoShape> shapes = project.resolvedShapes(project.currentIndex());
     if (shapeIndex < 0 || shapeIndex >= shapes.size())
         return;
+    const QRectF was = shapes.at(shapeIndex).rect();
+    if (movedTogether(shapeIndex, {was.topLeft(), was.bottomRight()}, {imageRect.topLeft(), imageRect.bottomRight()}))
+        return;
 
     AnnoShape shape = shapes.at(shapeIndex);
     shape.setRect(imageRect);
@@ -3561,6 +3660,8 @@ void PicAnnotate::onMultiPointShapeGeometryChanged(int shapeIndex, const QVector
 {
     const QVector<AnnoShape> shapes = project.resolvedShapes(project.currentIndex());
     if (shapeIndex < 0 || shapeIndex >= shapes.size())
+        return;
+    if (movedTogether(shapeIndex, shapes.at(shapeIndex).points(), points))
         return;
 
     AnnoShape shape = shapes.at(shapeIndex);
@@ -3733,6 +3834,8 @@ bool PicAnnotate::eventFilter(QObject *watched, QEvent *event)
         && imageAdjustPanel->isVisible()) {
         placeImageAdjustPanel();
     }
+    if (watched == ui->graphicsView->viewport() && takesDrop(event))
+        return true;
     return QMainWindow::eventFilter(watched, event);
 }
 
@@ -3902,17 +4005,22 @@ void PicAnnotate::repeatPreviousFrame()
                              3000);
 }
 
-void PicAnnotate::onStartTrackingRequested()
+bool PicAnnotate::simpleTrackerFiles(QString *backbone, QString *neckhead, QString *error)
 {
-    const int shapeIndex = ui->graphicsView->selectedShapeIndex();
-    if (shapeIndex < 0) {
-        QMessageBox::information(this, "Track", "Select a shape first.");
-        return;
-    }
-
-    QString error;
-    if (!startTrackingShape(shapeIndex, &error) && !error.isEmpty())
-        QMessageBox::warning(this, "Track", error);
+    // NanoTrack beside the executable, else the copy built into it. OpenCV's
+    // tracker only opens files, so a built-in model is unpacked to the cache once.
+    const auto nanoTrackModel = [error](const QString &fileName) {
+        const QString beside = ModelManager::programDirectory() + QLatin1Char('/') + fileName;
+        if (QFileInfo::exists(beside))
+            return beside;
+        const QString builtIn = BundledModels::directory() + QLatin1Char('/') + fileName;
+        if (!QFileInfo::exists(builtIn))
+            return beside;   // so the error names where it was expected
+        return BundledModels::onDisk(builtIn, error);
+    };
+    *backbone = nanoTrackModel(QStringLiteral("nanotrack_backbone_sim.onnx"));
+    *neckhead = nanoTrackModel(QStringLiteral("nanotrack_head_sim.onnx"));
+    return !backbone->isEmpty() && !neckhead->isEmpty();
 }
 
 bool PicAnnotate::startTrackingShape(int shapeIndex, QString *errorOut)
@@ -3921,21 +4029,8 @@ bool PicAnnotate::startTrackingShape(int shapeIndex, QString *errorOut)
     // the playback timer cannot fire once more between here and the run starting.
     frameNavigator->setInteractionEnabled(false);
 
-    // NanoTrack beside the executable, else the copy built into it. OpenCV's
-    // tracker only opens files, so a built-in model is unpacked to the cache once.
-    QString error;
-    const auto nanoTrackModel = [&error](const QString &fileName) {
-        const QString beside = ModelManager::programDirectory() + QLatin1Char('/') + fileName;
-        if (QFileInfo::exists(beside))
-            return beside;
-        const QString builtIn = BundledModels::directory() + QLatin1Char('/') + fileName;
-        if (!QFileInfo::exists(builtIn))
-            return beside;   // so the error names where it was expected
-        return BundledModels::onDisk(builtIn, &error);
-    };
-    const QString backbone = nanoTrackModel(QStringLiteral("nanotrack_backbone_sim.onnx"));
-    const QString neckhead = nanoTrackModel(QStringLiteral("nanotrack_head_sim.onnx"));
-    if (backbone.isEmpty() || neckhead.isEmpty()
+    QString error, backbone, neckhead;
+    if (!simpleTrackerFiles(&backbone, &neckhead, &error)
         || !trackController->setModelPaths(backbone, neckhead, &error)) {
         setTrackingUiActive(false);
         if (errorOut)

@@ -325,6 +325,8 @@ void HelperModels::runThere(const HelperCallPtr &call)
             held->video->add(rectOf(), RemoteCodec::toPoints(args[QStringLiteral("outline")]), &outcome, &error);
         else if (what == QLatin1String("follow"))
             held->video->follow(args[QStringLiteral("which")].toInt(), &outcome, &error);
+        else if (what == QLatin1String("forget"))
+            held->video->forget(args[QStringLiteral("which")].toInt());
         data = RemoteCodec::fromOutcome(outcome);
         runs = held->video->activeProvider();
     } else if (held->clip) {

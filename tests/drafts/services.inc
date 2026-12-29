@@ -203,6 +203,7 @@ static void testServices()
     CHECK(QTest::qWaitFor([&there] { return there; }, 5000) && got.error.contains("locked") && asked.size() - before == 1);
     AiServices::setLocked(false);
     busy = 0;
+    testSpending(chat, settings, request, [&asked] { return asked.size(); });
     // Cancelled: nothing is told.
     there = false;
     ChatCall *call = chat.ask(settings, request, [&](const ChatServer::Answer &) { there = true; });

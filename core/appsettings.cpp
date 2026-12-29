@@ -22,6 +22,7 @@ const char *kColorByInstance = "canvas/colorByInstance";
 const char *kCrosshair = "canvas/crosshair";
 const char *kDetectorConfidence = "ai/detectorConfidence";
 const char *kDetectorNms = "ai/detectorNmsThreshold";
+const char *kDetectorInParts = "ai/detectorInParts";
 
 bool readBool(const char *key, bool fallback)
 {
@@ -142,7 +143,7 @@ void setWheelAction(WheelAction action)
 
 bool autoSaveEnabled()
 {
-    return readBool(kAutoSaveEnabled, false);
+    return readBool(kAutoSaveEnabled, true);
 }
 
 void setAutoSaveEnabled(bool enabled)
@@ -227,6 +228,16 @@ void setDetectorConfidence(double value)
 {
     QSettings settings;
     settings.setValue(QLatin1String(kDetectorConfidence), std::clamp(value, 0.01, 1.0));
+}
+
+bool detectorInParts()
+{
+    return readBool(kDetectorInParts, false);
+}
+
+void setDetectorInParts(bool inParts)
+{
+    writeBool(kDetectorInParts, inParts);
 }
 
 double detectorNmsThreshold()

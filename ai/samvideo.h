@@ -46,8 +46,8 @@ public:
         ExecutionProvider provider = ExecutionProvider::Cpu;
         QString key() const;
     };
-    // The selected model. UI thread only.
-    static bool resolveConfig(Config *config, QString *error);
+    // The selected model, or the one with this id. UI thread only.
+    static bool resolveConfig(Config *config, QString *error, const QString &modelId = QString());
 
     bool load(const Config &config, QString *error);
     void unload();
@@ -73,6 +73,8 @@ public:
     int objects() const { return m_there ? m_objectsThere : int(m_objects.size()); }
     // One that was added on an earlier frame. Each of them has to be asked on each frame.
     bool follow(int object, Outcome *outcome, QString *error);
+    // One that nobody will ask for again. Its memory is freed; the numbers of the others stay.
+    void forget(int object);
 
 private:
     struct Memory

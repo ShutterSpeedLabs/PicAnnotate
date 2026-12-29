@@ -1,5 +1,5 @@
 """Checks the training scripts without a model: templates, parsing, scoring, masks."""
-import importlib.util, json, os, random, re, sys, types
+import importlib.util, json, os, pathlib, random, re, sys, types
 import numpy as np, jinja2
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 HERE = os.path.dirname(os.path.abspath(__file__)).replace('\\', '/')
@@ -196,6 +196,11 @@ check(tc.short_numbers(card(lambda including_emulation=True: True), 'cuda') == (
 check(tc.short_numbers(card(lambda including_emulation=True: including_emulation), 'cuda') == ('float16', True) and tc.short_numbers(card(lambda: False), 'cuda') == ('float16', True), 'classes on an older card')
 check(tc.short_numbers(card(lambda: True), 'cpu') == (None, False) and tc.short_numbers(card(lambda: True), 'mps') == (None, False), 'classes without an NVIDIA card')
 src = open(PROJECT + '/resources/detector/train_classes.py', encoding='utf-8').read(); check(0 < src.index('scaler.scale(loss).backward()') < src.index('scaler.unscale_(optimizer)') < src.index('clip_grad_norm_(') < src.index('scaler.step(optimizer)') < src.index('scaler.update()'), 'gradients are made larger, and small again before they are limited')
+# Classes: several processes for many images only, and what they get can be sent to them.
+import pickle
+check(tc.readers_for(200) == 0 and 0 <= tc.readers_for(50000) <= 8, 'readers of images')
+tc_images = tc.Images([{'image': 'a.png', 'classes': ['x']}], None, ['x', 'y'], pathlib.Path('.')); sys.modules['tc'] = tc
+check(len(pickle.loads(pickle.dumps(tc_images))) == 1 and 'def __getitem__' not in src[src.index('def main()'):], 'images for other processes')
 # Detectors: a limit on Windows, where a full card does not always say that it is full.
 td = load('td', PROJECT + '/resources/detector/train_detector.py')
 def limit(system, device=None, there=True):

@@ -184,6 +184,15 @@ bool AnnoTrack::setOccluded(int frame, bool occluded)
     return true;
 }
 
+bool AnnoTrack::setOwn(int frame)
+{
+    const auto it = m_keyframes.find(frame);
+    if (it == m_keyframes.end())
+        return false;
+    it->shape.setSource(ShapeSource::Manual);
+    return true;
+}
+
 std::optional<AnnoShape> AnnoTrack::shapeAt(int frame) const
 {
     if (!spans(frame))

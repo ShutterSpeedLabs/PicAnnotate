@@ -41,6 +41,7 @@ public:
     static bool isUnreadable(const QString &error);
     void leaveOut(int frame) { m_leftOut.insert(frame); }
     int leftOut() const { return int(m_leftOut.size()); }
+    QList<int> leftOutFrames() const { return QList<int>(m_leftOut.cbegin(), m_leftOut.cend()); }
     // How many, for the end of the run; empty when there were none.
     QString said() const;
 

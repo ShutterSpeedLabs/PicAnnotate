@@ -30,6 +30,7 @@ public:
 
     int frameCount() const override;
     QImage frameAt(int index) const override;
+    bool readsSideBySide() const override { return true; }
     QString frameLabel(int index) const override;
     QSize frameSize(int index) const override;
     QString framePath(int index) const override;

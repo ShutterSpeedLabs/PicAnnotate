@@ -1,14 +1,20 @@
 #ifndef TRACKPANEL_H
 #define TRACKPANEL_H
 
+#include "../ai/livetrack.h"
+
 #include <QWidget>
 
 class LabelSchema;
 class TrackTimeline;
 
+class QCheckBox;
+class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
+class QSpinBox;
 
 class TrackPanel : public QWidget
 {
@@ -29,7 +35,21 @@ public slots:
     // playhead.
     void setTrackingActive(bool active);
 
+    // How the live run is going: what its buttons say, and which objects are not seen.
+    void setLive(LiveTrackRun::State state, const QVector<QPair<int, QString>> &lost);
+    void setLiveSettings(const LiveTrackRun::Settings &settings);
+    // The models for following that are here: name and id.
+    void setLiveModels(const QVector<QPair<QString, QString>> &models, const QString &automatic);
+
 signals:
+    // Begin, pause or go on, whatever the button says.
+    void liveRequested();
+    void liveStopRequested();
+    void liveSettingsChanged(const LiveTrackRun::Settings &settings);
+    void moreModelsRequested();
+    void lostHasLeft(int trackId);
+    void lostIsHere(int trackId);
+
     void startTrackingRequested();
     void stopTrackingRequested();
     void followRequested();   // with SAM
@@ -56,6 +76,23 @@ private slots:
 
 private:
     void updateButtonStates();
+    QWidget *makeLive();
+    LiveTrackRun::Settings liveSettings() const;
+    int chosenLost() const;
+
+    QPushButton *m_live = nullptr;
+    QPushButton *m_liveStop = nullptr;
+    QWidget *m_lostRow = nullptr;
+    QComboBox *m_lost = nullptr;
+    QComboBox *m_model = nullptr;
+    QSpinBox *m_step = nullptr;
+    QDoubleSpinBox *m_waitSeconds = nullptr;
+    QCheckBox *m_pauseLost = nullptr;
+    QCheckBox *m_pauseNew = nullptr;
+    QSpinBox *m_newEvery = nullptr;
+    QCheckBox *m_pauseOften = nullptr;
+    QSpinBox *m_often = nullptr;
+    LiveTrackRun::State m_liveState = LiveTrackRun::State::Idle;
 
     QPushButton *m_startButton;
     QPushButton *m_stopButton;

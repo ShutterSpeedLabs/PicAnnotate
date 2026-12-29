@@ -59,6 +59,8 @@ public:
     void setImage(const QImage &image);
     // Drops what is half drawn: a box, an outline or a stroke. False when there was nothing.
     bool cancelDrawing();
+    // What is half drawn becomes a shape, as with Enter. A single point is dropped.
+    void finishDrawing();
     void setShapes(const QVector<AnnoShape> &shapes, const LabelSchema &schema);
 
     // Model output, drawn dashed and translucent underneath the real shapes and
@@ -67,6 +69,13 @@ public:
     // one would imply an edit that has nowhere to be stored.
     void setPredictions(const QVector<Prediction> &predictions, const LabelSchema &schema);
     void clearPredictions();
+    // A click on a prediction says predictionClicked() instead of doing what the tool does, and
+    // Enter and Delete answer for all of them.
+    void setClickTakesPredictions(bool takes) { m_clickTakesPredictions = takes; }
+
+    // While tracking goes through the frames nothing is edited: a click only says
+    // touchedWhileWatching(). Zooming and panning work.
+    void setOnlyWatching(bool watching) { m_onlyWatching = watching; }
 
     // Draws one prediction emphasised, following the panel's selection.
     void setHighlightedPrediction(const QString &predictionId);
@@ -189,6 +198,11 @@ public:
     bool deleteSelection();
 
 signals:
+    void spaceTapped();             // pressed and let go, without panning
+    void nudgeRequested(const QPointF &by);     // the selected shapes, with the arrow keys
+    void touchedWhileWatching();
+    void predictionClicked(const QString &predictionId);
+    void predictionsAnswered(bool taken);   // all of them: with Enter, or refused with Delete
     void rectDrawn(const QRectF &imageRect);
     void multiPointShapeDrawn(ShapeType type, const QVector<QPointF> &points);
     void shapeGeometryChanged(int shapeIndex, const QRectF &imageRect);
@@ -329,6 +343,9 @@ private:
     // ---- navigation ---------------------------------------------------------
     AppSettings::WheelAction m_wheelAction = AppSettings::WheelAction::Zoom;
     bool m_spaceHeld = false;
+    bool m_spaceOnly = false;               // pressed, and nothing else since
+    bool m_onlyWatching = false;
+    bool m_clickTakesPredictions = false;
     bool m_panning = false;
     QPoint m_panLast;
     int m_wheelStepRemainder = 0;   // angle delta not yet turned into a frame step

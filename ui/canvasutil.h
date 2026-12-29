@@ -31,6 +31,17 @@ inline void selectOnPress(QGraphicsItem *item, Qt::KeyboardModifiers modifiers)
     }
 }
 
+// While one of several selected shapes is dragged, the others go along on the screen.
+inline void dragOthers(QGraphicsItem *item, const QPointF &by)
+{
+    if (!item->scene())
+        return;
+    for (QGraphicsItem *other : item->scene()->selectedItems()) {
+        if (other != item)
+            other->setPos(by);
+    }
+}
+
 // The release that belongs to it, also as in QGraphicsItem: a plain click, one that has moved
 // nothing, on one of several selected items leaves this one selected alone. Only at the
 // release, for a drag may be meant for the item that was pressed without giving up the rest.

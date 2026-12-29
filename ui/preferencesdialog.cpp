@@ -34,6 +34,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     , m_frameCache(new QSpinBox(this))
     , m_confidence(new QDoubleSpinBox(this))
     , m_nms(new QDoubleSpinBox(this))
+    , m_inParts(new QCheckBox(tr("Look at large photos in parts"), this))
     , m_runOn(new RunOnWidget(this))
 {
     setWindowTitle(tr("Preferences"));
@@ -49,10 +50,11 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     autoSaveForm->addRow(tr("Every:"), m_autoSaveInterval);
 
     auto *autoSaveNote = new QLabel(
-        tr("Autosaves are written beside the project (or to the application data "
-           "folder for a project that has never been saved) and are offered back "
-           "the next time the same source is opened. They never replace an "
-           "explicit save."),
+        tr("A project that you have saved once is saved again by itself. How it was "
+           "when you opened it stays beside it, in a file that ends in "
+           "\".as-opened.json\". Work that was never saved is kept as a recovery "
+           "copy and offered the next time you open the same images; so is a "
+           "project on another computer."),
         autoSaveBox);
     autoSaveNote->setWordWrap(true);
     autoSaveForm->addRow(autoSaveNote);
@@ -103,6 +105,9 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     }
     detectionForm->addRow(tr("Confidence threshold:"), m_confidence);
     detectionForm->addRow(tr("NMS threshold:"), m_nms);
+    m_inParts->setToolTip(tr("Finds small objects in photos that are much larger than what the model sees. Takes 3 to 10 times as long; "
+                             "other photos are not affected."));
+    detectionForm->addRow(m_inParts);
     m_keepPredictions->setToolTip(tr("What models found and you have not accepted yet is there again when you open the "
                                      "project. Exports never contain it."));
     detectionForm->addRow(m_keepPredictions);
@@ -159,6 +164,7 @@ void PreferencesDialog::load()
 
     m_confidence->setValue(AppSettings::detectorConfidence());
     m_nms->setValue(AppSettings::detectorNmsThreshold());
+    m_inParts->setChecked(AppSettings::detectorInParts());
     m_keepPredictions->setChecked(AppSettings::keepPredictions());
 
     m_runOn->setChoice(ModelManager::instance().providerChoice());
@@ -182,6 +188,7 @@ void PreferencesDialog::accept()
 
     AppSettings::setDetectorConfidence(m_confidence->value());
     AppSettings::setDetectorNmsThreshold(m_nms->value());
+    AppSettings::setDetectorInParts(m_inParts->isChecked());
 
     if (m_runOn->choice() != ModelManager::instance().providerChoice())
         ModelManager::instance().setProviderChoice(m_runOn->choice());

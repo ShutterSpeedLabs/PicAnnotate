@@ -1,7 +1,11 @@
 #include "serverchooser.h"
 
+#include "../ai/spending.h"
+
 #include "aiservicesdialog.h"
 
+#include <QGridLayout>
+#include <QDoubleSpinBox>
 #include <QComboBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -223,8 +227,33 @@ bool ServerChooser::confirm(QWidget *parent, const QVector<Use> &uses)
     lines << tr("They leave this computer. What the service does with them is in its terms.");
     QMessageBox box(QMessageBox::Question, tr("Send Images to the Internet"), lines.join(QStringLiteral("<br><br>")), QMessageBox::Cancel, parent);
     box.setTextFormat(Qt::RichText);
+    // The way to a bill that nobody wanted ends here: at so much it pauses and asks.
+    auto *limit = new QDoubleSpinBox(&box);
+    limit->setObjectName(QStringLiteral("costLimit"));
+    limit->setRange(0.0, 10000.0);
+    limit->setDecimals(2);
+    limit->setPrefix(QStringLiteral("$ "));
+    limit->setSpecialValueText(tr("no limit"));
+    limit->setValue(Spending::usualLimit());
+    auto *row = new QWidget(&box);
+    auto *rowLayout = new QHBoxLayout(row);
+    rowLayout->setContentsMargins(0, 0, 0, 0);
+    rowLayout->addWidget(new QLabel(tr("Pause and ask at:"), row));
+    rowLayout->addWidget(limit);
+    rowLayout->addStretch(1);
+    if (auto *grid = qobject_cast<QGridLayout *>(box.layout()))
+        grid->addWidget(row, grid->rowCount(), 0, 1, grid->columnCount());
     QPushButton *send = box.addButton(tr("Send Them"), QMessageBox::AcceptRole);
     box.setDefaultButton(QMessageBox::Cancel);
     box.exec();
-    return box.clickedButton() == send;
+    if (box.clickedButton() != send)
+        return false;
+    Spending::setUsualLimit(limit->value());
+    QVector<ChatServer::Model> models;
+    for (const Use &use : uses) {
+        models.append(use.model);
+        models.last().id = use.settings.model;
+    }
+    Spending::instance().begin(limit->value(), models);
+    return true;
 }

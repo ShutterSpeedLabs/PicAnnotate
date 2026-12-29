@@ -17,6 +17,7 @@
 
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QEventLoop>
 #include <QLocale>
 #include <QSettings>
@@ -171,6 +172,13 @@ int show(QApplication &a)
     w.setMcpHost(&agents);
     w.show();
     agents.apply();
+    // Something to open on the command line, as when a file is dropped on the program's icon.
+    for (const QString &given : a.arguments().mid(1)) {
+        if (given.startsWith(QLatin1String("--")) || !QFileInfo::exists(given))
+            continue;
+        QTimer::singleShot(0, &w, [&w, path = QFileInfo(given).absoluteFilePath()] { w.openAtStart(path); });
+        break;
+    }
     const int remaining = std::max(0, 900 - int(splashShown.elapsed()));
     QTimer::singleShot(remaining, &splash, [&splash, &w] { splash.finish(&w); });
     return a.exec();

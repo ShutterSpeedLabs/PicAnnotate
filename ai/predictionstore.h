@@ -55,9 +55,9 @@ public:
     void setSaved();
 
     bool isEmpty() const { return m_byFrame.isEmpty(); }
-    int totalCount() const;
+    int totalCount() const { return m_total; }
     int visibleCount(int frame) const;
-    int totalVisibleCount() const;
+    int totalVisibleCount() const { return m_visible; }
     QList<int> frames() const { return m_byFrame.keys(); }
 
     // Predictions below this score are hidden and cannot be accepted. Applies
@@ -80,6 +80,10 @@ signals:
 
 private:
     void markModified();
+    // Kept along, not counted anew: a run asks after every image, and a million boxes are many.
+    void count(const QVector<Prediction> &predictions, int sign);
+    void countAll();
+    int m_total = 0, m_visible = 0;
 
     QMap<int, QVector<Prediction>> m_byFrame;
     QMap<QString, QSet<int>> m_lookedAt;

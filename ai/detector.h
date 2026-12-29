@@ -32,6 +32,10 @@ struct DetectorOptions
     float nmsThreshold = 0.45f;
     int maxDetections = 300;
 
+    // Looks at large photos in parts as well, for small things in them (see Partwise). By whoever
+    // calls the detector: the detectors themselves do not know of it.
+    bool inParts = false;
+
     // Douglas-Peucker tolerance as a fraction of contour perimeter, for
     // turning a mask into a polygon. Larger means fewer points.
     double polygonEpsilon = 0.002;

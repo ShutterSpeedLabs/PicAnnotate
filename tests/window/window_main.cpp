@@ -727,7 +727,8 @@ static void testSaveAndExport(PicAnnotate &w, const QString &tempDir)
 {
     std::printf("-- P3/P9: autosave off the UI thread, compact JSON, export with progress/cancel\n");
 
-    // Autosave: written by the worker, valid, compact.
+    // Autosave: written by the worker, valid, compact. A recovery copy, as it was never saved.
+    w.currentProjectPath.clear();
     w.annotations->addShape(w.project.currentIndex(),
                             AnnoShape::makeRect(QRectF(3, 3, 9, 9), w.labelPanel->currentLabelId()));
     CHECK(w.hasUnsavedChanges());
@@ -752,6 +753,30 @@ static void testSaveAndExport(PicAnnotate &w, const QString &tempDir)
     const QString projectPath = tempDir + "/saved.pannot";
     CHECK(w.saveProjectTo(projectPath));
     CHECK(!QFileInfo::exists(w.autoSavePath()));
+
+    // From then on it is saved by itself, and how it was when it was opened stays beside it.
+    CHECK(AppSettings::autoSaveIntervalMinutes() >= 1 && w.openProjectFile(projectPath));
+    const QByteArray asOpened = [&] { QFile f(projectPath); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); }();
+    const auto itself = [&w] { w.onAutoSaveTimeout(); w.autoSavePool->waitForDone(); QApplication::processEvents(); };
+    w.annotations->addShape(w.project.currentIndex(), AnnoShape::makeRect(QRectF(5, 5, 9, 9), w.labelPanel->currentLabelId()));
+    const int now = int(std::as_const(w.project).annotationsAt(w.project.currentIndex()).shapes().size());
+    itself();
+    CHECK(!w.hasUnsavedChanges() && !w.isWindowModified() && !QFileInfo::exists(w.autoSavePath()));
+    Project again;
+    CHECK(again.load(projectPath, &error) && std::as_const(again).annotationsAt(w.project.currentIndex()).shapes().size() == now);
+    QFile opened(projectPath + ".as-opened.json");
+    CHECK(opened.open(QIODevice::ReadOnly) && opened.readAll() == asOpened);
+    // What is changed while it writes is not taken for saved.
+    w.annotations->addShape(w.project.currentIndex(), AnnoShape::makeRect(QRectF(7, 7, 9, 9), w.labelPanel->currentLabelId()));
+    w.onAutoSaveTimeout();
+    w.annotations->addShape(w.project.currentIndex(), AnnoShape::makeRect(QRectF(9, 9, 9, 9), w.labelPanel->currentLabelId()));
+    w.autoSavePool->waitForDone();
+    QApplication::processEvents();
+    CHECK(w.hasUnsavedChanges());
+    itself();
+    CHECK(!w.hasUnsavedChanges());
+    w.annotations->undoStack()->undo();
+    CHECK(w.hasUnsavedChanges() && w.saveProjectTo(projectPath));
 
     // Export through the progress runner.
     YoloFormat yolo;
@@ -1219,6 +1244,11 @@ int main(int argc, char **argv)
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
     }
+    if (app.arguments().contains(QStringLiteral("live"))) {
+        testLiveWindow(w, data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
     if (app.arguments().contains(QStringLiteral("curate"))) {
         testKeptPredictions(w, data.path());
         testMistakes(w, data.path());
@@ -1226,6 +1256,7 @@ int main(int argc, char **argv)
         testMaskPaint();
         testPaintTools(w, data.path());
         testFollowWindow(w, data.path());
+        testLiveWindow(w, data.path());
         testAgentCurate(w, data.path());
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
@@ -1372,6 +1403,7 @@ int main(int argc, char **argv)
     testMaskPaint();
     testPaintTools(w, data.path());
     testFollowWindow(w, data.path());
+    testLiveWindow(w, data.path());
     testAgentCurate(w, data.path());
     testExplorer(w, data.path());
     testQualityWindow(w, data.path());

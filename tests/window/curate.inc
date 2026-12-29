@@ -87,6 +87,7 @@ static void testKeptPredictions(PicAnnotate &w, const QString &tmp)
 
     // The recovery copy has them too, also in the middle of a run.
     w.predictionStore->setFramePredictions(2, {seenAs("person", QRectF(10, 20, 30, 60))});
+    w.currentProjectPath.clear();       // as before the first save
     w.onAutoSaveTimeout();
     w.autoSavePool->waitForDone();
     QApplication::processEvents();
@@ -94,6 +95,7 @@ static void testKeptPredictions(PicAnnotate &w, const QString &tmp)
     Project recovered;
     CHECK(recovered.loadProject(w.autoSavePath()).predictions.frames.keys() == QList<int>{2});
     w.removeAutoSave();
+    w.currentProjectPath = file;
 
     const ModelManager &manager = ModelManager::instance();
     if (!manager.isUsable(manager.selectedModelId(ModelTask::Detection))) {

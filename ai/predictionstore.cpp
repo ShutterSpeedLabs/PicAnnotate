@@ -1,5 +1,7 @@
 #include "predictionstore.h"
 
+#include <algorithm>
+
 PredictionStore::PredictionStore(QObject *parent)
     : QObject(parent)
 {
@@ -19,6 +21,8 @@ void PredictionStore::setFramePredictions(int frame, const QVector<Prediction> &
         }
     }
 
+    count(m_byFrame.value(frame), -1);
+    count(stored, 1);
     m_byFrame.insert(frame, stored);
     markModified();
     emit framePredictionsChanged(frame);
@@ -63,6 +67,7 @@ bool PredictionStore::remove(int frame, const QString &id)
         if (predictions.at(i).id != id)
             continue;
 
+        count({predictions.at(i)}, -1);
         predictions.remove(i);
         if (predictions.isEmpty())
             m_byFrame.erase(it);
@@ -75,6 +80,7 @@ bool PredictionStore::remove(int frame, const QString &id)
 
 void PredictionStore::clearFrame(int frame)
 {
+    count(m_byFrame.value(frame), -1);
     if (m_byFrame.remove(frame) > 0) {
         markModified();
         emit framePredictionsChanged(frame);
@@ -87,6 +93,7 @@ void PredictionStore::clearAll()
         return;
 
     m_byFrame.clear();
+    m_total = m_visible = 0;
     m_lookedAt.clear();
     markModified();
     emit storeCleared();
@@ -116,6 +123,7 @@ void PredictionStore::restore(const ProjectPredictions &saved)
                 one.id = QStringLiteral("p%1_%2").arg(it.key()).arg(m_nextId++);
         }
     }
+    countAll();
     m_modified = false;
     emit storeRestored();
 }
@@ -133,12 +141,17 @@ void PredictionStore::setSaved()
     m_modified = false;
 }
 
-int PredictionStore::totalCount() const
+void PredictionStore::count(const QVector<Prediction> &predictions, int sign)
 {
-    int count = 0;
-    for (const QVector<Prediction> &predictions : m_byFrame)
-        count += predictions.size();
-    return count;
+    m_total += sign * int(predictions.size());
+    m_visible += sign * int(std::count_if(predictions.cbegin(), predictions.cend(), [this](const Prediction &one) { return one.score >= m_scoreThreshold; }));
+}
+
+void PredictionStore::countAll()
+{
+    m_total = m_visible = 0;
+    for (const QVector<Prediction> &predictions : std::as_const(m_byFrame))
+        count(predictions, 1);
 }
 
 int PredictionStore::visibleCount(int frame) const
@@ -151,18 +164,6 @@ int PredictionStore::visibleCount(int frame) const
     return count;
 }
 
-int PredictionStore::totalVisibleCount() const
-{
-    int count = 0;
-    for (auto it = m_byFrame.constBegin(); it != m_byFrame.constEnd(); ++it) {
-        for (const Prediction &prediction : it.value()) {
-            if (prediction.score >= m_scoreThreshold)
-                ++count;
-        }
-    }
-    return count;
-}
-
 void PredictionStore::setScoreThreshold(double threshold)
 {
     const double clamped = qBound(0.0, threshold, 1.0);
@@ -170,5 +171,6 @@ void PredictionStore::setScoreThreshold(double threshold)
         return;
 
     m_scoreThreshold = clamped;
+    countAll();
     emit scoreThresholdChanged(clamped);
 }

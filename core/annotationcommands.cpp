@@ -179,6 +179,40 @@ void SetTrackKeyframeCommand::undo()
     m_controller->notifyTracksChanged();
 }
 
+ChangeKeyframesCommand::ChangeKeyframesCommand(AnnotationController *controller, Project *project, const Changes &changes, const QString &text)
+    : QUndoCommand(text)
+    , m_controller(controller)
+    , m_project(project)
+{
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
+        const AnnoTrack *track = std::as_const(*project).tracks().track(it.key());
+        if (!track)
+            continue;
+        for (auto one = it->cbegin(); one != it->cend(); ++one) {
+            if (one.key() < 0 || (!one.value() && !track->hasKeyframeAt(one.key())))
+                continue;
+            m_after[it.key()].insert(one.key(), one.value());
+            m_before[it.key()].insert(one.key(), track->hasKeyframeAt(one.key()) ? std::optional(track->keyframe(one.key())) : std::nullopt);
+        }
+    }
+}
+
+void ChangeKeyframesCommand::apply(const Changes &changes)
+{
+    for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
+        AnnoTrack *track = m_project->tracks().track(it.key());
+        if (!track)
+            continue;
+        for (auto one = it->cbegin(); one != it->cend(); ++one) {
+            if (one.value())
+                track->setKeyframe(one.key(), one.value()->shape, one.value()->outside, one.value()->occluded);
+            else
+                track->removeKeyframe(one.key());
+        }
+    }
+    m_controller->notifyTracksChanged();
+}
+
 SetTrackCommand::SetTrackCommand(AnnotationController *controller, Project *project,
                                  int trackId, const AnnoTrack &after, const QString &text)
     : QUndoCommand(text)

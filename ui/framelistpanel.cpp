@@ -595,6 +595,16 @@ void FrameListPanel::refreshClasses()
         m_proxy->setClassFilter(-1);   // the class it filtered by is gone
 }
 
+int FrameListPanel::shownFrameFrom(int frame, int step) const
+{
+    const int count = m_model->rowCount();
+    for (int next = frame + (step > 0 ? 1 : -1); next >= 0 && next < count; next += step > 0 ? 1 : -1) {
+        if (m_proxy->mapFromSource(m_model->index(next)).isValid())
+            return next;
+    }
+    return -1;
+}
+
 void FrameListPanel::setCurrentFrame(int frame)
 {
     m_model->setCurrentFrame(frame);

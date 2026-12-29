@@ -1,6 +1,7 @@
 #include "autoannotator.h"
 
 #include "modelmanager.h"
+#include "partwise.h"
 #include "patientframes.h"
 #include "predictionstore.h"
 
@@ -22,6 +23,7 @@ void DetectionWorker::configure(const ModelSpec &chosen, const QString &modelPat
     if (spec.family.isEmpty())
         spec.family = Detector::familyOf(modelPath);
     m_detector = Detector::forModel(spec);
+    m_input = spec.inputSize;
     m_detector->setProvider(static_cast<ExecutionProvider>(provider));
     bool ok = m_detector->load(spec, modelPath, classNames, &error);
     if (outlines.encoderPath.isEmpty())
@@ -37,7 +39,7 @@ void DetectionWorker::detect(quint64 requestId, int frameIndex, const cv::Mat &i
     QString error;
     QVector<Detection> detections;
     if (m_detector)
-        detections = m_detector->detect(image, options, &error);
+        detections = options.inParts ? Partwise::detect(m_detector.get(), m_input, image, options, &error) : m_detector->detect(image, options, &error);
     if (m_detector && !m_detector->warning().isEmpty())
         emit warned(m_detector->warning());
     if (m_outliner.isReady() && error.isEmpty()
@@ -160,6 +162,8 @@ QString AutoAnnotator::runKey() const
                       QString::number(double(m_options.confidenceThreshold), 'f', 2)};
     if (m_outlines)
         parts << QStringLiteral("outlines");
+    if (m_options.inParts)
+        parts << QStringLiteral("in parts");
     if (m_task == ModelTask::TextDetection)
         parts << m_options.phrases.join(QStringLiteral(", "));
     if (m_task == ModelTask::ExampleDetection) {
@@ -174,6 +178,13 @@ QString AutoAnnotator::warning() const
 {
     const QString left = m_frames->said();
     return m_warning.isEmpty() ? left : left.isEmpty() ? m_warning : m_warning + QLatin1Char(' ') + left;
+}
+
+QList<int> AutoAnnotator::unreadFrames() const
+{
+    QList<int> frames = m_frames->leftOutFrames();
+    std::sort(frames.begin(), frames.end());
+    return frames;
 }
 
 bool AutoAnnotator::runOnFrame(int frameIndex, QString *error)
@@ -290,7 +301,7 @@ void AutoAnnotator::sendFrames()
         const int frameIndex = m_queue.at(m_sent);
         // An image beside the model need not come here first. SAM's outlines need it here.
         if (const QString path = m_project->isVideoSource() ? QString() : m_project->framePath(frameIndex);
-            !m_outlines && m_options.examples.isEmpty() && !path.isEmpty() && RemoteModel::isBeside(path)) {
+            !m_outlines && !m_options.inParts && m_options.examples.isEmpty() && !path.isEmpty() && RemoteModel::isBeside(path)) {
             ++m_sent;
             m_inFlight.append(m_nextRequestId++);
             QMetaObject::invokeMethod(m_worker, "detectFile", Qt::QueuedConnection, Q_ARG(quint64, m_inFlight.last()), Q_ARG(int, frameIndex), Q_ARG(QString, path),
@@ -329,7 +340,7 @@ void AutoAnnotator::sendFrames()
         return;
     }
     if (m_sent < m_queue.size() && (m_outlines || !RemoteModel::isBeside(m_project->framePath(m_queue.at(m_sent)))))
-        m_project->frameCache().prefetch(m_queue.mid(m_sent, 2));
+        m_project->frameCache().prefetch(m_queue.mid(m_sent, m_project->frameCache().goodLead()));
 }
 
 void AutoAnnotator::onDetected(quint64 requestId, int frameIndex,

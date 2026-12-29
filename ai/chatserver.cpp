@@ -1,5 +1,6 @@
 #include "chatserver.h"
 
+#include "spending.h"
 #include "keystore.h"
 
 #include "../remote/remotelink.h"
@@ -436,6 +437,21 @@ void ChatServer::send(ChatCall *call, const Settings &settings, const Request &r
     }
     const AiService target = settings.target();
     const bool local = target.isLocal();
+    // The limit of the user is reached: it waits until they have said what now.
+    if (!local && Spending::instance().mustWait()) {
+        Spending::instance().wait(call, [this, call, settings, request, done] {
+            if (!call->m_cancelled)
+                send(call, settings, request, done);
+        }, [call, done](const QString &why) {
+            if (call->m_cancelled)
+                return;
+            call->deleteLater();
+            Answer stopped;
+            stopped.error = why;
+            done(stopped);
+        });
+        return;
+    }
     Settings there = settings;
     there.url = target.url;
     QNetworkRequest message(endpoint(there, QStringLiteral("/chat/completions")));
@@ -455,7 +471,10 @@ void ChatServer::send(ChatCall *call, const Settings &settings, const Request &r
         const QByteArray content = reply->readAll();
         if (reply->error() == QNetworkReply::NoError) {
             call->deleteLater();
-            done(read(content));
+            const Answer answer = read(content);
+            if (!local)
+                Spending::instance().add(answer, settings.model);
+            done(answer);
             return;
         }
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();

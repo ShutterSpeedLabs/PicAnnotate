@@ -104,6 +104,11 @@ public:
     // Lists only these, until another entry is chosen above the list. `title` names them there.
     void showOnly(const QList<int> &frames, const QString &title);
 
+    // Whether the list shows only some of the frames, and the next of those after `frame`, or
+    // before it with a negative step; -1 when there is none.
+    bool isFiltering() const { return m_proxy->isFiltering(); }
+    int shownFrameFrom(int frame, int step) const;
+
     // Highlights and scrolls to the frame on the canvas.
     void setCurrentFrame(int frame);
 

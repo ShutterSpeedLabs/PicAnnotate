@@ -147,11 +147,15 @@ QImage adjustedImage(const QImage &source, double brightness, double contrast, d
 
 void AnnotationGraphicsView::setImage(const QImage &image)
 {
+    // Zoomed in, the next image of the same size is shown at the same place: someone who marks
+    // small things does not have to find it anew each time.
+    const bool stays = !m_autoFit && !m_image.isNull() && m_image.size() == image.size();
     m_image = image;
     m_edgesReady = false;
     applyImageAdjustment();
     m_scene->setSceneRect(image.rect());
-    fitImageInView();
+    if (!stays)
+        fitImageInView();
 }
 
 void AnnotationGraphicsView::applyImageAdjustment()
@@ -1152,6 +1156,7 @@ void AnnotationGraphicsView::rebuildSamItems()
 
 void AnnotationGraphicsView::mousePressEvent(QMouseEvent *event)
 {
+    m_spaceOnly = false;    // it was held to pan
     // Panning comes first, whatever the tool: middle-drag, or left-drag with
     // Space held.
     if (event->button() == Qt::MiddleButton
@@ -1161,6 +1166,23 @@ void AnnotationGraphicsView::mousePressEvent(QMouseEvent *event)
         viewport()->setCursor(Qt::ClosedHandCursor);
         event->accept();
         return;
+    }
+
+    if (m_onlyWatching) {
+        event->accept();
+        emit touchedWhileWatching();
+        return;
+    }
+    // A click on something new that tracking has seen takes it.
+    if (m_clickTakesPredictions && event->button() == Qt::LeftButton) {
+        const QPointF at = mapToScene(event->pos());
+        for (const Prediction &one : std::as_const(m_predictions)) {
+            if (one.box.contains(at)) {
+                event->accept();
+                emit predictionClicked(one.id);
+                return;
+            }
+        }
     }
 
     if (m_drawMode == DrawMode::Sam) {
@@ -1526,6 +1548,7 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
         // Held, not toggled: the hand shows while Space is down and a drag pans.
         if (!event->isAutoRepeat()) {
             m_spaceHeld = true;
+            m_spaceOnly = true;
             if (!m_panning)
                 viewport()->setCursor(Qt::OpenHandCursor);
         }
@@ -1615,6 +1638,12 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
         }
     }
 
+    if (m_clickTakesPredictions && !m_predictions.isEmpty() && (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
+        event->accept();
+        emit predictionsAnswered(true);
+        return;
+    }
+
     if (event->key() == Qt::Key_Escape) {
         m_scene->clearSelection();
         emit escapePressed();
@@ -1624,6 +1653,17 @@ void AnnotationGraphicsView::keyPressEvent(QKeyEvent *event)
 
     if (event->key() == Qt::Key_Delete && deleteSelection())
         return;
+    // The selected shapes by one pixel, with Shift by ten.
+    if (!selectedShapeIndices().isEmpty() && !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier))) {
+        const double far = event->modifiers().testFlag(Qt::ShiftModifier) ? 10.0 : 1.0;
+        const QPointF way = event->key() == Qt::Key_Left ? QPointF(-far, 0) : event->key() == Qt::Key_Right ? QPointF(far, 0)
+                            : event->key() == Qt::Key_Up ? QPointF(0, -far) : event->key() == Qt::Key_Down ? QPointF(0, far) : QPointF();
+        if (!way.isNull()) {
+            event->accept();
+            emit nudgeRequested(way);
+            return;
+        }
+    }
     QGraphicsView::keyPressEvent(event);
 }
 
@@ -1643,8 +1683,12 @@ bool AnnotationGraphicsView::deleteSelection()
     if (removeActiveVertex())
         return true;
     const QVector<int> indices = selectedShapeIndices();
-    if (indices.isEmpty())
-        return false;
+    if (indices.isEmpty()) {
+        if (!m_clickTakesPredictions || m_predictions.isEmpty())
+            return false;
+        emit predictionsAnswered(false);
+        return true;
+    }
     emit deleteRequested(indices);
     return true;
 }
@@ -1684,6 +1728,12 @@ void AnnotationGraphicsView::ensureShapeVisible(int shapeIndex)
     ensureVisible(box, 60, 60);
 }
 
+void AnnotationGraphicsView::finishDrawing()
+{
+    if (!m_pendingPoints.isEmpty())
+        finishPendingShape();
+}
+
 void AnnotationGraphicsView::selectAllShapes()
 {
     for (RectShapeItem *item : m_rectShapeItems)
@@ -1696,9 +1746,12 @@ void AnnotationGraphicsView::keyReleaseEvent(QKeyEvent *event)
 {
     if (event->key() == Qt::Key_Space) {
         if (!event->isAutoRepeat()) {
+            const bool tapped = m_spaceHeld && m_spaceOnly;
             m_spaceHeld = false;
             if (!m_panning)
                 restoreModeCursor();
+            if (tapped)
+                emit spaceTapped();
         }
         event->accept();
         return;

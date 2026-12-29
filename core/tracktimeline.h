@@ -80,6 +80,8 @@ public:
 
     bool setOutside(int frame, bool outside);
     bool setOccluded(int frame, bool occluded);
+    // A person decided what this keyframe says: tracking does not write over it.
+    bool setOwn(int frame);
 
     // Resolved geometry for a frame, interpolating between keyframes. Returns
     // nothing when the track is not live there (before it starts, after it ends,

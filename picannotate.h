@@ -37,6 +37,8 @@ class ActionRegistry;
 class ExplorerWindow;
 class FieldWalkBar;
 class QMenu;
+class QDragEnterEvent;
+class QDropEvent;
 class VlmCheckRun;
 struct DatasetChange;
 class ClassifyDialog;
@@ -62,6 +64,7 @@ class AnnotationController;
 class AutoAnnotator;
 class AutoTrackRun;
 class FollowRun;
+class LiveTrackRun;
 class LabelMistakeRun;
 class QSpinBox;
 class MistakesDialog;
@@ -115,6 +118,9 @@ public:
 
     // Adds AI > Agents (MCP) and shows in the status bar what agents do.
     void setMcpHost(McpHost *host);
+
+    // A project, a folder, a video or a picture that was given on the command line.
+    void openAtStart(const QString &path);
     ~PicAnnotate();
 
 protected:
@@ -122,6 +128,8 @@ protected:
     // arrangement. Exit goes through close() so this runs for both the menu item
     // and the title-bar button.
     void closeEvent(QCloseEvent *event) override;
+    void dragEnterEvent(QDragEnterEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
 
 private slots:
     void on_actionOpen_Project_triggered();
@@ -259,6 +267,8 @@ private:
     // once it has one, otherwise under the application data folder keyed by a
     // hash of the source path.
     QString autoSavePath() const;
+    void autoSaved(bool ok, int step);
+    void saveBeside(const QString &path, bool inPlace, bool byHand);
     void removeAutoSave();
 
     // Offers a recovery file that is newer than whatever was just opened.
@@ -377,6 +387,34 @@ private:
     OutlineRun *outlineRun = nullptr;
     AutoTrackRun *autoTrackRun = nullptr;
     void followShapes();
+    void askAboutCost(double spent, double limit);
+    LiveTrackRun *liveTrack = nullptr;
+
+    // ---- picannotate_easier.cpp
+    QMenu *menuRecent = nullptr;
+    QMap<QString, QMenu *> aiGroups;
+    void setupEasier();
+    void groupAiMenu();
+    void noteOpened(const QString &path);
+    void fillRecent();
+    // A folder, a project, a video or a picture, whatever it is.
+    bool openAny(const QString &path);
+    bool takesDrop(QEvent *event);
+    void showFirstSteps();
+    void moveSelectedShapes(const QPointF &by);
+    bool movedTogether(int shapeIndex, const QVector<QPointF> &was, const QVector<QPointF> &is);
+    void showUnread(const QList<int> &frames);
+    bool stepInList(int step);
+    void openFolderAsked(const QString &folderPath);
+    bool openVideoFile(const QString &fileName);
+    bool openImageFile(const QString &fileName);
+    void setupLiveTracking();
+    void showLiveModels();
+    void showLiveState();
+    // Begins, pauses or goes on.
+    void toggleLiveTracking();
+    void startLiveTracking(const QStringList &only);
+    static bool simpleTrackerFiles(QString *backbone, QString *neckhead, QString *error);
     FollowRun *followRun = nullptr;
 
     // ---- painting (picannotate_paint.cpp) --------------------------------------
@@ -728,6 +766,7 @@ private:
     // The project's copy on another computer. Its own: a save must not wait for the network.
     QThreadPool *copyPool = nullptr;
     bool autoSaveRunning = false;
+    QString keptAsOpened;              // the project whose file was copied before the first autosave
 
     // Set when the annotations differ from the project file without the undo
     // stack knowing: restored from a recovery copy, imported into a freshly

@@ -27,6 +27,8 @@ SOURCES += \
     $$PWD/picannotate_services.cpp \
     $$PWD/picannotate_shapes.cpp \
     $$PWD/picannotate_sound.cpp \
+    $$PWD/picannotate_easier.cpp \
+    $$PWD/picannotate_track.cpp \
     $$PWD/picannotate_train.cpp \
     $$PWD/picannotate_versions.cpp \
     $$PWD/ai/aiservices.cpp \
@@ -54,6 +56,9 @@ SOURCES += \
     $$PWD/ai/draftwriter.cpp \
     $$PWD/ai/exampledetector.cpp \
     $$PWD/ai/followrun.cpp \
+    $$PWD/ai/livetrack.cpp \
+    $$PWD/ai/partwise.cpp \
+    $$PWD/ai/spending.cpp \
     $$PWD/ai/gputrials.cpp \
     $$PWD/ai/graphicscards.cpp \
     $$PWD/ai/imageblob.cpp \
@@ -321,6 +326,7 @@ SOURCES += \
     $$PWD/ui/textpanel.cpp \
     $$PWD/ui/theme.cpp \
     $$PWD/ui/thumbnails.cpp \
+    $$PWD/ui/commandfinder.cpp \
     $$PWD/ui/trackpanel.cpp \
     $$PWD/ui/trainingplace.cpp \
     $$PWD/ui/trainingwordsdialog.cpp \
@@ -349,6 +355,9 @@ HEADERS += \
     $$PWD/ai/draftwriter.h \
     $$PWD/ai/exampledetector.h \
     $$PWD/ai/followrun.h \
+    $$PWD/ai/livetrack.h \
+    $$PWD/ai/partwise.h \
+    $$PWD/ai/spending.h \
     $$PWD/ai/gputrials.h \
     $$PWD/ai/graphicscards.h \
     $$PWD/ai/imageblob.h \
@@ -619,6 +628,7 @@ HEADERS += \
     $$PWD/ui/textpanel.h \
     $$PWD/ui/theme.h \
     $$PWD/ui/thumbnails.h \
+    $$PWD/ui/commandfinder.h \
     $$PWD/ui/trackpanel.h \
     $$PWD/ui/trainingplace.h \
     $$PWD/ui/trainingwordsdialog.h \

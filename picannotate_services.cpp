@@ -3,6 +3,7 @@
 #include "picannotate.h"
 #include "ui_picannotate.h"
 
+#include "ai/spending.h"
 #include "ai/aiservices.h"
 #include "core/annotationcontroller.h"
 #include "ui/aifinddialog.h"
@@ -11,12 +12,37 @@
 #include "ui/makeimagesdialog.h"
 
 #include <QLocale>
+#include <QApplication>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QStatusBar>
+
+// A service has cost as much as the user allowed for one run.
+void PicAnnotate::askAboutCost(double spent, double limit)
+{
+    // Nobody is there who could answer: an agent never spends more than was allowed.
+    if (runsForAgent) {
+        Spending::instance().stop();
+        return;
+    }
+    QMessageBox box(QMessageBox::Question, tr("AI Services"),
+                    tr("This run has cost %1 US dollars so far. That is your limit of %2 dollars.").arg(spent, 0, 'f', 2).arg(limit, 0, 'f', 2),
+                    QMessageBox::NoButton, QApplication::activeModalWidget() ? QApplication::activeModalWidget() : this);
+    box.setObjectName(QStringLiteral("costLimitReached"));
+    box.setInformativeText(tr("What is done is kept. Nothing is sent while this window is open."));
+    QPushButton *on = box.addButton(tr("Go On for Another %1 Dollars").arg(limit, 0, 'f', 2), QMessageBox::AcceptRole);
+    box.setDefaultButton(box.addButton(tr("Stop Here"), QMessageBox::RejectRole));
+    box.exec();
+    if (box.clickedButton() == on)
+        Spending::instance().goOn();
+    else
+        Spending::instance().stop();
+}
 
 void PicAnnotate::setupServiceCommands()
 {
+    connect(&Spending::instance(), &Spending::reached, this, &PicAnnotate::askAboutCost);
     findRun = new VlmFindRun(&project, predictionStore, this);
     const auto command = [this](const QString &text, const char *name, const QString &tip, QAction *before, auto handler) {
         auto *action = new QAction(text, this);

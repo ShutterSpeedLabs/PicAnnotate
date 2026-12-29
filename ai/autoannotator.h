@@ -50,6 +50,7 @@ signals:
 
 private:
     std::unique_ptr<Detector> m_detector;
+    QSize m_input;      // what the model sees
     SamSegmenter m_outliner;
 };
 
@@ -86,6 +87,8 @@ public:
 
     // What a person should know about the last run although it went well; mostly empty.
     QString warning() const;
+    // Those of the last run that could not be read, in order.
+    QList<int> unreadFrames() const;
 
     // Replaces any predictions the frames already had. Both return false, with
     // a reason, when no usable model is selected.

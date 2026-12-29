@@ -6,6 +6,7 @@
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
 #include <QScreen>
@@ -94,6 +95,17 @@ int ClassPicker::pick(QWidget *parent, const LabelSchema &schema, const QList<in
     picker.move(pos);
     picker.m_filter->setFocus();
     return picker.exec() == QDialog::Accepted ? picker.chosenId() : -1;
+}
+
+void ClassPicker::mousePressEvent(QMouseEvent *event)
+{
+    // A click beside the list is no reason to throw away what was just drawn: it gets the class
+    // that is marked. Escape is the way to drop it.
+    if (!rect().contains(event->position().toPoint()) && chosenId() >= 0) {
+        accept();
+        return;
+    }
+    QDialog::mousePressEvent(event);
 }
 
 void ClassPicker::applyFilter(const QString &text)

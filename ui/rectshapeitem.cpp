@@ -284,6 +284,8 @@ void RectShapeItem::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
 
     prepareGeometryChange();
     setRect(newRect);
+    if (m_dragMode == DragMode::Move)
+        CanvasUtil::dragOthers(this, newRect.topLeft() - m_dragStartRect.topLeft());
     // Keep rotating about the box's own middle as it is resized.
     setTransformOriginPoint(rect().center());
     updateLabelPos();
@@ -416,6 +418,8 @@ void RectShapeItem::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
         return;
     }
 
+    if (finished == DragMode::Move)
+        CanvasUtil::dragOthers(this, QPointF());
     if (finished != DragMode::None && rect() != m_dragStartRect)
         emit geometryChanged(m_shapeIndex, rect());
 }

@@ -4,6 +4,7 @@
 #include "ui/followdialog.h"
 #undef private
 #include "ai/followrun.h"
+#include "ai/livetrack.h"
 
 static void testFollowWindow(PicAnnotate &w, const QString &tmp)
 {
@@ -71,6 +72,135 @@ static void testFollowWindow(PicAnnotate &w, const QString &tmp)
     CHECK(w.annotations->undoStack()->undoText().contains("Follow"));
     w.annotations->undoStack()->undo();
     CHECK(tracks.isEmpty() && std::as_const(w.project).annotationsAt(2).shapes().size() == 3);
+}
+
+// The user's way through a video: mark the first frame, watch, pause, correct, draw what is new, go on.
+static void testLiveWindow(PicAnnotate &w, const QString &tmp)
+{
+    std::printf("-- tracking from the window while one watches\n");
+    using State = LiveTrackRun::State;
+    rollingBall(tmp + "/live", 9);
+    CHECK(openFolder(w, tmp + "/live"));
+    w.project.setLabelSchema(LabelSchema());
+    const int ball = w.project.labelSchema().addClass("ball", Qt::red), sports = w.project.labelSchema().addClass("sports ball", Qt::blue);
+    w.annotations->notifyLabelSchemaChanged();
+    w.annotations->clearHistory();
+    const auto ballBox = [](int f) { return QRectF(110 + 14 * f, 250, 180, 180); };
+    AnnotationGraphicsView *view = w.ui->graphicsView;
+    TrackPanel *panel = w.trackPanel;
+    const auto child = [panel](const char *name) { return panel->findChild<QWidget *>(name); };
+    auto *go = panel->findChild<QPushButton *>("liveTrack"), *stop = panel->findChild<QPushButton *>("liveStop");
+    auto *model = panel->findChild<QComboBox *>("liveModel");
+    CHECK(go && stop && model && go->text() == "Track From Here" && !stop->isEnabled() && child("liveLost") && !child("liveLost")->isVisibleTo(panel));
+    CHECK(model->findData("simple") > 0 && model->itemData(0).toString().isEmpty() && model->itemText(0).startsWith("Automatic"));
+    model->setCurrentIndex(model->findData("simple"));
+    emit model->activated(model->currentIndex());
+    panel->findChild<QCheckBox *>("livePauseNew")->setChecked(false);
+    panel->findChild<QCheckBox *>("livePauseLost")->setChecked(true);
+    auto *often = panel->findChild<QCheckBox *>("livePauseOften");
+    often->setChecked(true);
+    panel->findChild<QSpinBox *>("liveOften")->setValue(3);
+    CHECK(w.liveTrack->settings().model == "simple" && w.liveTrack->settings().pauseEvery == 3 && !w.liveTrack->settings().pauseWhenNew);
+
+    // The app has the simple tracker's files built in; this program looks for them beside itself.
+    QDir().mkpath(ModelManager::programDirectory());
+    for (const char *name : {"nanotrack_backbone_sim.onnx", "nanotrack_head_sim.onnx"})
+        QFile::copy(TestPaths::project(QStringLiteral("bundled-models/") + name), ModelManager::programDirectory() + '/' + name);
+    if (!QFileInfo::exists(ModelManager::programDirectory() + "/nanotrack_head_sim.onnx")) {
+        std::printf("   left out: the simple tracker is not here\n");
+        return;
+    }
+
+    // Nothing is marked: it says so.
+    whenAsked([](QMessageBox *box) { CHECK(box->text().contains("Draw one first")); box->accept(); });
+    go->click();
+    CHECK(w.liveTrack->state() == State::Idle && !w.runInProgress);
+
+    w.annotations->addShape(0, AnnoShape::makeRect(ballBox(0), ball));
+    w.onFrameRequested(0);
+    go->click();
+    CHECK(w.liveTrack->isRunning() && w.runInProgress && go->text() == "Pause" && stop->isEnabled() && !w.framePanel->isEnabled());
+    const auto held = [&w] { return QTest::qWaitFor([&w] { return !w.liveTrack->isRunning(); }, 60000); };
+    CHECK(held() && w.liveTrack->state() == State::Paused && w.project.currentIndex() == 3 && w.shownFrame == 3 && go->text() == "Go On" && !w.runInProgress && w.framePanel->isEnabled());
+    CHECK(std::as_const(w.project).resolvedShapes(3).size() == 1 && panel->findChild<QLabel *>("trackStatus")->text().contains("3 frame"));
+    // Nothing is cut off at the width that the dock has at first.
+    QWidget *content = panel->findChild<QScrollArea *>()->widget();
+    CHECK(content->minimumSizeHint().width() <= 300 && content->width() >= content->minimumSizeHint().width());
+    std::printf("   the panel: %d of %d pixels, needs %d\n", content->width(), panel->width(), content->minimumSizeHint().width());
+    if (!TestPaths::shots().isEmpty()) {
+        const QSize before = content->size();
+        content->resize(250, content->sizeHint().height());
+        content->grab().save(TestPaths::shots() + "/live_panel.png");
+        content->resize(before);
+    }
+    if (std::as_const(w.project).resolvedShapes(3).isEmpty())
+        return;
+
+    // Corrected by hand, a second one drawn, and on with Space.
+    AnnoShape shape = std::as_const(w.project).resolvedShapes(3).first();
+    shape.setRect(ballBox(3));
+    w.annotations->editShape(3, 0, shape, "corrected");
+    w.annotations->addShape(3, AnnoShape::makeRect(ballBox(3).adjusted(40, 40, -40, -40), sports));
+    view->setFocus();
+    QTest::keyClick(view, Qt::Key_Space);
+    CHECK(w.liveTrack->isRunning());
+    // A click on the image pauses, and changes nothing.
+    const int shapes = int(std::as_const(w.project).resolvedShapes(w.project.currentIndex()).size());
+    QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, view->viewport()->rect().center());
+    CHECK(held() && w.liveTrack->state() == State::Paused && w.project.currentIndex() >= 3 && w.project.currentIndex() < 6);
+    CHECK(int(std::as_const(w.project).resolvedShapes(w.project.currentIndex()).size()) == shapes && std::as_const(w.project).tracks().trackCount() == 2);
+
+    // Space held to pan is no tap.
+    QTest::keyPress(view, Qt::Key_Space);
+    QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, view->viewport()->rect().center());
+    QTest::keyRelease(view, Qt::Key_Space);
+    CHECK(w.liveTrack->state() == State::Paused);
+
+    // One that is lost: what the panel offers.
+    often->setChecked(false);
+    while (w.liveTrack->state() == State::Paused && w.project.currentIndex() < 8) {
+        go->click();
+        CHECK(held());
+    }
+    CHECK(w.project.currentIndex() == 8);
+    for (int id : std::as_const(w.project).tracks().trackIds())
+        CHECK(std::as_const(w.project).tracks().track(id)->lastFrame() == 8);
+    stop->click();
+    CHECK(w.liveTrack->state() == State::Idle && go->text() == "Track From Here" && !stop->isEnabled());
+
+    // Something new: drawn dashed, taken with Enter, a click or refused with Delete.
+    Prediction seen;
+    seen.id = "live-8-0";
+    seen.box = QRectF(20, 20, 80, 60);
+    seen.points = {seen.box.topLeft(), seen.box.bottomRight()};
+    seen.score = 0.9f;
+    seen.modelClassName = "sports ball";
+    const int before = int(std::as_const(w.project).annotationsAt(8).shapes().size());
+    for (const char *how : {"enter", "click", "delete"}) {
+        w.predictionStore->setFramePredictions(8, {seen});
+        view->selectShapes({});
+        view->setClickTakesPredictions(true);
+        view->setFocus();
+        if (*how == 'e')
+            QTest::keyClick(view, Qt::Key_Return);
+        else if (*how == 'c')
+            QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, view->mapFromScene(seen.box.center()));
+        else
+            QTest::keyClick(view, Qt::Key_Delete);
+        CHECK(w.predictionStore->allPredictions(8).isEmpty());
+        CHECK(int(std::as_const(w.project).annotationsAt(8).shapes().size()) == before + (*how == 'd' ? 0 : 1));
+        if (*how != 'd')
+            w.annotations->undoStack()->undo();
+    }
+    view->setClickTakesPredictions(false);
+
+    // Another source ends it.
+    w.onFrameRequested(0);
+    go->click();
+    CHECK(w.liveTrack->isRunning() && openFolder(w, tmp + "/frames") && w.liveTrack->state() == State::Idle);
+    w.liveTrack->stop();
+    CHECK(!w.runInProgress);
+    w.annotations->undoStack()->setClean();
 }
 
 static void testAgentCurate(PicAnnotate &w, const QString &tmp)

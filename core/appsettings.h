@@ -21,7 +21,7 @@ void setAutoSaveIntervalMinutes(int minutes);
 
 inline constexpr int kMinAutoSaveMinutes = 1;
 inline constexpr int kMaxAutoSaveMinutes = 120;
-inline constexpr int kDefaultAutoSaveMinutes = 5;
+inline constexpr int kDefaultAutoSaveMinutes = 2;
 
 // Save what models found and nobody has accepted yet in the project file too.
 bool keepPredictions();
@@ -84,6 +84,9 @@ double detectorConfidence();
 void setDetectorConfidence(double value);
 
 double detectorNmsThreshold();
+// Large photos also part by part, for small objects.
+bool detectorInParts();
+void setDetectorInParts(bool inParts);
 void setDetectorNmsThreshold(double value);
 
 } // namespace AppSettings

@@ -43,6 +43,7 @@ private:
 
     QDoubleSpinBox *m_confidence;
     QDoubleSpinBox *m_nms;
+    QCheckBox *m_inParts;
 
     RunOnWidget *m_runOn;
 };

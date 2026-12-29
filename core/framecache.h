@@ -3,6 +3,7 @@
 
 #include <QHash>
 #include <QImage>
+#include <QSet>
 #include <QVector>
 
 #include <condition_variable>
@@ -10,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 class FrameSource;
 class QThread;
@@ -56,6 +58,10 @@ public:
     // already. Replaces any request not yet started.
     void prefetch(const QVector<int> &indices);
 
+    // How many frames are worth reading ahead: as many as fit into half of the budget, and no
+    // more than there are threads for. What is read too early is dropped before it is wanted.
+    int goodLead() const;
+
     void setBudgetBytes(qint64 bytes);
     qint64 budgetBytes() const;
 
@@ -75,12 +81,15 @@ private:
         std::uint64_t lastUse = 0;
     };
 
-    // Decodes with the source lock held. Empty if the source changed meanwhile.
+    // Decodes, and keeps what comes of it. A video is read with the source lock held; of images
+    // each is read by one thread, and another that wants it waits. Empty if the source changed.
     QImage decode(const std::shared_ptr<FrameSource> &source, std::uint64_t generation, int index);
     void insert(std::uint64_t generation, int index, const QImage &image);
     void evictLocked();
     void startWorkerLocked();
     void workerLoop();
+    void helperLoop();
+    void insertLocked(std::uint64_t generation, int index, const QImage &image);
 
     mutable std::mutex m_mutex;           // everything below except the decoder
     std::mutex m_decodeMutex;             // serialises access to the source
@@ -93,7 +102,10 @@ private:
 
     // Prefetch queue: the latest request only.
     QVector<int> m_pending;
-    bool m_working = false;
+    int m_working = 0;
+    QSet<int> m_reading;                  // images that a thread is at
+    std::condition_variable m_read;
+    std::vector<std::unique_ptr<QThread>> m_helpers;
     bool m_stop = false;
     std::condition_variable m_wake;
     std::condition_variable m_idle;

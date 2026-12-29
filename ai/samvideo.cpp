@@ -57,10 +57,10 @@ QString SamVideo::Config::key() const
     return QStringList{ModelManager::fileStamp(path), executionProviderToString(provider)}.join(QLatin1Char('\n'));
 }
 
-bool SamVideo::resolveConfig(Config *config, QString *error)
+bool SamVideo::resolveConfig(Config *config, QString *error, const QString &modelId)
 {
     const ModelManager &manager = ModelManager::instance();
-    const QString id = manager.selectedModelId(ModelTask::SamVideo);
+    const QString id = modelId.isEmpty() ? manager.selectedModelId(ModelTask::SamVideo) : modelId;
     if (id.isEmpty()) {
         if (error)
             *error = QObject::tr("No model for following in a video is registered. Open the Model Manager.");
@@ -379,6 +379,14 @@ std::vector<float> SamVideo::pointerPositions(const std::vector<int> &ago) const
         }
     }
     return positions;
+}
+
+void SamVideo::forget(int index)
+{
+    if (m_there)
+        askThere(QStringLiteral("forget"), {{"which", index}}, {}, nullptr, nullptr);
+    else if (index >= 0 && index < int(m_objects.size()))
+        m_objects[size_t(index)] = Object();
 }
 
 bool SamVideo::follow(int index, Outcome *outcome, QString *error)

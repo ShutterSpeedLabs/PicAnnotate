@@ -713,6 +713,7 @@ static void testReal()
     CHECK(so.texts >= 4 && so.error.isEmpty());
 }
 
+#include "spending.inc"
 #include "services.inc"
 
 #include "texts.inc"

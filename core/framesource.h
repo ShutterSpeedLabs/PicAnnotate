@@ -23,6 +23,10 @@ public:
     // images instead of re-encoding them.
     virtual QString framePath(int index) const { Q_UNUSED(index); return QString(); }
 
+    // Whether several threads may read frames at once. A video has one reader with a position;
+    // the files of a folder do not know of each other.
+    virtual bool readsSideBySide() const { return false; }
+
     // Whether frameAt(index) can answer. Which picture of a video is number N is
     // only certain once the file has been read up to there; until then frameAt()
     // gives nothing rather than a picture that may be another frame's.

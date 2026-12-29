@@ -35,7 +35,7 @@ def arguments():
     parser.add_argument("--lr", type=float, default=3e-4)
     parser.add_argument("--resolution", type=int, default=0)
     parser.add_argument("--steps", type=int, default=0)
-    parser.add_argument("--workers", type=int, default=0)
+    parser.add_argument("--workers", type=int, default=-1, help="processes that read images; -1: what suits their number")
     parser.add_argument("--device", default=None)
     parser.add_argument("--start-from", type=Path, default=None)
     parser.add_argument("--no-pretrained", action="store_true", help="starts from nothing; for tests")
@@ -61,10 +61,36 @@ def short_numbers(torch, kind):
     return (torch.bfloat16, False) if able else (torch.float16, True)
 
 
+class Images:
+    """The images of one part. Here and not in main(), so that other processes can have it."""
+
+    def __init__(self, rows, change, names, folder):
+        self.rows, self.change, self.names, self.folder = rows, change, names, folder
+
+    def __len__(self):
+        return len(self.rows)
+
+    def __getitem__(self, i):
+        import torch
+        from PIL import Image, ImageOps
+
+        row = self.rows[i]
+        path = Path(row["image"])
+        image = ImageOps.exif_transpose(Image.open(path if path.is_absolute() else self.folder / path)).convert("RGB")
+        wanted = torch.zeros(len(self.names))
+        for one in row["classes"]:
+            wanted[self.names.index(one)] = 1.0
+        return self.change(image), wanted
+
+
+def readers_for(images):
+    """How many processes read them. Each takes seconds to start and some memory: a few images are read sooner without."""
+    return 0 if images < 1000 else max(0, min(8 if os.name != "nt" else 4, (os.cpu_count() or 2) // 2))
+
+
 def main():
     import torch
     import torchvision
-    from PIL import Image, ImageOps
     from torch import nn
     from torchvision.transforms import v2
 
@@ -112,25 +138,17 @@ def main():
     varied = v2.Compose([v2.RandomResizedCrop((side, side), scale=(0.6, 1.0), ratio=(0.7, 1.4), antialias=True),
                          *([v2.RandomHorizontalFlip()] if task.get("flip", True) else []), v2.ColorJitter(0.2, 0.2, 0.1), *ready])
 
-    class Images(torch.utils.data.Dataset):
-        def __init__(self, rows, change):
-            self.rows, self.change = rows, change
-
-        def __len__(self):
-            return len(self.rows)
-
-        def __getitem__(self, i):
-            row = self.rows[i]
-            path = Path(row["image"])
-            image = ImageOps.exif_transpose(Image.open(path if path.is_absolute() else ARGS.data / path)).convert("RGB")
-            wanted = torch.zeros(len(names))
-            for one in row["classes"]:
-                wanted[names.index(one)] = 1.0
-            return self.change(image), wanted
+    workers = ARGS.workers if ARGS.workers >= 0 else readers_for(len(parts["train"]))
+    readers = {}
 
     def loader(part, train):
-        return torch.utils.data.DataLoader(Images(parts[part], varied if train else looked_at), batch_size=batch, shuffle=train,
-                                           num_workers=ARGS.workers, drop_last=train and len(parts[part]) > batch)
+        # The processes that read the images stay from epoch to epoch: starting them takes seconds.
+        if (part, train) not in readers:
+            readers[part, train] = torch.utils.data.DataLoader(
+                Images(parts[part], varied if train else looked_at, names, ARGS.data), batch_size=batch, shuffle=train,
+                num_workers=workers, persistent_workers=workers > 0, pin_memory=device.type == "cuda",
+                drop_last=train and len(parts[part]) > batch)
+        return readers[part, train]
 
     # Rare classes count more, or the model would leave them out.
     counts = torch.tensor([max(1, sum(name in row["classes"] for row in parts["train"])) for name in names], dtype=torch.float32)
@@ -283,7 +301,7 @@ def main():
 
         whole = WithScores().eval().to("cpu")
         # A real image: on noise the scores are far off, and all of them the same.
-        sample = Images(parts["valid"], looked_at)[0][0].unsqueeze(0)
+        sample = Images(parts["valid"], looked_at, names, ARGS.data)[0][0].unsqueeze(0)
         target = ARGS.output / "model.onnx"
         with torch.no_grad():
             try:

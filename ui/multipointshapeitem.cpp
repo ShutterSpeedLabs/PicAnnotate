@@ -611,6 +611,7 @@ void MultiPointShapeItem::mouseMoveEvent(QGraphicsSceneMouseEvent *event)
     prepareGeometryChange();
     for (int i = 0; i < m_points.size() && i < m_pointsAtPress.size(); ++i)
         m_points[i] = m_pointsAtPress.at(i) + delta;
+    CanvasUtil::dragOthers(this, delta);
     moveHandlesToPoints();
     updateLabelPos();
     update();
@@ -631,6 +632,7 @@ void MultiPointShapeItem::mouseReleaseEvent(QGraphicsSceneMouseEvent *event)
         CanvasUtil::selectOnRelease(this, event);
     if (!wasMoving)
         return;
+    CanvasUtil::dragOthers(this, QPointF());
     // Emitted last: the handler may update this item.
     if (m_points != m_pointsAtPress)
         emit geometryChanged(m_shapeIndex, m_points);
