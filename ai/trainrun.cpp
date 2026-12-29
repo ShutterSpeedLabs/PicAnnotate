@@ -422,7 +422,9 @@ QString TrainRun::explain(const QString &errors)
 {
     const auto has = [&errors](const char *text) { return errors.contains(QLatin1String(text), Qt::CaseInsensitive); };
     // PyTorch says it for CUDA, XPU, HIP and "MPS backend" alike.
-    if (has("out of memory") || has("OutOfMemoryError")) {
+    // On Windows a full card can also end in one of the other three.
+    if (has("out of memory") || has("OutOfMemoryError") || has("CUDA driver error: device not ready") || has("Failed to create GPU mapping")
+        || (has("INTERNAL ASSERT FAILED") && has("CUDACachingAllocator"))) {
         return tr("The graphics card has not enough memory for this. Choose fewer samples at once, a smaller image size or a "
                   "smaller model, or tick \"4-bit\". Other programs may hold some of it: close them, and unload Ollama's "
                   "model.");

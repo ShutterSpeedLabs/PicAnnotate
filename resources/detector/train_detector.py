@@ -71,6 +71,21 @@ def graphics():
     return "", 0.0
 
 
+def keep_below_the_brim():
+    """On Windows, PyTorch is told to take no more than what is free on the card.
+
+    A driver there does not always say "out of memory" when the card is full, but "device not
+    ready", or it goes on in the computer's memory, very slowly. With a limit PyTorch says it itself.
+    """
+    import torch
+
+    if os.name != "nt" or ARGS.device == "cpu" or not torch.cuda.is_available():
+        return
+    free, total = torch.cuda.mem_get_info()
+    free += torch.cuda.memory_reserved()   # the model is there already
+    torch.cuda.set_per_process_memory_fraction(min(1.0, 0.95 * free / total))
+
+
 def make_follower(pl, metric):
     """Tells how the training goes, and stops it when PicAnnotate asks for it."""
 
@@ -256,6 +271,7 @@ def main():
     else:
         model = getattr(rfdetr, sizes[ARGS.model])(**settings)
 
+    keep_below_the_brim()
     if not ARGS.eval_only:
         batch = ARGS.batch or ("auto" if torch.cuda.is_available() and ARGS.device != "cpu" else 2)
         options = {

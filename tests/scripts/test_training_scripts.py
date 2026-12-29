@@ -196,6 +196,19 @@ check(tc.short_numbers(card(lambda including_emulation=True: True), 'cuda') == (
 check(tc.short_numbers(card(lambda including_emulation=True: including_emulation), 'cuda') == ('float16', True) and tc.short_numbers(card(lambda: False), 'cuda') == ('float16', True), 'classes on an older card')
 check(tc.short_numbers(card(lambda: True), 'cpu') == (None, False) and tc.short_numbers(card(lambda: True), 'mps') == (None, False), 'classes without an NVIDIA card')
 src = open(PROJECT + '/resources/detector/train_classes.py', encoding='utf-8').read(); check(0 < src.index('scaler.scale(loss).backward()') < src.index('scaler.unscale_(optimizer)') < src.index('clip_grad_norm_(') < src.index('scaler.step(optimizer)') < src.index('scaler.update()'), 'gradients are made larger, and small again before they are limited')
+# Detectors: a limit on Windows, where a full card does not always say that it is full.
+td = load('td', PROJECT + '/resources/detector/train_detector.py')
+def limit(system, device=None, there=True):
+    told = []
+    fake = types.ModuleType('torch'); fake.cuda = types.SimpleNamespace(is_available=lambda: there, mem_get_info=lambda: (6 << 30, 8 << 30), memory_reserved=lambda: 1 << 30, set_per_process_memory_fraction=told.append)
+    real = td.os, sys.modules.get('torch'); td.os = types.SimpleNamespace(name=system); td.ARGS = types.SimpleNamespace(device=device); sys.modules['torch'] = fake
+    try: td.keep_below_the_brim()
+    finally:
+        td.os = real[0]; sys.modules.pop('torch')
+        if real[1]: sys.modules['torch'] = real[1]
+    return [round(share, 4) for share in told]
+check(limit('nt') == [round(0.95 * 7 / 8, 4)], 'a limit below what is free: ' + str(limit('nt')))
+check(limit('posix') == limit('nt', 'cpu') == limit('nt', None, False) == [], 'no limit elsewhere')
 # The PyTorch for another computer: one that its NVIDIA driver can run, or nothing at all.
 me = load('me', PROJECT + '/resources/remote/make_environment.py')
 def build(told, system='linux', there=('nvidia-smi',)):

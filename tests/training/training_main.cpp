@@ -579,6 +579,9 @@ static void testRun(const QString &root)
 {
     std::printf("-- running a training script\n");
     CHECK(TrainRun::explain("torch.OutOfMemoryError: CUDA out of memory. Tried").contains("memory"));
+    // What a full card says on Windows.
+    CHECK(TrainRun::explain("RuntimeError: CUDA driver error: device not ready").contains("memory"));
+    CHECK(TrainRun::explain("RuntimeError: !handles_.at(i) INTERNAL ASSERT FAILED at \"C:\\c10\\cuda\\CUDACachingAllocator.cpp\":582").contains("memory"));
     CHECK(TrainRun::explain("ModuleNotFoundError: No module named 'peft'").contains("\"peft\""));
     CHECK(TrainRun::explain("OSError: You are trying to access a gated repo.").contains("Hugging Face"));
     CHECK(TrainRun::explain("a\nb\nValueError: odd").contains("odd") && !TrainRun::explain("").isEmpty());
