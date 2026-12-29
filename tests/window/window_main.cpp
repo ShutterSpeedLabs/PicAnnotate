@@ -1168,6 +1168,7 @@ static void testClickThroughFindings(PicAnnotate &w, const QString &tempDir)
 #include "curate.inc"
 #include "paint.inc"
 #include "follow.inc"
+#include "easier.inc"
 #include "explore.inc"
 #include "arrange.inc"
 #include "scores.inc"
@@ -1241,6 +1242,11 @@ int main(int argc, char **argv)
         testFindingWindows(w, data.path());
         if (!app.arguments().contains(QStringLiteral("quick")))
             testAgentFinds(w, data.path());
+        std::printf("%d checks, %d failures\n", g_checks, g_failures);
+        return g_failures == 0 ? 0 : 1;
+    }
+    if (app.arguments().contains(QStringLiteral("easier"))) {
+        testEasier(w, data.path());
         std::printf("%d checks, %d failures\n", g_checks, g_failures);
         return g_failures == 0 ? 0 : 1;
     }
@@ -1404,6 +1410,7 @@ int main(int argc, char **argv)
     testPaintTools(w, data.path());
     testFollowWindow(w, data.path());
     testLiveWindow(w, data.path());
+    testEasier(w, data.path());
     testAgentCurate(w, data.path());
     testExplorer(w, data.path());
     testQualityWindow(w, data.path());

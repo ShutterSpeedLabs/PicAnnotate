@@ -247,5 +247,5 @@ same folder, their labels find them again. Two images that are exactly the same 
 
 ## What stays together
 
-*Keep together* in the export window says which images are one recording: by folder, by a number in
+*Together*, beside the split in the export window, says which images are one recording: by folder, by a number in
 the name, or none. A recording goes into one part, training or validation, never into both.

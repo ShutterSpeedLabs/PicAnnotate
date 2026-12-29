@@ -7,6 +7,7 @@
 #include "recipedialog.h"
 #include "filechooser.h"
 
+#include <QAbstractItemView>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -144,9 +145,15 @@ ExportDatasetDialog::ExportDatasetDialog(bool videoSource, QWidget *parent)
     form->addRow(QString(), m_newSplitCheck);
     m_series->setObjectName(QStringLiteral("keepTogether"));
     m_series->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_series->setMinimumContentsLength(24);
+    m_series->setMinimumContentsLength(10);
     m_series->setToolTip(tr("Images of one recording are nearly the same. They go into one part together, or a model is examined on what it has learnt by heart."));
-    form->addRow(tr("Keep together:"), m_series);
+    // In the row of the split: the window has no room for another one on a small screen.
+    auto *together = new QLabel(tr("Together:"), this);
+    together->setObjectName(QStringLiteral("keepTogetherLabel"));
+    together->setToolTip(m_series->toolTip());
+    splitRow->addSpacing(8);
+    splitRow->addWidget(together);
+    splitRow->addWidget(m_series, 2);
     // Only where images are divided now: a split that is kept stays as it is.
     const auto showSeries = [this] {
         const bool divides = m_valSplitSpin->value() + m_testSplitSpin->value() > 0.0 && (m_newSplitCheck->isHidden() || m_newSplitCheck->isChecked());
@@ -521,8 +528,10 @@ void ExportDatasetDialog::setProject(const Project &project)
         if (one.rule == project.seriesRule())
             m_series->setCurrentIndex(m_series->count() - 1);
     }
-    if (auto *form = m_series->parentWidget()->findChild<QFormLayout *>(); form && form->indexOf(m_series) >= 0)
-        form->setRowVisible(m_series, m_seriesChoices.size() > 1);
+    m_series->setVisible(m_seriesChoices.size() > 1);
+    if (auto *label = findChild<QLabel *>(QStringLiteral("keepTogetherLabel")))
+        label->setVisible(m_seriesChoices.size() > 1);
+    m_series->view()->setMinimumWidth(m_series->view()->sizeHintForColumn(0) + 24);
 
     m_hasMedia = !project.mediaTexts().conversations.isEmpty() || !project.mediaTexts().events.isEmpty();
     updateModelChoices();
