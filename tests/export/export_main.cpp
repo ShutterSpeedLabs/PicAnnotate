@@ -1,4 +1,5 @@
 // Stage 1: the export faults found in the review, and the marks that settle them.
+#include "testpaths.h"
 #include "core/annotationcontroller.h"
 #include "core/project.h"
 #include "io/cocoformat.h"
@@ -298,7 +299,7 @@ static void marks(const QString &root)
 
 int main(int argc, char **argv)
 {
-    QCoreApplication app(argc, argv); QTemporaryDir tmp; const QString keep = argc > 1 ? QString::fromLocal8Bit(argv[1]) : tmp.path();
+    QCoreApplication app(argc, argv); QTemporaryDir tmp; CHECK(!TestPaths::isFolderForTests("") && !TestPaths::isFolderForTests(" ") && !TestPaths::isFolderForTests("/") && !TestPaths::isFolderForTests(QDir::rootPath()) && TestPaths::isFolderForTests(tmp.path())); const QString keep = TestPaths::folder(argc > 1 ? QString::fromLocal8Bit(argv[1]) : tmp.path());
     faults(keep + "/f"); oneClass(keep + "/o"); splits(keep + "/s"); marks(keep + "/m");
     std::printf("%d checks, %d failures\n", checks, fails); return fails ? 1 : 0;
 }

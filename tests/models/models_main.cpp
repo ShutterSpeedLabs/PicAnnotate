@@ -1,4 +1,5 @@
 // Stage 3: the same project written for every vision-language model.
+#include "testpaths.h"
 #include "core/project.h"
 #include "io/datasetcheck.h"
 #include "io/datasetdetector.h"
@@ -94,5 +95,5 @@ static int real(const QString &dir, const QString &out, int take)
 int main(int c, char **v)
 {
     QCoreApplication app(c, v); if (c > 3 && QByteArray(v[1]) == "real") return real(v[2], v[3], c > 4 ? atoi(v[4]) : 40);
-    const QString root = QString::fromLocal8Bit(v[1]); QDir(root).removeRecursively(); QDir().mkpath(root); formats(root); std::printf("%d checks, %d failures\n", checks, fails); return fails ? 1 : 0;
+    const QString root = TestPaths::folder(QString::fromLocal8Bit(c > 1 ? v[1] : "")); QDir(root).removeRecursively(); QDir().mkpath(root); formats(root); std::printf("%d checks, %d failures\n", checks, fails); return fails ? 1 : 0;
 }

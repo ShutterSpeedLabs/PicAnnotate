@@ -1,8 +1,12 @@
 #ifndef TESTPATHS_H
 #define TESTPATHS_H
 
+#include <QDir>
 #include <QFileInfo>
 #include <QString>
+
+#include <cstdio>
+#include <cstdlib>
 
 // Where the tests find their files, on every computer.
 namespace TestPaths {
@@ -26,6 +30,22 @@ inline QString flir(const QString &name = QString())
 {
     const QString root = qEnvironmentVariable("PICANNOTATE_FLIR", QStringLiteral("D:/DataSet/FLIR_ADAS_v2"));
     return root + (name.isEmpty() ? QString() : QLatin1Char('/') + name);
+}
+
+// Whether a test program may write in a folder. Without a name, "/images" would be a folder in the
+// root of the drive.
+inline bool isFolderForTests(const QString &given)
+{
+    return !given.trimmed().isEmpty() && !QDir(given).isRoot();
+}
+
+inline QString folder(const QString &given)
+{
+    if (!isFolderForTests(given)) {
+        std::printf("no folder to write in: \"%s\"\n", qPrintable(given));
+        std::exit(2);
+    }
+    return given;
 }
 
 // Pictures of windows are kept only where PICANNOTATE_TEST_SHOTS names a folder.

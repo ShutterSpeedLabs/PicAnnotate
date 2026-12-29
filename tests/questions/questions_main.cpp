@@ -1,4 +1,5 @@
 // Stage 2: questions made from boxes, names for training, and the dataset check.
+#include "testpaths.h"
 #include "core/project.h"
 #include "core/questionwordings.h"
 #include "io/datasetcheck.h"
@@ -234,6 +235,6 @@ static int real(const QString &dir, int which)
 int main(int c, char **v)
 {
     QCoreApplication app(c, v); if (c > 2 && QByteArray(v[1]) == "real") return real(QString::fromLocal8Bit(v[2]), c > 3 ? QByteArray(v[3]).toInt() : 0);
-    const QString root = QString::fromLocal8Bit(v[1]); QDir(root).removeRecursively(); QDir().mkpath(root);
+    const QString root = TestPaths::folder(QString::fromLocal8Bit(c > 1 ? v[1] : "")); QDir(root).removeRecursively(); QDir().mkpath(root);
     words(); questions(root); shapesText(root); check(root); std::printf("%d checks, %d failures\n", checks, fails); return fails ? 1 : 0;
 }
