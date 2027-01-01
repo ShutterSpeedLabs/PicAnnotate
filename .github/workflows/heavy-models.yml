@@ -65,7 +65,7 @@ jobs:
       - run: python tests/heavy/arena.py models/sam3-light/vision_encoder_int4.onnx
 
   # The app's own code with them. What it is built with comes from the cache that the
-  # workflow Build fills.
+  # workflow Build fills: the key is the one in build.yml.
   program:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
@@ -79,7 +79,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/kits
-          key: kits-2-linux-${{ env.QT_VERSION }}-${{ hashFiles('tools/package/opencv.sh', 'tools/get_runtime.py') }}
+          key: kits-3-linux-${{ env.QT_VERSION }}-${{ hashFiles('tools/package/opencv.sh', 'tools/get_runtime.py') }}
           fail-on-cache-miss: true
       - name: The test program
         run: |
