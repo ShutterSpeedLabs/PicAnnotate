@@ -1041,6 +1041,15 @@ static void testTraining(const QString &root)
     write(data + "/train/large.bin", QByteArray(3 << 20, 'L'));
     goThere();
     CHECK(TrainRun::findPython(true) == "remote:computer-1");
+    {
+        // Its folder is here; the other computer gets its own copy.
+        TrainRun elsewhere;
+        TrainRun::Setup setup;
+        setup.python = TrainRun::findPython(true);
+        setup.output = RemoteDisk::pathFor("computer-1", data + "/trained");
+        QString why;
+        CHECK(!elsewhere.start(setup, &why) && why.contains("on this computer"));
+    }
     QJsonObject found;
     bool told = false;
     TrainRun::examine(TrainRun::findPython(true), qApp, [&](const QJsonObject &what) { found = what; told = true; }, {"torch", "json", "rfdetr"});

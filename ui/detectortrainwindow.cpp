@@ -7,6 +7,7 @@
 #include "theme.h"
 
 #include "../ai/modelmanager.h"
+#include "../remote/remotedisk.h"
 #include "../core/project.h"
 #include "trainingplace.h"
 
@@ -540,6 +541,10 @@ void DetectorTrainWindow::start(bool goOn)
     const double rate = m_rate->text().toDouble(&number);
     if (!number || rate <= 0.0 || rate > 1.0) {
         QMessageBox::warning(this, windowTitle(), tr("The learning rate must be a number such as 1e-4."));
+        return;
+    }
+    if (RemoteDisk::isRemote(folder())) {
+        QMessageBox::warning(this, windowTitle(), tr("Choose a folder on this computer. The images are sent to the computer that trains from here, and the model comes back into it."));
         return;
     }
     if (m_folder->text().trimmed().isEmpty() || QDir(folder()) == QDir(m_project.sourcePath())) {

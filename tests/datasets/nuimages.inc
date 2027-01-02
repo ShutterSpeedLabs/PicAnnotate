@@ -155,6 +155,24 @@ static void testNuImages(const QString &r)
       while (it.hasNext()) { QFile f(it.next()); CHECK(f.open(QIODevice::ReadOnly)); for (const QJsonValue &one : QJsonDocument::fromJson(f.readAll())["annotations"].toArray()) { const QJsonArray x = one["bbox"].toArray(); whole |= near(QRectF(x[0].toDouble(), x[1].toDouble(), x[2].toDouble(), x[3].toDouble()), QRectF(10, 10, 20, 30), 0.01); } }
       CHECK(whole); }
 
+    // So do the scores, and the search for mistakes: a model that finds the whole boxes is right.
+    {
+        QVector<Prediction> seen;
+        QVector<DetectionScores::Found> answers;
+        for (const ImageObject &o : ImageObject::of(shapes)) {
+            if (cls(l->p, o.first()).startsWith("flat.") || cls(l->p, o.first()) == "vehicle.ego") continue;
+            Prediction p; p.type = ShapeType::Rect; p.box = o.box(QSize(64, 48)); p.points = {p.box.topLeft(), p.box.bottomRight()}; p.score = 0.9f; p.modelClassName = cls(l->p, o.first());
+            seen.append(p);
+            DetectionScores::Found f; f.frame = a; f.labelId = o.first().labelId(); f.box = p.box; f.score = 0.9; answers.append(f);
+        }
+        QSet<int> known; for (const auto &f : answers) known.insert(f.labelId);
+        const auto idOf = [&](const QString &name) { const LabelClass *c = l->p.labelSchema().findClassByName(name); return c ? c->id : -1; };
+        LabelMistakes::Options exact; exact.leastSide = 4;
+        CHECK(seen.size() == 5 && LabelMistakes::onFrame(a, shapes, seen, idOf, known, exact, QSize(64, 48)).isEmpty());
+        DetectionScores::Options o; o.classes = known;
+        CHECK(DetectionScores::compute(l->p, answers, {a}, o).ap > 0.99);
+    }
+
     // ---- written and read again
     o.outputDir = r + "/nu_again"; o.task = DatasetTask::Segmentation; o.emptyFrames = ExportOptions::EmptyFrames::ReviewedOnly;
     IoReport wrote = FormatRegistry::formatById("nuimages")->exportDataset(l->p, o);

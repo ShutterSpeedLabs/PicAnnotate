@@ -50,10 +50,11 @@ QString refOf(const AnnoShape &shape);
 
 // Compares what is labelled on a frame with what a model found there. `labelOf` gives
 // the class of the project that a model's class name means, or -1; `known` are the
-// classes of the project that the model could have found.
+// classes of the project that the model could have found. An object in pieces is one; its box is
+// the whole one of its dataset where it has that, for which `imageSize` is needed.
 QVector<LabelMistake> onFrame(int frame, const QVector<AnnoShape> &shapes, const QVector<Prediction> &found,
                               const std::function<int(const QString &)> &labelOf, const QSet<int> &known,
-                              const Options &options);
+                              const Options &options, const QSize &imageSize = QSize());
 
 } // namespace LabelMistakes
 

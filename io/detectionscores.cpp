@@ -2,6 +2,7 @@
 
 #include "cocorle.h"
 #include "framenames.h"
+#include "imageobjects.h"
 #include "maskpolygons.h"
 
 #include "../core/project.h"
@@ -288,7 +289,8 @@ Result compute(const Project &project, const QVector<Found> &found, const QList<
                 continue;
             }
             Label label;
-            label.box = shape.boundingRect();
+            // What a model for boxes learnt: all of the object, where its dataset says so.
+            label.box = options.byOutline ? shape.boundingRect() : SkeletonBox::of(shape, project.frameSize(frame));
             if (label.box.width() <= 0.0 || label.box.height() <= 0.0)
                 continue;
             label.labelId = shape.labelId();

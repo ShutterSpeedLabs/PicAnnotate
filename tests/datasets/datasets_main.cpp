@@ -7,6 +7,7 @@
 #include "io/maskpaint.h"
 #include "io/datasetdetector.h"
 #include "io/datasetimporter.h"
+#include "io/detectionscores.h"
 #include "io/detectordataset.h"
 #include "io/formatregistry.h"
 #include "io/maskpolygons.h"
@@ -16,6 +17,7 @@
 #include "io/parquetfile.h"
 #include "io/plaintree.h"
 #include "io/layoutadvice.h"
+#include "ai/labelmistakes.h"
 #include "ai/smalltalker.h"
 #include <QStandardPaths>
 #include <QBuffer>

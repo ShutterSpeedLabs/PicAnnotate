@@ -4,6 +4,7 @@
 #include "modelmanager.h"
 
 #include "../core/project.h"
+#include "../io/imageobjects.h"
 
 #include <algorithm>
 #include <cmath>
@@ -44,7 +45,7 @@ QString LabelMistakes::refOf(const AnnoShape &shape)
 
 QVector<LabelMistake> LabelMistakes::onFrame(int frame, const QVector<AnnoShape> &shapes, const QVector<Prediction> &found,
                                              const std::function<int(const QString &)> &labelOf, const QSet<int> &known,
-                                             const Options &options)
+                                             const Options &options, const QSize &imageSize)
 {
     constexpr double kSameObject = 0.3;     // less in common, and it is another object
     constexpr double kSamePlace = 0.6;      // for two classes on one object
@@ -52,13 +53,14 @@ QVector<LabelMistake> LabelMistakes::onFrame(int frame, const QVector<AnnoShape>
     struct Label { const AnnoShape *shape; QRectF box; int match = -1; double fits = 0.0; };
     QVector<Label> labels;
     QVector<QRectF> crowds;
-    for (const AnnoShape &shape : shapes) {
+    for (const ImageObject &object : ImageObject::of(shapes)) {
+        const AnnoShape &shape = object.first();
         if (shape.type() != ShapeType::Rect && shape.type() != ShapeType::Polygon)
             continue;
-        if (shape.attributes().value(QLatin1String(ShapeAttribute::kCrowd)).toInt() == 1)
-            crowds.append(shape.boundingRect());
+        if (object.isCrowd())
+            crowds.append(object.box(imageSize));
         else
-            labels.append({&shape, shape.boundingRect()});
+            labels.append({&shape, object.box(imageSize)});
     }
     // What the project has no class for is not its business.
     struct Seen { const Prediction *one; int labelId; bool taken = false; };
@@ -274,5 +276,5 @@ void LabelMistakeRun::compare(int frame)
                                              const LabelClass *label = project.labelSchema().findClassByAnyName(name);
                                              return label ? label->id : -1;
                                          },
-                                         m_known, m_settings.options);
+                                         m_known, m_settings.options, project.frameSize(frame));
 }

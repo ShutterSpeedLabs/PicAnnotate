@@ -2,6 +2,7 @@
 
 #include "pythonfinder.h"
 
+#include "../remote/remotedisk.h"
 #include "../core/activity.h"
 #include "../remote/remotetraining.h"
 #include "../remote/workplace.h"
@@ -127,6 +128,8 @@ bool TrainRun::start(const Setup &setup, QString *error)
     };
     if (isActive())
         return refuse(tr("A training is at work already."));
+    if (RemoteDisk::isRemote(setup.output))
+        return refuse(tr("The folder of a training has to be on this computer. It is sent to the other one from here, and the model comes back into it."));
     if (!QFileInfo::exists(setup.script))
         return refuse(tr("There is no training script at %1.").arg(setup.script));
     // One that was begun goes on where it is: what it has learnt lies there.
