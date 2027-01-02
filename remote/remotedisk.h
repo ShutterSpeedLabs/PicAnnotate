@@ -100,6 +100,9 @@ bool setModified(const QString &path, qint64 when);
 // Small pictures and sizes are made there: nothing but these travels.
 QImage thumbnail(const QString &path, const QSize &size, const QRectF &part = {});
 QSize imageSize(const QString &path);
+// For whoever needs the sizes of just these: asked for together, so that imageSize() has them.
+// False when `progress` stopped it.
+bool learnSizes(const QStringList &paths, const std::function<bool(int done, int total)> &progress = {});
 
 // Many small files of one folder with one question, for label files. `texts` has one for each
 // name, nothing for those that have to be read by themselves. False when the helper there is too

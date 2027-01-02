@@ -5,6 +5,7 @@
 #include "../core/fileio.h"
 #include "../io/customformat.h"
 #include "../io/formatregistry.h"
+#include "../io/imageobjects.h"
 #include "../remote/remotedisk.h"
 #include "customformatdialog.h"
 #include "layoutsdialog.h"
@@ -18,6 +19,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -110,6 +112,8 @@ DatasetSummaryDialog::DatasetSummaryDialog(const DatasetDetector::Result &found,
     , m_atOnce(new QCheckBox(tr("Next time, open such a folder at once when nothing in it is new"), this))
     , m_format(new QPushButton(this))
     , m_sourceCombo(new QComboBox(this))
+    , m_offers(new QWidget(this))
+    , m_readAgain(new QPushButton(tr("Read Again"), this))
     , m_versionLabel(new QLabel(tr("Image version:"), this))
     , m_versionCombo(new QComboBox(this))
     , m_images(new QLabel(this))
@@ -183,6 +187,7 @@ DatasetSummaryDialog::DatasetSummaryDialog(const DatasetDetector::Result &found,
     type->addWidget(m_format);
     form->addRow(tr("Type:"), type);
     form->addRow(tr("Configuration:"), layouts);
+    form->addRow(m_offers);
     form->addRow(m_versionLabel, m_versionCombo);
     form->addRow(tr("Images:"), m_images);
     form->addRow(tr("Labels:"), m_labels);
@@ -223,6 +228,15 @@ DatasetSummaryDialog::DatasetSummaryDialog(const DatasetDetector::Result &found,
     m_beside->setObjectName(QStringLiteral("besideFolder"));
     m_atOnce->setObjectName(QStringLiteral("openAtOnce"));
     m_format->setObjectName(QStringLiteral("customFormatButton"));
+    m_readAgain->setObjectName(QStringLiteral("readAgain"));
+    m_readAgain->setToolTip(tr("Reads the dataset with what is chosen here, to see its numbers. Opening it does so as well."));
+    m_readAgain->hide();
+    connect(m_readAgain, &QPushButton::clicked, this, [this] {
+        const DatasetLayout now = layoutNow();
+        m_found.sources[m_shown].choices = offersNow();
+        choose(m_shown, m_dataset.version);
+        showLayout(now);
+    });
     connect(m_format, &QPushButton::clicked, this, [this] { setUpFormat(); });
     connect(m_remember, &QCheckBox::toggled, this, [this](bool on) {
         m_beside->setEnabled(on);
@@ -340,6 +354,7 @@ bool DatasetSummaryDialog::readFirst()
         return false;
     if (!read(m_shown, QString()))
         return false;
+    m_readWith = m_found.sources.at(m_shown).choices;
     if (m_given)
         m_saved.append(*m_given);
     showChoice();
@@ -386,12 +401,92 @@ bool DatasetSummaryDialog::read(int source, const QString &version)
 
 void DatasetSummaryDialog::choose(int source, const QString &version)
 {
-    read(source, version);
+    const bool same = source == m_shown;
+    if (read(source, version)) {
+        m_readWith = m_found.sources.at(m_shown).choices;
+    } else if (same) {
+        m_found.sources[m_shown].choices = m_readWith;
+    }
     showChoice();   // when cancelled, this puts the boxes back to what is shown
+}
+
+QVector<ImportChoice> DatasetSummaryDialog::offersNow() const
+{
+    QVector<ImportChoice> now = m_found.sources.at(m_shown).choices;
+    for (ImportChoice &one : now) {
+        if (!one.several) {
+            if (const auto *box = m_offers->findChild<QComboBox *>(one.id))
+                one.chosen = {box->currentData().toString()};
+            continue;
+        }
+        one.chosen.clear();
+        for (const QString &value : std::as_const(one.values)) {
+            const auto *tick = m_offers->findChild<QCheckBox *>(one.id + QLatin1Char('/') + value);
+            if (tick && tick->isChecked())
+                one.chosen << value;
+        }
+    }
+    return now;
+}
+
+bool DatasetSummaryDialog::offersChanged() const
+{
+    const QVector<ImportChoice> now = offersNow();
+    for (int i = 0; i < now.size(); ++i) {
+        if (i < m_readWith.size() && now.at(i).chosen != m_readWith.at(i).chosen)
+            return true;
+    }
+    return false;
+}
+
+void DatasetSummaryDialog::showOffers()
+{
+    m_readAgain->setParent(this);
+    m_readAgain->hide();
+    qDeleteAll(m_offers->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly));
+    delete m_offers->layout();
+    const QVector<ImportChoice> &offers = m_found.sources.at(m_shown).choices;
+    m_form->setRowVisible(m_offers, !offers.isEmpty());
+    if (offers.isEmpty())
+        return;
+    auto *form = new QFormLayout(m_offers);
+    form->setContentsMargins(0, 0, 0, 0);
+    const auto changed = [this] {
+        const bool pending = offersChanged();
+        m_readAgain->setVisible(pending);
+        m_openButton->setEnabled(pending || (m_report.ok && !m_dataset.imageFileNames.isEmpty()));
+    };
+    for (const ImportChoice &one : offers) {
+        if (!one.several) {
+            auto *box = new QComboBox(m_offers);
+            box->setObjectName(one.id);
+            box->setToolTip(one.tip);
+            for (int i = 0; i < one.values.size(); ++i)
+                box->addItem(one.shown.value(i, one.values.at(i)), one.values.at(i));
+            box->setCurrentIndex(std::max(0, box->findData(one.chosen.value(0))));
+            connect(box, &QComboBox::activated, this, changed);
+            form->addRow(one.title, box);
+            continue;
+        }
+        auto *ticks = new QWidget(m_offers);
+        auto *grid = new QGridLayout(ticks);
+        grid->setContentsMargins(0, 0, 0, 0);
+        for (int i = 0; i < one.values.size(); ++i) {
+            auto *tick = new QCheckBox(one.shown.value(i, one.values.at(i)), ticks);
+            tick->setObjectName(one.id + QLatin1Char('/') + one.values.at(i));
+            tick->setToolTip(one.tip);
+            tick->setChecked(one.has(one.values.at(i)));
+            connect(tick, &QCheckBox::toggled, this, changed);
+            grid->addWidget(tick, i / 3, i % 3);
+        }
+        form->addRow(one.title, ticks);
+    }
+    form->addRow(QString(), m_readAgain);
 }
 
 void DatasetSummaryDialog::showChoice()
 {
+    showOffers();
     const QSignalBlocker sourceBlocker(m_sourceCombo);
     m_format->setText(m_found.sources.at(m_shown).formatId == CustomFormats::formatId() ? tr("Fields...") : tr("Custom Format..."));
     m_format->setToolTip(tr("When the type is wrong: say yourself what each field of the label files means"));
@@ -451,11 +546,17 @@ void DatasetSummaryDialog::showChoice()
     QHash<int, int> imageUses;
     int texts = 0;
     int withClasses = 0;
+    int objects = 0;
+    int shapes = 0;
     for (const FrameAnnotations &frame : std::as_const(m_dataset.byFileName)) {
-        for (const AnnoShape &shape : frame.shapes()) {
+        for (const AnnoShape &shape : frame.shapes())
             ++kinds[shape.type()];
-            ++uses[shape.labelId()];
+        // One in several pieces, such as a car behind a pole, is one object.
+        for (const ImageObject &object : ImageObject::of(frame.shapes())) {
+            ++uses[object.first().labelId()];
+            ++objects;
         }
+        shapes += int(frame.shapes().size());
         for (int id : frame.imageClasses())
             ++imageUses[id];
         withClasses += frame.imageClasses().isEmpty() ? 0 : 1;
@@ -470,6 +571,8 @@ void DatasetSummaryDialog::showChoice()
         if (kinds.value(type) > 0)
             labels << QStringLiteral("%1 %2").arg(number(kinds.value(type)), name);
     }
+    if (objects < shapes)
+        labels.prepend(tr("%1 objects in").arg(number(objects)) + QLatin1Char(' ') + labels.takeFirst());
     if (withClasses > 0)
         labels << tr("%1 images with a class").arg(number(withClasses));
     if (texts > 0)
@@ -493,7 +596,7 @@ void DatasetSummaryDialog::showChoice()
     }
     m_classes->setText(classes.isEmpty() ? tr("None") : classes.join(QLatin1Char('\n')));
 
-    QStringList notes = m_report.warnings;
+    QStringList notes = m_report.warnings + m_report.notes;
     for (const QString &one : m_report.problems.mid(0, 300))
         notes << one;
     if (m_report.problems.size() > 300)
@@ -678,6 +781,15 @@ void DatasetSummaryDialog::showRemember()
 
 void DatasetSummaryDialog::accept()
 {
+    // Something else was chosen since it was read.
+    if (offersChanged()) {
+        const DatasetLayout now = layoutNow();
+        m_found.sources[m_shown].choices = offersNow();
+        choose(m_shown, m_dataset.version);
+        showLayout(now);
+        if (offersChanged() || !m_report.ok || m_dataset.imageFileNames.isEmpty())
+            return;
+    }
     if (m_offered >= 0 && m_remember->isChecked()) {
         DatasetLayout layout = layoutNow();
         layout.atOnce = m_atOnce->isChecked();

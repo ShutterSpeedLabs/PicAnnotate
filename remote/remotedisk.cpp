@@ -1,5 +1,7 @@
 #include "remotedisk.h"
 
+#include "../io/parallelfor.h"
+
 #include "codec.h"
 #include "helperfiles.h"
 #include "workplace.h"
@@ -38,6 +40,7 @@ constexpr size_t kAhead = 6;
 constexpr qint64 kWhole = 300ll << 20;      // larger ones are read in parts, where they are read
 constexpr qint64 kRememberedMs = 20000;
 constexpr int kSizesAtOnce = 2000;
+constexpr int kFirstSizes = 32;
 
 QString tr(const char *text)
 {
@@ -63,6 +66,7 @@ QHash<QString, ListingPtr> s_listings;                    // by path
 QHash<QString, QHash<QString, std::optional<RemoteDisk::Entry>>> s_changes;
 QHash<QString, QHash<QString, QSize>> s_sizes;            // folder -> name and time -> size of the image
 QHash<QString, std::shared_ptr<QMutex>> s_sizesAsked;     // folder -> whoever asks for them now
+QHash<QString, int> s_sizesNext;                          // by folder: how many to ask for the next time
 QHash<QString, std::shared_ptr<QMutex>> s_fetching;       // so that nothing is fetched twice at once
 std::atomic<qint64> s_fetched{0};
 std::atomic_bool s_installed{false};
@@ -271,6 +275,20 @@ QString keptPath(const QString &path, const RemoteDisk::Entry &entry)
 }
 
 // Reads a whole file there into one here.
+// Files of words and numbers are asked for packed. An older helper sends them as they are.
+void mayPack(QJsonObject *head, const QString &path)
+{
+    static const QSet<QString> texts{QStringLiteral("json"), QStringLiteral("jsonl"), QStringLiteral("ndjson"), QStringLiteral("txt"), QStringLiteral("csv"), QStringLiteral("tsv"), QStringLiteral("xml"), QStringLiteral("yaml"), QStringLiteral("yml")};
+    if (texts.contains(path.section(QLatin1Char('.'), -1).toLower()))
+        head->insert(QStringLiteral("pack"), true);
+}
+
+QByteArray bytesOf(const RemoteAnswer &answer)
+{
+    const QByteArray bytes = answer.parts.value(0);
+    return answer.data[QStringLiteral("packed")].toBool() ? qUncompress(bytes) : bytes;
+}
+
 bool download(const QString &path, qint64 size, QIODevice *to, const std::function<bool(qint64)> &progress, QString *error)
 {
     RemoteLink *link = WorkPlace::linkTo(RemoteDisk::computerOf(path));
@@ -281,12 +299,14 @@ bool download(const QString &path, qint64 size, QIODevice *to, const std::functi
     if (size <= kPiece) {
         QJsonObject head = about("fs.read", path);
         head.insert(QStringLiteral("size"), kPiece);
+        mayPack(&head, path);
         const RemoteAnswer answer = request(RemoteDisk::computerOf(path), head);
-        if (!answer.ok || answer.parts.value(0).size() != size) {
+        const QByteArray whole = bytesOf(answer);
+        if (!answer.ok || whole.size() != size) {
             *error = answer.ok ? tr("%1 has changed while it was read.").arg(RemoteDisk::shown(path)) : answer.error;
             return false;
         }
-        return to->write(answer.parts.value(0)) == size && (!progress || progress(size));
+        return to->write(whole) == size && (!progress || progress(size));
     }
     const bool hasty = isHasty();
     // Less at once on the window's thread, so that a slow line is no dead one.
@@ -300,6 +320,7 @@ bool download(const QString &path, qint64 size, QIODevice *to, const std::functi
             QJsonObject head = about("fs.read", path);
             head.insert(QStringLiteral("offset"), next);
             head.insert(QStringLiteral("size"), kPiece);
+            mayPack(&head, path);
             ahead.push_back(link->begin(head, {}, within, !hasty));
             next += kPiece;
         }
@@ -316,7 +337,7 @@ bool download(const QString &path, qint64 size, QIODevice *to, const std::functi
             QThread::msleep(700);
             continue;
         }
-        const QByteArray piece = answer.parts.value(0);
+        const QByteArray piece = bytesOf(answer);
         if (!answer.ok || piece.size() != std::min(kPiece, size - at)) {
             *error = answer.ok ? tr("%1 has changed while it was read.").arg(RemoteDisk::shown(path)) : answer.error;
             return false;
@@ -818,9 +839,13 @@ QSize RemoteDisk::imageSize(const QString &path)
             return *it;
         // Whoever wants the size of one mostly wants that of all, one after the other.
         static const QSet<QString> images{QStringLiteral("png"), QStringLiteral("jpg"), QStringLiteral("jpeg"), QStringLiteral("bmp"), QStringLiteral("tif"), QStringLiteral("tiff"), QStringLiteral("webp")};
+        // Not of thousands at once, though: on a hard disk that takes as many turns of it, and
+        // most often only one image is looked at. The more is asked, the more is taken.
+        int &most = s_sizesNext[folder];
+        most = most == 0 ? kFirstSizes : std::min(most * 4, kSizesAtOnce);
         names << name;
         keys << keyFor(at);
-        for (qsizetype i = 0; i < found->entries.size() && names.size() < kSizesAtOnce; ++i) {
+        for (qsizetype i = 0; i < found->entries.size() && names.size() < most; ++i) {
             const Entry &one = found->entries.at((at + 1 + i) % found->entries.size());
             const qsizetype index = (at + 1 + i) % found->entries.size();
             if (!one.folder && index != at && images.contains(one.name.section(QLatin1Char('.'), -1).toLower()) && !known.contains(keyFor(index))) {
@@ -841,6 +866,46 @@ QSize RemoteDisk::imageSize(const QString &path)
         known.insert(keys.at(i), QSize(sizes.at(2 * i).toInt(), sizes.at(2 * i + 1).toInt()));
     const QSize size = known.value(keys.first());
     return size.isEmpty() ? QSize() : size;
+}
+
+bool RemoteDisk::learnSizes(const QStringList &paths, const std::function<bool(int, int)> &progress)
+{
+    constexpr int kTogether = 250;      // so that somebody who waits sees it go on
+    struct Part { QString folder; QStringList names, keys; };
+    QVector<Part> parts;
+    QHash<QString, int> open;
+    for (const QString &path : paths) {
+        const QString plain = tidy(path), folder = folderOf(plain), name = nameOf(plain);
+        const ListingPtr found = listing(folder, false, nullptr);
+        if (!found || !found->byName.contains(name))
+            continue;
+        const QString key = name + QLatin1Char('\n') + QString::number(found->entries.at(found->byName.value(name)).modified);
+        {
+            QMutexLocker lock(&s_mutex);
+            if (s_sizes[folder].contains(key))
+                continue;
+        }
+        if (!open.contains(folder) || parts.at(open.value(folder)).names.size() >= kTogether) {
+            open.insert(folder, int(parts.size()));
+            parts.append({folder, {}, {}});
+        }
+        Part &part = parts[open.value(folder)];
+        part.names << name;
+        part.keys << key;
+    }
+    return parallelFor(int(parts.size()), [&parts = std::as_const(parts)](int i) {
+        const Part &part = parts.at(i);
+        QJsonObject head = about("fs.sizes", part.folder);
+        head.insert(QStringLiteral("names"), QJsonArray::fromStringList(part.names));
+        const RemoteAnswer answer = request(computerOf(part.folder), head, {}, 120000);
+        if (!answer.ok)
+            return;     // asked for one by one then
+        const QJsonArray sizes = rowsIn(answer);
+        QMutexLocker lock(&s_mutex);
+        QHash<QString, QSize> &known = s_sizes[part.folder];
+        for (qsizetype k = 0; k < part.keys.size() && 2 * k + 1 < sizes.size(); ++k)
+            known.insert(part.keys.at(k), QSize(sizes.at(2 * k).toInt(), sizes.at(2 * k + 1).toInt()));
+    }, progress);
 }
 
 bool RemoteDisk::readTogether(const QString &folder, const QStringList &names, QVector<std::optional<QByteArray>> *texts)
@@ -1195,8 +1260,9 @@ public:
                 m_from = m_at;
                 head.insert(QStringLiteral("offset"), m_from);
                 head.insert(QStringLiteral("size"), 4 << 20);
+                mayPack(&head, m_path);
                 const RemoteAnswer answer = request(RemoteDisk::computerOf(m_path), head);
-                m_piece = answer.parts.value(0);
+                m_piece = bytesOf(answer);
                 if (!answer.ok || m_piece.isEmpty()) {
                     refuse(QFile::ReadError, answer.error);
                     return done > 0 ? done : -1;

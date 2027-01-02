@@ -43,6 +43,13 @@ public:
     QString root() const { return m_root; }
     QString absolute(const QString &relative) const;
 
+    // Whether there is such an image: its path, whatever its capitals.
+    bool hasImage(const QString &relative) const { return m_imageByPath.contains(relative.toLower()); }
+
+    // Folders that were not looked through, as their dataset says itself what is in them: the
+    // million frames of nuImages that nobody has labelled.
+    const QStringList &leftAside() const { return m_leftAside; }
+
     // True for readWithLabelsBeside(): labels of images elsewhere are no loss.
     bool isPartial() const { return m_partial; }
 
@@ -88,6 +95,7 @@ private:
     QString m_root;
     bool m_partial = false;
     int m_imageCount = 0;
+    QStringList m_leftAside;
     QMap<QString, QStringList> m_images;
     QHash<QString, QMap<QString, QStringList>> m_files;
     QHash<QString, QString> m_imageByPath;             // lower-case path -> path

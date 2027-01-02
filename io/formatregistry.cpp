@@ -12,6 +12,7 @@
 #include "maskformat.h"
 #include "moreformats.h"
 #include "motformat.h"
+#include "nuimagesformat.h"
 #include "scalabelformat.h"
 #include "trainingformats.h"
 #include "vlmformat.h"
@@ -34,6 +35,7 @@ const QVector<std::shared_ptr<IDatasetFormat>> &registeredFormats()
         std::make_shared<MotFormat>(),
         std::make_shared<DotaFormat>(),
         std::make_shared<ScalabelFormat>(),
+        std::make_shared<NuImagesFormat>(),
         std::make_shared<CvatFormat>(),
         std::make_shared<LabelStudioFormat>(),
     } + MoreFormats::all() + TrainingFormats::all() + QVector<std::shared_ptr<IDatasetFormat>>{

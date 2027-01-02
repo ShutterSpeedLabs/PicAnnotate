@@ -133,6 +133,22 @@ bool mayHoldLabels(const Project &project, const ExportOptions &options, const Q
 // One set of labels found in a folder, and the format that reads it. A folder
 // can hold several: thermal and visible images each with their own labels, or
 // the same objects both as polygons and as masks.
+//
+// Some datasets leave something to choose before they are read: which cameras, which set of
+// classes. What is chosen travels with the source.
+struct ImportChoice
+{
+    QString id;            // for agents
+    QString title;
+    QString tip;
+    QStringList values;
+    QStringList shown;     // for people, one for each value
+    bool several = false;  // any number of them, else exactly one
+    QStringList chosen;
+
+    bool has(const QString &value) const { return chosen.contains(value); }
+};
+
 struct DatasetSource
 {
     QString formatId;
@@ -141,6 +157,16 @@ struct DatasetSource
     int confidence = 0;    // the likeliest comes first
     int labelFileCount = 0;
     std::shared_ptr<const CustomFormat> custom;    // how to read them, for a custom format
+    QVector<ImportChoice> choices;
+
+    const ImportChoice *choice(const QString &id) const
+    {
+        for (const ImportChoice &one : choices) {
+            if (one.id == id)
+                return &one;
+        }
+        return nullptr;
+    }
 };
 
 struct ImportOptions
@@ -208,6 +234,7 @@ struct ImportedDataset
     // unless the images are spread over subfolders ("train/a.jpg").
     QStringList imageFileNames;
     LabelSchema schema;
+    bool ownColours = false;    // those of the classes are the dataset's, not made up here
     ImageClassSet imageClasses;
     QMap<QString, FrameAnnotations> byFileName;    // keyed as imageFileNames
 

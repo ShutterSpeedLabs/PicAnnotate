@@ -290,6 +290,29 @@ static QVector<QPointF> lastPoints(QSignalSpy &spy)
     return spy.isEmpty() ? QVector<QPointF>() : spy.last().at(1).value<QVector<QPointF>>();
 }
 
+// An outline of very many points shows them only while it is selected.
+static void testManyPoints()
+{
+    LabelSchema schema;
+    const int cls = schema.addClass("c", Qt::red);
+    AnnotationGraphicsView *view = makeView(1000, 800);
+    QVector<QPointF> ring;
+    for (int i = 0; i < 90; ++i)
+        ring.append(QPointF(200 + 80 * std::cos(i * 0.0698), 200 + 80 * std::sin(i * 0.0698)));
+    view->setShapes({withId(AnnoShape::makePolygon(ring, cls), "round"), withId(AnnoShape::makePolygon({{10, 10}, {60, 10}, {60, 60}}, cls), "few")}, schema);
+    MultiPointShapeItem *round = nullptr, *few = nullptr;
+    for (QGraphicsItem *item : view->scene()->items()) {
+        if (auto *one = dynamic_cast<MultiPointShapeItem *>(item))
+            (one->shapeIndex() == 0 ? round : few) = one;
+    }
+    CHECK(round && few && round->childItems().size() <= 1 && few->childItems().size() >= 3);
+    round->setSelected(true);
+    CHECK(round->childItems().size() >= 90);
+    round->setSelected(false);
+    CHECK(round->childItems().size() <= 1);
+    QCoreApplication::processEvents();
+}
+
 static void testPolygonEditing()
 {
     std::printf("-- U4/U5: move, insert/remove vertices, close on first point, clamping\n");
@@ -932,6 +955,7 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     testZoomAndPan();
     testIncrementalUpdate();
+    testManyPoints();
     testPolygonEditing();
     testDrawingAndRects();
     testTurnedBoxes();

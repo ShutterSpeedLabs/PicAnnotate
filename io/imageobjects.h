@@ -49,19 +49,23 @@ struct ImageObject
     static QString crowdNote(int crowds);
 };
 
-// People with marked points. Their dataset gives each a box as well, which is larger than what
-// the points span and is what a pose model learns. A skeleton has no place for it, so it is
+// People with marked points, and outlines of what is visible of an object. Their dataset gives
+// each a box as well, which is larger: around the whole person, or around the object with its
+// hidden part. It is what a model for boxes learns. These shapes have no place for it, so it is
 // kept as an attribute, in fractions of the image, together with where the points were.
 namespace SkeletonBox {
 
 // Kept only where it differs from the box around the points. The points and `box` are in the
 // units of `imageSize`, which is 1 x 1 for fractions.
-void keep(AnnoShape *skeleton, const QRectF &box, const QSize &imageSize);
+void keep(AnnoShape *shape, const QRectF &box, const QSize &imageSize);
 
 // The kept box, larger where points were moved out of it since. When all of the points are
 // elsewhere, as in a mirrored or cut copy, it goes along with them. The box around the shape
 // for one without it, whatever kind it is.
 QRectF of(const AnnoShape &shape, const QSize &imageSize);
+
+// Whether a box is kept with it.
+bool isKept(const AnnoShape &shape);
 
 // The shapes with the box of each skeleton in its place, for formats that have no skeletons.
 QVector<AnnoShape> asBoxes(const QVector<AnnoShape> &shapes, const QSize &imageSize);

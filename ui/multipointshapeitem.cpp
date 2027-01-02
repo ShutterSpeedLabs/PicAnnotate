@@ -17,6 +17,7 @@
 
 namespace {
 
+constexpr int kManyPoints = 24;
 constexpr qreal kNamePoints = 7.0;   // size of the names of points, on the screen
 
 // Handles are plain QGraphicsItems, so they cannot deleteLater(). One may be
@@ -101,13 +102,18 @@ int MultiPointShapeItem::minimumPoints() const
     return m_config.type == ShapeType::Polygon ? 3 : 2;
 }
 
+bool MultiPointShapeItem::wantsHandles() const
+{
+    return !canEditPoints() || m_points.size() <= kManyPoints || isSelected();
+}
+
 void MultiPointShapeItem::rebuildHandles()
 {
     deleteHandlesLater(m_handles);
     m_handles.clear();
 
     m_applying = true;
-    for (int i = 0; i < m_points.size(); ++i) {
+    for (int i = 0; i < m_points.size() && wantsHandles(); ++i) {
         auto *handle = new VertexHandle(i, this);
         handle->setPos(m_points.at(i));
         m_handles.append(handle);
@@ -162,7 +168,7 @@ void MultiPointShapeItem::applyShape(const QVector<QPointF> &points, const QVect
 
     if (!isInteracting()) {
         m_points = points;
-        if (m_handles.size() == m_points.size()) {
+        if (m_handles.size() == (wantsHandles() ? m_points.size() : 0)) {
             moveHandlesToPoints();
         } else {
             rebuildHandles();
@@ -654,6 +660,8 @@ QVariant MultiPointShapeItem::itemChange(GraphicsItemChange change, const QVaria
         m_activeVertex = -1;
         applyHandleStyles();
     }
+    if (change == ItemSelectedHasChanged && m_handles.size() != (wantsHandles() ? m_points.size() : 0))
+        rebuildHandles();
     return QGraphicsObject::itemChange(change, value);
 }
 

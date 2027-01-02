@@ -126,6 +126,9 @@ private:
     void updateLabelPos();
     void applyLabel();
     void rebuildHandles();
+    // An outline of very many points shows them only while it is selected: else they hide it, and
+    // what it lies on.
+    bool wantsHandles() const;
     void moveHandlesToPoints();
     void measureNames();
 

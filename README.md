@@ -50,7 +50,7 @@ keyframes; and let models propose annotations for you to accept or correct.
 - **Text for vision-language models:** captions, questions and answers, text in
   the image, and text per shape, in several languages.
 - **Datasets:** open a dataset folder and its type is found out by itself: COCO,
-  YOLO, Pascal VOC, LabelMe, MOT, DOTA, CVAT, Label Studio, BDD100K, KITTI, Open Images,
+  YOLO, Pascal VOC, LabelMe, MOT, DOTA, CVAT, Label Studio, BDD100K, nuImages, KITTI, Open Images,
   TFRecord and more than ten others ([which and how](docs/DATASETS.md)). Label files of a kind of your
   own, in JSON, YAML, XML, CSV, Excel or Parquet, are worked out, shown on your images for you to
   correct, and known the next time ([how](docs/DATASETS.md#a-format-of-your-own)). All can be exported

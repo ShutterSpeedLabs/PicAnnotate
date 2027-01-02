@@ -3,6 +3,9 @@
 #include "customformat.h"
 #include "datasetlayout.h"
 #include "formatregistry.h"
+#include "nuimagesformat.h"
+
+#include <QDir>
 
 #include <algorithm>
 
@@ -51,14 +54,21 @@ bool Result::hasLabels() const
     return anyLikely(sources);
 }
 
-Result detect(const QString &folder, const FolderScan::Progress &progress, int levels)
+Result detect(const QString &given, const FolderScan::Progress &progress, int levels)
 {
     Result result;
+    // One of the folders with the tables of nuImages: its images lie beside it.
+    const QString whole = levels > 0 ? NuImages::datasetOf(given) : QString();
+    const QString folder = whole.isEmpty() ? given : whole;
     const std::shared_ptr<FolderScan> inside = FolderScan::read(folder, progress);
     if (!inside)
         return result;
     result.scan = inside;
     result.sources = sourcesIn(*inside);
+    if (!whole.isEmpty()) {
+        const QString name = QDir(given).dirName();
+        std::stable_partition(result.sources.begin(), result.sources.end(), [&](const DatasetSource &one) { return one.files == QStringList{name}; });
+    }
     if (result.hasLabels())
         return result;
     if (inside->imageCount() == 0) {

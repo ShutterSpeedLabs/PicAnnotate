@@ -1,5 +1,7 @@
 #include "folderscan.h"
 
+#include "nuimagesformat.h"
+
 #include "../core/naturalorder.h"
 #include "../core/imagefoldersource.h"
 
@@ -240,12 +242,27 @@ std::shared_ptr<FolderScan> FolderScan::read(const QString &folder, const Progre
     const int prefix = int(scan->m_root.size()) + (scan->m_root.endsWith(QLatin1Char('/')) ? 0 : 1);
 
     // Links are not followed: one that points to a folder above would never end.
-    QDirIterator it(scan->m_root, QDir::Files, QDirIterator::Subdirectories);
     int seen = 0;
-    while (it.hasNext()) {
-        scan->add(it.next().mid(prefix));
-        if (++seen % 500 == 0 && progress && !progress(seen, 0))
+    const auto take = [&](const QString &from, QDirIterator::IteratorFlags how) {
+        QDirIterator it(from, QDir::Files, how);
+        while (it.hasNext()) {
+            scan->add(it.next().mid(prefix));
+            if (++seen % 500 == 0 && progress && !progress(seen, 0))
+                return false;
+        }
+        return true;
+    };
+    scan->m_leftAside = NuImages::unlabelledFolders(scan->m_root);
+    if (scan->m_leftAside.isEmpty()) {
+        if (!take(scan->m_root, QDirIterator::Subdirectories))
             return nullptr;
+    } else {
+        if (!take(scan->m_root, QDirIterator::NoIteratorFlags))
+            return nullptr;
+        for (const QFileInfo &one : QDir(scan->m_root).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
+            if (!scan->m_leftAside.contains(one.fileName()) && !take(one.absoluteFilePath(), QDirIterator::Subdirectories))
+                return nullptr;
+        }
     }
     scan->finish();
     return scan;

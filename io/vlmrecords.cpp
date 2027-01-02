@@ -1,5 +1,6 @@
 #include "vlmrecords.h"
 
+#include "imageobjects.h"
 #include "steadychance.h"
 
 #include "../core/labelschema.h"
@@ -79,7 +80,7 @@ std::optional<Box> normalisedBox(const AnnoShape &shape, const QSize &imageSize)
             return std::nullopt;
         return boxFromPixels(placed.boundingRect(), imageSize);
     }
-    return boxFromPixels(shape.boundingRect(), imageSize);
+    return boxFromPixels(SkeletonBox::of(shape, imageSize), imageSize);
 }
 
 DatasetClasses classesInUse(const QVector<QVector<AnnoShape>> &shapesPerFrame,

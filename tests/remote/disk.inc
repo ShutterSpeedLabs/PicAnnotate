@@ -77,6 +77,26 @@ static void testDisk(const QString &root)
     // Reading: images, texts, parts of a file.
     CHECK(samePixels(FileIO::readImage(folder.filePath("i3.jpg")), FileIO::readImage(native + "/images/i3.jpg")));
     CHECK(FileIO::imageSize(folder.filePath("i3.jpg")) == QSize(640, 480));
+    // Words travel packed, and come out as they were: small, in several pieces, and noise called text.
+    {
+        QByteArray table, noise;
+        for (int i = 0; table.size() < (5 << 20); ++i)
+            table += "{\"token\": \"" + QByteArray::number(i * 7919) + "\", \"speed\": 7.25},\n";
+        for (int i = 0; i < 300000; ++i)
+            noise += char((i * 2654435761u) >> 23);
+        write(native + "/packed/table.json", table);
+        write(native + "/packed/small.json", table.left(9000));
+        write(native + "/packed/noise.txt", noise);
+        const auto same = [&](const char *name, const QByteArray &wanted) { QFile file(there + "/packed/" + name); return file.open(QIODevice::ReadOnly) && file.readAll() == wanted; };
+        CHECK(same("table.json", table) && same("small.json", table.left(9000)) && same("noise.txt", noise));
+    }
+    // Many at once: those that are needed, and one that is not there does no harm.
+    {
+        int asked = 0;
+        CHECK(RemoteDisk::learnSizes({folder.filePath("i1.jpg"), folder.filePath("i2.jpg"), folder.filePath("none.jpg")}, [&](int, int) { ++asked; return true; }));
+        CHECK(FileIO::imageSize(folder.filePath("i1.jpg")) == QSize(640, 480) && FileIO::imageSize(folder.filePath("i2.jpg")) == QSize(640, 480) && !FileIO::imageSize(folder.filePath("none.jpg")).isValid());
+        CHECK(RemoteDisk::learnSizes({folder.filePath("i1.jpg")}));
+    }
     // Many small files with one question; what is not there, or lies elsewhere, is not among them.
     {
         for (int i = 0; i < 30; ++i)

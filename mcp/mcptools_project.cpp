@@ -90,6 +90,14 @@ QJsonArray McpTools::sourcesJson(const DatasetDetector::Result &found)
             one.insert("name", source.name);
         if (source.custom)
             one.insert("custom_format", source.custom->toJson());
+        QJsonArray choices;
+        for (const ImportChoice &choice : source.choices) {
+            QJsonArray chosen = QJsonArray::fromStringList(choice.chosen);
+            choices.append(QJsonObject{{"id", choice.id}, {"values", QJsonArray::fromStringList(choice.values)}, {"several", choice.several},
+                                       {"default", choice.several ? QJsonValue(chosen) : chosen.at(0)}, {"about", choice.tip}});
+        }
+        if (!choices.isEmpty())
+            one.insert("choices", choices);
         list.append(one);
     }
     return list;
@@ -125,6 +133,24 @@ void McpTools::openDataset(const DatasetDetector::Result &found, const QJsonObje
         QString used;
         ImportOptions options = DatasetDetector::optionsFor(found, own.value_or(found.sources.value(number)),
                                                             choice.value("image_version").toString());
+        QString wrongChoice;
+        const QJsonObject choices = choice.value("choices").toObject();
+        for (auto it = choices.constBegin(); it != choices.constEnd(); ++it) {
+            const auto one = std::find_if(options.source.choices.begin(), options.source.choices.end(), [&](const ImportChoice &c) { return c.id == it.key(); });
+            QStringList wanted;
+            for (const QJsonValue &value : it.value().isArray() ? it.value().toArray() : QJsonArray{it.value()})
+                wanted << value.toString();
+            const bool known = one != options.source.choices.end() && (one->several || wanted.size() == 1)
+                               && std::all_of(wanted.cbegin(), wanted.cend(), [&](const QString &value) { return one->values.contains(value); });
+            if (known)
+                one->chosen = wanted;
+            else
+                wrongChoice = it.key();
+        }
+        if (!wrongChoice.isEmpty()) {
+            finishJob(job, {}, QString("This dataset has no such choice as the one given for \"%1\"; see inspect_folder.").arg(wrongChoice));
+            return;
+        }
         ProgressRunner::run(w, tr("Open Folder"), tr("Reading %1 of %2..."),
                             [&](const ProgressRunner::Progress &progress) {
             options.progress = [&](int n, int total) {
@@ -314,6 +340,8 @@ void McpTools::addProjectTools()
                                   "from inspect_folder (default: the likeliest).", 1, 1000)},
                 {"image_version", str("When the images are there in several versions, such as infrared and "
                                       "visible: which one, from inspect_folder. \".\" is the one beside the label files.")},
+                {"choices", QJsonObject{{"type", "object"}, {"description", "What a dataset leaves to choose before it is read, by the ids from inspect_folder: "
+                                                                            "a value, or a list where several are allowed."}}},
                 {"configuration", str("For a folder: a saved configuration by name, see dataset_configurations, or none. "
                                       "Default: the one that fits, if any.")},
                 {"custom_format", QJsonObject{{"type", "object"}, {"description", "For label files of a kind of their own: what each field means, written as inspect_folder "

@@ -2549,7 +2549,7 @@ void PicAnnotate::openFolderPath(const QString &folder)
 // open before would mix up the two.
 static void dropClassesFor(Project &project, const ImportedDataset &dataset)
 {
-    if (!dataset.schema.classes().isEmpty() || !dataset.imageClasses.schema.classes().isEmpty()) {
+    if (!dataset.schema.classes().isEmpty() || !dataset.imageClasses.isEmpty()) {
         project.setLabelSchema(LabelSchema());
         project.setImageClasses(ImageClassSet());
     }

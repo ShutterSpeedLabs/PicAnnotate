@@ -302,7 +302,7 @@ IoReport VocFormat::exportDataset(const Project &project, const ExportOptions &o
                 for (const AnnoShape &other : frame.shapes) {
                     if (other.labelId() == shape.labelId()
                         && other.attributes().value(QLatin1String(ShapeAttribute::kObjectGroup)).toString() == group)
-                        box = box.united(other.boundingRect());
+                        box = box.united(SkeletonBox::of(other, frame.size));
                 }
             }
             box = IoGeometry::clampRectToImage(box, frame.size);

@@ -139,9 +139,15 @@ QString ImageObject::crowdNote(int crowds)
 namespace {
 
 constexpr const char *kBoxAttribute = "skeleton_box";
+constexpr const char *kWholeBoxAttribute = "whole_box";     // the same for an outline
 constexpr const char *kNoPointsAttribute = "no_points";
 // Of the image's width or height; less is only rounding.
 constexpr double kSame = 0.0005;
+
+QLatin1String attributeFor(const AnnoShape &shape)
+{
+    return QLatin1String(shape.type() == ShapeType::Polygon ? kWholeBoxAttribute : kBoxAttribute);
+}
 
 bool isSame(double a, double b)
 {
@@ -150,12 +156,12 @@ bool isSame(double a, double b)
 
 } // namespace
 
-void SkeletonBox::keep(AnnoShape *skeleton, const QRectF &box, const QSize &imageSize)
+void SkeletonBox::keep(AnnoShape *shape, const QRectF &box, const QSize &imageSize)
 {
-    if (skeleton->type() != ShapeType::Skeleton || imageSize.isEmpty() || box.width() <= 0.0 || box.height() <= 0.0)
+    if ((shape->type() != ShapeType::Skeleton && shape->type() != ShapeType::Polygon) || imageSize.isEmpty() || box.width() <= 0.0 || box.height() <= 0.0)
         return;
     const double w = imageSize.width(), h = imageSize.height();
-    const QRectF points = skeleton->boundingRect();
+    const QRectF points = shape->boundingRect();
     if (isSame(box.left() / w, points.left() / w) && isSame(box.right() / w, points.right() / w)
         && isSame(box.top() / h, points.top() / h) && isSame(box.bottom() / h, points.bottom() / h))
         return;
@@ -164,15 +170,15 @@ void SkeletonBox::keep(AnnoShape *skeleton, const QRectF &box, const QSize &imag
         for (double value : {rect.left() / w, rect.top() / h, rect.width() / w, rect.height() / h})
             numbers << QString::number(value, 'g', 10);
     }
-    skeleton->setAttribute(QLatin1String(kBoxAttribute), numbers.join(QLatin1Char(' ')));
+    shape->setAttribute(attributeFor(*shape), numbers.join(QLatin1Char(' ')));
 }
 
 QRectF SkeletonBox::of(const AnnoShape &shape, const QSize &imageSize)
 {
     const QRectF points = shape.boundingRect();
-    if (shape.type() != ShapeType::Skeleton || imageSize.isEmpty())
+    if ((shape.type() != ShapeType::Skeleton && shape.type() != ShapeType::Polygon) || imageSize.isEmpty())
         return points;
-    const QStringList numbers = shape.attributes().value(QLatin1String(kBoxAttribute)).toString().split(QLatin1Char(' '));
+    const QStringList numbers = shape.attributes().value(attributeFor(shape)).toString().split(QLatin1Char(' '));
     if (numbers.size() != 8)
         return points;
     const double w = imageSize.width(), h = imageSize.height();
@@ -195,6 +201,11 @@ QRectF SkeletonBox::of(const AnnoShape &shape, const QSize &imageSize)
                            std::max(0.0, box.right() - then.right()) * x, std::max(0.0, box.bottom() - then.bottom()) * y);
 }
 
+bool SkeletonBox::isKept(const AnnoShape &shape)
+{
+    return shape.attributes().contains(attributeFor(shape));
+}
+
 void SkeletonBox::markWithoutPoints(AnnoShape *shape)
 {
     shape->setAttribute(QLatin1String(kNoPointsAttribute), 1);
@@ -208,7 +219,7 @@ bool SkeletonBox::isWithoutPoints(const AnnoShape &shape)
 
 bool SkeletonBox::isOwnAttribute(const QString &name)
 {
-    return name == QLatin1String(kBoxAttribute) || name == QLatin1String(kNoPointsAttribute) || name == QLatin1String(ShapeAttribute::kTrackOfPieces);
+    return name == QLatin1String(kBoxAttribute) || name == QLatin1String(kWholeBoxAttribute) || name == QLatin1String(kNoPointsAttribute) || name == QLatin1String(ShapeAttribute::kTrackOfPieces);
 }
 
 QVector<AnnoShape> SkeletonBox::asBoxes(const QVector<AnnoShape> &shapes, const QSize &imageSize)

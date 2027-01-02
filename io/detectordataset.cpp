@@ -128,6 +128,8 @@ QVector<Object> objectsOn(const Project &project, int frame, Task task, const QS
             one.rings = {shape.points()};
         switch (task) {
         case Task::Boxes:
+            // With its hidden part, where the dataset says how far that reaches.
+            one.box = SkeletonBox::of(shape, project.frameSize(frame));
             break;
         case Task::Outlines:
             if (type != ShapeType::Polygon) {

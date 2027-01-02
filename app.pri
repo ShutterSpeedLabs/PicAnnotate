@@ -174,6 +174,7 @@ SOURCES += \
     $$PWD/io/publicdatasets.cpp \
     $$PWD/io/qualitycheck.cpp \
     $$PWD/io/qualityreport.cpp \
+    $$PWD/io/nuimagesformat.cpp \
     $$PWD/io/scalabelformat.cpp \
     $$PWD/io/screenexport.cpp \
     $$PWD/io/soundexport.cpp \
@@ -478,6 +479,7 @@ HEADERS += \
     $$PWD/io/publicdatasets.h \
     $$PWD/io/qualitycheck.h \
     $$PWD/io/qualityreport.h \
+    $$PWD/io/nuimagesformat.h \
     $$PWD/io/scalabelformat.h \
     $$PWD/io/screenexport.h \
     $$PWD/io/soundexport.h \

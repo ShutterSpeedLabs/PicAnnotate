@@ -247,6 +247,13 @@ bool DatasetAssembler::checkSizes()
     }
     QVector<QSize> actual(n);
     const auto readSizes = [&](const QVector<int> &images) {
+        if (RemoteDisk::isRemote(m_scan->root())) {
+            QStringList paths;
+            for (int i : images)
+                paths << m_scan->absolute(m_paths.at(i));
+            if (!RemoteDisk::learnSizes(paths, m_options.progress))
+                return false;
+        }
         return parallelFor(int(images.size()),
                            [&](int k) { actual[images.at(k)] = sizeOf(images.at(k)); },
                            m_options.progress);

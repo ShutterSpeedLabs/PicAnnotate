@@ -55,6 +55,10 @@ private:
     bool read(int source, const QString &version);
     void choose(int source, const QString &version);
     void showChoice();
+    // What the dataset leaves to choose before it is read, such as its cameras.
+    void showOffers();
+    QVector<ImportChoice> offersNow() const;
+    bool offersChanged() const;
     void showLayout(const DatasetLayout &layout);
     // The saved configuration with this number, or none for -1.
     void useSaved(int index);
@@ -81,6 +85,7 @@ private:
 
     DatasetDetector::Result m_found;
     int m_shown = 0;
+    QVector<ImportChoice> m_readWith;             // what was chosen when it was read
     ImportedDataset m_dataset;
     IoReport m_report;
     DatasetLayout m_here;                          // how it is laid out
@@ -110,6 +115,8 @@ private:
     QPushButton *m_format;
 
     QComboBox *m_sourceCombo;
+    QWidget *m_offers;
+    QPushButton *m_readAgain;
     QLabel *m_versionLabel;
     QComboBox *m_versionCombo;
     QLabel *m_images;

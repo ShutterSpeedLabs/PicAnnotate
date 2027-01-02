@@ -3,6 +3,7 @@
 
 #include <QByteArray>
 #include <QJsonValue>
+#include <QRect>
 #include <QString>
 #include <QVector>
 
@@ -24,6 +25,10 @@ QString encodeCompressed(const QVector<quint32> &runs);
 // Row-major mask, one byte per pixel (0 or 1). Fails when the runs do not add
 // up to width * height.
 QByteArray toMask(const QVector<quint32> &runs, int width, int height, bool *ok);
+
+// The same for the smallest part of the image that holds everything set; `part` is where it lies,
+// empty when nothing is set.
+QByteArray toCrop(const QVector<quint32> &runs, int width, int height, QRect *part, bool *ok);
 
 // Runs for a row-major 0/1 mask.
 QVector<quint32> fromMask(const QByteArray &mask, int width, int height);

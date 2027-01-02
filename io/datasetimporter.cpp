@@ -42,19 +42,24 @@ QHash<int, int> mergeSchema(Project &project, const ImportedDataset &dataset)
     for (const KeypointTemplate &tmpl : dataset.schema.keypointTemplates())
         target.addKeypointTemplate(tmpl);
 
+    QSet<QString> had;
+    for (const LabelClass &label : target.classes())
+        had.insert(label.name);
     QHash<int, int> labelIdMap;
     for (const LabelClass &imported : dataset.schema.classes()) {
         const int mappedId = target.ensureClass(imported.name, imported.allowedTypes,
                                                 imported.keypointTemplateId);
         labelIdMap.insert(imported.id, mappedId);
+        if (dataset.ownColours && !had.contains(imported.name))
+            target.setClassColor(mappedId, imported.color);
         // Fields that the project's class does not have yet.
         QVector<ClassField> fields = target.findClass(mappedId)->fields;
-        const qsizetype had = fields.size();
+        const qsizetype before = fields.size();
         for (const ClassField &field : imported.fields) {
             if (!target.findClass(mappedId)->field(field.name))
                 fields.append(field);
         }
-        if (fields.size() > had)
+        if (fields.size() > before)
             target.setClassFields(mappedId, fields);
     }
     return labelIdMap;
@@ -122,6 +127,10 @@ IoReport apply(Project &project, const ImportedDataset &dataset, bool replaceExi
             classes.onlyOne = dataset.imageClasses.onlyOne;
         else if (!imageClassMap.isEmpty())
             classes.onlyOne = classes.onlyOne && dataset.imageClasses.onlyOne;
+        for (const ClassField &field : dataset.imageClasses.fields) {
+            if (!classes.field(field.name))
+                classes.fields.append(field);
+        }
         project.setImageClasses(classes);
     }
     const auto mappedClasses = [&imageClassMap](const FrameAnnotations &frame) {

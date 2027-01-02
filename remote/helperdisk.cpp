@@ -203,7 +203,16 @@ void readPart(const HelperCallPtr &call)
         return;
     }
     const QByteArray bytes = file.read(std::clamp<qint64>(call->head()[QStringLiteral("size")].toInteger(kMostPiece), 0, kMostPiece));
-    call->answer({{"size", file.size()}, {"modified", QFileInfo(file).lastModified().toMSecsSinceEpoch()}}, {bytes});
+    QJsonObject about{{"size", file.size()}, {"modified", QFileInfo(file).lastModified().toMSecsSinceEpoch()}};
+    // Labels and tables take a third of the time over a slow line when they are packed.
+    if (call->head()[QStringLiteral("pack")].toBool() && bytes.size() > 4096) {
+        if (const QByteArray small = qCompress(bytes, 1); small.size() < bytes.size() * 4 / 5) {
+            about.insert(QStringLiteral("packed"), true);
+            call->answer(about, {small});
+            return;
+        }
+    }
+    call->answer(about, {bytes});
 }
 
 // Where the parts of a file wait until it is whole: beside it, so that taking its place is

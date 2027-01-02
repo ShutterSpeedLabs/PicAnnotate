@@ -41,6 +41,7 @@ you save. (A format of your own can be kept in a file *beside* the folder, when 
 | MOTS | yes | yes | Tracks with outlines |
 | Instance masks | yes | yes | A PNG per image that numbers the objects: Cityscapes, KITTI |
 | COCO panoptic | yes | yes | A PNG per image with every object and area |
+| [nuImages](#nuimages) | yes | yes | The tables of the nuScenes devkit: boxes, outlines, surfaces and properties of six cameras on a car |
 | Hugging Face (picture folder) | as a format of your own | yes | `train`, `validation` and `test` with a `metadata.jsonl` each: boxes, outlines, captions, questions, classes. `load_dataset("imagefolder")` opens it |
 | Hugging Face (Parquet) | as a format of your own | yes | The same with the images inside, `data/train-*.parquet`, as datasets on the hub are kept |
 | Chats with images (LLaVA) | no | yes | A chat about each image, for LLaVA, SmolVLM, Llama Vision and others with LLaMA-Factory, Unsloth or their own scripts |
@@ -64,6 +65,31 @@ labels will not fit; the notes say so when the sizes differ.
 **Classes of whole images** are in the *Image Classes* panel. Tick them there, or
 with Alt+1 to Alt+9. *Only one class per image* is what a classifier needs; leave
 it off for tags such as weather and time of day.
+
+## nuImages
+
+Open the folder that holds `samples` and the folders with the tables, such as `v1.0-val`. The
+smallest part is read first; choose another, or train and val together, under *Type*.
+
+- **Boxes and outlines.** In nuImages a box goes around the whole object, also the part that is
+  hidden, and the outline shows only what is visible. For more than a third of the objects the two
+  differ a lot. You see the outline; the whole box is kept with it, and is used where boxes are
+  exported, scored or trained. An outline that you move takes its box along.
+- **Classes.** All 23 with the road and the own car, or the 10 that the official scores count,
+  put together as the devkit does it. The colours are those of the devkit.
+- **Cameras.** Load only some of the six.
+- **More images.** Up to 12 frames around each labelled one. They have no labels, and there are
+  more than a million of them.
+- **Facts** about each image are [fields](FINDING_AND_REVIEW.md#fields) of it: camera, place, when
+  it was recorded, car and speed. Properties such as *parked* or *moving* are fields of the objects.
+
+The tables are large; the training part has 1.7 GB of them. nuImages may only be used for
+purposes that are not commercial, unless you have agreed on something else with its makers.
+
+An export as nuImages opens in the devkit. Where the cameras were is not known in PicAnnotate, so
+these tables have neutral values.
+
+nuScenes, the sister dataset with 3D boxes, is another format and is not read.
 
 ## Datasets that do not say everything
 

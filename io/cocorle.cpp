@@ -2,6 +2,8 @@
 
 #include <QJsonArray>
 
+#include <algorithm>
+
 namespace {
 
 // Larger than any image that has masks (about 22000 x 22000). A file can claim a size of
@@ -117,6 +119,49 @@ QByteArray toMask(const QVector<quint32> &runs, int width, int height, bool *ok)
     if (position != total)
         return {};
     *ok = true;
+    return mask;
+}
+
+QByteArray toCrop(const QVector<quint32> &runs, int width, int height, QRect *part, bool *ok)
+{
+    *ok = false;
+    *part = QRect();
+    if (width <= 0 || height <= 0)
+        return {};
+    const qint64 total = qint64(width) * height;
+    qint64 position = 0;
+    qint64 first = -1, last = -1;
+    int top = height, bottom = -1;
+    for (int i = 0; i < runs.size(); ++i) {
+        const qint64 end = position + runs.at(i);
+        if (i % 2 == 1 && end > position) {
+            first = first < 0 ? position : first;
+            last = end - 1;
+            if (position / height != last / height) {      // over the end of a column
+                top = 0;
+                bottom = height - 1;
+            } else {
+                top = std::min(top, int(position % height));
+                bottom = std::max(bottom, int(last % height));
+            }
+        }
+        position = end;
+    }
+    if (total > kMostPixels || position != total)
+        return {};
+    *ok = true;
+    if (first < 0)
+        return {};
+    *part = QRect(QPoint(int(first / height), top), QPoint(int(last / height), bottom));
+    QByteArray mask(qsizetype(part->width()) * part->height(), '\0');
+    char *pixels = mask.data();
+    position = 0;
+    for (int i = 0; i < runs.size(); ++i) {
+        const qint64 end = position + runs.at(i);
+        for (qint64 k = position; i % 2 == 1 && k < end; ++k)
+            pixels[(k % height - top) * part->width() + (k / height - part->left())] = 1;
+        position = end;
+    }
     return mask;
 }
 
